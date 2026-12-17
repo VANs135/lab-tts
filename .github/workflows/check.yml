@@ -1,0 +1,15 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  modules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y lua5.2
+      - run: python3 -m unittest discover -s tests -p "test_*.py"
+      - run: python3 tools/build.py --title moscowa
+      - run: lua5.2 tests/run.lua

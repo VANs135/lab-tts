@@ -1,0 +1,6 @@
+{
+  "id": "moscowa",
+  "core": "an_xxx",
+  "api": 1,
+  "nightPolicy": "rules/night.lua"
+}
