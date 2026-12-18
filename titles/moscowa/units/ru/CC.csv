@@ -1,0 +1,13 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark
+CC,mos-RU-cb02b5d157f6,RU,步兵,第 1 禁卫师第 1 整合掷弹兵营,,4,8,8,12,13,,,,,,,,,,,,,,,"射击：8
+近战：12
+士气：13",2,CC,1G/1/CG
+CC,mos-RU-8d6d94056d8a,RU,步兵,第 1 禁卫师第 2 整合掷弹兵营,,4,8,8,13,12,,,,,,,,,,,,,,,"射击：8
+近战：13
+士气：12",2,CC,1G/2/CG
+CC,mos-RU-afdb351f993f,RU,步兵,第 4 师第 1 整合掷弹兵营,,4,8,8,10,16,,,,,,,,,,,,,,,"射击：8
+近战：10
+士气：16",2,CC,4/1/CG
+CC,mos-RU-4b6fcda9fe10,RU,步兵,第 4 师第 2 整合掷弹兵营,,4,8,8,11,15,,,,,,,,,,,,,,,"射击：8
+近战：11
+士气：15",2,CC,4/2/CG

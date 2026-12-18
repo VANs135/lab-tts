@@ -1,0 +1,14 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark
+HE,mos-RU-ce8ce1ef230a,RU,骑兵,第 2 “布格河”哥萨克骑兵团,,8,16,,12,34,,,,,,3,,,,,,,,,"散兵值：（3）
+近战值：12
+士气值：34",2,HE,2/B/C
+HE,mos-RU-e9324a2413df,RU,骑兵,“英格尔曼兰”龙骑兵团,,8,12,,24,26,,,,,,,,,,,,,,,"近战值：24
+士气值：26",2,HE,I/D
+HE,mos-RU-fc3e1691ef39,RU,骑兵,“卡尔戈波尔”龙骑兵团,,8,12,,26,24,,,,,,,,,,,,,,,"近战值：26
+士气值：24",2,HE,K/D
+HE,mos-RU-5cb542f264a7,RU,步兵,色楞金斯克团第 3 营,,4,7,6,10,21,,,,,,,,,,,,,,,"射击：6
+近战：10
+士气：21",2,HE,Se/3
+HE,mos-RU-11137ecb69ba,RU,步兵,第 11 师第 2 整合掷弹兵营,,3,8,8,8,16,,,,,,,,,,,,,,,"射击：8
+近战：8
+士气：16",2,HE,11/2CG
