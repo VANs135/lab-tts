@@ -18,20 +18,23 @@
 
 | 文件 | 作用 |
 |---|---|
-| `roster.lua` | 表示切换、统计口径、损失分配、GUID 绑定与重绑 |
+| `roster.lua` | 呈现形式切换（12.1）、统计口径（T19）、拆分损失分配（12.1.4）、强制拆分判定（12.1.2）、GUID 绑定与重绑 |
 | `pending.lua` | 反应待决状态的保存、恢复、幂等 |
 | `fixtures/fictional.lua` | 虚构单位与虚构 GUID，供测试与示例使用 |
 
-## T19 统计口径
+## T19 呈现形式与统计
 
-一支部队在场内可能有四种表示：团（阵上）、营（拆分后）、备件（同图同名的第二枚）、备用（盒内）。规则只有一条：**只统计当前参战表示**。
+通规 12.1：一个战斗单位若同时有团级与营级棋子，**只能有一种出现在地图上**，另一种必须占据编制展示板的位置（3.3：因伤亡或投降被消灭的单位放回展示板并翻面）。
 
-- 团级形态下只算团。此时即便营算子已摆上桌，也不计入，直到拆团。
-- 拆团后只算各营，团算子转为备用。
+实例状态只有三种：`onmap`（地图）、`display`（编制展示板）、`box`（盒中，备件）。
+
+- 团级形态只算团，各营在展示板；拆团后只算各营，团上展示板；重组相反。
 - 备件永不入选统计，不吃伤亡，也不发起反应。
-- 拆合守恒：拆分按营份额用最大余数法分配，合计等于拆分前兵力；合团取各营兵力之和。
+- 非当前表示即便被接入层误同步成 `onmap`，同样拒收伤亡与反应，不会把损失记到不参与统计的算子上。
+- 拆分守恒按 12.1.4：把**拆分前的累积损失**在各营之间尽可能平均分配，不能平均时从编号最老的营（第 1 营）多扣。4/4/4 的团损失 7 点拆为 1/2/2；损失 2 点拆为 3/3/4。合团取各营兵力之和。
+- 12.1.2：团损失达到 50% 必须立即拆分，9 个兵力点及以下的团可自愿保持团形态。`mustSplit` 只做判定，拆分本身涉及的 MP、朝向与机会反应归移动层。
 
-`counted(roster)` 返回 `units`（按单位去重）、`instances`（场上枚数）、`strength`（兵力合计）。同名两份团算子加三个营同时在桌上时，三者分别为 1、1、团兵力。
+`counted(roster)` 返回 `units`（按单位去重）、`instances`（场上枚数）、`strength`（兵力合计）。同名两份团算子同时在图上时，三者分别为 1、1、团兵力。
 
 ## T20 待决状态
 
@@ -49,7 +52,10 @@ local roster = dofile("titles/moscowa/bindings/roster.lua")
 local r = roster.new(units)                       -- units: 静态定义数组
 roster.bind(r, guid, instanceId)
 roster.counted(r)                                 -- {units, instances, strength}
+roster.isActive(r, instanceId)                    -- 是否当前参战表示
 roster.split(r, unitId) / roster.merge(r, unitId)
+roster.splitStrength(shares, losses)              -- 12.1.4 按损失平均分配
+roster.mustSplit(r, unitId)                       -- 12.1.2 是否已达强制拆分
 roster.applyLoss(r, unitId, n)                    -- 从当前表示扣
 roster.applyLossInstance(r, instanceId, n)        -- 备件返回 ok=false
 roster.canReact(r, unitId) / roster.canReactInstance(r, id)

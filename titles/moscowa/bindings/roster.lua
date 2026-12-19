@@ -1,4 +1,6 @@
 -- 通规 5 算子与表示：单位定义、参战实例、桌面绑定的三层关系（T19）。
+-- 规则依据：12.1 呈现形式（团与营只能一种在地图上，另一种在编制展示板）、
+-- 12.1.2 损失达 50% 必须拆分（9 兵点及以下例外）、12.1.4 拆分时按损失平均分配。
 -- 只处理数据，不接触 TTS 对象；GUID 在此仅为不透明字符串。
 local M = {}
 
@@ -18,36 +20,52 @@ local function byStrength(a, b)
     return (a.index or 0) < (b.index or 0)
 end
 
--- 团兵力按营份额分配，最大余数法，保证合计守恒。
-function M.allocate(total, shares)
-    int(total, "total")
+-- 12.1.4：拆分前累积的损失在各营之间尽可能平均地分配；无法平均时从编号最老的
+-- 营（第 1 营）开始逐营多扣一点。返回各营兵力与未能分配的损失。
+function M.splitStrength(shares, losses)
     assert(type(shares) == "table" and #shares > 0, "shares required")
-    local sum = 0
-    for _, share in ipairs(shares) do
-        sum = sum + int(share, "share")
-        assert(share >= 0, "share must not be negative")
-    end
-    assert(sum > 0, "shares must not all be zero")
-    local parts, remainders, used = {}, {}, 0
+    int(losses, "losses")
+    assert(losses >= 0, "losses must not be negative")
+    local n = #shares
+    local parts = {}
     for i, share in ipairs(shares) do
-        local exact = total * share / sum
-        parts[i] = math.floor(exact)
-        remainders[i] = exact - parts[i]
-        used = used + parts[i]
+        parts[i] = int(share, "share")
     end
-    local left = total - used
+    local left = losses
+    local each = math.floor(losses / n)
+    for i = 1, n do
+        local take = math.min(each, parts[i])
+        parts[i] = parts[i] - take
+        left = left - take
+    end
+    for i = 1, n do
+        if left == 0 then
+            break
+        end
+        if parts[i] > 0 then
+            parts[i] = parts[i] - 1
+            left = left - 1
+        end
+    end
+    -- 份额不足以吸收全部损失时继续按老幼次序扣，剩余计入 shortfall 交上层报告。
+    local guard = 0
     while left > 0 do
-        local pick, best = nil, -1
-        for i = 1, #shares do
-            if remainders[i] > best then
-                pick, best = i, remainders[i]
+        local picked = false
+        for i = 1, n do
+            if parts[i] > 0 then
+                parts[i] = parts[i] - 1
+                left = left - 1
+                picked = true
+                break
             end
         end
-        parts[pick] = parts[pick] + 1
-        remainders[pick] = -1
-        left = left - 1
+        if not picked then
+            break
+        end
+        guard = guard + 1
+        assert(guard < 100000, "loss distribution runaway")
     end
-    return parts
+    return parts, left
 end
 
 local function addInstance(r, inst)
@@ -56,6 +74,7 @@ local function addInstance(r, inst)
     return inst
 end
 
+-- 状态：onmap 在地图上；display 在编制展示板（3.3、12.1）；box 在盒中（备件）。
 function M.addUnit(r, def)
     assert(type(def.id) == "string" and def.id ~= "", "unit id required")
     assert(r.units[def.id] == nil, "duplicate unit " .. def.id)
@@ -89,7 +108,7 @@ function M.addUnit(r, def)
             strength = 0,
             base = 0,
             losses = 0,
-            state = "reserve",
+            state = "display",
             guid = nil,
         })
     end
@@ -148,6 +167,22 @@ function M.active(r, unitId)
     return out
 end
 
+-- 12.1：只有当前呈现形式且在地图上的实例才是参战表示。
+function M.isActive(r, instId)
+    local inst = r.instances[instId]
+    if not inst then
+        return false
+    end
+    local u = r.units[inst.unitId]
+    if not u or inst.repr == "copy" or inst.state ~= "onmap" then
+        return false
+    end
+    if u.form == "regiment" then
+        return inst.repr == "regiment"
+    end
+    return inst.repr == "battalion"
+end
+
 -- 统计口径：按单位去重，只累计当前参战表示的兵力。
 function M.counted(r)
     local res = { units = 0, instances = 0, strength = 0 }
@@ -164,6 +199,7 @@ function M.counted(r)
     return res
 end
 
+-- 12.1.1 自愿拆分：团上展示板，各营上地图。
 function M.split(r, unitId)
     local u = M.unit(r, unitId)
     if u.form == "battalion" then
@@ -176,18 +212,21 @@ function M.split(r, unitId)
     for i, b in ipairs(u.battalions) do
         shares[i] = b.share
     end
-    local parts = M.allocate(u.regiment.strength, shares)
+    local total = u.regiment.strength
+    local losses = u.regiment.base - total
+    local parts, shortfall = M.splitStrength(shares, losses)
     for i, b in ipairs(u.battalions) do
         b.strength = parts[i]
-        b.base = parts[i]
-        b.losses = 0
+        b.base = b.share
+        b.losses = b.share - parts[i]
         b.state = "onmap"
     end
-    u.regiment.state = "reserve"
+    u.regiment.state = "display"
     u.form = "battalion"
-    return { ok = true, total = u.regiment.strength, parts = parts }
+    return { ok = true, total = total, parts = parts, shortfall = shortfall }
 end
 
+-- 12.1.1 重组：各营上展示板，团回地图；兵力取各营之和。
 function M.merge(r, unitId)
     local u = M.unit(r, unitId)
     if u.form ~= "battalion" then
@@ -196,7 +235,7 @@ function M.merge(r, unitId)
     local total = 0
     for _, b in ipairs(u.battalions) do
         total = total + b.strength
-        b.state = "reserve"
+        b.state = "display"
     end
     u.regiment.strength = total
     u.regiment.losses = u.regiment.base - total
@@ -205,7 +244,26 @@ function M.merge(r, unitId)
     return { ok = true, strength = total }
 end
 
--- 从当前表示扣损：每次取兵力最大者扣一点，避免先把一个营打空。
+-- 12.1.2：团损失达 50% 必须立即拆分；9 个兵力点或更少的团不强制，玩家可保持团形态。
+function M.mustSplit(r, unitId)
+    local u = M.unit(r, unitId)
+    if u.form ~= "regiment" then
+        return { required = false, reason = "already split" }
+    end
+    if #u.battalions == 0 then
+        return { required = false, reason = "no battalion representation" }
+    end
+    local losses = u.regiment.base - u.regiment.strength
+    if u.regiment.base <= 9 then
+        return { required = false, reason = "9 points or less", losses = losses }
+    end
+    if losses * 2 >= u.regiment.base then
+        return { required = true, reason = "50% losses", losses = losses }
+    end
+    return { required = false, losses = losses }
+end
+
+-- 从当前表示扣损：营形态下每次取兵力最大者扣一点，仅用于未定位到具体算子的损失。
 function M.applyLoss(r, unitId, n)
     int(n, "losses")
     assert(n >= 0, "losses must not be negative")
@@ -238,15 +296,15 @@ function M.applyLoss(r, unitId, n)
     return { ok = true, applied = applied, taken = taken }
 end
 
--- 针对某一枚算子的损失投递：备件与备用表示拒收。
+-- 针对某一枚算子的损失投递：备件与非当前表示拒收（T19）。
 function M.applyLossInstance(r, instId, n)
     int(n, "losses")
     local inst = M.instance(r, instId)
     if inst.repr == "copy" then
         return fail("backup piece does not take losses")
     end
-    if inst.state ~= "onmap" then
-        return fail("instance is not on the map")
+    if not M.isActive(r, instId) then
+        return fail("not the active representation")
     end
     local loss = math.min(n, inst.strength)
     inst.strength = inst.strength - loss
@@ -262,8 +320,8 @@ function M.canReactInstance(r, instId)
     if inst.repr == "copy" then
         return false, "backup piece does not react"
     end
-    if inst.state ~= "onmap" then
-        return false, "not on the map"
+    if not M.isActive(r, instId) then
+        return false, "not the active representation"
     end
     if inst.strength <= 0 then
         return false, "no strength left"
