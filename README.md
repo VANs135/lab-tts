@@ -28,7 +28,7 @@ python tools/build.py --title moscowa
 lua tests/run.lua
 ```
 
-生成的 `dist/moscowa/Global.lua` 仅验证装配。不要覆盖自己的 TTS 存档。两项已实现的测试覆盖 T01、T16，其他编号是开发目标。
+生成的 `dist/moscowa/Global.lua` 仅验证装配。不要覆盖自己的 TTS 存档。已实现的测试覆盖 T01、T16、T19、T20，其他编号是开发目标。
 
 ## 规则边界
 
