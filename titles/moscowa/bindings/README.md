@@ -70,6 +70,38 @@ pending.save(p) / pending.load(data) / pending.sameDecision(a, b)
 
 模块只处理数据，不调用 TTS 接口，不读写存档。接入层（`tts/`）负责把物件事件转成实例状态，再调用这里的函数；`dist/` 构建暂不包含本目录，等接入层确定调用点后再挂进 `manifest.json`。
 
+## 完整示例（虚构）
+
+从一枚虚构团出发，覆盖同图副本、拆营、合团与重绑；数值与 `fixtures/fictional.lua` 一致。
+
+```lua
+local roster = dofile("titles/moscowa/bindings/roster.lua")
+local unit = {
+    id = "tst-FR-101", side = "FR", kind = "步兵",
+    strength = 12, battalions = { 4, 4, 4 }, copies = 1,
+}
+local r = roster.new({ unit })
+
+-- 桌上摆着团算子与同名备件。统计只认团这一份。
+roster.bind(r, "tst-a", "tst-FR-101/regiment")
+roster.bind(r, "tst-b", "tst-FR-101/copy-1")
+roster.counted(r)                              --> units 1, instances 1, strength 12
+
+-- 该团先中 2 点，再拆为三营：损失平均分配，团上编制展示板。
+roster.applyLoss(r, "tst-FR-101", 2)
+local split = roster.split(r, "tst-FR-101")
+split.parts                                    --> 3, 3, 4
+roster.counted(r).instances                    --> 3
+
+-- 合团：兵力取三营之和 10，损失 2 点记回团，营回展示板。
+roster.merge(r, "tst-FR-101").strength         --> 10
+
+-- 换存档后重绑：只换 GUID，兵力与损失不变。
+local reb = roster.rebind(r, "tst-new", "tst-FR-101/regiment")
+reb.strength                                   --> 10
+reb.losses                                     --> 2
+```
+
 ## 虚构夹具
 
 `fixtures/fictional.lua` 提供三个单位：带三个营的步兵团、份额不等的骑兵团、无营级替代的炮兵。ID 与 GUID 一律 `tst-` 前缀，与 `units/*.csv` 的真实 `unitId` 无交集，不含贴图地址或存档痕迹；`tests/test_bindings.py` 对这三条做校验。
