@@ -149,3 +149,14 @@
 | T20 | 反应提示中保存再加载、重复点击、一枚标记丢失 | 恢复到同一决定，已掷骰和已扣弹不重复。修复标记无需重算 |
 | T21 | 缺表、格边未知、拖子路线有两解 | 指出缺项或给路线选择，不把未知当平地或零伤亡，补齐后续算 |
 | T22 | 箭堡剧本切换到巴克莱剧本，再切回 | CP 与随机事件启停按剧本重建，俄军事件替换只在相应剧本生效 |
+
+### 已实现用例与规则依据
+
+| 用例 | 实现位置 | 规则依据 |
+|---|---|---|
+| T01 | `core/an_xxx/engine/dice.lua`、`tests/core/dice.lua` | 6.0–6.1 |
+| T16 | `core/an_xxx/rules/night.lua`、`titles/moscowa/rules/night.lua`、`tests/titles/moscowa/night.lua` | 21.1.2、专规 6.12 |
+| T19 | `titles/moscowa/bindings/roster.lua`、`tests/titles/moscowa/bindings.lua` | 12.1 呈现形式互斥、12.1.2 非自愿拆分、12.1.4 拆分与损失 |
+| T20 | `titles/moscowa/bindings/pending.lua`、`tests/titles/moscowa/bindings.lua` | 接入层约定（撤销、读档、幂等）；不重复的损失副作用见 17.1 |
+
+未列出的编号仍是开发目标。T19 的拆分损失示例（三营团损失 7 点拆为 1/2/2）直接取自 12.1.4 原文示例。
