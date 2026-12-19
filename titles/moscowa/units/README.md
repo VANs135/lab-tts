@@ -8,7 +8,7 @@
 
 | 路径 | 内容 |
 |---|---|
-| `fr/*.csv`、`ru/*.csv` | 按军拆分：法 15 个（`I` `III` `IV` `V` `VIII`、骑兵军 `Ic` `IIc` `IIIc` `IVc`、`JG` `VG` `GA` `GC`、`Guard` 近卫其余、`CR`）；俄 24 个（`1W` `2W`、`II`–`VIII`、骑兵军 `Ic` `IIc` `IIIc` `IVc`、军级 `2CG` `CC` `HE` `LG` `MM` `PC`、翼 `RF` `LF` `RW` `CW` `LW`、`HQ` 统帅部） |
+| `fr/*.csv`、`ru/*.csv` | 按军拆分：法 15 个（`I` `III` `IV` `V` `VIII`、骑兵军 `Ic` `IIc` `IIIc` `IVc`、`JG` `VG` `GA` `GC`、`Guard` 近卫其余、`CR`）；俄 25 个（`1W` `2W`、`II`–`VIII`、骑兵军 `Ic` `IIc` `IIIc` `IVc`、军级 `2CG` `CC` `HE` `LG` `MM` `PC`、翼 `RF` `LF` `RW` `CW` `LW`、`HQ` 统帅部） |
 | `units.csv` | 全量单位，多一列 `corps`（所属军，由印面标记与 OOB 推导） |
 | `pieces.csv` | 棋子实例：`role` = `display`（展示份）/ `copy`（备件份），坐标与正反面贴图 URL |
 | `review.csv`、`unmatched.csv` | 待人工确认项与未能匹配到单位的存档物件 |
