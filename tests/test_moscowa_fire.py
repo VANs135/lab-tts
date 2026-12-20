@@ -39,7 +39,11 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
             return '"' + value.replace("\\\\", "\\\\\\\\").replace('"', '\\\\"').replace("\\n", " ") + '"'
 
         lua_lines = [
-            'local rules = dofile("titles/moscowa/rules/fire.lua")',
+            'local engine = dofile("core/an_xxx/engine/fire.lua")',
+            'local chart = dofile("titles/moscowa/tables/fire_table.lua")',
+            'local defense = dofile("titles/moscowa/tables/fire_defense.lua")',
+            'local effects = dofile("titles/moscowa/tables/fire_effects.lua")',
+            'local rules = dofile("titles/moscowa/rules/fire.lua")(engine, chart, defense, effects)',
             'local n = 0'
         ]
         for shooter, target, sf, tf, terrain, die in cases:
