@@ -16,7 +16,8 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
             if row["kind"] == "步兵" and row["side"] in {"FR", "RU"}
             and row["fire"].strip().isdigit()
             and row["initialStrength"].strip().isdigit()
-            and int(row["initialStrength"]) > 0 and int(row["fire"]) >= 6\n            and "民兵" not in row["name"]
+            and int(row["initialStrength"]) > 0 and int(row["fire"]) >= 6
+            and "民兵" not in row["name"]
         ]
         self.assertGreater(len(eligible), 100)
         rng = random.Random(30122026)
