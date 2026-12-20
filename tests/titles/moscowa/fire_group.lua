@@ -40,14 +40,49 @@ local artilleryShot = groups.resolve({
 assert(artilleryShot.status=="resolved")
 assert(artilleryShot.results[1].result.trace.column_shift==2)
 
+-- Exhaust every defined defense formation/terrain cell with artillery in each range band.
+local defenseTable = dofile("titles/moscowa/tables/fire_defense.lua")
+local matrixCount = 0
+for formation, terrainValues in pairs(defenseTable.values) do
+    for terrain in pairs(terrainValues) do
+        for _, band in ipairs({"close","medium","long"}) do
+            local matrix = groups.resolve({
+                shooters={{unit=artillery,range_band=band}},
+                target_hexes={{id="matrix-"..formation.."-"..terrain.."-"..band,
+                    units={{side="RU",kind="步兵",strength=4},
+                           {side="RU",kind="炮兵",strength=3}},
+                    formation=formation,terrain=terrain,dice=43}}
+            }, rules)
+            assert(matrix.status=="resolved")
+            assert(matrix.results[1].result.status~="invalid")
+            matrixCount = matrixCount + 1
+        end
+    end
+end
+assert(matrixCount > 20)
+
+-- Stack-strength modifier boundaries include mixed unit stacks.
+for _, boundary in ipairs({9,10,12,13,15,16,18,19}) do
+    local stack = groups.resolve({
+        shooters={{unit=artillery,range_band="close"}},
+        target_hexes={{id="boundary-"..boundary,
+            units={{side="RU",kind="步兵",strength=boundary-2},
+                   {side="RU",kind="炮兵",strength=2}},
+            formation="column",terrain="plain",dice=43}}
+    }, rules)
+    assert(stack.status=="resolved")
+    local expected = boundary>=19 and 18 or (boundary>=16 and 12 or (boundary>=13 and 6 or (boundary>=10 and 3 or 0)))
+    assert(stack.results[1].result.trace.dice_shift==expected)
+end
+
 -- One shooter against a legal multi-hex target: explicit firepower shares only.
 local multi = groups.resolve({
     shooters={{unit=infantry, formation="column", strength=8}},
     multi_hex_legal=true, dice=43,
     target_hexes={
-        {id="M1", units={{side="RU",kind="步兵",strength=3}},
+        {id="M1", units={{id="target-regiment",side="RU",kind="步兵",strength=4}},
             firepower_share=4, formation="column", terrain="plain"},
-        {id="M2", units={{side="RU",kind="步兵",strength=3}},
+        {id="M2", units={{id="target-regiment",side="RU",kind="步兵",strength=4}},
             firepower_share=4, formation="column", terrain="plain"}
     }
 }, rules)
