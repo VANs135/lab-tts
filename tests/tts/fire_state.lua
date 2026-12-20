@@ -14,7 +14,7 @@ objects["tst-001"] = {
 assert(state.register("tst-001", {
     unitId="tst-unit", side="FR", kind="步兵", name="测试步兵",
     initialStrength=8, role="display"
-}, {formation="column",terrain="plain",hex="H1"}).ok)
+}, {formation="column",terrain="plain",hex="H1",status="onmap"}).ok)
 assert(objects["tst-001"].notes:find("LAB_STATE:",1,true))
 local loss=state.applyLoss("tst-001",3)
 assert(loss.ok and loss.applied==3 and loss.strength==5)

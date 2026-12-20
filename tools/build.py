@@ -1,5 +1,6 @@
 """Build a standalone Lua smoke-test bundle. No TTS save I/O."""
 import argparse
+import csv
 import json
 from pathlib import Path
 import re
@@ -10,6 +11,35 @@ ROOT = Path(__file__).resolve().parents[1]
 def module(path):
     source = path.read_text(encoding="utf-8")
     return "(function()\n" + source + "\nend)()"
+
+
+def lua_string(value):
+    return '"' + str(value).replace("\\\\", "\\\\\\\\").replace('"', '\\\\"').replace("\\n", " ") + '"'
+
+
+def piece_registry(package):
+    units = {}
+    with (package / "units" / "units.csv").open(encoding="utf-8-sig", newline="") as handle:
+        for row in csv.DictReader(handle):
+            units[row["unitId"]] = row
+    entries = []
+    with (package / "units" / "pieces.csv").open(encoding="utf-8-sig", newline="") as handle:
+        for piece in csv.DictReader(handle):
+            guid, unit_id = piece["guid"].strip(), piece["unitId"].strip()
+            unit = units.get(unit_id)
+            if not guid or not unit:
+                continue
+            strength = unit["initialStrength"].strip()
+            strength_lua = str(int(strength)) if strength.isdigit() else "nil"
+            entries.append(
+                "[" + lua_string(guid) + "]={unitId=" + lua_string(unit_id)
+                + ",role=" + lua_string(piece["role"])
+                + ",side=" + lua_string(unit["side"])
+                + ",kind=" + lua_string(unit["kind"])
+                + ",name=" + lua_string(unit["name"])
+                + ",initialStrength=" + strength_lua + "}"
+            )
+    return "{" + ",".join(entries) + "}"
 
 
 def build(title):
@@ -35,9 +65,17 @@ def build(title):
         "local fire = fireFactory(fireEngine, fireTable, fireDefense, fireEffects)",
         "local fireGroups = " + module(package / "rules/fire_group.lua"),
         "local fireState = " + module(ROOT / "tts/fire_state.lua"),
+        "local pieceDefinitions = " + piece_registry(package),
         "local policy = " + module(policy),
         "local compose = " + module(ROOT / "tts/global.lua"),
-        "LAB = compose(dice, night, policy, fire, fireGroups, fireState)",
+        "LAB = compose(dice, night, policy, fire, fireGroups, fireState, pieceDefinitions)",
+        "function onLoad(saved_data)",
+        "    LAB.initializeFireState({encode=function(v) return JSON.encode(v) end, decode=function(v) return JSON.decode(v) end, getObjectFromGUID=getObjectFromGUID}, saved_data)",
+        "end",
+        "function onSave() return LAB.saveFireState() end",
+        "function onObjectDrop(player_color, object)",
+        "    if object then LAB.updateFirePiece(object.getGUID(), {status='onmap', position=object.getPosition()}) end",
+        "end",
         "",
     ])
 

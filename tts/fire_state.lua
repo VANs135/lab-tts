@@ -3,7 +3,7 @@ local M = {}
 
 local allowed = {
     strength=true, losses=true, formation=true, terrain=true, hex=true,
-    order=true, ammo=true, status=true, prone=true, facing=true
+    order=true, ammo=true, status=true, prone=true, facing=true, position=true
 }
 
 local function copy(source)
@@ -60,7 +60,7 @@ function M.new(adapter, saved)
             formation=(initial and initial.formation),
             terrain=(initial and initial.terrain),
             hex=(initial and initial.hex),
-            status=(initial and initial.status) or "onmap"
+            status=(initial and initial.status) or "unplaced"
         }
         local ok, reason = validState(piece)
         if not ok then return {ok=false, reason=reason} end
