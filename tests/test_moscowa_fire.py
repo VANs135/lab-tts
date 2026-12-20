@@ -44,14 +44,14 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
         ]
         for shooter, target, sf, tf, terrain, die in cases:
             lua_lines.append(
-                "local s={side=%s,kind=%s,name=%s,fire=%d,initialStrength=%d}" % (
+                "s={side=%s,kind=%s,name=%s,fire=%d,initialStrength=%d}" % (
                     lua_quote(shooter["side"]), lua_quote(shooter["kind"]),
                     lua_quote(shooter["name"]), int(shooter["fire"]),
                     int(shooter["initialStrength"])
                 )
             )
             lua_lines.append(
-                "local t={side=%s,kind=%s,name=%s,fire=%s,initialStrength=%d}" % (
+                "t={side=%s,kind=%s,name=%s,fire=%s,initialStrength=%d}" % (
                     lua_quote(target["side"]), lua_quote(target["kind"]),
                     lua_quote(target["name"]),
                     "nil" if not target["fire"].strip().isdigit() else target["fire"],
@@ -59,7 +59,7 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
                 )
             )
             lua_lines.append(
-                "local out=rules.resolve({shooter=s,target=t,shooter_formation=%s,"
+                "out=rules.resolve({shooter=s,target=t,shooter_formation=%s,"
                 "target_formation=%s,terrain=%s,dice=%d})" % (
                     lua_quote(sf), lua_quote(tf), lua_quote(terrain), die
                 )
