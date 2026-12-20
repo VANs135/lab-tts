@@ -38,6 +38,7 @@ assert(rules.firepower(russian, "line", 9) == 27)
 assert(rules.fire_defense("disorder", "plain", 9) == 8)
 assert(rules.fire_defense("disorder", "village", 9) == 10)
 assert(rules.fire_defense("square", "plain", 10) == 4)
+assert(rules.firepower(french, "column", 1) == 8) -- halving is applied by resolve.
 
 -- T02 synthetic regression remains unchanged.
 local t02 = engine.resolve({

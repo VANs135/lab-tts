@@ -1,5 +1,5 @@
 dofile("tests/core/dice.lua")
-dofile("tests/core/fire.lua")
+dofile("tests/core/fire.lua")\ndofile("tests/titles/moscowa/fire.lua")
 dofile("tests/titles/moscowa/night.lua")
 dofile("tests/titles/moscowa/bindings.lua")
 print("PASS: T01 dice, T02/T13/T21 fire lookup, T16 night override, T19/T20 bindings and Lua bundle")

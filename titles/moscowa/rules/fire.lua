@@ -92,22 +92,34 @@ end
 
 function M.resolve(input)
     if type(input) ~= "table" then return {status="invalid", reason="input_must_be_a_table"} end
-    local firepower, reason = M.firepower(input.shooter, input.shooter_formation,
-        input.shooter_strength or input.shooter.initialStrength)
+    local shooter_strength = input.shooter_strength or input.shooter.initialStrength
+    local firepower, reason = M.firepower(input.shooter, input.shooter_formation, shooter_strength)
     if not firepower then return {status="missing", reason=reason} end
+    if (input.shooter_formation == "column" or input.shooter_formation == "general")
+        and shooter_strength == 1 then firepower = firepower / 2 end
+    if input.opportunity_fire or input.skirmish_two_hexes then firepower = firepower / 2 end
+    if input.post_approach_failed_defense then firepower = firepower * 2 end
+
+    local target_strength = input.target_strength or input.target.initialStrength
+    local target_formation = input.target_formation
+    if input.flanking_fire then target_formation = "column" end
+    if target_formation == "line" and target_strength >= 6 then
+        target_formation = "column"
+    end
     local defense
-    defense, reason = M.fire_defense(input.target_formation, input.terrain,
-        input.target_strength or input.target.initialStrength, input.redoubt_side)
+    defense, reason = M.fire_defense(target_formation, input.terrain,
+        target_strength, input.redoubt_side)
     if not defense then return {status="missing", reason=reason} end
+    if input.target_prone then defense = defense + 2 end
     local dice_shift = input.dice_shift or 0
-    local target_strength = input.target_stack_strength or input.target_strength
-        or input.target.initialStrength
-    if target_strength >= 10 and target_strength <= 12 then dice_shift = dice_shift + 3
-    elseif target_strength >= 13 and target_strength <= 15 then dice_shift = dice_shift + 6
-    elseif target_strength >= 16 and target_strength <= 18 then dice_shift = dice_shift + 12
-    elseif target_strength > 18 then dice_shift = dice_shift + 18 end
+    local target_stack_strength = input.target_stack_strength or target_strength
+    if target_stack_strength >= 10 and target_stack_strength <= 12 then dice_shift = dice_shift + 3
+    elseif target_stack_strength >= 13 and target_stack_strength <= 15 then dice_shift = dice_shift + 6
+    elseif target_stack_strength >= 16 and target_stack_strength <= 18 then dice_shift = dice_shift + 12
+    elseif target_stack_strength > 18 then dice_shift = dice_shift + 18 end
     local column_shift = input.column_shift or 0
     if input.first_fire then column_shift = column_shift + 1 end
+    if input.adjacent_artillery_target then column_shift = column_shift + 2 end
     return engine.resolve({
         firepower = firepower,
         defense = defense,

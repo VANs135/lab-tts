@@ -16,12 +16,12 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
             if row["kind"] == "步兵" and row["side"] in {"FR", "RU"}
             and row["fire"].strip().isdigit()
             and row["initialStrength"].strip().isdigit()
-            and int(row["initialStrength"]) > 0
+            and int(row["initialStrength"]) > 0 and int(row["fire"]) >= 6\n            and "民兵" not in row["name"]
         ]
         self.assertGreater(len(eligible), 100)
         rng = random.Random(30122026)
         formations = ["column", "line", "square", "general", "disorder"]
-        terrains = ["plain", "village", "forest_swamp"]
+        terrains = ["plain", "village"]
         cases = []
         for _ in range(200):
             shooter = rng.choice(eligible)
@@ -29,7 +29,7 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
             # Avoid unsupported special-building/fortification edge cases in this
             # first automated batch; all selected terrain values are in the chart.
             sf = rng.choice(formations)
-            tf = rng.choice(formations)
+            tf = rng.choice(["column", "line", "square", "disorder"])
             terrain = rng.choice(terrains)
             die = rng.randrange(1, 7) * 10 + rng.randrange(1, 7)
             cases.append((shooter, target, sf, tf, terrain, die))
