@@ -25,7 +25,7 @@ local guard = casualty.resolve({units={{id="g",kind="步兵",elite_guard=true,in
 assert(guard.allocations[1].strength==5 and #guard.morale_checks==0)
 local closing = casualty.resolve({units=stack,losses=1,attack_type="ordinary_fire",
     closing_ranks={required_hexes=3,available_strength=4,strength_per_hex=2,
-        occupied_hexes={"A","B","C"}})
+        occupied_hexes={"A","B","C"}}})
 assert(closing.status=="decision_required" and closing.decisions[1].type=="closing_hex")
 local presentation = casualty.resolve({units=stack,losses=1,attack_type="ordinary_fire",
     presentation_required=true,presentation_options={"battalion","regiment"}})
