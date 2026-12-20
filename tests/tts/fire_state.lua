@@ -1,8 +1,15 @@
 local stateModule = dofile("tts/fire_state.lua")
 local objects = {}
+local savedSnapshot = nil
 local adapter = {
-    encode=function(v) return v end,
-    decode=function(v) return v end,
+    encode=function(v)
+        if v.version == 1 and v.pieces then
+            savedSnapshot = v
+            return "saved-state"
+        end
+        return "piece-state"
+    end,
+    decode=function(v) return savedSnapshot end,
     getObjectFromGUID=function(guid) return objects[guid] end
 }
 local state = stateModule.new(adapter)
