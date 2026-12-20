@@ -1,4 +1,4 @@
-"""Build a standalone Lua smoke-test bundle. No TTS save I/O."""
+"""Build a standalone TTS Global script and its Lua smoke-test bundle."""
 import argparse
 import csv
 import json
@@ -74,7 +74,7 @@ def build(title):
         "end",
         "function onSave() return LAB.saveFireState() end",
         "function onObjectDrop(player_color, object)",
-        "    if object then LAB.updateFirePiece(object.getGUID(), {status='onmap', position=object.getPosition()}) end",
+        "    if object then LAB.updateFirePiece(object.getGUID(), {position=object.getPosition()}) end",
         "end",
         "",
     ])

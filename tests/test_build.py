@@ -9,6 +9,10 @@ class BuildTest(unittest.TestCase):
         self.assertIn("LAB = compose(", lua)
         self.assertNotIn("dofile(", lua)
         self.assertEqual(lua, build("moscowa"))
+        self.assertIn("function onLoad(saved_data)", lua)
+        self.assertIn("function onSave()", lua)
+        self.assertIn("LAB.initializeFireState", lua)
+        self.assertIn("pieceDefinitions", lua)
 
     def test_invalid_title(self):
         with self.assertRaises(ValueError):
