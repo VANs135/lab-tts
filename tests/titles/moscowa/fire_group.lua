@@ -1,4 +1,8 @@
-local rules = dofile("titles/moscowa/rules/fire.lua")
+local chart = dofile("titles/moscowa/tables/fire_table.lua")
+local defense = dofile("titles/moscowa/tables/fire_defense.lua")
+local effects = dofile("titles/moscowa/tables/fire_effects.lua")
+local engine = dofile("core/an_xxx/engine/fire.lua")
+local rules = dofile("titles/moscowa/rules/fire.lua")(engine, chart, defense, effects)
 local groups = dofile("titles/moscowa/rules/fire_group.lua")
 
 local infantry = {side="FR", kind="步兵", name="第 1 线列步兵团", fire=8, initialStrength=8}

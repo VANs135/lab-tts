@@ -1,8 +1,5 @@
 -- Moscowa infantry fire calculation. Generic engine remains title-agnostic.
-local engine = dofile("core/an_xxx/engine/fire.lua")
-local table_data = dofile("titles/moscowa/tables/fire_table.lua")
-local defense_data = dofile("titles/moscowa/tables/fire_defense.lua")
-local effects_data = dofile("titles/moscowa/tables/fire_effects.lua")
+return function(engine, table_data, defense_data, effects_data)
 local M = {}
 
 local function classify(unit)
@@ -155,3 +152,4 @@ function M.resolve(input)
 end
 
 return M
+end

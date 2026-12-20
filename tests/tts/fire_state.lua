@@ -1,11 +1,8 @@
 local stateModule = dofile("tts/fire_state.lua")
 local objects = {}
 local adapter = {
-    encode=function(v) return "JSON:" .. tostring(v.version or 0) end,
-    decode=function(v)
-        if type(v) == "table" then return v end
-        return {version=1,pieces={}}
-    end,
+    encode=function(v) return v end,
+    decode=function(v) return v end,
     getObjectFromGUID=function(guid) return objects[guid] end
 }
 local state = stateModule.new(adapter)
@@ -35,7 +32,5 @@ assert(backup.register("tst-copy", {
 assert(backup.applyLoss("tst-copy",1).reason=="piece_is_not_active")
 local saved=state.save()
 local restored=stateModule.new(adapter,saved)
-assert(restored.get("tst-001")==nil, "fake JSON adapter intentionally does not deserialize strings")
-local snapshot=state.snapshot()
-assert(snapshot["tst-001"].strength==5 and snapshot["tst-001"].losses==3)
+assert(restored.get("tst-001").strength==5 and restored.get("tst-001").losses==3)
 print("PASS: TTS piece state updates, active-piece loss guard and persistence snapshot")

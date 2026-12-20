@@ -27,8 +27,8 @@ function M.new(adapter, saved)
     assert(type(adapter) == "table" and type(adapter.encode) == "function"
         and type(adapter.decode) == "function", "JSON adapter required")
     local data = {version=1, pieces={}}
-    if type(saved) == "string" and saved ~= "" then
-        local decoded = adapter.decode(saved)
+    if saved ~= nil and saved ~= "" then
+        local decoded = type(saved) == "string" and adapter.decode(saved) or saved
         if type(decoded) == "table" and decoded.version == 1 and type(decoded.pieces) == "table" then
             data = decoded
         end

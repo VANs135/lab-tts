@@ -1,6 +1,8 @@
 local engine = dofile("core/an_xxx/engine/fire.lua")
 local chart = dofile("titles/moscowa/tables/fire_table.lua")
-local rules = dofile("titles/moscowa/rules/fire.lua")
+local defense = dofile("titles/moscowa/tables/fire_defense.lua")
+local effects = dofile("titles/moscowa/tables/fire_effects.lua")
+local rules = dofile("titles/moscowa/rules/fire.lua")(engine, chart, defense, effects)
 
 -- Every original ordered 2d6 value exists, and invalid decimal/face values do not.
 local count = 0
