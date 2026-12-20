@@ -41,7 +41,7 @@ function M.classify(unit)
     return classify(unit)
 end
 
-function M.firepower(unit, formation, strength)
+function M.firepower(unit, formation, strength, options)
     if type(unit) ~= "table" or unit.kind ~= "步兵" or not positive_integer(unit.fire)
         or not positive_integer(strength) then
         return nil, "unsupported_shooter"
@@ -63,10 +63,20 @@ function M.firepower(unit, formation, strength)
     end
     if formation == "line" or formation == "square" or formation == "skirmish" then
         local coefficient = coefficients[formation]
+        options = options or {}
+        if type(coefficient) == "number" and options.first_fire then
+            coefficient = coefficient + 1
+        end
         if coefficient == false or coefficient == nil then return nil, "formation_cannot_fire" end
         if type(coefficient) == "number" then
-            local cap = formation == "line" and 4 or (formation == "square" and 9 or 3)
-            return math.min(strength, cap) * coefficient
+            if formation == "line" then
+                local artillery = options.artillery_strength or 0
+                return math.min(strength, math.max(0, 4 - artillery)) * coefficient
+            elseif formation == "square" then
+                local artillery = options.artillery_strength or 0
+                return (math.min(strength, 9) * coefficient + artillery) / 3
+            end
+            return math.min(strength, 3) * coefficient
         end
     end
     return nil, "unsupported_formation"
@@ -93,7 +103,10 @@ end
 function M.resolve(input)
     if type(input) ~= "table" then return {status="invalid", reason="input_must_be_a_table"} end
     local shooter_strength = input.shooter_strength or input.shooter.initialStrength
-    local firepower, reason = M.firepower(input.shooter, input.shooter_formation, shooter_strength)
+    local firepower, reason = M.firepower(input.shooter, input.shooter_formation, shooter_strength, {
+        first_fire = input.first_fire,
+        artillery_strength = input.artillery_strength
+    })
     if not firepower then return {status="missing", reason=reason} end
     if (input.shooter_formation == "column" or input.shooter_formation == "general")
         and shooter_strength == 1 then firepower = firepower / 2 end
@@ -118,7 +131,6 @@ function M.resolve(input)
     elseif target_stack_strength >= 16 and target_stack_strength <= 18 then dice_shift = dice_shift + 12
     elseif target_stack_strength > 18 then dice_shift = dice_shift + 18 end
     local column_shift = input.column_shift or 0
-    if input.first_fire then column_shift = column_shift + 1 end
     if input.adjacent_artillery_target then column_shift = column_shift + 2 end
     return engine.resolve({
         firepower = firepower,
