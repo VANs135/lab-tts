@@ -6,11 +6,9 @@ local adapter = {
     getObjectFromGUID=function(guid) return objects[guid] end
 }
 local state = stateModule.new(adapter)
-objects["tst-001"] = {
-    notes="",
-    getGMNotes=function(self) return self.notes end,
-    setGMNotes=function(self, value) self.notes=value end
-}
+objects["tst-001"] = {notes=""}
+objects["tst-001"].getGMNotes=function() return objects["tst-001"].notes end
+objects["tst-001"].setGMNotes=function(value) objects["tst-001"].notes=value end
 assert(state.register("tst-001", {
     unitId="tst-unit", side="FR", kind="步兵", name="测试步兵",
     initialStrength=8, role="display"
