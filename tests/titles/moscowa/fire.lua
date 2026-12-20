@@ -32,7 +32,9 @@ assert(lookup(10,1,64).effects.losses == 4)
 local french = {side="FR", kind="步兵", name="第 1 线列步兵团", fire=8, initialStrength=8}
 local russian = {side="RU", kind="步兵", name="第 1 猎兵团", fire=6, initialStrength=9}
 assert(rules.firepower(french, "column", 8) == 8)
-assert(rules.firepower(french, "line", 8) == 24)\nassert(rules.firepower(french, "line", 8, {first_fire=true}) == 32)\nassert(rules.firepower(french, "square", 9) == 9)
+assert(rules.firepower(french, "line", 8) == 24)
+assert(rules.firepower(french, "line", 8, {first_fire=true}) == 32)
+assert(rules.firepower(french, "square", 9) == 9)
 assert(rules.firepower(french, "disorder", 8) == 4)
 assert(rules.firepower(russian, "line", 9) == 27)
 assert(rules.fire_defense("disorder", "plain", 9) == 8)
