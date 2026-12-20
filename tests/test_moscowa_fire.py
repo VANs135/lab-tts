@@ -74,7 +74,7 @@ class RandomMoscowaFireAcceptance(unittest.TestCase):
             'print("PASS: 200 seeded random unit/formation/terrain/die scenarios")'
         ]
         proc = subprocess.run(
-            ["lua5.2", "-"], input="\\n".join(lua_lines), text=True,
+            ["lua5.2", "-"], input="\n".join(lua_lines), text=True,
             cwd=ROOT, capture_output=True, check=False
         )
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
