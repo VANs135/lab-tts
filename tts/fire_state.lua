@@ -4,7 +4,7 @@ local M = {}
 local allowed = {
     strength=true, losses=true, lossMarkers=true, formation=true, terrain=true, hex=true,
     order=true, ammo=true, status=true, prone=true, facing=true, position=true,
-    fire=true, melee=true, skirmish=true, lance=true,
+    fire=true, melee=true, skirmish=true, lance=true, occupiedHexes=true, presentation=true,
     fireClose=true, fireMedium=true, fireLong=true, moralePending=true
 }
 

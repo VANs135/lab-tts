@@ -137,8 +137,7 @@ function M.resolve(input)
                 end
             elseif input.attack_type ~= "offensive_fire" and input.attack_type ~= "defensive_fire"
                 and (input.attack_type == "ordinary_fire" or input.attack_type == "artillery_close"
-                    or input.attack_type == "artillery_medium" or input.attack_type == "artillery_long"
-                    or input.attack_type == "harassment") then
+                    or input.attack_type == "artillery_medium" or input.attack_type == "artillery_long") then
                 morale[#morale+1] = {unit_id=u.id, guid=u.guid, reason="combat_loss"}
             end
             if i == 1 and change.strength == 0 then topEliminated=true end
@@ -168,11 +167,14 @@ function M.resolve(input)
             if #preferred == 1 then candidates=preferred end
         end
         if #candidates > 1 and not closing.selected_hex then
-            decisions[#decisions+1] = {type="closing_hex", reason="17.1.6",
+            decisions[#decisions+1] = {type="closing_hex", guid=closing.guid, reason="17.1.6",
                 prompt="选择从哪个格收缩离开；规则优先考虑受到损失的格。", options=candidates}
         elseif closing.selected_hex then
-            decisions[#decisions+1] = {type="close_hex", hex=closing.selected_hex,
+            decisions[#decisions+1] = {type="close_hex", guid=closing.guid, hex=closing.selected_hex,
                 reason="17.1.6", passive=true, keep_formation=true}
+        elseif #candidates == 1 then
+            decisions[#decisions+1] = {type="close_hex", guid=closing.guid, hex=candidates[1],
+                reason="17.1.6", passive=true, keep_formation=true, automatic=true}
         end
     end
     if input.presentation_required and not input.presentation then
@@ -181,11 +183,36 @@ function M.resolve(input)
             options=copy(input.presentation_options)}
     end
     return {
-        status=#decisions > 0 and "decision_required" or "resolved",
+        status=(#decisions > 0 and decisions[1].type ~= "close_hex") and "decision_required" or "resolved",
         allocation_method=method, allocations=changes, overflow=overflow,
         morale_checks=morale, stack_morale_check=stackMorale,
         decisions=decisions
     }
+end
+
+function M.choose(plan, index, value)
+    if type(plan) ~= "table" or type(plan.decisions) ~= "table" then
+        return {status="invalid", reason="casualty_plan_required"}
+    end
+    local decision = plan.decisions[index]
+    if not decision or decision.type ~= "closing_hex" and decision.type ~= "presentation" then
+        return {status="invalid", reason="decision_not_available"}
+    end
+    local allowed = false
+    for _,option in ipairs(decision.options or {}) do if option == value then allowed=true end end
+    if not allowed then return {status="invalid", reason="choice_not_in_options"} end
+    if decision.type == "closing_hex" then
+        decision.type, decision.hex = "close_hex", value
+        decision.passive, decision.keep_formation = true, true
+    else
+        decision.type, decision.presentation = "presentation_selected", value
+    end
+    local pending = false
+    for _,item in ipairs(plan.decisions) do
+        if item.type == "closing_hex" or item.type == "presentation" then pending=true end
+    end
+    plan.status = pending and "decision_required" or "resolved"
+    return plan
 end
 
 return M

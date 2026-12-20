@@ -30,4 +30,12 @@ assert(closing.status=="decision_required" and closing.decisions[1].type=="closi
 local presentation = casualty.resolve({units=stack,losses=1,attack_type="ordinary_fire",
     presentation_required=true,presentation_options={"battalion","regiment"}})
 assert(presentation.status=="decision_required" and presentation.decisions[1].type=="presentation")
+local chosen = casualty.choose(presentation,1,"battalion")
+assert(chosen.status=="resolved" and chosen.decisions[1].presentation=="battalion")
+local close = casualty.resolve({units=stack,losses=1,attack_type="ordinary_fire",
+    closing_ranks={guid="top",required_hexes=3,available_strength=4,strength_per_hex=2,
+        occupied_hexes={"A","B","C"},loss_hex="B"}})
+assert(close.status=="resolved" and close.decisions[1].hex=="B" and close.decisions[1].automatic)
+local harassment = casualty.resolve({units=stack,losses=1,attack_type="harassment"})
+assert(harassment.stack_morale_check and #harassment.morale_checks==0)
 print("PASS: casualty allocation, elite guard exception, derived combat values, morale and player decisions")

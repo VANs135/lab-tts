@@ -8,12 +8,28 @@ return function(dice, night, policy, fire, fireGroups, casualties, fireState, pi
         return fireGroups.resolve(input, fire)
     end
     api.resolveCasualties = casualties.resolve
+    api.chooseCasualtyDecision = casualties.choose
     function api.applyCasualtyPlan(plan)
         if not liveFireState then return {ok=false, reason="fire_state_not_initialized"} end
         if type(plan) ~= "table" or plan.status ~= "resolved" then
             return {ok=false, reason="casualty_plan_not_resolved"}
         end
         local applied = {}
+        for _,decision in ipairs(plan.decisions or {}) do
+            if decision.type == "close_hex" and decision.guid then
+                local piece = liveFireState.get(decision.guid)
+                if piece then
+                    local occupied = piece.occupiedHexes or {piece.hex}
+                    local remaining = {}
+                    for _,hex in ipairs(occupied) do if hex ~= decision.hex then remaining[#remaining+1]=hex end end
+                    local update = liveFireState.update(decision.guid,{occupiedHexes=remaining,hex=remaining[1]})
+                    if not update.ok then return {ok=false,reason=update.reason} end
+                end
+            elseif decision.type == "presentation_selected" and decision.guid then
+                local update = liveFireState.update(decision.guid,{presentation=decision.presentation})
+                if not update.ok then return {ok=false,reason=update.reason} end
+            end
+        end
         for _,change in ipairs(plan.allocations or {}) do
             local guid = change.guid
             if not guid then return {ok=false, reason="casualty_guid_missing"} end
