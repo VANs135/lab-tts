@@ -102,18 +102,30 @@ end
 
 function M.resolve(input)
     if type(input) ~= "table" then return {status="invalid", reason="input_must_be_a_table"} end
-    local shooter_strength = input.shooter_strength or input.shooter.initialStrength
-    local firepower, reason = M.firepower(input.shooter, input.shooter_formation, shooter_strength, {
-        first_fire = input.first_fire,
-        artillery_strength = input.artillery_strength
-    })
-    if not firepower then return {status="missing", reason=reason} end
+    local shooter_strength = input.shooter_strength or (input.shooter and input.shooter.initialStrength)
+    local firepower, reason
+    if input.firepower_override ~= nil then
+        firepower = input.firepower_override
+        if not positive_integer(firepower) and not (type(firepower) == "number" and firepower > 0) then
+            return {status="invalid", reason="firepower_override_must_be_positive"}
+        end
+    else
+        if not input.shooter then return {status="missing", reason="shooter_missing"} end
+        firepower, reason = M.firepower(input.shooter, input.shooter_formation, shooter_strength, {
+            first_fire = input.first_fire,
+            artillery_strength = input.artillery_strength
+        })
+        if not firepower then return {status="missing", reason=reason} end
+    end
     if (input.shooter_formation == "column" or input.shooter_formation == "general")
         and shooter_strength == 1 then firepower = firepower / 2 end
     if input.opportunity_fire or input.skirmish_two_hexes then firepower = firepower / 2 end
     if input.post_approach_failed_defense then firepower = firepower * 2 end
 
-    local target_strength = input.target_strength or input.target.initialStrength
+    local target_strength = input.target_strength or (input.target and input.target.initialStrength)
+    if type(target_strength) ~= "number" or target_strength <= 0 then
+        return {status="missing", reason="target_strength_missing"}
+    end
     local target_formation = input.target_formation
     if input.flanking_fire then target_formation = "column" end
     if target_formation == "line" and target_strength >= 6 then
