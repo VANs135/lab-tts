@@ -1,11 +1,28 @@
 -- Composition root. The builder injects the selected modules.
-return function(dice, night, policy, fire, fireGroups, fireState, pieceDefinitions)
+return function(dice, night, policy, fire, fireGroups, casualties, fireState, pieceDefinitions)
     local api = {}
     local liveFireState = nil
     api.shiftRoll = dice.shift
     api.resolveFire = fire.resolve
     api.resolveFireGroup = function(input)
         return fireGroups.resolve(input, fire)
+    end
+    api.resolveCasualties = casualties.resolve
+    function api.applyCasualtyPlan(plan)
+        if not liveFireState then return {ok=false, reason="fire_state_not_initialized"} end
+        if type(plan) ~= "table" or plan.status ~= "resolved" then
+            return {ok=false, reason="casualty_plan_not_resolved"}
+        end
+        local applied = {}
+        for _,change in ipairs(plan.allocations or {}) do
+            local guid = change.guid
+            if not guid then return {ok=false, reason="casualty_guid_missing"} end
+            local result = liveFireState.applyCasualtyChange(guid, change)
+            if not result.ok then return {ok=false, reason=result.reason, applied=applied} end
+            applied[#applied+1] = result
+        end
+        return {ok=true, applied=applied, morale_checks=plan.morale_checks,
+            stack_morale_check=plan.stack_morale_check}
     end
     api.newFireState = fireState.new
 

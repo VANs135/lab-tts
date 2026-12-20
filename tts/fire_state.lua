@@ -2,8 +2,10 @@
 local M = {}
 
 local allowed = {
-    strength=true, losses=true, formation=true, terrain=true, hex=true,
-    order=true, ammo=true, status=true, prone=true, facing=true, position=true
+    strength=true, losses=true, lossMarkers=true, formation=true, terrain=true, hex=true,
+    order=true, ammo=true, status=true, prone=true, facing=true, position=true,
+    fire=true, melee=true, skirmish=true, lance=true,
+    fireClose=true, fireMedium=true, fireLong=true, moralePending=true
 }
 
 local function copy(source)
@@ -57,6 +59,15 @@ function M.new(adapter, saved)
             initialStrength=definition.initialStrength,
             strength=(initial and initial.strength) or definition.initialStrength,
             losses=(initial and initial.losses) or 0,
+            lossMarkers=(initial and initial.lossMarkers) or 0,
+            fire=definition.fire, melee=definition.melee,
+            skirmish=definition.skirmish, lance=definition.lance,
+            fireClose=definition.fireClose, fireMedium=definition.fireMedium,
+            fireLong=definition.fireLong,
+            initialFire=definition.fire, initialMelee=definition.melee,
+            initialSkirmish=definition.skirmish, initialLance=definition.lance,
+            initialFireClose=definition.fireClose, initialFireMedium=definition.fireMedium,
+            initialFireLong=definition.fireLong,
             formation=(initial and initial.formation),
             terrain=(initial and initial.terrain),
             hex=(initial and initial.hex),
@@ -104,6 +115,28 @@ function M.new(adapter, saved)
         if piece.strength == 0 then piece.status = "eliminated" end
         mirror(guid)
         return {ok=true, applied=applied, strength=piece.strength, status=piece.status}
+    end
+
+    function api.applyCasualtyChange(guid, change)
+        local piece = data.pieces[guid]
+        if not piece then return {ok=false, reason="unknown_guid"} end
+        if piece.role == "copy" or piece.status ~= "onmap" then
+            return {ok=false, reason="piece_is_not_active"}
+        end
+        if type(change) ~= "table" or type(change.strength) ~= "number"
+            or type(change.loss_markers) ~= "number" then
+            return {ok=false, reason="invalid_casualty_change"}
+        end
+        piece.strength = change.strength
+        piece.lossMarkers = change.loss_markers
+        piece.losses = (piece.losses or 0) + (change.actual_strength_loss or 0)
+        for _,key in ipairs({"fire","melee","skirmish","lance","fireClose","fireMedium","fireLong"}) do
+            if change[key] ~= nil then piece[key] = change[key] end
+        end
+        if piece.strength <= 0 then piece.status = "eliminated" end
+        mirror(guid)
+        return {ok=true, guid=guid, strength=piece.strength, losses=piece.losses,
+            lossMarkers=piece.lossMarkers, status=piece.status}
     end
 
     function api.save()

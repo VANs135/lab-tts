@@ -37,7 +37,14 @@ def piece_registry(package):
                 + ",side=" + lua_string(unit["side"])
                 + ",kind=" + lua_string(unit["kind"])
                 + ",name=" + lua_string(unit["name"])
-                + ",initialStrength=" + strength_lua + "}"
+                + ",initialStrength=" + strength_lua
+                + ",fire=" + (unit["fire"].strip() or "nil")
+                + ",melee=" + (unit["melee"].strip() or "nil")
+                + ",skirmish=" + (unit["skirmish"].strip() or "nil")
+                + ",lance=" + (unit["lance"].strip() or "nil")
+                + ",fireClose=" + (unit["fireClose"].strip() or "nil")
+                + ",fireMedium=" + (unit["fireMedium"].strip() or "nil")
+                + ",fireLong=" + (unit["fireLong"].strip() or "nil") + "}"
             )
     return "{" + ",".join(entries) + "}"
 
@@ -64,11 +71,12 @@ def build(title):
         "local fireFactory = " + module(package / "rules/fire.lua"),
         "local fire = fireFactory(fireEngine, fireTable, fireDefense, fireEffects)",
         "local fireGroups = " + module(package / "rules/fire_group.lua"),
+        "local casualties = " + module(package / "rules/casualties.lua"),
         "local fireState = " + module(ROOT / "tts/fire_state.lua"),
         "local pieceDefinitions = " + piece_registry(package),
         "local policy = " + module(policy),
         "local compose = " + module(ROOT / "tts/global.lua"),
-        "LAB = compose(dice, night, policy, fire, fireGroups, fireState, pieceDefinitions)",
+        "LAB = compose(dice, night, policy, fire, fireGroups, casualties, fireState, pieceDefinitions)",
         "function onLoad(saved_data)",
         "    LAB.initializeFireState({encode=function(v) return JSON.encode(v) end, decode=function(v) return JSON.decode(v) end, getObjectFromGUID=getObjectFromGUID}, saved_data)",
         "end",
