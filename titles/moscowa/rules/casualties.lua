@@ -182,8 +182,12 @@ function M.resolve(input)
             prompt="该单位因损失需要改变登场形式，请选择替代表示。",
             options=copy(input.presentation_options)}
     end
+    local pendingDecision = false
+    for _,decision in ipairs(decisions) do
+        if decision.type == "closing_hex" or decision.type == "presentation" then pendingDecision=true end
+    end
     return {
-        status=(#decisions > 0 and decisions[1].type ~= "close_hex") and "decision_required" or "resolved",
+        status=pendingDecision and "decision_required" or "resolved",
         allocation_method=method, allocations=changes, overflow=overflow,
         morale_checks=morale, stack_morale_check=stackMorale,
         decisions=decisions
