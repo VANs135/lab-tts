@@ -7,6 +7,9 @@
 | LAB.shiftRoll(tens, ones, steps) | 两个 1–6 的整数、整数步数 | raw 原骰、index 从 0 起的修正序号、value 有效修正骰。越界时 value 缺省，交具体表处理 |
 | LAB.nightCavalry(unit) | 含 mp、melee 的印刷值 | 返回新表 mp、melee。作品策略可提供 mpDelta、numerator、denominator |
 | LAB.resolveFire(input) | 火力、防御、整数列移、原始有序双骰、整数骰移、注入的表结构 | status、结果码、effects、计算 trace。缺失与空白、明确无损分开 |
+| LAB.allocateCasualties(input) | 事件编号、伤亡原因、攻击信息、自上而下的堆叠、各单位当前与初始兵力、队级 | status、适用条款、逐单位损失与剩余兵力、士气触发与原因 |
+| LAB.deriveCapabilities(unit) | 兵种、初始与当前兵力、印刷火力与近战（骑兵另有散兵与长矛） | status、重算后的火力/近战/散兵/长矛、是否被消灭 |
+| LAB.moraleEvent(spec) / LAB.moraleAddReason(event, reason) / LAB.moraleResolve(event, input) | 事件编号与原因、逐单位修正来源、自上而下的堆叠、注入的有序双骰 | status、逐单位通过或失败、合并后的修正、自然 11 与精英例外、失败后的状态 |
 
 ## 火力查表输入
 
@@ -20,3 +23,13 @@
 缺失的表、行、列或单元格返回 status=`missing` 和 reason，不得推断为零伤亡。列移在选出基础比率列后应用；骰移按有序双骰 36 格序号应用。trace 保留输入、选中列、修正骰点和表版本。
 
 最小自造表验收见 `tests/core/fire.lua`，覆盖 T02、T13、T21。不得提交原始表卡或未经核准的表格数值。
+
+## 伤亡与士气的输入
+
+`LAB.allocateCasualties` 的 stack 按堆叠自上而下排列，只含战斗单位（步兵、骑兵、炮兵、弹药车）；将领与标记不承担损失，由调用方排除。炮兵必须给出 state（`deployed` 放列／`limbered` 挂车）。原因用固定词汇：`fire_combat`、`skirmish`、`offensive_fire`、`defensive_fire`、`melee`、`involuntary_move`；未列出的原因返回 status=`missing`。多单位堆叠的火力战还必须给出 attack.kind，炮兵攻击给出 attack.band（`short`／`medium`／`long`，18.7）。
+
+损失按 17.1.1（顶部；目标格遭中程或长程炮兵射击且多点伤亡时自上而下尽可能平均）、17.1.1.1（放列炮兵与步兵同格：步兵奇数、炮兵偶数）、17.1.2（近战与穿越敌方影响区的非自愿移动归顶部）、18.10.5（近战中的炮兵承担全部损失）分配。缺少原因、攻击信息、兵力、队级等必要数据时返回 status=`missing` 与 reason，不推断为零伤亡；堆叠兵力不足以吸收全部损失时返回 status=`incomplete` 与 unallocated 差额。
+
+同一战斗事件只掷一次骰：`LAB.moraleEvent` 按事件编号登记修正来源，同一来源只生效一次，不同来源合并（20.1.6）。`LAB.moraleResolve` 对整个堆叠掷一次（20.1.1），自上而下每通过一层给下一层 +3，某层失败则其下全部失败；精英值（–、11、12、13）忽略负修正，自然 11 总是失败并保留 20.1.3 的两条例外。同一事件重复检定返回 status=`already_resolved`，不重掷。印刷士气值的横杠保留原字，表示没有士气值（20.1.2 总是通过），不得补成 0。
+
+最小自造验收见 `tests/core/casualty.lua` 与 `tests/core/morale.lua`，覆盖 T03–T06、T21。
