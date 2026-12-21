@@ -1,0 +1,51 @@
+-- T14 / T15 / T21：地图样区的固定输入与期望。数据全部自造（901+ 段），不含原始地图资料。
+local Area = dofile("titles/moscowa/map/area.lua")
+
+local function eq(got, want, msg)
+    assert(got == want, msg .. "：期望 " .. tostring(want) .. "，实际 " .. tostring(got))
+end
+local function yes(v, msg) assert(v, msg) end
+
+-- ① 格边标明方向：上下坡归属格、工事正面归属格（从两侧查询得到同一条边）
+local e1 = Area.edge("902.102", "NE")
+eq(e1.slope, 2, "边 902.102|NE 应为陡坡")
+eq(e1.slope_up_hex, "902.102", "陡坡高侧应为守方格")
+eq(e1.front_hex, nil, "该格边不是工事正面")
+local e2 = Area.edge("902.102", "W")
+eq(e2.slope, 2, "边 902.102|W 应为陡坡")
+eq(e2.front_hex, "902.102", "箭堡正面应归属守方格")
+eq(Area.edge("901.102", "E").slope_up_hex, "901.102", "同一条格边从攻方侧查询，高侧应为攻方格")
+
+-- ② T15：全体跨陡坡与仅部分跨陡坡
+local all = Area.attack("902.102", { { hex = "902.101" }, { hex = "901.102" } })
+yes(all.all_steep, "两名攻方都跨陡坡时应判为全体跨陡坡")
+eq(all.steep_count, 2, "跨陡坡的攻方人数")
+local part = Area.attack("902.102", { { hex = "902.101" }, { hex = "901.102" }, { hex = "902.103" } })
+yes(part.any_steep, "至少一名攻方跨陡坡")
+yes(not part.all_steep, "加入只跨斜坡的攻方后，不应再判为全体跨陡坡")
+eq(part.per_attacker[3].slope, 1, "第三名攻方跨的是斜坡")
+eq(part.per_attacker[3].steep, false, "斜坡不计入陡坡")
+yes(Area.crossing("901.102", "902.102").downhill, "处于高侧的攻方应为下坡")
+yes(Area.crossing("902.101", "902.102").uphill, "处于低侧的攻方应为上坡")
+
+-- ③ T21：未标格边不得当平地
+local u = Area.crossing("901.101", "902.102")
+yes(not u.known, "未标格边应返回 known=false")
+eq(u.slope, nil, "未标格边不得给出坡种（不得当平地）")
+local atk = Area.attack("902.102", { { hex = "902.101" }, { hex = "901.101" } })
+eq(#atk.unknown, 1, "应报出 1 条未知格边")
+yes(not atk.all_steep, "含未知格边时不得直接给出全体跨陡坡的结论")
+
+-- ④ 桥渡
+eq(Area.crossing("903.102", "902.102").bridge, 1, "该格边应有桥")
+eq(Area.crossing("903.102", "902.102").river, 1, "该格边应有河")
+eq(Area.crossing("903.103", "902.102").stream, 1, "该格边应有溪")
+
+-- ⑤ T14 相关：工事正面与剧本独立覆盖
+eq(Area.effective("902.102", "E", nil, nil).bridge, 1, "基础库中桥可用")
+eq(Area.effective("902.102", "E", "sample_scenario", "1812-09-08").bridge, 0,
+   "该剧本自指定日期起停用木桥")
+eq(Area.effective("902.102", "E", "sample_scenario", "1812-09-06").bridge, 1,
+   "生效日期之前桥仍可用")
+
+print("OK: moscowa map sample -- 方向性格边、全体/部分跨陡坡、未知格边不当平地、桥渡与剧本覆盖")
