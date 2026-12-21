@@ -1,5 +1,7 @@
 dofile("tests/core/dice.lua")
 dofile("tests/core/fire.lua")
+dofile("tests/core/casualty.lua")
+dofile("tests/core/morale.lua")
 dofile("tests/titles/moscowa/night.lua")
 dofile("tests/titles/moscowa/bindings.lua")
-print("PASS: T01 dice, T02/T13/T21 fire lookup, T16 night override, T19/T20 bindings and Lua bundle")
+print("PASS: T01 dice, T02/T13/T21 fire lookup, T03-T05 morale events, T06 stacked casualties and capability recompute, T16 night override, T19/T20 bindings and Lua bundle")
