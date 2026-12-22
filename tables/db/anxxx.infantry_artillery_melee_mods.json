@@ -1,0 +1,68 @@
+{
+  "id": "anxxx.infantry_artillery_melee_mods",
+  "title": "步兵和炮兵近战修正表",
+  "title_en": "Melee Modifiers for Infantry and Artillery Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "modifier_list",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-146_战斗结算表D.png",
+    "card": "战斗结算表 ~2~",
+    "marker": "MK-146",
+    "rules": [
+      "12.11.3",
+      "18.10.1",
+      "16.6.3",
+      "16.6.4",
+      "12.9.7.2",
+      "12.8.4.1",
+      "17.2.4",
+      "19.2.8",
+      "19.2.9",
+      "12.10.9",
+      "16.6.2"
+    ],
+    "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+  },
+  "columns": [
+    "情况",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "处于混乱状态(12.11.3)",
+      "modifier": "x1/2"
+    },
+    {
+      "condition": "处于牵引状态的非道路纵队的炮（不可发起突击）(18.10.1)",
+      "modifier": "x1/2"
+    },
+    {
+      "condition": "突击敌方的侧翼(16.6.3)",
+      "modifier": "x2"
+    },
+    {
+      "condition": "突击敌方的背后(16.6.4)",
+      "modifier": "X3/2"
+    },
+    {
+      "condition": "突击目标为方阵(12.9.7.2)",
+      "modifier": "x3/2"
+    },
+    {
+      "condition": "处于散兵阵形(12.8.4.1)",
+      "modifier": "x1/2"
+    },
+    {
+      "condition": "兵力损失(17.2.4)",
+      "modifier": "-%"
+    },
+    {
+      "condition": "多格阵形单位，部分格参与战斗的。包括横队(19.2.8)，连纵队(19.2.9)，散兵(12.10.9)",
+      "modifier": "近战值/部署的格子数"
+    }
+  ],
+  "notes": [
+    "注：当突击或防御一个特殊建筑格，攻方或守方部队至多各使用6点军力于近战结算。当工兵突击且处于堆叠顶部，其突击近战数据偏移1列(16.6.2)。"
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "id": "moscowa.command_span",
+  "title": "指挥半径表",
+  "title_en": "Command Span Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 3,
+    "card": "辅助表卡 Page 3 of 4",
+    "rules": [
+      "5.x",
+      "19.x"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "columns": [
+    "指挥链",
+    "半径"
+  ],
+  "rows": [
+    {
+      "chain": "军团司令对一翼的指挥官或军长",
+      "radius": "10"
+    },
+    {
+      "chain": "一翼的指挥官对军长",
+      "radius": "10"
+    },
+    {
+      "chain": "军长对师长或旅长",
+      "radius": "6^1"
+    },
+    {
+      "chain": "师长对旅长",
+      "radius": "3"
+    },
+    {
+      "chain": "师长对单位",
+      "radius": "3^2"
+    },
+    {
+      "chain": "旅长对单位",
+      "radius": "2^2"
+    },
+    {
+      "chain": "大炮连指挥官",
+      "radius": "3"
+    },
+    {
+      "chain": "普拉托夫对哥萨克骑兵旅长",
+      "radius": "6"
+    },
+    {
+      "chain": "卡尔波夫的单位",
+      "radius": "6"
+    }
+  ],
+  "footnotes": [
+    "1. 当军长直接指挥旅长且该旅不隶属于某一师时使用该数字。",
+    "2. 轻骑兵指挥官使用他们的骑兵近战掷骰修正值作为其生成轻骑兵主动行动MU时的指挥范围。"
+  ]
+}

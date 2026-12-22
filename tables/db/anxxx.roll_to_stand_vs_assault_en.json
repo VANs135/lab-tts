@@ -1,0 +1,58 @@
+{
+  "id": "anxxx.roll_to_stand_vs_assault_en",
+  "title": "Roll to Stand vs. Assault Modifiers Chart (16.5)",
+  "title_en": "Roll to Stand vs. Assault Modifiers Chart (16.5)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
+  "kind": "modifier_list",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-148_指挥跨度卡俄.png",
+    "card": "English chart card (30 Years Rules)",
+    "marker": "MK-148",
+    "rules": [
+      "16.5"
+    ],
+    "sha256": "B18CA171D575C4E1A626571F7CA28C764243050E3B0A439A94B943372476AA5E"
+  },
+  "rows": [
+    {
+      "condition": "If all Assaulting units are Assaulting across stream hexsides",
+      "modifier": "+3"
+    },
+    {
+      "condition": "If the Assaulting units are on higher ground",
+      "modifier": "-3"
+    },
+    {
+      "condition": "If the Defending units are on higher ground",
+      "modifier": "+3"
+    },
+    {
+      "condition": "If units in the target hex have 2 or less increments of infantry and no artillery increments and the Assaulting units have 4 or more increments",
+      "modifier": "-9"
+    },
+    {
+      "condition": "If units in the target hex have 4 or more increments of infantry and the Assaulting units have 2 or less increments",
+      "modifier": "+9"
+    },
+    {
+      "condition": "Target of French Old Guard Charge (16.9)",
+      "modifier": "-6"
+    },
+    {
+      "condition": "The Defending units are Skirmishers which could not Retreat Before Assault (16.3.3)",
+      "modifier": "-6"
+    },
+    {
+      "condition": "From the Assault Odds Morale Check Chart",
+      "modifier": "+/-N"
+    },
+    {
+      "condition": "Modifiers from the General Morale Check Chart",
+      "modifier": "+/-N"
+    }
+  ],
+  "notes": [
+    "Note: Negative modifiers do not apply to elite units (21.3.2)."
+  ]
+}

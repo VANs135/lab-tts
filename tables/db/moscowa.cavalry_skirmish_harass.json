@@ -1,0 +1,49 @@
+{
+  "id": "moscowa.cavalry_skirmish_harass",
+  "title": "骑兵散兵骚扰表",
+  "title_en": "Cavalry Skirmish Harassment Table",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "mixed",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 4,
+    "card": "辅助表卡 Page 4 of 4",
+    "rules": [
+      "12.10.7"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "rows": [
+    {
+      "table": "defense_by_terrain",
+      "terrain": "平地",
+      "defense": "2"
+    },
+    {
+      "table": "defense_by_terrain",
+      "terrain": "耕地、果园",
+      "defense": "3"
+    },
+    {
+      "table": "defense_by_terrain",
+      "terrain": "沼泽、灌木、城镇",
+      "defense": "4"
+    },
+    {
+      "table": "modifier",
+      "condition": "被骚扰单位本身处于骑兵散兵状态",
+      "modifier": "+1"
+    },
+    {
+      "table": "modifier",
+      "condition": "单位在战斗前撤退",
+      "modifier": "+2"
+    },
+    {
+      "table": "modifier",
+      "condition": "单位正进行非主动移动",
+      "modifier": "+1"
+    }
+  ]
+}

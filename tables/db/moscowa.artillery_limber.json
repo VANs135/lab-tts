@@ -1,0 +1,89 @@
+{
+  "id": "moscowa.artillery_limber",
+  "title": "炮兵牵引表",
+  "title_en": "Artillery Limbering Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "mixed",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 4,
+    "card": "辅助表卡 Page 4 of 4",
+    "rules": [
+      "18.2"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "rows": [
+    {
+      "table": "limber",
+      "nationality": "法国及其盟友",
+      "unit": "近卫步炮兵",
+      "range": "1-5"
+    },
+    {
+      "table": "limber",
+      "nationality": "法国及其盟友",
+      "unit": "近卫骑炮兵",
+      "range": "1-6"
+    },
+    {
+      "table": "limber",
+      "nationality": "法国及其盟友",
+      "unit": "线列步炮兵",
+      "range": "1-4"
+    },
+    {
+      "table": "limber",
+      "nationality": "法国及其盟友",
+      "unit": "线列骑炮兵",
+      "range": "1-5"
+    },
+    {
+      "table": "limber",
+      "nationality": "俄国",
+      "unit": "近卫骑炮兵",
+      "range": "1-5"
+    },
+    {
+      "table": "limber",
+      "nationality": "俄国",
+      "unit": "近卫重炮兵",
+      "range": "1-4"
+    },
+    {
+      "table": "limber",
+      "nationality": "俄国",
+      "unit": "近卫轻炮兵",
+      "range": "1-5"
+    },
+    {
+      "table": "limber",
+      "nationality": "俄国",
+      "unit": "线列骑炮兵",
+      "range": "1-4"
+    },
+    {
+      "table": "limber",
+      "nationality": "俄国",
+      "unit": "线列重炮兵",
+      "range": "1-3"
+    },
+    {
+      "table": "limber",
+      "nationality": "俄国",
+      "unit": "线列轻炮兵",
+      "range": "1-4"
+    },
+    {
+      "table": "modifier",
+      "condition": "与具有炮兵火力修正的将领堆叠",
+      "modifier": "-1"
+    },
+    {
+      "table": "modifier",
+      "condition": "与具有炮兵特殊能力的将领堆叠",
+      "modifier": "-2"
+    }
+  ]
+}

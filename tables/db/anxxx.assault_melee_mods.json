@@ -1,0 +1,35 @@
+{
+  "id": "anxxx.assault_melee_mods",
+  "title": "突击近战修正表",
+  "title_en": "Assault & Melee Table Modifiers Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "modifier_list",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-146_战斗结算表D.png",
+    "card": "战斗结算表 ~2~",
+    "marker": "MK-146",
+    "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+  },
+  "columns": [
+    "情况",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "防御方因进攻射击遭受的每点军力损失",
+      "modifier": "+6"
+    },
+    {
+      "condition": "进攻方因防御射击遭受的每点军力损失",
+      "modifier": "-6"
+    },
+    {
+      "condition": "指挥官给予步兵或骑兵的近战加成",
+      "modifier": "+/-N"
+    }
+  ],
+  "footnotes": [
+    "1. 如果骑兵以连纵队方式冲锋的，则防御射击损失的修正，仅适用于第一波冲锋。"
+  ]
+}

@@ -1,0 +1,39 @@
+{
+  "id": "anxxx.artillery_fire_range",
+  "title": "火炮射击表(18.7)",
+  "title_en": "Artillery Fire Range Chart (18.7)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-144_战斗结算表B.png",
+    "card": "战斗结算表 ~4~",
+    "marker": "MK-144",
+    "rules": [
+      "18.7",
+      "18.9"
+    ],
+    "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+  },
+  "columns": [
+    "范围",
+    "距离（格子）"
+  ],
+  "rows": [
+    {
+      "band": "近距",
+      "distance": "1-2"
+    },
+    {
+      "band": "中距^1",
+      "distance": "3-5"
+    },
+    {
+      "band": "远距^1",
+      "distance": "6-射程"
+    }
+  ],
+  "footnotes": [
+    "1. 目标位于中或远距离时，发生跳弹（18.9）。"
+  ]
+}
