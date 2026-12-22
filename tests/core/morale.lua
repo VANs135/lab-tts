@@ -52,6 +52,15 @@ assert(plain.results[1].total_modifier == -3)
 assert(plain.results[1].roll.value == 22)
 assert(plain.results[1].outcome == "fail")
 
+-- 20.1：修正后的骰点必须超过印刷士气值；夹到 66 只用于显示，不能把 66 以上的结果变成与 66 平手。
+local max_event = event("E-T03-max66")
+assert(morale.addReason(max_event, { unit = "inf", source = "leader", value = 1 }).ok)
+local max_shifted = morale.resolve(max_event, { dice = 66, stack = { unit("inf", 66) } })
+assert(max_shifted.results[1].roll.shifted_index == 36 and max_shifted.results[1].roll.out_of_range == true)
+assert(max_shifted.results[1].outcome == "pass")
+local max_tie = morale.resolve(event("E-T03-max66-tie"), { dice = 66, stack = { unit("inf", 66) } })
+assert(max_tie.results[1].outcome == "fail")
+
 -- T03（20.1.3）：自然 11 总是失败，除非没有士气值，或士气 11/12 且正修正足以通过。
 local natural_event = event("E-T03-natural11")
 assert(morale.addReason(natural_event, { unit = "inf", source = "band", value = 9 }).ok)

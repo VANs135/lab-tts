@@ -1,6 +1,7 @@
 -- T08 影响区机会反应、T09 机会射击／防御射击、T10 方阵提醒与查表（通规 10、15.6、18.8、18.14、19.7）。
 -- 全部为虚构编号与合成数据；方阵组建表为自造夹具，不含原版表值。
-local opp = dofile("core/an_xxx/rules/opportunity.lua")
+local morale = dofile("core/an_xxx/rules/morale.lua")
+local opp = dofile("core/an_xxx/rules/opportunity.lua")(morale)
 
 -- T08：影响区投射（10.1、10.1.2、12.9.1）-------------------------------------------
 local front = opp.zones({ id = "e1", kind = "infantry", formation = "line", front = { "h2", { hex = "h3", allowed = false } } })
@@ -273,49 +274,167 @@ assert(opp.squarePrompt({
     infantry = { with({ los = true }) }
 }).reason == "charge_id_must_be_non_empty_string")
 
--- 选尝试后按国籍与距离查表（自造合成表，不含原版表值）。
+-- 选尝试后按国籍与距离查方阵结成表（19.7.1；自造合成表，不含原版表值）。
+-- 同一国籍与距离按修正后骰点落入不同范围；范围端点都是合法有序双骰（11–66）。
 local function squareFixture()
     return {
         id = "synthetic-square-test",
         version = "1",
         cells = {
-            FR = { [1] = { kind = "square" }, [2] = { kind = "disorder" }, [4] = { kind = "pgd" } },
-            RU = { [2] = { kind = "square" } },
-            BAD = { [1] = { kind = "boom" } }
+            FR = {
+                [1] = {
+                    { kind = "square", from = 11, to = 16 },
+                    { kind = "disorder", from = 21, to = 35 },
+                    { kind = "pgd", from = 36, to = 66 }
+                },
+                [2] = {
+                    { kind = "square", from = 11, to = 26 },
+                    { kind = "disorder", from = 31, to = 41 },
+                    { kind = "pgd", from = 42, to = 66 }
+                },
+                [3] = {
+                    { kind = "square", from = 11, to = 16 },
+                    { kind = "pgd", from = 26, to = 66 }
+                },
+                [4] = { { kind = "pgd", from = 11, to = 66 } }
+            },
+            RU = { [2] = { { kind = "square", from = 11, to = 66 } } },
+            BAD = { [1] = { { kind = "boom", from = 11, to = 66 } } },
+            OVERLAP = { [1] = {
+                { kind = "square", from = 11, to = 21 },
+                { kind = "disorder", from = 16, to = 31 }
+            } },
+            REVERSED = { [1] = { { kind = "square", from = 26, to = 11 } } },
+            BAD_ENDPOINT = { [1] = { { kind = "square", from = 11, to = 57 } } },
+            EMPTY = { [1] = {} },
+            OLD = { [1] = { kind = "square" } }
         }
     }
 end
-local formed = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 34 })
-assert(formed.status == "result" and formed.outcome == "square" and formed.formed == true)
-assert(formed.disordered == false and formed.pgd == false)
-assert(formed.trace.modified_dice == 34 and formed.trace.rule == "19.7.1" and formed.trace.table_id == "synthetic-square-test")
-local shiftedSquare = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 33, dice_shift = 1 })
-assert(shiftedSquare.outcome == "disorder" and shiftedSquare.disordered == true and shiftedSquare.trace.modified_dice == 34)
+local lowDice = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 15 })
+assert(lowDice.status == "result" and lowDice.outcome == "square" and lowDice.formed == true)
+assert(lowDice.disordered == false and lowDice.pgd == false)
+assert(lowDice.trace.modified_dice == 15 and lowDice.trace.rule == "19.7.1" and lowDice.trace.table_id == "synthetic-square-test")
+assert(lowDice.range.kind == "square" and lowDice.range.from == 11 and lowDice.range.to == 16)
+local midDice = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 21 })
+assert(midDice.outcome == "disorder" and midDice.disordered == true)
+local highDice = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 36 })
+assert(highDice.outcome == "pgd" and highDice.pgd == true)
+local shiftedSquare = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 26, dice_shift = 1 })
+assert(shiftedSquare.outcome == "disorder" and shiftedSquare.disordered == true)
+assert(shiftedSquare.trace.modified_dice == 31 and shiftedSquare.range.from == 31)
 local routed = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 4, dice = 21 })
 assert(routed.outcome == "pgd" and routed.pgd == true)
-local reformed = opp.squareTable({ table = squareFixture(), nationality = "RU", distance = 2, dice = 22, mode = "reformed" })
-assert(reformed.outcome == "square" and reformed.trace.rule == "19.7.2")
+local ruSquare = opp.squareTable({ table = squareFixture(), nationality = "RU", distance = 2, dice = 22 })
+assert(ruSquare.outcome == "square" and ruSquare.formed == true)
 
 -- 方阵结成表表注：修正后骰点超过 66 的按 66 处理（如 64 + 6、65 + 3、66 + 1 均落到 66）。
 local cappedA = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 64, dice_shift = 6 })
-assert(cappedA.status == "result" and cappedA.outcome == "disorder")
+assert(cappedA.status == "result" and cappedA.outcome == "pgd")
 assert(cappedA.trace.modified_dice == 66 and cappedA.trace.dice_index == 35)
 assert(cappedA.trace.dice_clamped == "above_66")
 local cappedB = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 65, dice_shift = 3 })
-assert(cappedB.status == "result" and cappedB.outcome == "disorder" and cappedB.trace.modified_dice == 66)
+assert(cappedB.status == "result" and cappedB.outcome == "pgd" and cappedB.trace.modified_dice == 66)
 local cappedC = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 4, dice = 66, dice_shift = 1 })
 assert(cappedC.status == "result" and cappedC.outcome == "pgd" and cappedC.trace.modified_dice == 66)
 local notCapped = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 66 })
 assert(notCapped.status == "result" and notCapped.trace.modified_dice == 66 and notCapped.trace.dice_clamped == nil)
 
--- 缺表、缺行、缺格、越界掷骰移显式报缺；非法输入显式报错。
+-- 缺表、缺行、缺格、范围未覆盖、越界显式报缺；范围重叠/端点非法/旧格式显式报错。
 assert(opp.squareTable({ nationality = "FR", distance = 1, dice = 34 }).reason == "table_missing")
 assert(opp.squareTable({ table = squareFixture(), distance = 1, dice = 34 }).reason == "nationality_missing")
 assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 5, dice = 34 }).status == "invalid")
-assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 3, dice = 34 }).reason == "square_table_cell_missing")
+assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 3, dice = 21 }).reason == "square_table_result_missing")
+assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 3, dice = 34, mode = "reformed" }).reason == "square_table_handles_19_7_1_only")
+assert(opp.squareTable({ table = { id = "no-cells" }, nationality = "FR", distance = 1, dice = 34 }).reason == "table_cells_missing")
 assert(opp.squareTable({ table = squareFixture(), nationality = "AU", distance = 1, dice = 34 }).reason == "nationality_row_missing")
 assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 47 }).status == "invalid")
+assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 57 }).status == "invalid")
 assert(opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 1, dice = 11, dice_shift = -1 }).reason == "dice_shift_out_of_range")
-assert(opp.squareTable({ table = squareFixture(), nationality = "BAD", distance = 1, dice = 34 }).status == "invalid")
+assert(opp.squareTable({ table = squareFixture(), nationality = "BAD", distance = 1, dice = 34 }).reason == "unknown_square_range_kind")
+assert(opp.squareTable({ table = squareFixture(), nationality = "OVERLAP", distance = 1, dice = 34 }).reason == "square_ranges_not_ascending_or_overlap")
+assert(opp.squareTable({ table = squareFixture(), nationality = "REVERSED", distance = 1, dice = 34 }).reason == "square_range_from_after_to")
+assert(opp.squareTable({ table = squareFixture(), nationality = "BAD_ENDPOINT", distance = 1, dice = 34 }).reason == "square_range_endpoints_must_be_ordered_2d6")
+assert(opp.squareTable({ table = squareFixture(), nationality = "EMPTY", distance = 1, dice = 34 }).reason == "square_cell_must_be_a_range_list")
+assert(opp.squareTable({ table = squareFixture(), nationality = "OLD", distance = 1, dice = 34 }).reason == "square_cell_must_be_a_range_list")
+
+-- 19.7.2 组成重整方阵：士气检定 + 距离修正（失败结果按距离）+ 道路纵队每部署格修正（自造合成表）。
+local function reformedFixture()
+    return {
+        id = "synthetic-reformed-test",
+        version = "1",
+        road_column_per_hex = -2,
+        cells = {
+            [1] = { modifier = -4, failure = "pgd" },
+            [2] = { modifier = -3, failure = "pgd" },
+            [3] = { modifier = -2, failure = "disorder" },
+            [4] = { modifier = -1, failure = "disorder" }
+        }
+    }
+end
+local function reformedSpec(extra)
+    local spec = {
+        table = reformedFixture(), event_id = "E-RS-1", distance = 4, dice = 26,
+        stack = { { id = "inf", morale = 24, state = "good" } }
+    }
+    if extra then for k, v in pairs(extra) do spec[k] = v end end
+    return spec
+end
+-- 26 的序号 11，距离 4 修正 -1 得 10，超过士气 24（序号 9）→ 通过成方阵；多格单位合并至 1 格。
+local reformedPass = opp.reformedSquare(reformedSpec())
+assert(reformedPass.status == "result" and reformedPass.rule == "19.7.2")
+assert(#reformedPass.passed == 1 and reformedPass.passed[1] == "inf" and #reformedPass.failed == 0)
+assert(reformedPass.outcomes[1].outcome == "square" and reformedPass.outcomes[1].formed == true)
+assert(reformedPass.outcomes[1].collapse_to_one_hex == true)
+assert(reformedPass.morale.results[1].total_modifier == -1)
+-- 21 的序号 6，减 1 得 5，未超过 24 → 失败，距离 4 的失败结果为混乱。
+local reformedDisorder = opp.reformedSquare(reformedSpec({ event_id = "E-RS-2", dice = 21 }))
+assert(reformedDisorder.outcomes[1].outcome == "disorder" and reformedDisorder.outcomes[1].disordered == true)
+-- 邻近格（distance=1）修正 -4，失败结果为 PGD。
+local reformedPgd = opp.reformedSquare(reformedSpec({ event_id = "E-RS-3", distance = 1, dice = 26 }))
+assert(reformedPgd.outcomes[1].outcome == "pgd" and reformedPgd.outcomes[1].pgd == true)
+-- 精英（士气 13）按 20.1.2 不适用负修正：21 的序号 6 仍超过 13（序号 2）→ 成方阵。
+local eliteReformed = opp.reformedSquare(reformedSpec({
+    event_id = "E-RS-4", distance = 1, dice = 21,
+    stack = { { id = "garde", morale = 13, state = "good" } }
+}))
+assert(eliteReformed.outcomes[1].outcome == "square" and eliteReformed.morale.results[1].total_modifier == 0)
+-- 道路纵队：每部署格 -2。31 的序号 12，仅距离 4 修正 -1 时 11 > 9 通过；
+-- 加 2 个部署格修正 -4 后总修正 -5，7 ≤ 9 失败。
+local noRoad = opp.reformedSquare(reformedSpec({ event_id = "E-RS-5", dice = 31 }))
+assert(noRoad.outcomes[1].outcome == "square")
+local withRoad = opp.reformedSquare(reformedSpec({
+    event_id = "E-RS-6", dice = 31,
+    stack = { { id = "inf", morale = 24, state = "good", road_column_hexes = 2 } }
+}))
+assert(withRoad.outcomes[1].outcome == "disorder" and withRoad.morale.results[1].total_modifier == -5)
+-- 同堆叠部分通过部分失败：上层通过 +3 传给下层；下层仍失败时只位移失败者（11.1.5）。
+local mixedReformed = opp.reformedSquare(reformedSpec({
+    event_id = "E-RS-7", dice = 26,
+    stack = {
+        { id = "top", morale = 16, state = "good" },
+        { id = "bottom", morale = 36, state = "good" }
+    }
+}))
+assert(mixedReformed.mixed == true and #mixedReformed.passed == 1 and mixedReformed.passed[1] == "top")
+assert(#mixedReformed.failed == 1 and mixedReformed.failed[1] == "bottom")
+assert(mixedReformed.displace[1] == "bottom")
+assert(mixedReformed.outcomes[1].outcome == "square" and mixedReformed.outcomes[2].outcome == "disorder")
+-- 缺项/非法显式报错。
+assert(opp.reformedSquare({ table = reformedFixture(), distance = 4, dice = 26, stack = { { id = "inf", morale = 24, state = "good" } } }).reason == "event_id_missing")
+assert(opp.reformedSquare({ event_id = "E-RS-x", distance = 4, dice = 26, stack = { { id = "inf", morale = 24, state = "good" } } }).reason == "table_missing")
+assert(opp.reformedSquare(reformedSpec({ distance = 5 })).status == "invalid")
+assert(opp.reformedSquare(reformedSpec({ dice = 47 })).reason == "dice_must_be_an_ordered_2d6_value")
+assert(opp.reformedSquare(reformedSpec({ table = { id = "bad", cells = {} } })).reason == "reformed_square_cell_missing")
+assert(opp.reformedSquare(reformedSpec({ table = {
+    cells = { [4] = { modifier = -1, failure = "boom" } }
+} })).reason == "unknown_reformed_square_failure")
+assert(opp.reformedSquare(reformedSpec({
+    stack = { { id = "inf", morale = 24, road_column_hexes = 2 } },
+    table = { cells = { [4] = { modifier = -1, failure = "disorder" } } }
+})).reason == "road_column_modifier_missing")
+assert(opp.reformedSquare(reformedSpec({
+    stack = { { id = "inf", morale = 24, road_column_hexes = -1 } }
+})).status == "invalid")
 
 print("PASS: T08 ZOI opportunity reactions and retreat loss, T09 opportunity/defensive fire, T10 square prompt and table")
