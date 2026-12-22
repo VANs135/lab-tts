@@ -28,10 +28,11 @@ def build(title):
         "local dice = " + module(core / "engine/dice.lua"),
         "local night = " + module(core / "rules/night.lua"),
         "local policy = " + module(policy),
+        "local opportunity = " + module(core / "rules/opportunity.lua"),
         "local session = " + module(ROOT / "tts/session.lua"),
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local compose = " + module(ROOT / "tts/global.lua"),
-        "LAB = compose(dice, night, policy, { session = session, panel = panel })",
+        "LAB = compose(dice, night, policy, { session = session, panel = panel, opportunity = opportunity })",
         "",
     ])
 

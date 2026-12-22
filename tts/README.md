@@ -10,7 +10,7 @@
 |---|---|
 | `session.lua` | 动作会话：行动编号／作答方／待恢复步骤、choice／missing／done 结果、重复点击与读档幂等、违规覆盖、不约束门槛 |
 | `panel.lua` | 把 `session` 的结果渲染为 TTS XML 面板；分发模拟回调（option／supply／ack） |
-| `global.lua` | 装配根：`LAB.session`、`LAB.panel` 以及原有的 `LAB.shiftRoll`、`LAB.nightCavalry` |
+| `global.lua` | 装配根：`LAB.session`、`LAB.panel`、`LAB.opportunity`（通规 10／15.6／18.8／18.14／19.7 的纯函数，源码在 `core/an_xxx/rules/opportunity.lua`）以及原有的 `LAB.shiftRoll`、`LAB.nightCavalry` |
 
 ## 约定
 
