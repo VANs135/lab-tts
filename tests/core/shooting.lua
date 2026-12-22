@@ -889,4 +889,45 @@ assert(noStackEnd.status == "ok" and #noStackEnd.missing == 1
 assert(noStackEnd.losses_total == 0 and noStackEnd.losses_queued == 1
     and #noStackEnd.applied == 0)
 
+-- 15.2 通用扩展点 row_suffix：调用方行键的第三段（`兵种…|阵型|后缀`），通规不解释其含义。
+-- 专规用它让「同一兵种同一阵型但另有印刷行」的组合可寻址（如本条把某类状态单独列行）。
+local suffixTable = {
+    id = "synthetic-fire-defense-suffix",
+    version = "1",
+    rows = {
+        ["artillery|general"] = { cells = { ["open|front"] = { defense = 9 } } },
+        ["artillery|general|limbered"] = { cells = { ["open|front"] = { defense = 6 } } },
+        ["artillery|general|deployed"] = { cells = { ["open|front"] = { defense = 8 } } }
+    }
+}
+local suffixed = shooting.fireDefense(suffixTable, {
+    personnel = { "artillery" }, formation = "general", terrain = "open", facing = "front",
+    row_suffix = "limbered"
+})
+assert(suffixed.status == "ok" and suffixed.defense == 6)
+assert(suffixed.row_key == "artillery|general|limbered")
+assert(suffixed.trace.row_suffix == "limbered")
+local suffixed2 = shooting.fireDefense(suffixTable, {
+    personnel = { "artillery" }, formation = "general", terrain = "open", facing = "front",
+    row_suffix = "deployed"
+})
+assert(suffixed2.status == "ok" and suffixed2.defense == 8)
+-- 不给后缀时行键与既有形状逐字相同，不会误命中带后缀的行。
+local noSuffix = shooting.fireDefense(suffixTable, {
+    personnel = { "artillery" }, formation = "general", terrain = "open", facing = "front" })
+assert(noSuffix.status == "ok" and noSuffix.defense == 9 and noSuffix.trace.row_suffix == nil)
+local suffixMissingRow = shooting.fireDefense(defenseTable(), {
+    personnel = { "infantry" }, formation = "line", terrain = "open", facing = "front",
+    row_suffix = "limbered" })
+assert(suffixMissingRow.status == "missing"
+    and suffixMissingRow.reason == "fire_defense_row_missing")
+assert(suffixMissingRow.trace.row_key == "infantry|line|limbered")
+-- 后缀非法（空串／非字符串）显式报非法，不当成「没有后缀」。
+assert(shooting.fireDefense(suffixTable, { personnel = { "artillery" }, formation = "general",
+    terrain = "open", facing = "front", row_suffix = "" }).reason
+    == "row_suffix_must_be_a_non_empty_string")
+assert(shooting.fireDefense(suffixTable, { personnel = { "artillery" }, formation = "general",
+    terrain = "open", facing = "front", row_suffix = 5 }).reason
+    == "row_suffix_must_be_a_non_empty_string")
+
 print("PASS: T07/T02/T21 shooting flow -- 15.1 range and arc, 15.2 fire defense lookup, 15.3 fire value, 15.3.1 optional first fire (both gated states), 15.4 combine/column caps, 15.5 simultaneous snapshot and order independence, 15.7 dense target and fire-defense cells, explicit missing/invalid instead of zero")
