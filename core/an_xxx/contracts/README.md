@@ -12,10 +12,24 @@
 | LAB.moraleEvent(spec) / LAB.moraleAddReason(event, reason) / LAB.moraleResolve(event, input) | 事件编号与原因、逐单位修正来源、自上而下的堆叠、注入的有序双骰 | status、逐单位通过或失败、合并后的修正、自然 11 与精英例外、失败后的状态 |
 | LAB.session.* | 行动编号、作答方、待恢复步骤；违规种类与差额；局面 | choice／missing／done 三态结果；违规覆盖记录；不设行动权／LOS／胜负门槛 |
 | LAB.panel.render / LAB.panel.dispatch | session 的结果；模拟回调 `{name, value, side, answer?, reason?}` | TTS XML 面板与按钮表；分发到 session 并附上最新结果 |
+| LAB.opportunity.* | 影响区投射、动作检查、射击（机会／防御）、方阵提醒与查表（见下节） | status、来源清单、有效火力与列移、扣弹与提示、方阵候选与查表结果 |
 
 ## 接入层（TTS）
 
 `LAB.session` 与 `LAB.panel` 是纯 Lua 会话与面板构造，不直接调用 TTS 全局对象、不引用作品目录；真实回调适配在装配层。行动编号、作答方、待恢复步骤强制非空，业务结果只有 `choice`、`missing`、`done`。规则依据与逐项接口见 `tts/README.md`，最小验收见 `tests/tts/reactions.lua` 与 `tests/test_tts.py`，覆盖 T17、T18、T20。
+
+## 影响区、机会反应与方阵（T08–T10）
+
+`LAB.opportunity` 是纯函数集合，不读地图、不算 LOS、不依赖作品目录。相邻格由调用方传入；地形阻挡在 front 列表里以 `{hex = "...", allowed = false}` 标注。测试见 `tests/core/opportunity.lua`。
+
+| 接口 | 输入 | 输出 |
+|---|---|---|
+| `opportunity.zones(spec)` | `id`、`kind`（步兵／骑兵／炮兵／将领／弹药车）、可选 `formation`、`state`（`good`／`disorder`／`pgd`，与 `morale.lua` 同词）、`artillery_state`、`has_ammo`、`front` 列表 | status=`ok`／`none`／`missing`／`invalid`、`zone`、`blocked`、原因。行军队列、严重混乱（`pgd`）、挂车炮兵、将领、弹药车、无弹药放列炮兵不投射（10.1）；`disorder` 仍投射；未知 `state` 返回 `invalid` |
+| `opportunity.check(spec)` | `mover`、`action`（`enter`／`inside_mp`／`formation_change`／`facing_change`／`leave`／`retreat_leave`）、`from`、`to`、`zones`、`mp_paid`、`left`、`through_friendly` | 是否触发机会射击／机会反应、火力来源与反应来源清单、结算格 `at_hex`、所用阵型；撤退另算 `retreat_loss`。进入不触发；变阵按旧阵型、离开按原格；改朝向仅耗 MP 时触发；撤退离开不触发机会反应而按 10.5 每堆叠每格 1 点、多堆叠不叠加、穿友军抵消 |
+| `opportunity.opportunityFire(spec)`／`defensiveFire(spec)`／`fire(spec)` | `attackers`（`unit`、`kind`、`base_firepower`、炮兵另需 `artillery_state`、`has_ammo`）、`adjacent` | 有效火力（机会射击合计后 ½，防御射击原值）、`effective_value`、`column_shift`（有放列炮兵参与且目标相邻时 +2，即 18.8.1 的右移两列）、`ammo_spent`／`ammo_consumed`（机会射击不扣，防御射击扣 1）、`used`、`blocked`、`prompts`（如 `artillery_no_ammo_supply`、`artillery_limbered`、`cavalry_has_no_firepower`） |
+| `opportunity.squarePrompt(spec)` | `move`（`id`、`kind` 自愿／冲锋／非自愿、`charge_id`、`cavalry.side`；冲锋移动只需 `id`／`charge_id` 之一，按 `charge_id` 去重）、`infantry` 列表（`unit`、`side`、`kind`、`formation`、`strength`、`distance`、`state`（`disorder` 不得结方阵，19.3）、`los`、`limbered_artillery_stacked`）、可选 `attempts` | `prompt` 是否有提醒；`candidates`（模式 `square`／`reformed_square`、`needs_los`、`eligible`、`can_attempt`）与 `excluded`（逐项原因）。LOS 由玩家判定，`los` 未给时只提醒不自动计算；非自愿移动不提醒 |
+| `opportunity.recordSquareAttempt(attempts, unitId, move)` | 尝试列表、单位、移动或冲锋（冲锋按 `charge_id` 去重） | 登记或 `duplicate = true` |
+| `opportunity.squareTable(spec)` | `table`（`id`、`version`、`cells[nationality][distance] = {kind}`）、`nationality`、`distance`（1–4）、`dice`、`dice_shift`、`mode`（`square`／`reformed`） | status=`result`／`missing`／`invalid`、`outcome`（`square`／`disorder`／`pgd`）、`formed`／`disordered`／`pgd`、修正骰点与依据条款（19.7.1／19.7.2）。缺行、缺格、越界显式报缺，不推断 |
 
 ## 火力查表输入
 

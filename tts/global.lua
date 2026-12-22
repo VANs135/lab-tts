@@ -10,6 +10,7 @@ return function(dice, night, policy, tts)
     if tts then
         api.session = tts.session
         api.panel = tts.panel
+        api.opportunity = tts.opportunity
     end
 
     return api
