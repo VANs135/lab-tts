@@ -22,6 +22,15 @@ return function(dice, night, policy, tts)
         api.assaultResults = tts.assaultResults
         api.assaultMeleeTable = tts.assaultMeleeTable
         api.assaultUnitModifiers = tts.assaultUnitModifiers
+        api.moraleLevel = tts.moraleLevel
+        api.moraleTracks = tts.moraleTracks
+        api.reformFactory = tts.reformFactory
+        if tts.reformFactory and tts.morale and tts.casualty and tts.moraleLevel and tts.opportunity then
+            api.reform = tts.reformFactory.make({
+                morale = tts.morale, casualty = tts.casualty,
+                morale_level = tts.moraleLevel, opportunity = tts.opportunity
+            })
+        end
         if tts.assaultCombatFactory and tts.assaultMeleeFactory and tts.morale and tts.casualty and tts.assaultMeleeTable then
             api.assaultMelee = tts.assaultMeleeFactory.make({
                 fire = tts.fire, casualty = tts.casualty, table = tts.assaultMeleeTable,
