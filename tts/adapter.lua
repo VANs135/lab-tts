@@ -1,0 +1,1503 @@
+-- 真实 TTS 事件适配器（Issue #25）：选子、拖子落格、逐格移动、坐标换算、
+-- GUID <-> 实例绑定与可公开日志。
+-- 本文件只做事件与物件的薄适配；规则判断、伤害与反应结算仍由纯 Lua 模块负责。
+-- TTS 接口通过 opts.runtime 注入（默认读 TTS 全局），测试可用虚构 runtime 重放事件。
+local M = {}
+
+local SAVE_VERSION = 1
+
+local function fail(reason, extra)
+    local res = { ok = false, reason = reason }
+    if extra then
+        for k, v in pairs(extra) do
+            res[k] = v
+        end
+    end
+    return res
+end
+
+local function deepcopy(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local out = {}
+    for k, v in pairs(value) do
+        out[deepcopy(k)] = deepcopy(v)
+    end
+    return out
+end
+
+local function replaceTable(dst, src)
+    for k in pairs(dst) do
+        dst[k] = nil
+    end
+    for k, v in pairs(src) do
+        dst[k] = v
+    end
+end
+
+local function contains(list, value)
+    for _, item in ipairs(list or {}) do
+        if item == value then
+            return true
+        end
+    end
+    return false
+end
+
+local function sortedKeys(t)
+    local keys = {}
+    for k in pairs(t or {}) do
+        keys[#keys + 1] = k
+    end
+    table.sort(keys, function(a, b)
+        return tostring(a) < tostring(b)
+    end)
+    return keys
+end
+
+local function finite(n)
+    return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
+-- 极简 JSON 编解码（保存动态记录用；TTS 的 JSON 全局存在时也可由 runtime 覆盖）。
+local function jsonEncode(value)
+    local t = type(value)
+    if value == nil then
+        return "null"
+    elseif t == "boolean" then
+        return value and "true" or "false"
+    elseif t == "number" then
+        if not finite(value) then
+            error("cannot encode non-finite number")
+        end
+        if value % 1 == 0 then
+            return string.format("%d", value)
+        end
+        return tostring(value)
+    elseif t == "string" then
+        return '"' .. value:gsub('[%c"\\]', function(ch)
+            if ch == '"' then return '\\"' end
+            if ch == "\\" then return "\\\\" end
+            if ch == "\n" then return "\\n" end
+            if ch == "\r" then return "\\r" end
+            if ch == "\t" then return "\\t" end
+            if ch == "\b" then return "\\b" end
+            if ch == "\f" then return "\\f" end
+            return string.format("\\u%04x", string.byte(ch))
+        end) .. '"'
+    elseif t == "table" then
+        local count, maxIndex, isArray = 0, 0, true
+        for k in pairs(value) do
+            count = count + 1
+            if type(k) == "number" and k % 1 == 0 and k >= 1 then
+                if k > maxIndex then maxIndex = k end
+            else
+                isArray = false
+            end
+        end
+        if isArray and maxIndex == count then
+            local parts = {}
+            for i = 1, maxIndex do
+                parts[i] = jsonEncode(value[i])
+            end
+            return "[" .. table.concat(parts, ",") .. "]"
+        end
+        local keys = sortedKeys(value)
+        local parts = {}
+        for _, k in ipairs(keys) do
+            parts[#parts + 1] = jsonEncode(tostring(k)) .. ":" .. jsonEncode(value[k])
+        end
+        return "{" .. table.concat(parts, ",") .. "}"
+    end
+    error("cannot encode " .. t)
+end
+
+local function jsonDecode(text)
+    if type(text) ~= "string" then
+        error("json text required")
+    end
+    local pos = 1
+    local length = #text
+    local function err(msg)
+        error("json: " .. msg .. " at " .. tostring(pos), 0)
+    end
+    local function skip()
+        while pos <= length and text:sub(pos, pos):match("%s") do
+            pos = pos + 1
+        end
+    end
+    local parseValue
+    local function parseString()
+        if text:sub(pos, pos) ~= '"' then
+            err("string expected")
+        end
+        pos = pos + 1
+        local out = {}
+        while pos <= length do
+            local ch = text:sub(pos, pos)
+            if ch == '"' then
+                pos = pos + 1
+                return table.concat(out)
+            elseif ch == "\\" then
+                pos = pos + 1
+                local esc = text:sub(pos, pos)
+                local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/",
+                    b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+                if esc == "u" then
+                    local hex = text:sub(pos + 1, pos + 4)
+                    local code = tonumber(hex, 16)
+                    if not code or #hex ~= 4 then
+                        err("bad unicode escape")
+                    end
+                    pos = pos + 4
+                    if code < 0x80 then
+                        out[#out + 1] = string.char(code)
+                    elseif code < 0x800 then
+                        out[#out + 1] = string.char(0xC0 + math.floor(code / 0x40), 0x80 + code % 0x40)
+                    else
+                        out[#out + 1] = string.char(0xE0 + math.floor(code / 0x1000),
+                            0x80 + math.floor((code % 0x1000) / 0x40), 0x80 + code % 0x40)
+                    end
+                elseif map[esc] then
+                    out[#out + 1] = map[esc]
+                    pos = pos + 1
+                else
+                    err("bad escape")
+                end
+            else
+                out[#out + 1] = ch
+                pos = pos + 1
+            end
+        end
+        err("unterminated string")
+    end
+    parseValue = function(depth)
+        if depth > 64 then
+            err("nesting too deep")
+        end
+        skip()
+        local ch = text:sub(pos, pos)
+        if ch == '"' then
+            return parseString()
+        elseif ch == "{" then
+            pos = pos + 1
+            local obj = {}
+            skip()
+            if text:sub(pos, pos) == "}" then
+                pos = pos + 1
+                return obj
+            end
+            while true do
+                skip()
+                local key = parseString()
+                skip()
+                if text:sub(pos, pos) ~= ":" then
+                    err("colon expected")
+                end
+                pos = pos + 1
+                obj[key] = parseValue(depth + 1)
+                skip()
+                local sep = text:sub(pos, pos)
+                if sep == "," then
+                    pos = pos + 1
+                elseif sep == "}" then
+                    pos = pos + 1
+                    return obj
+                else
+                    err("object separator expected")
+                end
+            end
+        elseif ch == "[" then
+            pos = pos + 1
+            local arr = {}
+            skip()
+            if text:sub(pos, pos) == "]" then
+                pos = pos + 1
+                return arr
+            end
+            while true do
+                arr[#arr + 1] = parseValue(depth + 1)
+                skip()
+                local sep = text:sub(pos, pos)
+                if sep == "," then
+                    pos = pos + 1
+                elseif sep == "]" then
+                    pos = pos + 1
+                    return arr
+                else
+                    err("array separator expected")
+                end
+            end
+        elseif text:sub(pos, pos + 3) == "true" then
+            pos = pos + 4
+            return true
+        elseif text:sub(pos, pos + 4) == "false" then
+            pos = pos + 5
+            return false
+        elseif text:sub(pos, pos + 3) == "null" then
+            pos = pos + 4
+            return nil
+        else
+            local start = pos
+            while pos <= length and text:sub(pos, pos):match("[-+0-9%.eE]") do
+                pos = pos + 1
+            end
+            if pos == start then
+                err("value expected")
+            end
+            local num = tonumber(text:sub(start, pos - 1))
+            if not num then
+                err("bad number")
+            end
+            return num
+        end
+    end
+    local value = parseValue(1)
+    skip()
+    if pos <= length then
+        err("trailing content")
+    end
+    return value
+end
+
+local function defaultRuntime()
+    local runtime = {}
+    function runtime.getObject(guid)
+        if type(_G.getObjectFromGUID) == "function" then
+            return _G.getObjectFromGUID(guid)
+        end
+        return nil
+    end
+    function runtime.broadcast(text)
+        if type(_G.broadcastToAll) == "function" then
+            _G.broadcastToAll(text)
+        end
+    end
+    function runtime.place(guid, world, hex)
+        local obj = runtime.getObject(guid)
+        if obj and obj.setPosition then
+            pcall(obj.setPosition, obj, { x = world.x, y = world.y or 0, z = world.z })
+        end
+    end
+    return runtime
+end
+
+local function worldXY(point)
+    if type(point) ~= "table" then
+        return nil
+    end
+    if finite(point.x) and finite(point.z) then
+        return point
+    end
+    if finite(point.x) and finite(point.y) then
+        return { x = point.x, z = point.y, y = point.y }
+    end
+    return nil
+end
+
+function M.new(opts)
+    assert(type(opts) == "table", "adapter options required")
+    local self = setmetatable({}, { __index = M })
+    self.opts = opts
+    self.coords = opts.coords
+    self.grid = opts.grid or (opts.bindings and opts.bindings.grid)
+    self.roster = opts.roster or opts.rosterModule
+    self.rosterState = opts.state or opts.rosterState
+    self.runtime = opts.runtime
+    if self.runtime == nil then
+        self.runtime = defaultRuntime()
+    end
+    self.edgeTolerance = opts.edgeTolerance
+        or (opts.bindings and opts.bindings.edgeTolerance)
+        or (self.grid and self.grid.edgeTolerance)
+    self.transform = opts.transform or nil
+    self.calibration = nil
+    self.positions = {}
+    self.stacks = {}
+    self.selected = nil
+    self.held = nil
+    self.action = nil
+    self.preview = nil
+    self.mode = "free"
+    self.log = {}
+    self.seq = 0
+    self.bindingIssues = {}
+
+    if not self.transform and opts.anchors and self.coords and self.grid then
+        local res = self.coords.affine(opts.anchors, self.grid, opts)
+        if res.ok then
+            self.transform = res
+            self.calibration = res
+        else
+            self.calibration = res
+        end
+    end
+    if opts.positions then
+        for guid, hex in pairs(opts.positions) do
+            self.positions[guid] = hex
+        end
+    end
+    self:rebuildStacks()
+    if opts.selectedHex then
+        self:selectHex(opts.selectedHex)
+    end
+    return self
+end
+
+function M:calibrate(anchors, opts)
+    if not self.coords or not self.grid then
+        return fail("coords and grid required")
+    end
+    local res = self.coords.affine(anchors, self.grid, opts or self.opts)
+    self.calibration = res
+    if res.ok then
+        self.transform = res
+    end
+    return res
+end
+
+function M:_log(event, fields, quiet)
+    self.seq = self.seq + 1
+    local entry = fields and deepcopy(fields) or {}
+    entry.seq = self.seq
+    entry.event = event
+    self.log[#self.log + 1] = entry
+    if not quiet and self.runtime and self.runtime.broadcast then
+        local parts = { tostring(event) }
+        for _, key in ipairs({ "guid", "from", "to", "hex", "kind", "actionId", "instance" }) do
+            if entry[key] ~= nil then
+                parts[#parts + 1] = key .. "=" .. tostring(entry[key])
+            end
+        end
+        self.runtime.broadcast(table.concat(parts, " "))
+    end
+    return entry
+end
+
+function M:logEntries()
+    return deepcopy(self.log)
+end
+
+function M:rebuildStacks()
+    self.stacks = {}
+    for _, guid in ipairs(sortedKeys(self.positions)) do
+        local hex = self.positions[guid]
+        if type(hex) == "string" then
+            local list = self.stacks[hex]
+            if not list then
+                list = {}
+                self.stacks[hex] = list
+            end
+            if not contains(list, guid) then
+                list[#list + 1] = guid
+            end
+        end
+    end
+end
+
+function M:syncPosition(guid, hex)
+    if type(guid) ~= "string" or guid == "" then
+        return fail("guid required")
+    end
+    if not self.coords or not self.coords.parseHex(hex) then
+        return fail("hex required")
+    end
+    local old = self.positions[guid]
+    if old and self.stacks[old] then
+        local list = self.stacks[old]
+        for i = #list, 1, -1 do
+            if list[i] == guid then
+                table.remove(list, i)
+            end
+        end
+        if #list == 0 then
+            self.stacks[old] = nil
+        end
+    end
+    self.positions[guid] = hex
+    local list = self.stacks[hex]
+    if not list then
+        list = {}
+        self.stacks[hex] = list
+    end
+    if not contains(list, guid) then
+        list[#list + 1] = guid
+    end
+    return { ok = true, guid = guid, from = old, hex = hex }
+end
+
+function M:describeGuid(guid)
+    local info = { guid = guid }
+    if self.roster and self.rosterState then
+        local inst = self.roster.resolve(self.rosterState, guid)
+        if inst then
+            info.instance = inst.id
+            info.unitId = inst.unitId
+            info.repr = inst.repr
+            info.state = inst.state
+            local unit = self.rosterState.units and self.rosterState.units[inst.unitId]
+            if unit then
+                info.side = unit.side
+                info.kind = unit.kind
+            end
+        end
+    end
+    return info
+end
+
+function M:stackAt(hex)
+    local out = { hex = hex, guids = {}, instances = {}, unitIds = {}, count = 0 }
+    for _, guid in ipairs(self.stacks[hex] or {}) do
+        local info = self:describeGuid(guid)
+        out.guids[#out.guids + 1] = guid
+        if info.instance then
+            out.instances[#out.instances + 1] = info.instance
+        end
+        if info.unitId and not contains(out.unitIds, info.unitId) then
+            out.unitIds[#out.unitIds + 1] = info.unitId
+        end
+    end
+    out.count = #out.guids
+    return out
+end
+
+function M:selectHex(hex)
+    self.selected = self:stackAt(hex)
+    return deepcopy(self.selected)
+end
+
+function M:selectedStack()
+    return self.selected and deepcopy(self.selected) or nil
+end
+
+function M:_object(object, explicitWorld)
+    local obj = object
+    local guid
+    if type(object) == "string" then
+        guid = object
+        if self.runtime and self.runtime.getObject then
+            local ok, got = pcall(self.runtime.getObject, object)
+            obj = ok and got or nil
+        end
+    elseif type(object) == "table" then
+        if type(object.getGUID) == "function" then
+            local ok, got = pcall(object.getGUID, object)
+            if ok then guid = got end
+        end
+        guid = guid or object.guid or object.GUID or object.id
+    end
+    if type(guid) ~= "string" or guid == "" then
+        return nil, nil, nil
+    end
+    local world = explicitWorld
+    if not world and type(obj) == "table" then
+        if type(obj.getPosition) == "function" then
+            local ok, got = pcall(obj.getPosition, obj)
+            if ok then world = got end
+        elseif obj.position then
+            world = obj.position
+        elseif obj.world then
+            world = obj.world
+        elseif obj.x ~= nil then
+            world = obj
+        end
+    end
+    return guid, obj, worldXY(world)
+end
+
+function M:_hexFromWorld(world, opts)
+    if not world or not self.coords or not self.grid or not self.transform then
+        return fail("calibrated board transform and world point required")
+    end
+    local o = { edgeTolerance = self.edgeTolerance }
+    if opts then
+        for k, v in pairs(opts) do
+            o[k] = v
+        end
+    end
+    return self.coords.worldToHex(world, self.transform, self.grid, o)
+end
+
+function M:_worldOfHex(hex)
+    if not self.coords or not self.grid or not self.transform then
+        return nil
+    end
+    local c = self.coords.hexCenter(hex, self.grid)
+    if not c then
+        return nil
+    end
+    return self.coords.imageToWorld(c, self.transform)
+end
+
+function M:_placeObject(guid, hex)
+    if not self.runtime or type(self.runtime.place) ~= "function" then
+        return
+    end
+    local world = self:_worldOfHex(hex)
+    if world then
+        pcall(self.runtime.place, guid, world, hex)
+    end
+end
+
+function M:onClick(player, object, world)
+    local guid, _obj, point = self:_object(object, world)
+    if not guid then
+        return fail("object guid required")
+    end
+    local hex = self.positions[guid]
+    if not hex and point then
+        local located = self:_hexFromWorld(point)
+        if located.ok and not located.ambiguous then
+            hex = located.hex
+            self:syncPosition(guid, hex)
+        end
+    end
+    if hex then
+        self:selectHex(hex)
+    else
+        local info = self:describeGuid(guid)
+        self.selected = {
+            hex = nil,
+            guids = { guid },
+            instances = info.instance and { info.instance } or {},
+            unitIds = info.unitId and { info.unitId } or {},
+            count = 1,
+        }
+    end
+    return {
+        ok = true,
+        kind = "select",
+        guid = guid,
+        selected = deepcopy(self.selected),
+        declared = false,
+        actionActive = self:_actionActive() ~= nil,
+        changed = false,
+        moved = false,
+        triggeredOpportunity = false,
+    }
+end
+
+-- 选子/拾起：只记录选中堆叠与拖动起点，不创建行动、不宣告、不触发反应。
+function M:onPickUp(player, object, world)
+    local guid, _obj, point = self:_object(object, world)
+    if not guid then
+        return fail("object guid required")
+    end
+    local hex = self.positions[guid]
+    if hex then
+        -- 若该格已有同堆叠索引，保留；否则补登记。
+        local list = self.stacks[hex]
+        if not list then
+            self:syncPosition(guid, hex)
+        elseif not contains(list, guid) then
+            self:syncPosition(guid, hex)
+        end
+    elseif point then
+        local located = self:_hexFromWorld(point)
+        if located.ok and not located.ambiguous then
+            hex = located.hex
+            self:syncPosition(guid, hex)
+        end
+    end
+    if hex then
+        self:selectHex(hex)
+    else
+        local info = self:describeGuid(guid)
+        self.selected = {
+            hex = nil,
+            guids = { guid },
+            instances = info.instance and { info.instance } or {},
+            unitIds = info.unitId and { info.unitId } or {},
+            count = 1,
+        }
+    end
+    self.held = { guid = guid, hex = hex, player = player }
+    return {
+        ok = true,
+        kind = "select",
+        guid = guid,
+        player = player,
+        hex = hex,
+        selected = deepcopy(self.selected),
+        declared = false,
+        actionActive = self:_actionActive() ~= nil,
+        changed = false,
+        moved = false,
+        triggeredOpportunity = false,
+    }
+end
+
+function M:onObjectPickedUp(player, object, world)
+    return self:onPickUp(player, object, world)
+end
+
+function M:_actionActive()
+    local a = self.action
+    if a and a.kind == "move" and (a.status == "declared" or a.status == "moving" or a.status == "interrupted") then
+        return a
+    end
+    return nil
+end
+
+function M:_actionGuids(action)
+    if action.guids then
+        return action.guids
+    end
+    if action.guid then
+        return { action.guid }
+    end
+    return {}
+end
+
+function M:_freeDrop(player, guid, from, hex, reason)
+    local wasSelected = self.selected and contains(self.selected.guids, guid)
+    self.held = nil
+    self:syncPosition(guid, hex)
+    if wasSelected or not self.selected then
+        self:selectHex(hex)
+    end
+    self:rebuildStacks()
+    local entry = self:_log("drop.free", {
+        kind = "free",
+        player = player,
+        guid = guid,
+        from = from,
+        to = hex,
+        hex = hex,
+        reason = reason or "free placement",
+        triggeredOpportunity = false,
+        combat = false,
+    })
+    return {
+        ok = true,
+        kind = "free",
+        free = true,
+        declared = false,
+        enteredStateMachine = false,
+        guid = guid,
+        player = player,
+        from = from,
+        to = hex,
+        hex = hex,
+        changed = from ~= hex,
+        triggeredOpportunity = false,
+        opportunityFire = false,
+        combat = false,
+        selected = deepcopy(self.selected),
+        log = deepcopy(entry),
+    }
+end
+
+function M:_restoreAfterPreview(guid, from)
+    if from and self.opts.restoreOnPreview ~= false then
+        self:_placeObject(guid, from)
+    end
+end
+
+function M:_preview(kind, player, guid, from, targetHex, extra)
+    local route = nil
+    if from and targetHex and self.coords then
+        local res = self.coords.route(from, targetHex, self.grid)
+        if res.ok then
+            route = res.route
+        end
+    end
+    local record = {
+        kind = "preview",
+        previewKind = kind,
+        player = player,
+        guid = guid,
+        from = from,
+        to = targetHex,
+        hex = targetHex,
+        route = route,
+        needsConfirm = true,
+        changed = false,
+        actionId = self.action and self.action.id or nil,
+    }
+    if extra then
+        for k, v in pairs(extra) do
+            record[k] = v
+        end
+    end
+    self.preview = deepcopy(record)
+    self:_log("drop.preview", {
+        kind = kind,
+        player = player,
+        guid = guid,
+        from = from,
+        to = targetHex,
+        needsConfirm = true,
+        actionId = record.actionId,
+    })
+    local out = deepcopy(record)
+    out.ok = true
+    out.enteredStateMachine = record.actionId ~= nil
+    out.triggeredOpportunity = false
+    out.combat = false
+    out.declared = record.actionId ~= nil
+    return out
+end
+
+function M:_step(guid, from, to, target)
+    if not self.coords or not self.coords.adjacent(from, to, self.grid) then
+        return fail("not adjacent: " .. tostring(from) .. " -> " .. tostring(to))
+    end
+    local action = self:_actionActive()
+    for _, g in ipairs(action and self:_actionGuids(action) or {}) do
+        local gFrom = self.positions[g]
+        if gFrom == from or gFrom == nil then
+            self:syncPosition(g, to)
+        end
+    end
+    if not self.positions[guid] then
+        self:syncPosition(guid, to)
+    end
+    if action then
+        action.current = to
+        action.step = (action.step or 0) + 1
+        if action.path and action.path[action.step + 1] then
+            action.next = action.path[action.step + 1]
+        end
+        local destination = action.destination or action.to
+        if destination and destination == to then
+            action.status = "done"
+            self.mode = "free"
+        else
+            action.status = "moving"
+        end
+    end
+    local stepRecord = {
+        actionId = action and action.id or nil,
+        guid = guid,
+        from = from,
+        to = to,
+        hex = to,
+        step = action and action.step or nil,
+        timing = "enter",
+        triggeredOpportunity = false,
+        interrupted = false,
+    }
+    local reaction = nil
+    if type(self.opts.onMoveStep) == "function" then
+        reaction = self.opts.onMoveStep(deepcopy(stepRecord), self)
+        if type(reaction) == "table" then
+            stepRecord.reaction = deepcopy(reaction)
+            stepRecord.triggeredOpportunity = reaction.triggeredOpportunity == true
+                or reaction.opportunity == true
+            if reaction.pending ~= nil and action then
+                action.pending = deepcopy(reaction.pending)
+            end
+            if reaction.interrupt == true or reaction.stop == true or reaction.pending ~= nil then
+                stepRecord.interrupted = true
+                if action then
+                    action.status = "interrupted"
+                end
+            end
+        end
+    end
+    self:_placeObject(guid, to)
+    if self.selected and contains(self.selected.guids, guid) then
+        self:selectHex(to)
+    end
+    self:_log("move.step", {
+        actionId = stepRecord.actionId,
+        player = (action and action.player) or (self.held and self.held.player) or nil,
+        guid = guid,
+        from = from,
+        to = to,
+        step = stepRecord.step,
+        kind = "move",
+        triggeredOpportunity = stepRecord.triggeredOpportunity,
+    })
+    stepRecord.status = action and action.status or "done"
+    stepRecord.ok = true
+    return stepRecord
+end
+
+function M:_moveDrop(player, guid, from, hex, world, targetInfo)
+    local action = self:_actionActive()
+    if not action or not contains(self:_actionGuids(action), guid) then
+        return self:_freeDrop(player, guid, from, hex)
+    end
+    if action.status == "interrupted" then
+        return fail("move interrupted; resolve pending reaction first", {
+            actionId = action.id,
+            status = action.status,
+            pending = action.pending and deepcopy(action.pending) or nil,
+        })
+    end
+    -- 新的落子会取代旧预览，避免确认时执行过期路线。
+    self.preview = nil
+    if not from then
+        from = action.current or action.from
+    end
+    if not from then
+        return fail("move has no current hex")
+    end
+    local expected = action.expected or (action.path and action.path[(action.step or 0) + 2])
+    if expected and hex ~= expected then
+        -- 已声明路线或落点偏离当前路线：给出预览让玩家确认改道，不擅自改变路线。
+        local p = self:_preview("route", player, guid, from, hex, {
+            expected = expected,
+            routeChanged = true,
+            world = world,
+        })
+        self:_restoreAfterPreview(guid, from)
+        return p
+    end
+    if hex == from then
+        self.held = nil
+        return {
+            ok = true,
+            kind = "move",
+            declared = true,
+            enteredStateMachine = true,
+            changed = false,
+            guid = guid,
+            actionId = action.id,
+            from = from,
+            to = hex,
+            hex = hex,
+            status = action.status,
+            route = { from },
+            triggeredOpportunity = false,
+        }
+    end
+    if not self.coords.adjacent(from, hex, self.grid) then
+        local p = self:_preview("route", player, guid, from, hex, {
+            world = world,
+            routeChanged = true,
+        })
+        self:_restoreAfterPreview(guid, from)
+        return p
+    end
+    self.held = nil
+    local step = self:_step(guid, from, hex, targetInfo)
+    if not step.ok then
+        return step
+    end
+    return {
+        ok = true,
+        kind = "move",
+        declared = true,
+        enteredStateMachine = true,
+        guid = guid,
+        player = player,
+        actionId = action.id,
+        from = from,
+        to = hex,
+        hex = hex,
+        route = { from, hex },
+        step = step.step,
+        steps = { step },
+        status = action.status,
+        changed = true,
+        triggeredOpportunity = step.triggeredOpportunity,
+        opportunityFire = step.triggeredOpportunity,
+        combat = false,
+        interrupted = step.interrupted,
+        reaction = step.reaction,
+        pending = action.pending and deepcopy(action.pending) or nil,
+        selected = deepcopy(self.selected),
+    }
+end
+
+-- 落子事件：先换算到格号。没有已宣告行动时按自由摆放只同步位置、不触发机会射击、
+-- 不进入战斗；有已宣告行动时，邻格落子进入移动状态机，跨格落子给预览路线待确认。
+function M:onDrop(player, object, world)
+    local guid, _obj, point = self:_object(object, world)
+    if not guid then
+        return fail("object guid required")
+    end
+    if not point then
+        return fail("world position required")
+    end
+    local held = self.held and self.held.guid == guid and self.held or nil
+    local from = (held and held.hex) or self.positions[guid]
+    local located = self:_hexFromWorld(point)
+    if not located.ok then
+        return fail(located.reason or "outside map", {
+            guid = guid,
+            image = located.image,
+            nearest = located.nearest,
+        })
+    end
+    local hex = located.hex
+    local action = self:_actionActive()
+    if action and action.status == "interrupted" and contains(self:_actionGuids(action), guid) then
+        local current = self.positions[guid] or from
+        if current then
+            self:_placeObject(guid, current)
+        end
+        return fail("move interrupted; resolve pending reaction first", {
+            guid = guid,
+            actionId = action.id,
+            status = action.status,
+            pending = action.pending and deepcopy(action.pending) or nil,
+        })
+    end
+    if self.preview and self.preview.guid == guid then
+        self.preview = nil
+    end
+    if located.ambiguous then
+        local p = self:_preview("ambiguous", player, guid, from, hex, {
+            ambiguous = true,
+            candidates = deepcopy(located.candidates or {}),
+            image = located.image,
+            world = { x = point.x, z = point.z },
+            reason = "hex edge ambiguous",
+        })
+        p.ambiguous = true
+        p.candidates = deepcopy(located.candidates or {})
+        p.reason = "hex edge ambiguous"
+        self:_restoreAfterPreview(guid, from)
+        return p
+    end
+    if action and contains(self:_actionGuids(action), guid) then
+        return self:_moveDrop(player, guid, from, hex, point, located)
+    end
+    return self:_freeDrop(player, guid, from, hex)
+end
+
+function M:onObjectDropped(player, object, world)
+    return self:onDrop(player, object, world)
+end
+
+function M:declareMove(player, spec)
+    assert(type(spec) == "table", "move spec required")
+    if type(spec.id) ~= "string" or spec.id == "" then
+        return fail("action id required")
+    end
+    local guid = spec.guid or (spec.guids and spec.guids[1])
+    if type(guid) ~= "string" or guid == "" then
+        return fail("guid required")
+    end
+    local existing = self:_actionActive()
+    if existing and not spec.replace then
+        return fail("action already active: " .. tostring(existing.id))
+    end
+    if self.roster and self.rosterState then
+        local inst = self.roster.resolve(self.rosterState, guid)
+        if not inst then
+            return fail("guid is not bound to a unit instance: " .. guid)
+        end
+        if self.roster.isActive and not self.roster.isActive(self.rosterState, inst.id) then
+            return fail("not the active representation: " .. inst.id)
+        end
+    end
+    local from = spec.from or self.positions[guid]
+    if not from and not spec.from then
+        local info, _obj, point = self:_object(guid)
+        if point then
+            local located = self:_hexFromWorld(point)
+            if located.ok and not located.ambiguous then
+                from = located.hex
+            end
+        end
+    end
+    if not from or not self.coords or not self.coords.parseHex(from) then
+        return fail("start hex required")
+    end
+    if spec.to and not self.coords.parseHex(spec.to) then
+        return fail("invalid destination hex")
+    end
+    local guids = spec.guids and deepcopy(spec.guids) or { guid }
+    if not contains(guids, guid) then
+        guids[1] = guid
+    end
+    local side = spec.side
+    if not side and self.roster and self.rosterState then
+        local inst = self.roster.resolve(self.rosterState, guid)
+        local unit = inst and self.rosterState.units and self.rosterState.units[inst.unitId]
+        side = unit and unit.side or nil
+    end
+    if type(side) ~= "string" or side == "" then
+        return fail("side required")
+    end
+    local path = spec.path and deepcopy(spec.path) or nil
+    if path then
+        if path[1] ~= from then
+            path[1] = from
+        end
+        for i = 2, #path do
+            if not self.coords.adjacent(path[i - 1], path[i], self.grid) then
+                return fail("declared path is not adjacent at step " .. tostring(i - 1))
+            end
+        end
+        if spec.to and path[#path] ~= spec.to then
+            return fail("declared path does not end at destination")
+        end
+    end
+    if not self.positions[guid] then
+        self:syncPosition(guid, from)
+    end
+    self.action = {
+        id = spec.id,
+        side = side,
+        kind = "move",
+        player = player,
+        guids = guids,
+        from = from,
+        current = from,
+        destination = spec.to,
+        path = path,
+        route = path and deepcopy(path) or nil,
+        step = 0,
+        status = "declared",
+        pending = spec.pending and deepcopy(spec.pending) or nil,
+        declaredAt = spec.at,
+    }
+    self.mode = "move"
+    self.preview = nil
+    self:_log("move.declare", {
+        actionId = spec.id,
+        player = player,
+        guid = guid,
+        from = from,
+        to = spec.to,
+        kind = "move",
+        side = side,
+    })
+    return {
+        ok = true,
+        kind = "declare",
+        declared = true,
+        actionId = spec.id,
+        status = "declared",
+        from = from,
+        destination = spec.to,
+        side = side,
+        guids = deepcopy(guids),
+        route = path and deepcopy(path) or nil,
+    }
+end
+
+function M:resumeMove()
+    local action = self.action
+    if not action or action.kind ~= "move" then
+        return fail("no move action")
+    end
+    if action.status == "interrupted" then
+        local destination = action.destination or action.to
+        if destination and action.current == destination then
+            -- 已抵达声明终点时，反应结算后直接结束该次移动，不得继续越界。
+            action.status = "done"
+            self.mode = "free"
+        else
+            action.status = "moving"
+            self.mode = "move"
+        end
+        self:_log("move.resume", { actionId = action.id, player = self.action.player, status = action.status })
+    end
+    return { ok = true, actionId = action.id, status = action.status }
+end
+
+function M:finishMove(result)
+    local action = self.action
+    if not action then
+        return fail("no action")
+    end
+    if action.status ~= "done" and action.status ~= "cancelled" then
+        action.status = result or "done"
+    end
+    self.mode = "free"
+    self.preview = nil
+    self.held = nil
+    self:_log("move.finish", {
+        actionId = action.id,
+        player = action.player,
+        status = action.status,
+        hex = self.positions[action.guids and action.guids[1] or action.guid],
+    })
+    return {
+        ok = true,
+        actionId = action.id,
+        status = action.status,
+        hex = self.positions[action.guids and action.guids[1] or action.guid],
+        action = deepcopy(action),
+    }
+end
+
+function M:cancelAction(reason)
+    self.preview = nil
+    self.held = nil
+    self.mode = "free"
+    local action = self.action
+    if not action then
+        return { ok = true, cancelled = false }
+    end
+    action.status = "cancelled"
+    self:_log("move.cancel", { actionId = action.id, player = action.player, reason = reason })
+    return { ok = true, cancelled = true, actionId = action.id, reason = reason }
+end
+
+function M:confirmRoute(opts)
+    opts = opts or {}
+    if not self.preview then
+        return fail("no preview to confirm")
+    end
+    local p = self.preview
+    local currentPos = self.positions[p.guid]
+    if p.from and currentPos and currentPos ~= p.from then
+        self.preview = nil
+        return fail("preview is stale; unit position changed", {
+            guid = p.guid,
+            from = p.from,
+            current = currentPos,
+        })
+    end
+    if p.ambiguous or p.previewKind == "ambiguous" then
+        local targetHex = opts.hex or p.to
+        if p.candidates and #p.candidates > 0 and not contains(p.candidates, targetHex) then
+            return fail("chosen hex is not a candidate: " .. tostring(targetHex))
+        end
+        self.preview = nil
+        local action = self.action
+        if action and contains(self:_actionGuids(action), p.guid) then
+            return self:_moveDrop(p.player, p.guid, p.from, targetHex, p.world, nil)
+        end
+        local res = self:_freeDrop(p.player, p.guid, p.from, targetHex, "confirmed ambiguous hex")
+        if res and res.ok then
+            -- 预览阶段已把桌面物件退回旧格，确认后必须同步把物件放回所选候选格。
+            self:_placeObject(p.guid, targetHex)
+        end
+        return res
+    end
+    local action = self.action
+    if not action or action.id ~= p.actionId then
+        return fail("preview action is no longer active")
+    end
+    local route = p.route
+    if type(route) ~= "table" or #route < 2 then
+        return fail("preview has no route")
+    end
+    self.preview = nil
+    if p.routeChanged or p.expected then
+        -- 玩家确认改道后不再保留旧途径；后续可重新选择相邻格或再次预览路线。
+        action.path = nil
+        action.route = deepcopy(route)
+        action.expected = nil
+    end
+    local steps = {}
+    local interrupted = false
+    local triggered = false
+    for i = 2, #route do
+        local from = route[i - 1]
+        local to = route[i]
+        local step = self:_step(p.guid, from, to, nil)
+        steps[#steps + 1] = deepcopy(step)
+        if step.triggeredOpportunity then
+            triggered = true
+        end
+        if step.interrupted or action.status == "interrupted" then
+            interrupted = true
+            break
+        end
+        if action.destination and action.current == action.destination then
+            break
+        end
+    end
+    self.held = nil
+    local finalHex = self.positions[p.guid]
+    local entry = self:_log("drop.route", {
+        kind = "move",
+        actionId = action.id,
+        player = p.player,
+        guid = p.guid,
+        from = p.from,
+        to = finalHex,
+        steps = #steps,
+        triggeredOpportunity = triggered,
+    })
+    return {
+        ok = true,
+        kind = "move.route",
+        declared = true,
+        enteredStateMachine = true,
+        confirmed = true,
+        guid = p.guid,
+        actionId = action.id,
+        from = p.from,
+        to = finalHex,
+        hex = finalHex,
+        route = deepcopy(route),
+        steps = steps,
+        changed = #steps > 0,
+        status = action.status,
+        interrupted = interrupted,
+        triggeredOpportunity = triggered,
+        pending = action.pending and deepcopy(action.pending) or nil,
+        log = deepcopy(entry),
+    }
+end
+
+function M:confirmDrop(opts)
+    return self:confirmRoute(opts)
+end
+
+function M:cancelPreview()
+    if not self.preview then
+        return fail("no preview to cancel")
+    end
+    local p = self.preview
+    self.preview = nil
+    self:_placeObject(p.guid, p.from)
+    return { ok = true, cancelled = true, guid = p.guid, from = p.from }
+end
+
+function M:bind(guid, instanceId)
+    if not self.roster or not self.rosterState then
+        return fail("roster state required")
+    end
+    local res = self.roster.bind(self.rosterState, guid, instanceId)
+    if res.ok then
+        self:_log("bind", { guid = guid, instance = instanceId, kind = "bind" })
+    end
+    return res
+end
+
+function M:rebind(guid, instanceId, opts)
+    opts = opts or {}
+    if not self.roster or not self.rosterState then
+        return fail("roster state required")
+    end
+    local ok, inst = pcall(self.roster.instance, self.rosterState, instanceId)
+    if not ok or not inst then
+        return fail("unknown instance " .. tostring(instanceId))
+    end
+    local current = self.roster.resolve(self.rosterState, guid)
+    local conflict = (current and current.id ~= instanceId) or (inst.guid and inst.guid ~= guid)
+    if conflict and not opts.confirm then
+        local res = fail("rebinding requires player confirmation", {
+            requiresConfirmation = true,
+            guid = guid,
+            instance = instanceId,
+            currentInstance = current and current.id or nil,
+            currentGuid = inst.guid,
+        })
+        self:_log("binding.pending", {
+            guid = guid,
+            instance = instanceId,
+            currentInstance = res.currentInstance,
+            currentGuid = res.currentGuid,
+        }, true)
+        return res
+    end
+    local previousGuid = inst.guid
+    local res = self.roster.rebind(self.rosterState, guid, instanceId)
+    if res.ok then
+        res.guid = guid
+        res.instance = instanceId
+        res.confirmed = conflict == true
+        res.requiresConfirmation = false
+        -- 同一实例换 GUID：把桌面位置与选中记录迁到新 GUID，避免旧 GUID 残留。
+        if previousGuid and previousGuid ~= guid then
+            if self.positions[previousGuid] then
+                if not self.positions[guid] then
+                    self.positions[guid] = self.positions[previousGuid]
+                end
+                self.positions[previousGuid] = nil
+            end
+            if self.held and self.held.guid == previousGuid then
+                self.held.guid = guid
+            end
+            if self.selected and contains(self.selected.guids, previousGuid) then
+                for i, g in ipairs(self.selected.guids) do
+                    if g == previousGuid then
+                        self.selected.guids[i] = guid
+                    end
+                end
+            end
+            self:rebuildStacks()
+        end
+        self:_log("rebind", {
+            guid = guid,
+            instance = instanceId,
+            kind = "rebind",
+            released = res.released,
+            preserved = res.preserved,
+            strength = res.strength,
+            losses = res.losses,
+        })
+    end
+    return res
+end
+
+function M:unbind(guid)
+    if not self.roster or not self.rosterState then
+        return fail("roster state required")
+    end
+    local res = self.roster.unbind(self.rosterState, guid)
+    if res.ok then
+        self:_log("unbind", { guid = guid, instance = res.instance })
+    end
+    return res
+end
+
+function M:snapshot()
+    local snap = {
+        version = SAVE_VERSION,
+        positions = deepcopy(self.positions),
+        selected = deepcopy(self.selected),
+        action = deepcopy(self.action),
+        preview = deepcopy(self.preview),
+        mode = self.mode,
+        log = deepcopy(self.log),
+        seq = self.seq,
+        bindingIssues = deepcopy(self.bindingIssues),
+    }
+    if self.rosterState then
+        snap.roster = deepcopy(self.rosterState)
+    end
+    if type(self.opts.saveExtra) == "function" then
+        snap.extra = deepcopy(self.opts.saveExtra(self))
+    end
+    return snap
+end
+
+-- 返回 JSON 字符串交给 TTS onSave；不调用任何存档写入接口。
+function M:onSave()
+    local snap = self:snapshot()
+    local encode = self.runtime and self.runtime.encode
+    local ok, text
+    if type(encode) == "function" then
+        ok, text = pcall(encode, snap)
+    else
+        ok, text = pcall(jsonEncode, snap)
+    end
+    if not ok then
+        return nil
+    end
+    return text
+end
+
+-- TTS onLoad 传入存档字符串；只恢复动态记录，不改写存档，不覆盖桌面物件。
+function M:onLoad(data)
+    if data == nil or data == "" then
+        return { ok = true, fresh = true, restored = false, issues = {} }
+    end
+    local snap = data
+    if type(data) == "string" then
+        local decode = self.runtime and self.runtime.decode
+        local ok, parsed
+        if type(decode) == "function" then
+            ok, parsed = pcall(decode, data)
+        else
+            ok, parsed = pcall(jsonDecode, data)
+        end
+        if not ok or type(parsed) ~= "table" then
+            return fail("invalid saved state")
+        end
+        snap = parsed
+    end
+    if type(snap) ~= "table" then
+        return fail("saved state must be a table or JSON string")
+    end
+    if snap.version ~= SAVE_VERSION then
+        return fail("unsupported save version " .. tostring(snap.version))
+    end
+    if type(snap.positions) ~= "table" then
+        return fail("saved state lost positions")
+    end
+    local positions = {}
+    local issues = {}
+    for guid, hex in pairs(snap.positions) do
+        if not self.coords or not self.coords.parseHex(hex) then
+            issues[#issues + 1] = { kind = "position", guid = guid, reason = "invalid hex " .. tostring(hex) }
+        elseif self.grid and not self.coords.inGrid(select(1, self.coords.parseHex(hex)),
+                select(2, self.coords.parseHex(hex)), self.grid) then
+            issues[#issues + 1] = { kind = "position", guid = guid, reason = "hex outside map " .. tostring(hex) }
+        else
+            positions[guid] = hex
+        end
+    end
+    if type(snap.roster) == "table" then
+        if self.rosterState then
+            replaceTable(self.rosterState, deepcopy(snap.roster))
+        else
+            self.rosterState = deepcopy(snap.roster)
+        end
+    end
+    self.positions = positions
+    self.selected = deepcopy(snap.selected)
+    self.action = deepcopy(snap.action)
+    self.preview = deepcopy(snap.preview)
+    self.held = nil
+    self.mode = snap.mode or ((self:_actionActive() and "move") or "free")
+    self.log = deepcopy(snap.log or {})
+    self.seq = snap.seq or #self.log
+    self.bindingIssues = deepcopy(snap.bindingIssues or {})
+    for _, issue in ipairs(issues) do
+        self.bindingIssues[#self.bindingIssues + 1] = deepcopy(issue)
+    end
+    if self.action and self.action.status == "cancelled" then
+        self.action = nil
+    end
+    self:rebuildStacks()
+
+    if self.opts.validateObjects ~= false and self.runtime and type(self.runtime.getObject) == "function" then
+        local guids = {}
+        if self.rosterState and type(self.rosterState.byGuid) == "table" then
+            for guid in pairs(self.rosterState.byGuid) do
+                guids[#guids + 1] = guid
+            end
+        else
+            for guid in pairs(self.positions) do
+                guids[#guids + 1] = guid
+            end
+        end
+        table.sort(guids)
+        for _, guid in ipairs(guids) do
+            local okObj, obj = pcall(self.runtime.getObject, guid)
+            if not okObj or obj == nil then
+                local issue = { kind = "binding", guid = guid, reason = "object not found in loaded game" }
+                issues[#issues + 1] = issue
+                self.bindingIssues[#self.bindingIssues + 1] = issue
+            end
+        end
+    end
+    if type(self.opts.loadExtra) == "function" and snap.extra ~= nil then
+        self.opts.loadExtra(deepcopy(snap.extra), self)
+    end
+    self:_log("load", {
+        kind = "load",
+        restored = true,
+        issues = #issues,
+        actionId = self.action and self.action.id or nil,
+    }, true)
+    return {
+        ok = true,
+        fresh = false,
+        restored = true,
+        issues = deepcopy(issues),
+        selected = deepcopy(self.selected),
+        action = deepcopy(self.action),
+        actionId = self.action and self.action.id or nil,
+        positions = deepcopy(self.positions),
+    }
+end
+
+-- 统一事件入口：适配 TTS 回调名与 issue 中的简写名。
+M.EVENTS = {
+    onLoad = "onLoad",
+    onSave = "onSave",
+    onPickUp = "onPickUp",
+    onObjectPickedUp = "onPickUp",
+    onDrop = "onDrop",
+    onObjectDrop = "onDrop",
+    onObjectDropped = "onDrop",
+    onClick = "onClick",
+    onObjectClick = "onClick",
+}
+
+function M:dispatch(name, ...)
+    local method = M.EVENTS[name]
+    if not method or type(self[method]) ~= "function" then
+        return fail("unknown event " .. tostring(name))
+    end
+    return self[method](self, ...)
+end
+
+return M
