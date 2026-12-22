@@ -32,8 +32,16 @@ def build(title):
         "local morale = " + module(core / "rules/morale.lua"),
         "local casualty = " + module(core / "rules/casualty.lua"),
         "local opportunity = " + module(core / "rules/opportunity.lua") + "(morale)",
-        "local shooting = " + module(core / "rules/shooting.lua")
-        + "({ fire = fire, casualty = casualty, morale = morale })",
+        "local shootingFactory = " + module(core / "rules/shooting.lua"),
+        "local shooting = shootingFactory({ fire = fire, casualty = casualty, morale = morale })",
+        "local assault = " + module(core / "rules/assault.lua"),
+        "local assaultCombatFactory = " + module(core / "rules/assault_combat.lua"),
+        "local assaultMeleeFactory = " + module(core / "rules/assault_melee.lua"),
+        "local assaultUnitModifiers = " + module(core / "rules/assault_unit_modifiers.lua"),
+        "local assaultModifiers = " + module(core / "rules/assault_modifiers.lua"),
+        "local assaultReserves = " + module(core / "rules/assault_reserves.lua"),
+        "local assaultResults = " + module(core / "rules/assault_results.lua"),
+        "local assaultMeleeTable = " + module(ROOT / "tables/db/anxxx.assault_melee.lua"),
         "local artillery = " + module(core / "rules/artillery.lua")
         + "({ fire = fire, shooting = shooting, casualty = casualty, morale = morale,"
         " opportunity = opportunity })",
@@ -41,7 +49,12 @@ def build(title):
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local compose = " + module(ROOT / "tts/global.lua"),
         "LAB = compose(dice, night, policy, { session = session, panel = panel,"
-        " opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery })",
+        " opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery,",
+        " assault = assault, assaultCombatFactory = assaultCombatFactory,",
+        " assaultMeleeFactory = assaultMeleeFactory, assaultUnitModifiers = assaultUnitModifiers,",
+        " assaultModifiers = assaultModifiers, assaultReserves = assaultReserves, assaultResults = assaultResults,",
+        " assaultMeleeTable = assaultMeleeTable,",
+        " morale = morale, casualty = casualty, shootingFactory = shootingFactory })",
         "",
     ])
 

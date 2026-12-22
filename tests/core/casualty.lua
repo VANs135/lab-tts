@@ -275,3 +275,17 @@ local hit_check = morale.resolve(hit_event, {
     dice = 43, stack = { { id = "inf", morale = 24, state = "good" } }
 })
 assert(hit_check.status == "ok" and hit_check.results[1].outcome == "pass")
+
+-- T13 integration: casualty allocation must preserve morale state and read artillery deployment separately.
+local morale_state_loss = casualty.allocate({
+    event = "E-T13-morale-state", cause = "involuntary_move", losses = 1,
+    stack = { { id = "inf-state", kind = "infantry", strength = 4, base = 4,
+        echelon = "battalion", state = "good" } }
+})
+assert(morale_state_loss.status == "ok" and morale_state_loss.losses[1].strength_after == 3)
+local artillery_state_loss = casualty.allocate({
+    event = "E-T13-artillery-state", cause = "involuntary_move", losses = 1,
+    stack = { { id = "gun-state", kind = "artillery", strength = 2, base = 2,
+        echelon = "company", state = "good", artillery_state = "deployed" } }
+})
+assert(artillery_state_loss.status == "ok")

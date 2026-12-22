@@ -7,6 +7,12 @@ class BuildTest(unittest.TestCase):
     def test_isolated_bundle(self):
         lua = build("moscowa")
         self.assertIn("LAB = compose(", lua)
+        self.assertIn("assaultCombatFactory", lua)
+        self.assertIn("assaultMeleeFactory", lua)
+        self.assertIn("assaultMeleeTable", lua)
+        self.assertIn("assaultUnitModifiers", lua)
+        self.assertNotIn("assaultBoardFactory", lua)
+        self.assertNotIn("assault_board.lua", lua)
         self.assertNotIn("dofile(", lua)
         self.assertEqual(lua, build("moscowa"))
 

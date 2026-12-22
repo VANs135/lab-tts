@@ -14,6 +14,25 @@ return function(dice, night, policy, tts)
         api.fire = tts.fire
         api.shooting = tts.shooting
         api.artillery = tts.artillery
+        api.assault = tts.assault
+        api.assaultCombatFactory = tts.assaultCombatFactory
+        api.assaultMeleeFactory = tts.assaultMeleeFactory
+        api.assaultModifiers = tts.assaultModifiers
+        api.assaultReserves = tts.assaultReserves
+        api.assaultResults = tts.assaultResults
+        api.assaultMeleeTable = tts.assaultMeleeTable
+        api.assaultUnitModifiers = tts.assaultUnitModifiers
+        if tts.assaultCombatFactory and tts.assaultMeleeFactory and tts.morale and tts.casualty and tts.assaultMeleeTable then
+            api.assaultMelee = tts.assaultMeleeFactory.make({
+                fire = tts.fire, casualty = tts.casualty, table = tts.assaultMeleeTable,
+                unit_modifiers = tts.assaultUnitModifiers
+            })
+            api.assaultCombat = tts.assaultCombatFactory.make({
+                shooting_factory = tts.shootingFactory, fire = tts.fire,
+                casualty = tts.casualty, morale = tts.morale,
+                melee = api.assaultMelee, assault_modifiers = tts.assaultModifiers
+            })
+        end
     end
 
     return api
