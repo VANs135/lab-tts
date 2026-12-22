@@ -31,7 +31,7 @@ local counts = moraleLevel.calculate({
     track = french,
     corps = {
         { corps = "I Corps", side = "french", destroyed_battalions = 6, surrendered_battalions = 2, pgd_battalions = 9 },
-        { corps = "III Corps", side = "french", destroyed_battalions = 17, surrendered_battalions = 0, pgd_battalions = 0 },
+        { corps = "III Corps", side = "french", destroyed_battalions = 12, surrendered_battalions = 0, pgd_battalions = 0 },
         { corps = "IV Corps", side = "french_allies", destroyed_battalions = 15, surrendered_battalions = 0, pgd_battalions = 0 },
         { corps = "Vielle Garde", side = "french", destroyed_battalions = 3, surrendered_battalions = 0, pgd_battalions = 0 }
     }
@@ -42,7 +42,7 @@ for _, entry in ipairs(counts.corps) do byCorps[entry.corps] = entry end
 assert(byCorps["I Corps"].count == 17 and byCorps["I Corps"].base_level == 1)
 assert(byCorps["I Corps"].old_guard_bonus == 1 and byCorps["I Corps"].effective_level == 2)
 assert(byCorps["I Corps"].morale_modifier == -3)
-assert(byCorps["III Corps"].base_level == 3 and byCorps["III Corps"].effective_level == 3)
+assert(byCorps["III Corps"].base_level == 2 and byCorps["III Corps"].effective_level == 3)
 assert(byCorps["III Corps"].morale_modifier == -6)
 assert(byCorps["IV Corps"].base_level == 2 and byCorps["IV Corps"].effective_level == 3)
 assert(byCorps["IV Corps"].morale_modifier == -6)

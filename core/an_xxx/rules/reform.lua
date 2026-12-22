@@ -20,11 +20,20 @@ local function make(deps)
     local function nonnegative(v) return type(v) == "number" and v >= 0 and v == v and v < math.huge end
 
     local function levelModifier(levels, unit)
-        if type(levels) ~= "table" or type(levels.corps) ~= "table" or not nonempty(unit.corps) then return nil end
-        for _, entry in ipairs(levels.corps) do
-            if entry.corps == unit.corps and entry.side == unit.side then return entry.morale_modifier end
+        if levels == nil then return nil end
+        if type(levels) ~= "table" or type(levels.corps) ~= "table" then
+            return nil, "current_morale_levels_invalid"
         end
-        return nil
+        if not nonempty(unit.corps) or not nonempty(unit.side) then
+            return nil, "unit_corps_or_side_missing_for_morale_level"
+        end
+        for _, entry in ipairs(levels.corps) do
+            if entry.corps == unit.corps and entry.side == unit.side then
+                if type(entry.morale_modifier) ~= "number" then return nil, "morale_level_modifier_missing" end
+                return entry.morale_modifier
+            end
+        end
+        return nil, "morale_level_for_corps_missing:" .. unit.corps
     end
 
     local function formationAfterRecovery(unit, generalOrderTerrain)
@@ -163,7 +172,8 @@ local function make(deps)
         local stackForMorale = {}
         for _, unit in ipairs(eligible) do
             local item = { id = unit.id, morale = unit.morale, state = unit.state }
-            local level = levelModifier(moraleLevels, unit)
+            local level, levelError = levelModifier(moraleLevels, unit)
+            if levelError then return result("missing", levelError, { unit = unit.id }) end
             if level ~= nil and level ~= 0 then
                 local added = morale.addReason(event, {
                     unit = unit.id, source = "morale_level:" .. tostring(unit.corps),
@@ -213,6 +223,8 @@ local function make(deps)
             end
             if unit.readiness ~= "tired" and unit.readiness ~= "exhausted" then
                 excluded[#excluded + 1] = { unit = unit.id, reason = "not_tired_or_exhausted" }
+            elseif type(unit.charge_marker) ~= "boolean" then
+                return result("missing", "cavalry_charge_marker_status_missing", { unit = unit.id })
             elseif unit.charge_marker then
                 excluded[#excluded + 1] = { unit = unit.id, reason = "charge_marker_present" }
             elseif unit.moved_this_turn == nil or unit.charged_this_turn == nil
@@ -291,6 +303,7 @@ local function make(deps)
                 displacements = stack.displacements,
                 current_morale_levels = spec.current_morale_levels
             })
+            if not nonempty(stack.id) then return result("missing", "recovery_stack_id_missing") end
             recoveries[#recoveries + 1] = { stack_id = stack.id, result = recovered }
             if recovered.status == "pending_choice" then
                 pending[#pending + 1] = { stack_id = stack.id, choices = recovered.choices, checkpoint = recovered.checkpoint }
@@ -312,7 +325,8 @@ local function make(deps)
         if cleanup.status ~= "ok" then return cleanup end
         return result(#pending > 0 and "pending_choice" or "ok",
             #pending > 0 and "mixed_recovery_requires_player_displacement" or nil, {
-                clock = clock, reorganization_due = true, morale_level_due = clock.minute == 40,
+                clock = clock, clock_update = { hour = clock.hour, minute = clock.minute, turn = clock.turn, reorganization_done = true },
+                reorganization_due = true, morale_level_due = clock.minute == 40,
                 morale_levels = levels, recoveries = recoveries, pending = pending,
                 cavalry_readiness = cavalry, cleanup = cleanup,
                 phase_complete = #pending == 0, clock_advanced = false
@@ -334,7 +348,9 @@ local function make(deps)
             end
         end
         return result("ok", nil, {
-            clock = checkpoint.clock, recoveries = checkpoint.recoveries,
+            clock = checkpoint.clock,
+            clock_update = { hour = checkpoint.clock.hour, minute = checkpoint.clock.minute, turn = checkpoint.clock.turn, reorganization_done = true },
+            recoveries = checkpoint.recoveries,
             resumed = resolved, morale_levels = checkpoint.morale_levels,
             cavalry_readiness = checkpoint.cavalry_readiness, cleanup = checkpoint.cleanup,
             reorganization_due = true, morale_level_due = checkpoint.morale_level_due,

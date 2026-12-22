@@ -83,7 +83,7 @@ function M.fromUnits(units, casualty)
                 bucket.surrendered_battalions = bucket.surrendered_battalions + unit.battalion_equiv
             else
                 local destroyed = unit.destroyed == true
-                if not destroyed and unit.base ~= nil and unit.strength ~= nil then
+                if not destroyed and unit.base ~= nil and unit.strength == 0 then
                     local derived = casualty.derive({
                         id = unit.id, kind = "infantry", base = unit.base,
                         strength = unit.strength, melee = unit.melee
