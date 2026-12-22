@@ -166,6 +166,7 @@
 | T07 | `core/an_xxx/rules/shooting.lua`、`core/an_xxx/engine/fire.lua`、`tests/core/shooting.lua` | 15.1–15.5、15.7（15.7.1 第 2、3 项由核心改判，第 1、4 项由表格声明）；15.3.1 首发射击为可选开关 |
 | T08 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 10.1、10.1.2、10.1.3、10.1.3.2、10.4、10.5、10.5.1.1、12.9.1 |
 | T09 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 15.6、15.6.2、15.6.3、18.8、18.8.1、18.8.2、18.14 |
+| T09（炮兵部分）/T21 | `core/an_xxx/rules/artillery.lua`、`tests/core/artillery.lua` | 18.1–18.5 状态与合射、18.6 反炮兵、18.7 射程段（转发 `shooting.range`）、18.8 抵近列移（校验入口，实算在 `opportunity`）、18.9 跳弹单弹道只扣一次弹（默认逐格重算回调 `ricochetRecompute` 接 `fire.resolve`／`casualty.allocate`）、18.10.5 炮兵承损（在 `casualty`）、18.11–18.12 毁炮、18.13 志愿炮手、18.14 弹药与再补给、18.15 榴弹炮、18.15.5／7.5.6 起火与灭火；`planAttack` 的计划经 `createPhase`／`resolveAttackPlan`／`endPhase` 薄转发接 `shooting`，机会／防御射击转发 `opportunity`；18.15.2 榴弹炮分队为**可选开关**，默认关闭（`opts.optional.howitzer = true`） |
 | T10 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 19.7、19.7.1、19.7.2、12.9.3 |
 | T13 | `core/an_xxx/engine/fire.lua`、`tests/core/fire.lua` | 突击近战/火力查表中的空白与缺表区分（`blank` ≠ `no_loss` ≠ `missing`；查表引擎部分，预备队与第二轮流程待接） |
 | T14 | `titles/moscowa/map/area.lua`、`tests/titles/moscowa/map.lua` | 4.2.3、4.1.7.1 工事正面、剧本覆盖与守军抵抗（地图样区部分；防御火力规则待接） |
@@ -180,3 +181,5 @@
 未列出的编号仍是开发目标。T08–T10 的测试只用虚构编号与合成数据：方阵结成表用自造夹具（`FR`／`RU` 行，`square`／`disorder`／`pgd` 三种结果范围，范围端点只用合法有序双骰 11–66）；19.7.2 重整方阵另用自造距离修正与失败结果夹具；均不含原版表值。影响区的相邻格由调用方传入，地形阻挡以 `allowed = false` 标注，不内置地图。T19 的拆分损失示例（三营团损失 7 点拆为 1/2/2）直接取自 12.1.4 原文示例。T06 的步炮分配取 17.1.1.1 示例（三点损失：步兵 2、炮兵 1），近战例外取 18.10.5；T03 的自然 11 例外取 20.1.3。T17 的超支例取架构文档「已确认的违规处理」（剩 2 MP 走 3 MP，保留原始花费并显示超支 1 MP）；T18 对应规则分工表的「不约束」列。
 
 T07 的验收只用自造表：最小比率列集（`1:3`／`1:1`／`2.5:1`／`10:1`）、自造火力值与火防行、自造密度档，不含原版表值。15.3.1 首发射击是 15.x 里唯一的「可选」条文，按显式开关 `opts.optional.first_fire = true` 启用，默认（含 `opts` 缺省、`optional = {}`）一律走标准流程；开启与关闭各有用例，且开启不改变未开启者的既有结果。开关位置、取值、默认值、未知规则名与非法取值的处理见 `core/an_xxx/contracts/README.md`。
+
+更正：**15.3.1 不是全规则里唯一的可选条文。** 规则书里明示「——可选」的至少还有 **8.4.1.1 团队游戏**、**8.4.1.2 秘密创建 MU**（两者属指挥与建组条文，见上文指挥一节，不属射击实现）与 **18.15.2 榴弹炮分队**（炮兵，见上表 T09 炮兵行）。18.15.2 已在 `core/an_xxx/rules/artillery.lua` 的 `OPTIONAL_RULES` 登记为可选，默认关闭，须 `opts.optional.howitzer = true` 才生效；未登记名与非布尔取值一律 `invalid`。18.13 志愿炮手**不是**可选条文，只受「拿破仑在场 + 专规指定老近卫军」前提约束。

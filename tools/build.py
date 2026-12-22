@@ -34,11 +34,14 @@ def build(title):
         "local opportunity = " + module(core / "rules/opportunity.lua") + "(morale)",
         "local shooting = " + module(core / "rules/shooting.lua")
         + "({ fire = fire, casualty = casualty, morale = morale })",
+        "local artillery = " + module(core / "rules/artillery.lua")
+        + "({ fire = fire, shooting = shooting, casualty = casualty, morale = morale,"
+        " opportunity = opportunity })",
         "local session = " + module(ROOT / "tts/session.lua"),
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local compose = " + module(ROOT / "tts/global.lua"),
         "LAB = compose(dice, night, policy, { session = session, panel = panel,"
-        " opportunity = opportunity, fire = fire, shooting = shooting })",
+        " opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery })",
         "",
     ])
 

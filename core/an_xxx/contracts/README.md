@@ -14,6 +14,7 @@
 | LAB.panel.render / LAB.panel.dispatch | session 的结果；模拟回调 `{name, value, side, answer?, reason?}` | TTS XML 面板与按钮表；分发到 session 并附上最新结果 |
 | `LAB.opportunity.*` | 影响区投射、动作检查、射击（机会／防御）、方阵提醒、方阵结成表与重整方阵士气检定（见下节） | status、来源清单、有效火力与列移、扣弹与提示、方阵候选、查表与重整方阵检定结果 |
 | `LAB.shooting.*` | 射击环节的算程与同时射击快照：射程、射击弧、火防、密度、火力值、合射（15.1–15.5、15.7），可选规则开关（见下节） | status、逐项 trace、待落实损失、环节结束的落实结果与士气交接登记 |
+| `LAB.artillery.*` | 炮兵状态、射程段、合射与可用次数、相邻抵近列移、弹药与补给、反炮兵、跳弹、毁炮、志愿炮手、榴弹炮散射、起火与灭火（18.1–18.15、7.5.6，可选规则开关见下节） | status、逐项 trace、扣弹与补给记录、逐格跳弹结果、起火标记与灭火结果；缺补给／口径／路线／表显式报缺 |
 
 ## 接入层（TTS）
 
@@ -82,7 +83,7 @@
 shooting.create({ phase_id = "p1", shooters = ..., targets = ..., opts = { optional = { first_fire = true } } })
 ```
 
-- 开关位置与取值：`opts.optional.<规则名> = true`，规则名只认 `first_fire`（15.3.1 首发射击）。当前唯一的可选项就是它，故不再加第二层结构；新增可选项时在 `OPTIONAL_RULES` 里显式登记。
+- 开关位置与取值：`opts.optional.<规则名> = true`，射击层注册表里只认 `first_fire`（15.3.1 首发射击），故不再加第二层结构；新增可选项时在 `OPTIONAL_RULES` 里显式登记。**15.3.1 不是全规则里唯一的可选条文**：炮兵层另有 `howitzer`（18.15.2 榴弹炮分队，默认关闭，见下文「可选规则开关（18.15.2 榴弹炮分队）」），规则书里明示「——可选」的至少还有 8.4.1.1 团队游戏与 8.4.1.2 秘密创建 MU（属指挥／建组条文，尚未实现）。各层各自持有 `OPTIONAL_RULES`，互不合并。
 - 默认（`opts` 缺省、`opts.optional` 缺省、或 `optional = {}`）一律等于标准流程，**不等价于开启**。
 - 显式写 `false` 合规：接受、记录进返回的 `explicit_off`，但不产生效果，便于调用方核对配置。
 - 未登记的规则名返回 `invalid / unknown_optional_rule`；非布尔取值返回 `invalid / optional_rule_must_be_boolean`。这两种情况都不猜、不静默忽略。
@@ -98,3 +99,68 @@ shooting.create({ phase_id = "p1", shooters = ..., targets = ..., opts = { optio
 - 缺失的堆叠、堆叠兵力不足、缺整套表等一律显式报缺或返回 `incomplete`，不静默截断为 0 伤亡。
 
 最小自造表验收见 `tests/core/shooting.lua`，覆盖 T07、T02、T21；15.4 的算例（火力 18、火防 7、目标 11 点、原骰 43、密度 +3）与 15.4.3 的上下限都在其中。15.7.1 第 2、3 项（>6 点横队按纵队、>9 点方阵火防为 4）由 `shooting.denseDefense` 直接改判并有专门用例；第 1、4 项由调用方的表格／行键声明。不得提交原始表卡或未经核准的表格数值。
+
+## 炮兵衔接层（T09 部分已有、T21；18.1–18.15、7.5.6）
+
+`LAB.artillery` 只在加载时构造一次（`dofile(".../rules/artillery.lua")({ fire = ..., shooting = ..., casualty = ..., morale = ..., opportunity = ... })`）。`fire`（`engine/fire.lua`）必需：比率选列、列移与骰移、单元格判定一律走它，本模块不重写。其余依赖可缺省，缺失时相应分支显式返回 `missing`（如 `shooting_module_not_injected`、`morale_module_not_injected`）。各表（火力表、火防表、密度表、反炮兵表、毁炮表、榴弹炮散射表、次级爆炸表）由调用方注入，核心不含任何作品表值。
+
+已在其他模块实现、本模块只做衔接或校验的条文：18.7 射程段边界（`shooting.range`、`casualty.BANDS`）、18.8.1 机会射击的抵近列移（`opportunity.opportunityFire`／`defensiveFire`）、18.10.5 近战炮兵承担全部损失（`casualty`）、15.5.5 与 18.14 机会射击不扣弹（`shooting.fireValue`／`opportunity.fire`）、15.4 选列与查表（`engine/fire.lua`）。这些不在本模块复制第二份。
+
+| 接口 | 输入 | 输出 |
+|---|---|---|
+| `artillery.options(opts)` | `opts`（可缺省）、`opts.optional`（可缺省） | status=`ok`／`invalid`、`optional`（已启用的可选规则）、`explicit_off`（显式写 false 的规则名）。未知规则名返回 `invalid / unknown_optional_rule`，非布尔值返回 `invalid / optional_rule_must_be_boolean`；错误按规则名字典序报出，便于复现 |
+| `artillery.state(spec)` | `unit`、`kind`（给了就必须是 `artillery`）、`state`（`limbered`／`deployed`）、`action`（`fire`／`limber`／`deploy`／`move`）、`action` 为 `fire` 时的 `has_ammo` | status、`can_fire`、`rule`、`prompts`。18.2 挂车炮兵返回 status=`none`／`limbered_artillery_cannot_fire`；15.5.5 无弹药返回 status=`none`／`artillery_has_no_ammo`；`action = "fire"` 而 `has_ammo` 缺失返回 status=`missing`／`has_ammo_missing`，不猜成有弹或无弹 |
+| `artillery.band(spec)` | `ranges`（`short ≤ medium ≤ long`）、`distance` | 直接转发 `shooting.range` 的结果并在 trace 标注 `clause = "18.7"`、`delegated_to = "shooting.range"`；未注入 shooting 时返回 `missing / shooting_module_not_injected` |
+| `artillery.combine(spec)` | `target.hex`、`ranges`、`guns`（`unit`、`kind`、`state`、`has_ammo`、`distance`、`printed_fire`、可选 `los`／`caliber`）、可选 `cooperating`（同格步兵） | status、`eligible`（含 `band`）、`excluded`（逐项条款标签：18.2／15.5.5／18.3／15.5.1）、`combined`、`firepower_total`、`bands`／`uniform_band`、`same_hex`。任一炮连缺 `state`／`has_ammo`／`distance`／`printed_fire` 即 status=`missing`／`gun_fields_missing`，`firepower_total` 保持 nil 而不当作 0 火力；15.7.1 第 4 项的同格步兵标 `separate_attack = true`，不并入炮兵合射 |
+| `artillery.availableShots(spec)` | `guns`（`unit`、`shots_limit`、`shots_used`） | status、逐炮 `remaining`／`exhausted`、`remaining_total`、`exhausted_units`。缺字段报 `missing / shots_fields_missing`；`shots_used > shots_limit` 报 `invalid / shots_used_exceeds_limit` |
+| `artillery.adjacentShift(spec)` | `artillery`（布尔）、`target_adjacent`（布尔）、`fire_kind`（`offensive`／`defensive`／`opportunity`）、可选 `disorder_by_resistance` | status、`column_shift`（命中为 2）、`rule`（18.8／18.8.1／18.8.2）。三项输入任一缺失即 `missing`，未知 `fire_kind` 即 `invalid`；18.8.1 的实算仍在 `opportunity`，此处只统一入口与标注 |
+| `artillery.ammo(spec)` | `gun`（`unit`、可选 `nationality`／`caliber`／`ammo_remaining`）、`has_ammo`、`fire_kind`、可选 `supply`、可选 `track_remaining`（默认 true） | status、`ammo_spent`、`remaining`、`exhausted`、`supply`。机会射击 `ammo_spent = 0`（`opportunity_fire_consumes_no_ammo`）且仍要求 `has_ammo = true`；进攻／防御射击扣 1。弹药车（`source = "caisson"`）逐项核验 `distance ≤ max_distance`、国籍、口径、`route`、`forbidden_edges`、`zoi_hexes`，缺项各自报 `missing`，越野／越 ZOI／超距报 status=`none`；弹药不足报 `incomplete`／`ammo_insufficient` 与 `shortfall` |
+| `artillery.resupply(spec)` | `die`（1–6）、可选 `table`／`condition`／`success_dice`、可选 `gun` | 18.14.3：`resupplied`、`source`。成功点数由注入表命中或调用方的 `success_dice` 决定，通规不写死；缺表报 `missing / table_missing` |
+| `artillery.counterBattery(spec)` | `table`（`cells` 以有序双骰为键，或 `ranges` 递增区间）、`dice`（自然骰 11–66）、可选 `target` | status=`result`／`ok`／`none`／`missing`／`invalid`、`code`、`effects`、`natural_high`。18.6 只认自然骰：传入 `dice_shift` 报 `invalid / counter_battery_uses_natural_dice_only`；缺表报 `missing / table_missing`，未命中单元格报 `missing / table_cell_missing` |
+| `artillery.ricochet(spec)` | `trajectory`（有序格列表，格可带 `stops_ricochet`）、`distance_start`、`ranges`、`has_ammo`、`recompute(hex_entry, index, ctx)` 回调（可由 `artillery.ricochetRecompute` 充当，或由调用方自接 shooting／fire／casualty） | status=`ok`／`incomplete`／`missing`／`none`、`ammo_deducted = 1`、`targets`（逐格结果，首格 `ammo_spent = 1`、后续格 `ammo_spent = 0`）、`skipped`（阻断格之后 `trajectory_stopped`）、`unresolved`。**一条弹道只扣一次弹**；未注入 `recompute` 报 `missing / recompute_not_injected`，逐格无法结算的进 `unresolved` 并整体 status=`incomplete` |
+| `artillery.ricochetRecompute(hex_entry, index, ctx)` | `hex_entry`（`hex`、`terrain`、`stops_ricochet`、`empty`／`occupied`／`units` 之一显式声明本格无单位、`target`＝`firepower`／`defense`／`dice`／`table`／可选 `column_shift`／`dice_shift`／`stack`、可选 `attack`＝`event`／`kind`／`cause`／`band`）、`index`、`ctx`（由 `M.ricochet` 填好：`index`／`hex`／`distance`／`band`／`ammo_spent`） | 18.9 的**默认逐格重算回调**（用法 `recompute = artillery.ricochetRecompute`）：接 `engine/fire.lua` 的 `resolve`（15.4 选列与查表的唯一实现）并交 `casualty.allocate`（17.1／17.1.1.1）。阻断格且本格无目标返回 `none / ricochet_stopped_by_terrain`（`trajectory_stops = true`）；显式空格的格返回 `ok / no_target_in_hex`（`losses = 0`），**占用未知**报 `missing / target_or_empty_hex_missing`；命中格带 `fire_status`／`result_code`／`effects`／`losses`／`band`，给了 `attack` 时落损并带 `casualty`／`casualty_status`；缺火力表报 `table_missing`、缺 casualty 模块报 `casualty_module_not_injected` |
+| `artillery.destroy(spec)` | `table`（`cells` 以单骰 1–6 为键或 `ranges`）、`die`（1–6）、`gun` | status、`code`、`effects`。18.11 单骰：非 1–6 报 `invalid / die_must_be_a_single_d6`（合法的有序双骰 65 不算单骰）；缺表报 `missing / table_missing`。18.12 刺塞火炮表的行式条目按 `condition` 筛选（条件字符串由调用方原样传入） |
+| `artillery.volunteerGunners(spec)` | `gun`（`unit`、`gunner_losses`）、`napoleon_present`（布尔）、`old_guard`（布尔）、`pool.strength_points`、可选 `ratio.strength_points_per_casualty`（默认 2） | status、`applicable`、`casualties_restored`、`strength_points_spent`。18.13 是**常规条文**（不在 OPTIONAL_RULES）：前提不是开关而是证据，`napoleon_present`／`old_guard`／`gunner_losses`／`pool` 任一缺失即 `missing`，在场或身份不满足返回 status=`none`；17.4 老近卫军损失减半的倍数默认「扣 2 兵力点补 1 炮兵伤亡点」，兵力不足报 `incomplete`／`insufficient_strength_points` 与 `shortfall` |
+| `artillery.resupply(spec)` | `die`（1–6）、可选 `table`／`condition`／`success_dice`（调用方给出的成功点数列表）、可选 `gun` | 18.14.3：status、`resupplied`、`source`（`table`／`caller_success_dice`）。成功骰点不写死在通规：命中注入表的单元格即成功，行内 `resupplied = false` 可显式否定，或由调用方给 `success_dice`；两者都没有报 `missing / table_missing`，缺骰报 `missing / die_missing` |
+| `artillery.howitzer(spec)` | `opts`、`dice`、可选 `dice_scale`（默认 `order_2d6`，另有 `sum_2d6`／`single_d6`／`zero_to_nine`）、`table`（散射表）、可选 `row_table`（默认 `drift`）／`condition`／`direction`／`target`／`secondary` | 未启用返回 status=`none`／`optional_rule_not_enabled`；启用后 status=`result`、`drift`（`direction`／`distance`／`direction_source`／`dice_scale`）、`secondary_explosion` 与 `secondary_status`。方向可来自单元格 `direction`（`direction_source = "table"`）或调用方 `spec.direction`（`"caller"`），两者都缺报 `missing / drift_direction_missing`；格数取 `distance`，行式表的 `drift_hexes` 会被读取，两者都缺报 `missing / drift_distance_missing`；未知 `dice_scale` 报 `invalid / unknown_dice_scale`，骰点越过该刻度报 `invalid / dice_out_of_scale_<名>`；未给次级爆炸表时 `secondary_status = "missing"`／`secondary_dice_missing`，不当作「无爆炸」 |
+| `artillery.ignition(spec)` | `attack`（本接口只接受 `howitzer`）、`dice`（自然骰）、`target`（`hex`、`terrain`、可选 `units`／`occupied`／`already_lit`）、可选 `event_id`／`stack` | 18.15.5：自然 65 或 66 且地形为 `town`／`village` 时 status=`result`、`ignited`、`marker = {kind = "fire", hex}`；**空格也放标记**（`units` 缺失或为空不算缺数据，`empty_hex_marked`）；`already_lit` 时 status=`ok`、`duplicate = true`、`marker_added = false`（不重复叠加）；非榴弹炮攻击报 `none / only_howitzer_attacks_ignite`，非可燃地形报 `none / terrain_not_ignitable`。起火引发的士气后果只登记 `morale_hook`（事件编号、原因、条款），修正值不猜 |
+| `artillery.extinguish(spec)` | `hexes`（`hex`、`die` 1–6）、可选 `morale_event`／`morale_input`、可选 `roll_if_morale_fails` | 7.5.6：先检定士气再逐格掷单骰，5 或 6 灭火；返回 `hexes`（逐格 `extinguished`／`rolled`）、`morale`、`extinguished_hexes`。缺单骰报 `missing / fire_hex_die_missing`；给了士气输入却没注入 morale 模块报 `missing / morale_module_not_injected`。士气是否失败按 `morale.resolve` 返回的 `failed` **数组**语义判定（`#failed > 0`），并兼容 `status = "failed"` 与布尔两种历史形状；空数组、缺省或 `nil` 都视为未失败。士气检定失败时默认不再掷灭火骰（`rolled = false`，逐格 `reason = "morale_failed"`），调用方可用 `roll_if_morale_fails = true` 覆盖——这是条文歧义的取值，见下 |
+| `artillery.planAttack(spec)` | `gun`、`target`、`ranges`、`fire_kind`、可选 `supply`／`opts`／`howitzer`（本次攻击显式要求榴弹炮模式时才给） | status、`plan`（含 `band`、`column_shift`、`ammo_spent`、`remaining`、`howitzer_enabled`／`howitzer_requested`／`howitzer_status`，以及**冻结的** `optional`）、`steps`（按 18.1→18.2→18.7→18.8→18.14→18.15.2 排序，逐步 status 与 reason）、`problems`、`table_requirements`、`pending`、`delegates`。只登记待办与要注入的表，不选列、不查火力表、不落损：15.4 交 `engine/fire.lua`，损失交 `casualty.lua`，士气交 `morale.lua`，机会射击交 `opportunity.lua` |
+| `artillery.createPhase(spec)` | `phase_id`、`shooters`、`targets`、可选 `opts`／`inject`／`parse`（同 `shooting.create`） | 15.5：**只转发** `shooting.create` 建同时射击快照并标注条款；未注入 shooting 报 `missing / shooting_module_not_injected` |
+| `artillery.resolveAttackPlan(spec)` | `plan`（`planAttack` 的返回或其 `.plan` 表）、`phase`、`shooter_hex`、`shooter_side`、`dice`、可选 `shooter_unit`／`target_hex`（缺省取 `plan.target_hex`）／`column_shift`（覆盖计划）／`dice_shift`／`rule`／`event_id`／`target_kind`／`target_state`／`target_stack`／`attack` | 18.7／18.8／15.4：把计划接到 `shooting.resolveAttack`；`attack.band`（传为 `target_band`）取 `plan.band`（`short|medium|long`），列移取 `plan.column_shift`，结果带出 `attack_band`／`ammo_spent`（扣弹仍由调用方记账，18.14）。缺 shooting 报 `shooting_module_not_injected`、缺计划报 `plan_missing`、缺快照报 `phase_missing`、缺射程段报 `plan_band_missing`、段名非法报 `invalid / plan_band_must_be_short_medium_or_long`、缺列移报 `plan_column_shift_missing` |
+| `artillery.endPhase(phase)` | `phase`（`shooting.create` 返回的快照） | 15.5：**只转发** `shooting.endPhase`（损失经 `casualty.allocate` 统一落实、位移进待办）；未注入 shooting 报 `missing / shooting_module_not_injected` |
+| `artillery.opportunityFire(spec)`／`artillery.defensiveFire(spec)` | 同 `opportunity.opportunityFire`／`opportunity.defensiveFire` | 15.6／18.8.1／18.14：**只转发**机会射击（½ 强度、不扣弹、相邻抵近右移两列）与防御射击（按次扣炮兵弹药）；缺 opportunity 报 `missing / opportunity_module_not_injected`，列移与扣弹仍只在 `opportunity.lua` 实现，炮模块不重算 |
+
+### 注入表形状（炮兵各接口通用）
+
+三种形状都接受，按 `cells` → `rows` → `ranges` 的顺序查找，命中即返回；都没命中报 `missing / table_cell_missing`，缺表报 `missing / table_missing`，表里没有任何可查形状报 `missing / table_has_no_cells`：
+
+- `cells`：以骰点为键（如 `cells["65"]`，也接受字符串形式），条目必须显式声明 `kind`（`result`／`no_effect`／`blank`）。
+- `rows`：数组形式，条目用 `dice`（整数、区间串 `"1-2"`、单值串 `"9"`）或 `range`／`lower`+`upper` 声明命中范围，可选 `condition` 与 `table` 作为筛选键（`destroy` 用 `condition`，`howitzer` 用 `row_table`，默认 `drift`）。缺 `kind` 但有可读字段（`code`／`effects`／`drift_hexes`／`ammo`／`modifier`／`resupplied`／`destroyed`）时补成 `result` 并在条目上标 `synthesized_kind = true`；两者都没有报 `missing / table_row_kind_missing`。这与仓库 `tables/db` 下已转录的炮兵表同形（`anxxx.artillery_fire_range`／`anxxx.artillery_ammo`／`anxxx.howitzer_drift`／`anxxx.spike_guns`／`moscowa.artillery_limber`，状态均为 `transcribed_needs_proofread`）；已转录表的区间串（如 `"6-射程"`）解析不出的行会被跳过，不会误命中。
+- `ranges`：`{ {lower, upper, kind, ...}, ... }`，区间须递增不重叠。
+
+调用方若把已转录表直接注入，需要自带一层薄适配：把行里的中文条件串／表名映射成调用方自己的键（`condition`／`row_table`），并补齐表里没有的数据（例如散射表不含方向，需由 `spec.direction` 给出，否则按 T21 显式报缺）。这一层映射表（中文串 → 调用方键、`artillery_fire_range` 分带串 → `ranges`、`artillery_ammo` → 弹药车 `max_distance`／初始弹药、散射表声明 `dice_scale = "zero_to_nine"`）属**专规侧**，通规不得内置作品表值；通规侧只提供上面的调用方键契约与用例，映射与 `tables/db` JSON 装载留待专规段。
+
+
+
+### 可选规则开关（18.15.2 榴弹炮分队）
+
+18.x 里登记为可选的只有 **18.15.2 榴弹炮分队**（散射、次级爆炸与 18.15.5 起火这一套）：
+
+```lua
+artillery.howitzer({ opts = { optional = { howitzer = true } }, dice = 41, table = drift_table })
+```
+
+- 开关位置与取值：`opts.optional.<规则名> = true`，规则名只认 `howitzer`。默认（`opts` 缺省、`opts.optional` 缺省、或 `optional = {}`）一律走标准流程，**不等价于开启**；未启用调用返回 status=`none`／`optional_rule_not_enabled`，`default = "standard_flow"`。
+- 显式写 `false` 合规：接受、记录进 `explicit_off`，但不产生效果。
+- 未登记的规则名返回 `invalid / unknown_optional_rule`；非布尔取值返回 `invalid / optional_rule_must_be_boolean`。这两种情况都不猜、不静默忽略。
+- 取值随计划冻结：`planAttack` 把已启用的可选项写进 `trace.frozen_optional` 与 `plan.optional`，之后改调用方传入的 `opts` 表不影响本次计划；`howitzer` 每次攻击独立判定（开启了但本次未要求 → `howitzer_status = "not_requested"`；要求了但规则未开 → `"none"` 且不算问题）。
+- **18.13 志愿炮手不是可选项**：规则书正文只把它挂在「拿破仑棋子在场」与「专规指定为老近卫军」两个前提上，属作品／剧本条件，不是玩家协商开关。故 `OPTIONAL_RULES` 只登记 `howitzer`；把 `volunteer_gunners` 传给 `artillery.options` 会得到 `invalid / unknown_optional_rule`（这是刻意行为，防止把前提条件误做成开关）。
+
+### 缺失不得当零（T21）
+
+- 缺射程段、缺距离、缺状态、缺弹药证据、缺补给（来源／距离／上限／国籍／口径／路线／单骰）、缺表或缺单元格、缺逐格重算回调、缺证据（在场／老近卫军身份／可征召伤亡数／可折算兵力）一律返回 `missing` 或 `invalid` 并附 `reason`，**不静默当 0、不当无事发生**。
+- 明确的无事发生与缺数据分开：表内 `kind = "blank"` 返回 status=`none`／`table_blank`，`kind = "no_effect"` 返回 status=`ok`／`no_effect`；自然骰不是 65/66 返回 `dice_not_65_or_66` 的 `ignited = false`，而缺 `dice` 是 `missing / dice_missing`。
+- 已登记的条文歧义／待核项（第二段须回核，不影响当前取值可测）：①7.5.6 士气检定失败后是否仍掷灭火单骰，本接口默认不掷、可用 `roll_if_morale_fails` 覆盖；②18.6 反炮兵走自然骰（本接口拒绝 `dice_shift`），但若专规另有骰移须由专规先行算好再传入；③18.9 跳弹的阻断地形判定权在调用方的 `trajectory[].stops_ricochet`；④已转录的散射表用 0–9 骰刻度且 `status = transcribed_needs_proofread`，故刻度由 `dice_scale` 显式声明（默认仍是有序双骰 11–66），校对后如与默认不符请更新调用方声明；⑤散射表不含方向，`howitzer` 的方向须由 `spec.direction` 给出，原表的偏移方向来源待核；⑥17.4 老近卫军损失减半的 2:1 倍数取自规则书，`volunteerGunners.ratio` 可覆盖。
+
+第一段只交付本模块与本文档；`tests/core/artillery.lua` 尚未新增（`tests/run.lua` 也未改动），用例、薄适配层与专规表数据由第二段补齐。自检在仓库外进行：`D:\VASSAL-3.7.16\.artillery-wip\smoke.lua`（156 项断言，全部通过，含「未知值报 missing 而不是 0」「可选规则默认关闭」「行式表适配」三组），由 `D:\VASSAL-3.7.16\.artillery-wip\driver.js` 在 fengari VM 上执行。

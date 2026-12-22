@@ -87,6 +87,7 @@ TTS 的 [脚本概览](https://api.tabletopsimulator.com/overview/)、[XML 界�
 
 - **移动中断。** TTS 的 onObjectDrop 给出落子事件，起终点不足以推出实际路线。移动模式按相邻格、转向、变阵、换层等动作逐步执行。进入普通影响区本身不触发机会射击。离开或区内花费 MP 时按动作完成前的位置和原阵型处理。另查机会冲锋区和四格内结方阵机会。自由摆放只同步位置。
 - **同时射击。** 开始火力环节时冻结射击所需的兵力、位置、朝向、阵型、堆叠和相关修正。每项攻击可立即展示损失和检定，另存待应用的位移与状态。还击从快照取值。待该环节结束统一落实，绝不重复扣损。单次机会射击立即生效。突击两轮各自创建攻防互射快照。实现见 `core/an_xxx/rules/shooting.lua`（`create` 建快照、`resolveAttack` 只读快照、`endPhase` 统一落实）；可选条文 15.3.1 首发射击默认关闭，须在 `opts.optional` 显式开启。
+- **炮兵判定。** 18.1–18.15 的炮兵专属衔接集中在 `core/an_xxx/rules/artillery.lua`：射程段转发 `shooting.range`，抵近与机会射击的列移交 `opportunity`，损失交 `casualty`，选列、列移与骰移仍只走 `engine/fire.lua`；跳弹逐格重算由该模块自带的 `ricochetRecompute` 回调接回 `fire.resolve` 与 `casualty.allocate`。与射击环节的接线是薄转发：`createPhase`／`resolveAttackPlan`／`endPhase` 把 `planAttack` 的计划（`band`、`column_shift`、`ammo_spent`）接给 `shooting.create`／`resolveAttack`／`endPhase`，`opportunityFire`／`defensiveFire` 转发给 `opportunity`，不在炮模块重算列移或扣弹。18.15.2 榴弹炮分队为可选条文，默认关闭。接口与注入项见 `core/an_xxx/contracts/README.md`「炮兵衔接层」。
 - **冲锋与近战。** 玩家宣告时只登记冲锋和冲锋区。玩家点「结束本 MU 移动」，逐项选择冲锋顺序。执行到近战前入待决列表，全部冲锋完成后由玩家点选近战。自动区分步炮、骑兵、严重混乱目标，处理推进、追击、重新集结与备战度。界面提示顺序，不强制谁行动。
 
 ### 数据与保存
