@@ -160,7 +160,9 @@
 | T05 | `core/an_xxx/rules/morale.lua`、`core/an_xxx/rules/casualty.lua`、`tests/core/morale.lua`、`tests/core/casualty.lua` | 20.1.6、17.3.3、17.3.4 |
 | T06 | `core/an_xxx/rules/casualty.lua`、`tests/core/casualty.lua` | 17.1.1、17.1.1.1、17.1.2、17.2.1–17.2.4、18.10.5 |
 | T16 | `core/an_xxx/rules/night.lua`、`titles/moscowa/rules/night.lua`、`tests/titles/moscowa/night.lua` | 21.1.2、专规 6.12 |
+| T17 | `tts/session.lua`、`tts/panel.lua`、`tests/tts/reactions.lua` | 13.1.1 移动力消耗、11.1.4 违反堆叠上限；越界提示差额，取消／改动不改局面，覆盖记录原因并继续 |
+| T18 | `tts/session.lua`、`tests/tts/reactions.lua` | 14.0–14.2 LOS 由玩家判定、13.1.8 行动权不约束、剧本胜负不约束 |
 | T19 | `titles/moscowa/bindings/roster.lua`、`tests/titles/moscowa/bindings.lua` | 12.1 呈现形式互斥、12.1.2 非自愿拆分、12.1.4 拆分与损失 |
-| T20 | `titles/moscowa/bindings/pending.lua`、`tests/titles/moscowa/bindings.lua` | 接入层约定（撤销、读档、幂等）；不重复的损失副作用见 17.1 |
+| T20 | `tts/session.lua`、`tts/panel.lua`、`titles/moscowa/bindings/pending.lua`、`tests/tts/reactions.lua`、`tests/titles/moscowa/bindings.lua` | 接入层约定（撤销、读档、幂等）；不重复的损失副作用见 17.1 |
 
-未列出的编号仍是开发目标。T19 的拆分损失示例（三营团损失 7 点拆为 1/2/2）直接取自 12.1.4 原文示例。T06 的步炮分配取 17.1.1.1 示例（三点损失：步兵 2、炮兵 1），近战例外取 18.10.5；T03 的自然 11 例外取 20.1.3。
+未列出的编号仍是开发目标。T19 的拆分损失示例（三营团损失 7 点拆为 1/2/2）直接取自 12.1.4 原文示例。T06 的步炮分配取 17.1.1.1 示例（三点损失：步兵 2、炮兵 1），近战例外取 18.10.5；T03 的自然 11 例外取 20.1.3。T17 的超支例取架构文档「已确认的违规处理」（剩 2 MP 走 3 MP，保留原始花费并显示超支 1 MP）；T18 对应规则分工表的「不约束」列。

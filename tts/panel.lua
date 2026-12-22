@@ -1,0 +1,174 @@
+-- TTS 反应提示的 XML 面板与回调分发（T17、T18、T20）。
+-- 纯 Lua：render() 产出 TTS XML 字符串与按钮表，由 tts/global.lua 的适配器交给界面；
+-- 测试与离线验证用 dispatch() 模拟回调（option／supply／ack）。
+-- 约定：回调名固定为 labPanelClick；按钮 value 编码为「行动编号|动词:参数」。
+local M = {}
+
+M.CALLBACK = "labPanelClick"
+
+local function escape(value)
+    local s = tostring(value)
+    s = s:gsub("&", "&amp;")
+    s = s:gsub("<", "&lt;")
+    s = s:gsub(">", "&gt;")
+    s = s:gsub('"', "&quot;")
+    s = s:gsub("'", "&apos;")
+    return s
+end
+
+local function fail(reason)
+    return { ok = false, reason = reason }
+end
+
+local function describeViolation(v)
+    if v.kind == "over_mp" then
+        return string.format("移动力越界：超支 %d MP（剩余 %d，拟花 %d）· 规则 %s",
+            v.difference, v.limit, v.requested, tostring(v.rule))
+    end
+    return string.format("堆叠越界：超出 %d 点（上限 %d，将有 %d）· 规则 %s",
+        v.difference, v.limit, v.requested, tostring(v.rule))
+end
+
+local function textLine(id, body)
+    return string.format(
+        '<Text id="%s" fontSize="14" alignment="MiddleLeft" color="#F0E6D0" resizeTextForBestFit="true">%s</Text>',
+        id, escape(body))
+end
+
+local function buttonXml(index, value, label)
+    return string.format(
+        '<Button id="labBtn%d" onClick="%s" value="%s" width="180" height="40" fontSize="14">%s</Button>',
+        index, M.CALLBACK, escape(value), escape(label))
+end
+
+-- result: {kind="choice"|"missing"|"done", actionId, side, step, ...}
+function M.render(result)
+    assert(type(result) == "table", "result required")
+    local actionId = result.actionId or ""
+    local title = string.format("行动 %s · 步骤 %s · 作答方 %s",
+        tostring(actionId), tostring(result.step), tostring(result.side))
+    local buttons = {}
+    local body
+    if result.kind == "missing" then
+        local names = {}
+        for _, item in ipairs(result.missing or {}) do
+            local key = type(item) == "table" and item.key or item
+            local label = type(item) == "table" and (item.label or item.key) or item
+            names[#names + 1] = label
+            buttons[#buttons + 1] = { kind = "supply", value = key, label = "补录 " .. label }
+        end
+        body = "缺少数据，不推断：" .. table.concat(names, "、")
+    elseif result.kind == "choice" then
+        if result.violation then
+            body = describeViolation(result.violation)
+        else
+            body = "请选择："
+        end
+        for _, option in ipairs(result.options or {}) do
+            local id = type(option) == "table" and option.id or option
+            local label = type(option) == "table" and (option.label or option.id) or option
+            buttons[#buttons + 1] = { kind = "option", value = id, label = label }
+        end
+    elseif result.kind == "done" then
+        local parts = { "已完成" }
+        if result.decision then
+            parts[#parts + 1] = "选择 " .. tostring(result.decision)
+        end
+        if result.roll then
+            parts[#parts + 1] = "骰点 " .. tostring(result.roll)
+        end
+        if result.ammo and result.ammo.locked then
+            parts[#parts + 1] = "已扣弹 " .. tostring(result.ammo.spent)
+        end
+        if result.reason then
+            parts[#parts + 1] = "原因 " .. tostring(result.reason)
+        end
+        body = table.concat(parts, " · ")
+        buttons[#buttons + 1] = { kind = "ack", value = "ack", label = "知道了" }
+    else
+        error("unknown result kind " .. tostring(result.kind))
+    end
+
+    local xml = {
+        '<Panel id="labPanel" active="true" rectAlignment="LowerLeft" width="420" height="220" color="#1E1E1E">',
+        '<VerticalLayout childForceExpandWidth="true" spacing="8" padding="10">',
+        textLine("labTitle", title),
+        textLine("labBody", body),
+    }
+    for i, button in ipairs(buttons) do
+        xml[#xml + 1] = buttonXml(i, actionId .. "|" .. button.kind .. ":" .. button.value, button.label)
+    end
+    xml[#xml + 1] = '</VerticalLayout>'
+    xml[#xml + 1] = '</Panel>'
+
+    return {
+        xml = table.concat(xml),
+        buttons = buttons,
+        callback = M.CALLBACK,
+        actionId = actionId,
+    }
+end
+
+local function splitValue(raw)
+    raw = tostring(raw or "")
+    local bar = raw:find("|", 1, true)
+    if not bar then
+        return nil
+    end
+    local actionId = raw:sub(1, bar - 1)
+    local tail = raw:sub(bar + 1)
+    local colon = tail:find(":", 1, true)
+    if not colon then
+        return actionId, tail, nil
+    end
+    return actionId, tail:sub(1, colon - 1), tail:sub(colon + 1)
+end
+
+-- 模拟回调：event = {name="labPanelClick", value="行动编号|动词:参数", side=作答方, answer=补录值, reason=覆盖原因}
+-- action 为 session.newAction 或 session.violation 的记录；session 为 tts/session.lua。
+function M.dispatch(action, event, session)
+    if type(action) ~= "table" or type(event) ~= "table" then
+        return fail("callback event required")
+    end
+    if event.name ~= M.CALLBACK then
+        return fail("unknown callback " .. tostring(event.name))
+    end
+    local actionId, kind, value = splitValue(event.value)
+    if not actionId or not kind then
+        return fail("malformed callback value " .. tostring(event.value))
+    end
+    if actionId ~= action.id then
+        return fail("stale action id " .. tostring(actionId))
+    end
+    local isViolation = action.kind == "over_mp" or action.kind == "over_stack"
+    if kind == "option" then
+        if isViolation then
+            local res = session.answerViolation(action, value, event.side, { reason = event.reason })
+            if res.ok then
+                res.result = session.violationResult(action)
+            end
+            return res
+        end
+        local res = session.choose(action, value, event.side)
+        if res.ok then
+            res.result = session.result(action)
+        end
+        return res
+    elseif kind == "supply" then
+        local res = session.supply(action, value, event.answer)
+        if res.ok then
+            res.result = session.result(action)
+        end
+        return res
+    elseif kind == "ack" then
+        if event.side ~= nil and event.side ~= action.side then
+            return fail("wrong answering side " .. tostring(event.side))
+        end
+        action.ack = true
+        local result = isViolation and session.violationResult(action) or session.result(action)
+        return { ok = true, ack = true, actionId = action.id, result = result }
+    end
+    return fail("unknown callback verb " .. tostring(kind))
+end
+
+return M
