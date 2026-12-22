@@ -165,7 +165,8 @@ function M.dispatch(action, event, session)
             return fail("wrong answering side " .. tostring(event.side))
         end
         action.ack = true
-        return { ok = true, ack = true, actionId = action.id, result = session.result(action) }
+        local result = isViolation and session.violationResult(action) or session.result(action)
+        return { ok = true, ack = true, actionId = action.id, result = result }
     end
     return fail("unknown callback verb " .. tostring(kind))
 end

@@ -305,6 +305,38 @@ assert(state.units.u2.hex == "901.003" and state.units.u3.hex == "901.003")
 assert(state.log[2].kind == "over_stack" and state.log[2].difference == 1)
 assert(state.log[2].reason == "玩家确认超堆叠" and state.log[2].rule == "11.1.4")
 
+-- 越界面板的 done 状态也可点「知道了」，不因越界记录没有 missing 而报错。
+local pvDone = panel.render(session.violationResult(v5))
+checkXml(pvDone.xml)
+local vAckVal = findValue(pvDone.xml, "|ack:ack")
+assert(vAckVal, "answered violation panel must offer ack")
+local vAcked = panel.dispatch(v5, { name = pvDone.callback, value = vAckVal, side = "RU" }, session)
+assert(vAcked.ok and vAcked.ack and v5.ack)
+assert(vAcked.result and vAcked.result.kind == "done" and vAcked.result.reason == "玩家确认超堆叠")
+
+-- 覆盖失败不留半套局面：entering 中有单位不在局面里时，任何单位都不移动、不记日志。
+local partialState = { units = { u2 = { hex = "901.005" }, u3 = { hex = "901.006" } } }
+local vBad = session.violation({
+    id = "tst-act-18b",
+    side = "RU",
+    step = "move.stack",
+    kind = "over_stack",
+    hex = "901.003",
+    entering = { "u2", "missing-unit" },
+    limit = 6,
+    requested = 7,
+    rule = "11.1.4",
+})
+assert(session.answerViolation(vBad, "override", "RU", { reason = "玩家确认超堆叠" }).ok)
+local badApply = session.applyViolation(vBad, partialState)
+assert(not badApply.ok)
+assert(partialState.units.u2.hex == "901.005" and partialState.log == nil and vBad.applied == nil)
+partialState.units["missing-unit"] = { hex = "901.009" }
+local retry = session.applyViolation(vBad, partialState)
+assert(retry.ok and retry.applied and retry.continue)
+assert(partialState.units.u2.hex == "901.003" and partialState.units["missing-unit"].hex == "901.003")
+assert(#partialState.log == 1)
+
 -- T18：不设行动权 / LOS / 胜负门槛 ------------------------------------------------
 
 local gates = session.gates()

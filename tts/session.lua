@@ -390,13 +390,22 @@ function M.applyViolation(v, state, onContinue)
     if type(state) ~= "table" then
         return fail("state required")
     end
-    state.units = state.units or {}
-    state.log = state.log or {}
+    local units = type(state.units) == "table" and state.units or {}
     if v.kind == "over_mp" then
-        local unit = state.units[v.unit]
-        if not unit then
+        if not units[v.unit] then
             return fail("unknown unit " .. tostring(v.unit))
         end
+    else
+        for _, unitId in ipairs(v.entering) do
+            if not units[unitId] then
+                return fail("unknown unit " .. tostring(unitId))
+            end
+        end
+    end
+    state.units = units
+    state.log = state.log or {}
+    if v.kind == "over_mp" then
+        local unit = units[v.unit]
         unit.mp = (unit.mp or 0) - v.cost
         unit.spent = (unit.spent or 0) + v.cost
         if v.to then
@@ -404,11 +413,7 @@ function M.applyViolation(v, state, onContinue)
         end
     else
         for _, unitId in ipairs(v.entering) do
-            local unit = state.units[unitId]
-            if not unit then
-                return fail("unknown unit " .. tostring(unitId))
-            end
-            unit.hex = v.hex
+            units[unitId].hex = v.hex
         end
     end
     local record = {
