@@ -47,6 +47,9 @@ local function make(deps)
     local function finishRecovery(checkpoint, decisions)
         local moraleResult = checkpoint.morale_result
         local updates, choices, routRequired = {}, {}, {}
+        for _, entry in ipairs(checkpoint.rout_required or {}) do
+            routRequired[#routRequired + 1] = entry
+        end
         local byId = {}
         for _, unit in ipairs(checkpoint.stack) do byId[unit.id] = unit end
         local failed = {}
