@@ -62,6 +62,8 @@ local ACTIONS = {
     facing_change = true, leave = true, retreat_leave = true
 }
 local ARTILLERY_STATES = { deployed = true, limbered = true }
+-- 单位士气状态用词与 morale.lua 一致（20.1.4）：good／disorder／pgd。
+local UNIT_STATES = { good = true, disorder = true, pgd = true }
 
 -- 影响区（10.1、10.1.2、12.9.1）---------------------------------------------
 
@@ -81,6 +83,9 @@ function M.zones(spec)
         unit = spec.id, kind = spec.kind, formation = spec.formation,
         state = spec.state, artillery_state = spec.artillery_state, has_ammo = spec.has_ammo
     }
+    if spec.state ~= nil and not UNIT_STATES[spec.state] then
+        return result("invalid", "unknown_unit_state", trace)
+    end
     if spec.kind == "caisson" then
         return result("none", "caisson_has_no_zone", trace, { zone = {} })
     end
@@ -90,7 +95,7 @@ function M.zones(spec)
     if spec.formation == "march_column" then
         return result("none", "march_column_has_no_zone", trace, { zone = {} })
     end
-    if spec.state == "PGD" then
+    if spec.state == "pgd" then
         return result("none", "pgd_has_no_zone", trace, { zone = {} })
     end
     if spec.kind == "artillery" then
@@ -479,8 +484,13 @@ function M.squarePrompt(spec)
     if not nonEmpty(move.kind) or (move.kind ~= "voluntary" and move.kind ~= "charge" and move.kind ~= "involuntary") then
         return result("missing", move.kind == nil and "move_kind_missing" or "unknown_move_kind")
     end
-    if not nonEmpty(move.id) then
-        return result("missing", "move_id_missing")
+    if move.charge_id ~= nil and not nonEmpty(move.charge_id) then
+        return result("invalid", "charge_id_must_be_non_empty_string")
+    end
+    -- 冲锋移动（含 19.16 大冲锋）按 charge_id 去重，可只给 charge_id 不给 id；其余移动必须有 id。
+    local key = moveKey(move)
+    if not nonEmpty(key) then
+        return result("missing", move.kind == "charge" and "charge_id_missing" or "move_id_missing")
     end
     if type(move.cavalry) ~= "table" or not nonEmpty(move.cavalry.side) then
         return result("missing", "cavalry_side_missing")
@@ -489,17 +499,16 @@ function M.squarePrompt(spec)
         return result("missing", "infantry_missing")
     end
     local trace = {
-        rule = "19.7", move_id = move.id, move_kind = move.kind,
+        rule = "19.7", move_id = move.id, move_key = key, move_kind = move.kind,
         cavalry = move.cavalry.unit, charge_id = move.charge_id
     }
     if move.kind == "involuntary" then
         return result("ok", nil, trace, {
             prompt = false, candidates = {}, excluded = {},
-            move_key = moveKey(move), reason = "involuntary_move_does_not_prompt"
+            move_key = key, reason = "involuntary_move_does_not_prompt"
         })
     end
 
-    local key = moveKey(move)
     local attempts = {}
     if type(spec.attempts) == "table" then
         for _, entry in ipairs(spec.attempts) do
@@ -534,9 +543,11 @@ function M.squarePrompt(spec)
             exclude(id, "not_infantry")
         elseif unit.side == move.cavalry.side then
             exclude(id, "same_side")
-        elseif unit.state == "PGD" then
+        elseif unit.state ~= nil and not UNIT_STATES[unit.state] then
+            return result("invalid", "unknown_unit_state", trace)
+        elseif unit.state == "pgd" then
             exclude(id, "pgd_cannot_form_square")
-        elseif unit.state == "disordered" then
+        elseif unit.state == "disorder" then
             -- 19.3：混乱单位必须尝试抵抗，不得尝试组成方阵。
             exclude(id, "disordered_cannot_form_square")
         elseif unit.limbered_artillery_stacked then

@@ -24,10 +24,10 @@
 
 | 接口 | 输入 | 输出 |
 |---|---|---|
-| `opportunity.zones(spec)` | `id`、`kind`（步兵／骑兵／炮兵／将领／弹药车）、可选 `formation`、`state`、`artillery_state`、`has_ammo`、`front` 列表 | status=`ok`／`none`／`missing`／`invalid`、`zone`、`blocked`、原因。行军队列、混乱、挂车炮兵、将领、弹药车、无弹药放列炮兵不投射（10.1） |
+| `opportunity.zones(spec)` | `id`、`kind`（步兵／骑兵／炮兵／将领／弹药车）、可选 `formation`、`state`（`good`／`disorder`／`pgd`，与 `morale.lua` 同词）、`artillery_state`、`has_ammo`、`front` 列表 | status=`ok`／`none`／`missing`／`invalid`、`zone`、`blocked`、原因。行军队列、严重混乱（`pgd`）、挂车炮兵、将领、弹药车、无弹药放列炮兵不投射（10.1）；`disorder` 仍投射；未知 `state` 返回 `invalid` |
 | `opportunity.check(spec)` | `mover`、`action`（`enter`／`inside_mp`／`formation_change`／`facing_change`／`leave`／`retreat_leave`）、`from`、`to`、`zones`、`mp_paid`、`left`、`through_friendly` | 是否触发机会射击／机会反应、火力来源与反应来源清单、结算格 `at_hex`、所用阵型；撤退另算 `retreat_loss`。进入不触发；变阵按旧阵型、离开按原格；改朝向仅耗 MP 时触发；撤退离开不触发机会反应而按 10.5 每堆叠每格 1 点、多堆叠不叠加、穿友军抵消 |
 | `opportunity.opportunityFire(spec)`／`defensiveFire(spec)`／`fire(spec)` | `attackers`（`unit`、`kind`、`base_firepower`、炮兵另需 `artillery_state`、`has_ammo`）、`adjacent` | 有效火力（机会射击合计后 ½，防御射击原值）、`effective_value`、`column_shift`（有放列炮兵参与且目标相邻时 +2，即 18.8.1 的右移两列）、`ammo_spent`／`ammo_consumed`（机会射击不扣，防御射击扣 1）、`used`、`blocked`、`prompts`（如 `artillery_no_ammo_supply`、`artillery_limbered`、`cavalry_has_no_firepower`） |
-| `opportunity.squarePrompt(spec)` | `move`（`id`、`kind` 自愿／冲锋／非自愿、`charge_id`、`cavalry.side`）、`infantry` 列表（`unit`、`side`、`kind`、`formation`、`strength`、`distance`、`los`、`limbered_artillery_stacked`）、可选 `attempts` | `prompt` 是否有提醒；`candidates`（模式 `square`／`reformed_square`、`needs_los`、`eligible`、`can_attempt`）与 `excluded`（逐项原因）。LOS 由玩家判定，`los` 未给时只提醒不自动计算；非自愿移动不提醒 |
+| `opportunity.squarePrompt(spec)` | `move`（`id`、`kind` 自愿／冲锋／非自愿、`charge_id`、`cavalry.side`；冲锋移动只需 `id`／`charge_id` 之一，按 `charge_id` 去重）、`infantry` 列表（`unit`、`side`、`kind`、`formation`、`strength`、`distance`、`state`（`disorder` 不得结方阵，19.3）、`los`、`limbered_artillery_stacked`）、可选 `attempts` | `prompt` 是否有提醒；`candidates`（模式 `square`／`reformed_square`、`needs_los`、`eligible`、`can_attempt`）与 `excluded`（逐项原因）。LOS 由玩家判定，`los` 未给时只提醒不自动计算；非自愿移动不提醒 |
 | `opportunity.recordSquareAttempt(attempts, unitId, move)` | 尝试列表、单位、移动或冲锋（冲锋按 `charge_id` 去重） | 登记或 `duplicate = true` |
 | `opportunity.squareTable(spec)` | `table`（`id`、`version`、`cells[nationality][distance] = {kind}`）、`nationality`、`distance`（1–4）、`dice`、`dice_shift`、`mode`（`square`／`reformed`） | status=`result`／`missing`／`invalid`、`outcome`（`square`／`disorder`／`pgd`）、`formed`／`disordered`／`pgd`、修正骰点与依据条款（19.7.1／19.7.2）。缺行、缺格、越界显式报缺，不推断 |
 

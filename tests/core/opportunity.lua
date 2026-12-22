@@ -6,7 +6,12 @@ local opp = dofile("core/an_xxx/rules/opportunity.lua")
 local front = opp.zones({ id = "e1", kind = "infantry", formation = "line", front = { "h2", { hex = "h3", allowed = false } } })
 assert(front.status == "ok" and #front.zone == 1 and front.zone[1] == "h2" and front.blocked[1] == "h3")
 assert(opp.zones({ id = "e2", kind = "infantry", formation = "march_column", front = { "h2" } }).reason == "march_column_has_no_zone")
-assert(opp.zones({ id = "e3", kind = "cavalry", formation = "line", state = "PGD", front = { "h2" } }).reason == "pgd_has_no_zone")
+assert(opp.zones({ id = "e3", kind = "cavalry", formation = "line", state = "pgd", front = { "h2" } }).reason == "pgd_has_no_zone")
+-- morale.lua 的状态用词：disorder 仍投射影响区（10.1 只排除 PGD）；未知状态显式报错。
+local disorderedZone = opp.zones({ id = "e3b", kind = "infantry", formation = "line", state = "disorder", front = { "h2" } })
+assert(disorderedZone.status == "ok" and disorderedZone.zone[1] == "h2")
+assert(opp.zones({ id = "e3c", kind = "infantry", formation = "line", state = "PGD", front = { "h2" } }).reason == "unknown_unit_state")
+assert(opp.zones({ id = "e3d", kind = "infantry", formation = "line", state = "disordered", front = { "h2" } }).reason == "unknown_unit_state")
 assert(opp.zones({ id = "e4", kind = "general", front = { "h2" } }).reason == "general_has_no_zone")
 assert(opp.zones({ id = "e5", kind = "caisson", front = { "h2" } }).reason == "caisson_has_no_zone")
 local limberedZone = opp.zones({ id = "e6", kind = "artillery", formation = "line", artillery_state = "limbered", front = { "h2" } })
@@ -207,8 +212,10 @@ assert(promptFor(with({ formation = "square", los = true })).excluded[1].reason 
 assert(promptFor(with({ formation = "general", los = true })).excluded[1].reason == "general_order_auto_resist")
 
 -- 不符合条件的步兵不提醒：混乱、与挂车炮兵堆叠、少于 3 个步兵兵力点、同方、非步兵。
-assert(promptFor(with({ state = "disordered", los = true })).excluded[1].reason == "disordered_cannot_form_square")
-assert(promptFor(with({ state = "PGD", los = true })).excluded[1].reason == "pgd_cannot_form_square")
+assert(promptFor(with({ state = "disorder", los = true })).excluded[1].reason == "disordered_cannot_form_square")
+assert(promptFor(with({ state = "pgd", los = true })).excluded[1].reason == "pgd_cannot_form_square")
+assert(promptFor(with({ state = "good", los = true })).prompt == true)
+assert(promptFor(with({ state = "PGD", los = true })).reason == "unknown_unit_state")
 assert(promptFor(with({ limbered_artillery_stacked = true, los = true })).excluded[1].reason == "limbered_artillery_stacked")
 assert(promptFor(with({ strength = 2, los = true })).excluded[1].reason == "below_minimum_3_points")
 assert(promptFor(with({ side = "FR", los = true })).excluded[1].reason == "same_side")
@@ -246,6 +253,25 @@ local otherCharge = promptFor(with({ los = true }), {
     attempts = attempts
 })
 assert(otherCharge.prompt == true)
+
+-- 19.16 大冲锋：冲锋移动可只给 charge_id（无 id），登记与提醒都按同一键去重。
+local bigCharge = { kind = "charge", charge_id = "chg-11", cavalry = { unit = "c1", side = "FR" } }
+local bigAttempts = {}
+assert(opp.recordSquareAttempt(bigAttempts, "i1", bigCharge).duplicate == false)
+assert(opp.recordSquareAttempt(bigAttempts, "i1", { kind = "charge", charge_id = "chg-11" }).duplicate == true)
+local bigPrompt = promptFor(with({ los = true }), { move = bigCharge, attempts = bigAttempts })
+assert(bigPrompt.status == "ok" and bigPrompt.prompt == false)
+assert(bigPrompt.excluded[1].reason == "already_attempted_for_this_move")
+local bigPromptFresh = promptFor(with({ los = true }), { move = bigCharge, attempts = {} })
+assert(bigPromptFresh.status == "ok" and bigPromptFresh.prompt == true)
+assert(opp.squarePrompt({
+    move = { kind = "charge", cavalry = { unit = "c1", side = "FR" } },
+    infantry = { with({ los = true }) }
+}).reason == "charge_id_missing")
+assert(opp.squarePrompt({
+    move = { id = "mv-1", kind = "voluntary", charge_id = "", cavalry = { unit = "c1", side = "FR" } },
+    infantry = { with({ los = true }) }
+}).reason == "charge_id_must_be_non_empty_string")
 
 -- 选尝试后按国籍与距离查表（自造合成表，不含原版表值）。
 local function squareFixture()
