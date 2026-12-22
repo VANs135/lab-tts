@@ -242,7 +242,14 @@ function M.allocate(input)
         if type(unit.echelon) ~= "string" or not ECHELONS[unit.echelon] then
             return result("invalid", "unknown_unit_echelon", trace)
         end
-        if unit.state ~= nil and (type(unit.state) ~= "string" or not ARTILLERY_STATES[unit.state]) then
+        -- 战斗单位的 state 是士气状态（good/disorder/pgd）；炮兵部署状态单独使用
+        -- artillery_state。兼容旧数据中的炮兵 state 字段，但绝不把步兵士气状态当作炮兵部署状态。
+        local artilleryState = unit.artillery_state
+        if artilleryState == nil and unit.kind == "artillery" then
+            artilleryState = unit.state
+        end
+        if unit.kind == "artillery" and artilleryState ~= nil
+            and (type(artilleryState) ~= "string" or not ARTILLERY_STATES[artilleryState]) then
             return result("invalid", "unknown_artillery_state", trace)
         end
         units[index] = {
@@ -251,7 +258,7 @@ function M.allocate(input)
             strength = unit.strength,
             base = unit.base,
             echelon = unit.echelon,
-            state = unit.state,
+            state = artilleryState,
             -- 17.3.1 例外：只按偶数损失检定。作品用能力标签声明，通规不认作品名。
             even_losses_only = (type(unit.capabilities) == "table"
                 and unit.capabilities.even_losses_only == true)

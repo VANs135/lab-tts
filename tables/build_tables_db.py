@@ -818,6 +818,76 @@ add(
 )
 
 add(
+    "anxxx.assault_melee_matrix", "突击近战结果矩阵", "ratio_dice_matrix",
+    src("MK-146_战斗结算表D.png", marker="MK-146", card="战斗结算表 ~6~", rules=["16.1.1", "16.6"], note="矩阵逐格转录自用户提供的第 4 张突击近战表图片；需独立复核。"),
+    columns=["1:3","1:2","1:1.5","1:1","1.5:1","2:1","3:1","4:1","5:1"],
+    title_en="Assault Melee Results Matrix",
+    edition=EDITION_30,
+    rows=[
+        {"dice": "11", "fire_fight": "AD3", "cells": { "1:3": "AS", "1:2": "AR", "1:1.5": "AR", "1:1": "AR", "1.5:1": "AD3", "2:1": "AD2", "3:1": "AD2", "4:1": "AD1", "5:1": "blank" }},
+        {"dice": "12", "fire_fight": "AD2", "cells": { "1:3": "AS", "1:2": "AR", "1:1.5": "AR", "1:1": "AR", "1.5:1": "AD3", "2:1": "AD2", "3:1": "AD1", "4:1": "blank", "5:1": "blank" }},
+        {"dice": "13", "fire_fight": "AD2", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AR", "1:1": "AR", "1.5:1": "AD2", "2:1": "AD2", "3:1": "AD1", "4:1": "blank", "5:1": "DD1" }},
+        {"dice": "14", "fire_fight": "AD2", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AR", "1:1": "AD3", "1.5:1": "AD2", "2:1": "AD1", "3:1": "blank", "4:1": "blank", "5:1": "DD1" }},
+        {"dice": "15", "fire_fight": "AD2", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AD3", "1:1": "AD3", "1.5:1": "AD2", "2:1": "AD1", "3:1": "blank", "4:1": "blank", "5:1": "DD2" }},
+        {"dice": "16", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AD3", "1:1": "AD3", "1.5:1": "AD1", "2:1": "blank", "3:1": "blank", "4:1": "blank", "5:1": "DD2" }},
+        {"dice": "21", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AD3", "1:1": "AD2", "1.5:1": "AD1", "2:1": "blank", "3:1": "blank", "4:1": "blank", "5:1": "DD3" }},
+        {"dice": "22", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD2", "1:1": "AD2", "1.5:1": "AD1", "2:1": "blank", "3:1": "blank", "4:1": "DD1", "5:1": "DD3" }},
+        {"dice": "23", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD2", "1:1": "AD1", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD1", "5:1": "DD3" }},
+        {"dice": "24", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD2", "1:1": "AD1", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD2", "5:1": "DR" }},
+        {"dice": "25", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD1", "1:1": "AD1", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD2", "5:1": "DR" }},
+        {"dice": "26", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD1", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD2", "5:1": "DR" }},
+        {"dice": "31", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD2", "1:1.5": "AD1", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD3", "5:1": "DR" }},
+        {"dice": "32", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD2", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD1", "4:1": "DD3", "5:1": "DR" }},
+        {"dice": "33", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "AD1", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD1", "4:1": "DD3", "5:1": "DR" }},
+        {"dice": "34", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "AD1", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD1", "4:1": "DD3", "5:1": "DR" }},
+        {"dice": "35", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD2", "4:1": "DD3", "5:1": "DR" }},
+        {"dice": "36", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD2", "4:1": "DD3", "5:1": "DR" }},
+        {"dice": "41", "fire_fight": "blank", "cells": { "1:3": "AD2", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD2", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "42", "fire_fight": "blank", "cells": { "1:3": "AD2", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "43", "fire_fight": "blank", "cells": { "1:3": "AD2", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "DD1", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "44", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "DD1", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "45", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "DD1", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "46", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD1", "2:1": "DD2", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "51", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD1", "2:1": "DD2", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "52", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD1", "2:1": "DD2", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "53", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "54", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "DD1", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "55", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "DD1", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "56", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "DD1", "1:1": "DD1", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "61", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "DD1", "1:1": "DD2", "1.5:1": "DD3", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
+        {"dice": "62", "fire_fight": "DD2", "cells": { "1:3": "blank", "1:2": "DD1", "1:1.5": "DD1", "1:1": "DD2", "1.5:1": "DD3", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DS" }},
+        {"dice": "63", "fire_fight": "DD2", "cells": { "1:3": "blank", "1:2": "DD1", "1:1.5": "DD2", "1:1": "DD2", "1.5:1": "DD3", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DS" }},
+        {"dice": "64", "fire_fight": "DD2", "cells": { "1:3": "DD1", "1:2": "DD1", "1:1.5": "DD2", "1:1": "DD3", "1.5:1": "DR", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DS" }},
+        {"dice": "65", "fire_fight": "DD2", "cells": { "1:3": "DD1", "1:2": "DD2", "1:1.5": "DD2", "1:1": "DD3", "1.5:1": "DR", "2:1": "DR", "3:1": "DR", "4:1": "DS", "5:1": "DS" }},
+        {"dice": "66", "fire_fight": "DD3", "cells": { "1:3": "DD2", "1:2": "DD2", "1:1.5": "DD3", "1:1": "DR", "1.5:1": "DR", "2:1": "DR", "3:1": "DR", "4:1": "DS", "5:1": "DS" }},
+    ],
+    notes=[
+        "Cells marked blank are printed blank cells, not missing data.",
+        "The Fire-Fight column is used when neither side commits reserves (16.1.1).",
+        "Use the ratio columns after applying defensive shifts and Huzzah shifts; odds are capped from 1:3 to 5:1 (16.6)."
+    ],
+    footnotes=[
+        "Original unmodified roll 11 or 12: attacking commander wounded; original roll 64, 65 or 66: defending commander wounded (8.2).",
+        "Limbered artillery that routs or flinches is eliminated (18.4, 18.10.4).",
+        "Each enemy ZOI hex exited during rout/flinch causes one strength loss per stack (10.5).",
+        "Defenders in special buildings do not retreat due to flinch (16.5.4).",
+        "First-round infantry Fire-Fight blank leads to round 2; a second blank ends the assault."
+    ],
+    extra={"status": "transcribed_needs_proofread", "ratio_columns": [
+        {"id":"1:3","numerator":1,"denominator":3},
+        {"id":"1:2","numerator":1,"denominator":2},
+        {"id":"1:1.5","numerator":2,"denominator":3},
+        {"id":"1:1","numerator":1,"denominator":1},
+        {"id":"1.5:1","numerator":3,"denominator":2},
+        {"id":"2:1","numerator":2,"denominator":1},
+        {"id":"3:1","numerator":3,"denominator":1},
+        {"id":"4:1","numerator":4,"denominator":1},
+        {"id":"5:1","numerator":5,"denominator":1}
+    ]},
+)
+
+
+add(
     "anxxx.infantry_artillery_melee_mods", "步兵和炮兵近战修正表", "modifier_list",
     src("MK-146_战斗结算表D.png", marker="MK-146", card="战斗结算表 ~2~", rules=["12.11.3", "18.10.1", "16.6.3", "16.6.4", "12.9.7.2", "12.8.4.1", "17.2.4", "19.2.8", "19.2.9", "12.10.9", "16.6.2"]),
     columns=["情况", "修正"],
@@ -946,6 +1016,7 @@ add(
         {"table": "modifier", "condition": "If the target of the Assault is on higher ground", "modifier": "-3"},
         {"table": "modifier", "condition": "If the target hex has 2 or less increments of infantry and no artillery increments and the Assaulting units have 4 or more", "modifier": "+9"},
         {"table": "modifier", "condition": "If the target hex has 4 or more increments of infantry and the Assaulting units have 2 or less", "modifier": "-9"},
+        {"table": "modifier", "condition": "Target is prone (12.13.7)", "modifier": "-6"},
     ],
     notes=[
         "1. Distance from the Assaulting stack to the nearest enemy combat unit.",

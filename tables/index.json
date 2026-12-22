@@ -887,7 +887,7 @@
         ],
         "sha256": "B18CA171D575C4E1A626571F7CA28C764243050E3B0A439A94B943372476AA5E"
       },
-      "row_count": 11,
+      "row_count": 12,
       "file": "db/anxxx.roll_to_close_en.json"
     },
     {
@@ -946,6 +946,26 @@
       },
       "row_count": 11,
       "file": "db/anxxx.roll_to_stand_vs_cavalry_charge_en.json"
+    },
+    {
+      "id": "anxxx.assault_melee_matrix",
+      "title": "突击近战结果矩阵",
+      "title_en": "Assault Melee Results Matrix",
+      "kind": "ratio_dice_matrix",
+      "edition": "30年规则（Réglement des Marie-Louise）· 用户提供的中文战斗结算表",
+      "status": "transcribed_needs_proofread",
+      "source": {
+        "raw": "raw/MK-146_战斗结算表D.png",
+        "card": "战斗结算表 ~6~",
+        "marker": "MK-146",
+        "rules": [
+          "16.1.1",
+          "16.6"
+        ],
+        "note": "矩阵逐格转录自用户在本次对话上传的第 4 张表格图片；需独立复核。"
+      },
+      "row_count": 36,
+      "file": "db/anxxx.assault_melee_matrix.json"
     }
   ]
 }

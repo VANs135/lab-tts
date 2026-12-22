@@ -82,6 +82,11 @@
       "table": "modifier",
       "condition": "If the target hex has 4 or more increments of infantry and the Assaulting units have 2 or less",
       "modifier": "-9"
+    },
+    {
+      "table": "modifier",
+      "condition": "Target is prone (12.13.7)",
+      "modifier": "-6"
     }
   ],
   "notes": [
