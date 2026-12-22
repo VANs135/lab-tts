@@ -207,6 +207,57 @@ local function make(deps)
         return completed
     end
 
+    -- 将恢复结果写入调用方局面；事件编号去重，先完整校验再一次性提交，避免部分落实。
+    function M.applyRecovery(state, recovery)
+        if type(state) ~= "table" or type(state.units) ~= "table" then
+            return result("missing", "state_units_missing")
+        end
+        if type(recovery) ~= "table" or recovery.status ~= "ok" or not nonempty(recovery.event_id) then
+            return result("invalid", "resolved_recovery_result_required")
+        end
+        state.applied_recovery_events = state.applied_recovery_events or {}
+        if state.applied_recovery_events[recovery.event_id] then
+            return result("already_applied", "recovery_event_already_applied", {
+                event_id = recovery.event_id, applied = false
+            })
+        end
+        local units = {}
+        for index, unit in ipairs(state.units) do
+            if type(unit) ~= "table" or not nonempty(unit.id) then
+                return result("invalid", "invalid_state_unit", { index = index })
+            end
+            if units[unit.id] then return result("invalid", "duplicate_state_unit_id", { unit = unit.id }) end
+            units[unit.id] = unit
+        end
+        for _, update in ipairs(recovery.updates or {}) do
+            if not units[update.id] then return result("missing", "recovery_unit_not_in_state", { unit = update.id }) end
+        end
+        for _, required in ipairs(recovery.rout_required or {}) do
+            local id = type(required) == "table" and required.unit or required
+            if not units[id] then return result("missing", "rout_unit_not_in_state", { unit = id }) end
+        end
+        for _, update in ipairs(recovery.updates or {}) do
+            local unit = units[update.id]
+            if update.state ~= nil then unit.state = update.state end
+            if update.formation ~= nil then unit.formation = update.formation end
+            if update.hex ~= nil then unit.hex = update.hex end
+            if update.must_rout then
+                unit.must_rout = true
+                unit.rout_reason = update.rout_reason
+            end
+        end
+        for _, required in ipairs(recovery.rout_required or {}) do
+            local id = type(required) == "table" and required.unit or required
+            units[id].must_rout = true
+            units[id].rout_reason = type(required) == "table" and required.reason or "reorganization_rout_required"
+        end
+        state.applied_recovery_events[recovery.event_id] = true
+        return result("ok", nil, {
+            event_id = recovery.event_id, applied = true,
+            updated = #(recovery.updates or {}), rout_required = #(recovery.rout_required or {})
+        })
+    end
+
     -- 恢复混合检定的待决状态。只落实玩家指定的位移，不重掷、不重复改变已恢复单位。
     function M.resumeRecovery(checkpoint, decisions)
         if type(checkpoint) ~= "table" or type(checkpoint.morale_result) ~= "table" then

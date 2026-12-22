@@ -112,6 +112,20 @@ local forcedRout = reform.resumeRecovery(mixed.checkpoint, {
 assert(forcedRout.status == "ok" and forcedRout.updates[2].must_rout == true)
 assert(forcedRout.rout_required[1] == "pgd-fail")
 
+-- 20.2 恢复结果落实只写入已计算状态；同一事件重复落实不重复执行。
+local recoveryState = { units = {
+    { id = "inf-pass", state = "disorder", formation = "line" },
+    { id = "pgd-fail", state = "pgd", formation = "column" }
+} }
+local applied = reform.applyRecovery(recoveryState, resumed)
+assert(applied.status == "ok" and applied.applied == true)
+assert(recoveryState.units[1].state == "good" and recoveryState.units[1].formation == "column")
+assert(recoveryState.units[2].hex == "h2" and recoveryState.units[2].state == "pgd")
+assert(reform.applyRecovery(recoveryState, resumed).status == "already_applied")
+local routState = { units = { { id = "near-pgd", state = "pgd" } } }
+local routApplied = reform.applyRecovery(routState, excluded)
+assert(routApplied.status == "ok" and routState.units[1].must_rout == true)
+
 
 -- 20.3 当前编队修正通过 morale.lua.addReason 注入恢复检定，不重算/覆盖既有 20.1。
 local levelAffected = reform.recoverStack({

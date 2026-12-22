@@ -34,7 +34,7 @@ class TtsLayerTest(unittest.TestCase):
         self.assertIn("local assaultMeleeTable = ", lua)
         self.assertIn("local moraleLevel = ", lua)
         self.assertIn("local reformFactory = ", lua)
-        self.assertIn("morale_level = moraleLevel", lua)
+        self.assertIn("morale_level = tts.moraleLevel", lua)
         self.assertIn("assault = assault, assaultCombatFactory = assaultCombatFactory,", lua)
         self.assertIn("assaultMeleeTable = assaultMeleeTable", lua)
         self.assertNotIn("dofile(", lua)
