@@ -296,6 +296,18 @@ assert(routed.outcome == "pgd" and routed.pgd == true)
 local reformed = opp.squareTable({ table = squareFixture(), nationality = "RU", distance = 2, dice = 22, mode = "reformed" })
 assert(reformed.outcome == "square" and reformed.trace.rule == "19.7.2")
 
+-- 方阵结成表表注：修正后骰点超过 66 的按 66 处理（如 64 + 6、65 + 3、66 + 1 均落到 66）。
+local cappedA = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 64, dice_shift = 6 })
+assert(cappedA.status == "result" and cappedA.outcome == "disorder")
+assert(cappedA.trace.modified_dice == 66 and cappedA.trace.dice_index == 35)
+assert(cappedA.trace.dice_clamped == "above_66")
+local cappedB = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 65, dice_shift = 3 })
+assert(cappedB.status == "result" and cappedB.outcome == "disorder" and cappedB.trace.modified_dice == 66)
+local cappedC = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 4, dice = 66, dice_shift = 1 })
+assert(cappedC.status == "result" and cappedC.outcome == "pgd" and cappedC.trace.modified_dice == 66)
+local notCapped = opp.squareTable({ table = squareFixture(), nationality = "FR", distance = 2, dice = 66 })
+assert(notCapped.status == "result" and notCapped.trace.modified_dice == 66 and notCapped.trace.dice_clamped == nil)
+
 -- 缺表、缺行、缺格、越界掷骰移显式报缺；非法输入显式报错。
 assert(opp.squareTable({ nationality = "FR", distance = 1, dice = 34 }).reason == "table_missing")
 assert(opp.squareTable({ table = squareFixture(), distance = 1, dice = 34 }).reason == "nationality_missing")

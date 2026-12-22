@@ -636,6 +636,7 @@ local function shiftDice(raw, steps)
 end
 
 -- 19.7.1／19.7.2：按国籍与距离查注入的方阵组建表；骰点修正由玩家按表底选择后作为 dice_shift 传入。
+-- 方阵结成表表注：修正后骰点超过 66 的按 66 处理；低于 11 的表上未规定，仍显式报缺。
 -- table = { id, version, cells = { [nationality] = { [distance] = { kind = "square"|"disorder"|"pgd" } } } }
 function M.squareTable(spec)
     if type(spec) ~= "table" then
@@ -677,8 +678,17 @@ function M.squareTable(spec)
         rule = mode == "reformed" and "19.7.2" or "19.7.1"
     }
     local modified, diceIndex = shiftDice(raw, diceShift)
+    local clampedAbove66 = false
+    if diceIndex >= 36 then
+        modified = 66
+        diceIndex = 35
+        clampedAbove66 = true
+    end
     trace.dice_index = diceIndex
     trace.modified_dice = modified
+    if clampedAbove66 then
+        trace.dice_clamped = "above_66"
+    end
     if not modified then
         return result("missing", "dice_shift_out_of_range", trace)
     end
