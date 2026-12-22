@@ -1,2 +1,2 @@
--- Moscowa 6.12. Override only the coefficients that differ.
+-- Moscowa 6.8. Override only the coefficients that differ.
 return { mpDelta = -5, denominator = 2 }

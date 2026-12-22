@@ -4,12 +4,11 @@
   "title_en": "French Random Events Chart",
   "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
   "kind": "dice_lookup",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "source": {
     "raw": "raw/MK-147_近战火力表.png",
     "card": "French / Russian Random Events Chart",
     "marker": "MK-147",
-    "note": "标记库中 MK-147 登记名为“近战/火力表”，实际图像为法/俄随机事件表，待核实图名映射",
     "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
   },
   "columns": [
@@ -19,27 +18,27 @@
   "rows": [
     {
       "dice": "11-16",
-      "title": "Le Tzar! Napoleon",
-      "text": "Napoleon is not feeling well.",
+      "title": "The Torpid Napoléon",
+      "text": "Napoléon is not feeling well.",
       "effect": "Zero Command Points are received at the Army Leader Level."
     },
     {
       "dice": "21-23",
-      "title": "Marat Imposture",
-      "text": "Murat decides the moment has come to show that he is a King and not a mere soldier. After the current turn is later than 9:00 AM. Murat generates a bonus Command Point (removed at this turn end) in addition to his regular one. He may use this extra command point to form an MU (rolling on his MU Table). The units of the MU, including Murat, must charge the nearest enemy units which are eligible targets and are not in General Order terrain. If Murat is not stacked with any cavalry then he must immediately, and in a direct ±90° motion if possible, move to the nearest friendly cavalry units and form an MU for the Charge. Murat forms a MU in this manner every turn until a Charge is launched. Murat must remain stacked with the cavalry units participating until the Charge and any resulting Mêlée is resolved. Ignore this event if Murat is not on the map because of a Leader Casualty.",
+      "title": "Murat Impetuous",
+      "text": "Murat decides the moment has come and launches a Grande Charge à outrance, but only if the current turn is later than 9:00 AM. Murat generates a bonus Command Point for himself in addition to his regular one. He and any cavalry units he is stacked with form a MU that turn. The units of the MU, including Murat, must charge the nearest enemy units which are eligible targets and are not in General Order terrain. If Murat is not stacked with any cavalry then he must immediately, and in a direct fashion as possible, move to the nearest friendly cavalry units and form a MU for the Charge. Murat forms a MU in this manner every turn until a Charge is launched. Murat must remain stacked with the cavalry units participating until the Charge and any resulting Mêlée is resolved. Ignore this event if Murat is not on the map because of a Leader Casualty.",
       "effect": "In any event, one Command Point is received at the Army Leader Level.",
-      "note": "NOTE: Players using the Reglement de l'An XXX will have Murat launch a Grand Charge with any cavalry units stacked with or adjacent to Murat."
+      "note": "NOTE: Players using the Réglement de l'An XXX will have Murat launch a Grand Charge with any cavalry units stacked with or adjacent to Murat."
     },
     {
       "dice": "24-46",
-      "title": "Napoleon in Command",
-      "text": "Napoleon feels well enough to climb the Shevardino redoubt for a better view.",
+      "title": "Napoléon in Command",
+      "text": "Napoléon feels well enough to climb the Shevardino redoubt for a better view.",
       "effect": "One Command Point is received at the Army Leader Level."
     },
     {
-      "dice": "51-53",
+      "dice": "51-63",
       "title": "Guard Artillery Released",
-      "text": "Sorbier fumes \"This should have been done an hour ago.\" The Artillerie de la Garde is released (E5.3.6.2).",
+      "text": "Sorbier fumes \"This should have been done an hour ago!\" The Artillerie de la Garde is released (E5.3.6.2).",
       "effect": "In any event, one Command Point is received at the Army Leader Level."
     },
     {
@@ -51,7 +50,7 @@
     {
       "dice": "66",
       "title": "Guard Infantry Released",
-      "text": "The first time a 66 is rolled after the 12:00 noon turn the Young Guard is released. On turns following the release, if Young Guard if a 66 is again rolled the Old Guard is released. Also, regardless of the current time, Napoleon may move during the Leader Turn this turn. [Young Guard Released: Mortier edges closer to the battle under the gleam of his towering bearskin. \"Let them come!\" The Young Guard includes the 1st Division and 2nd Division de la Jeune Garde and the Légion de la Vistule.] [Old Guard Released: The time has come to end this accursed war in a single bold stroke. The Vieille Garde is released.]",
+      "text": "The first time a 66 is rolled after the 12:00 noon turn the Young Guard is released. On turns following the release of the Young Guard if a 66 is again rolled the Old Guard is released. Also, regardless of the current time, Napoléon may move during the Leader Chit this turn. Young Guard Released: Mortier edges closer to the battle under the pretext of dressing the ranks. Napoléon tired of admonishing the eager Maréchal says \"Let them go.\" The Young Guard is released. The Young Guard includes the 1st Division and 2nd Division de la Jeune Garde and the Légion de la Vistule. Old Guard Released: The time has come to end this accursed war in a single bold stroke. The Vieille Garde is released.",
       "effect": "In any event, two Command Points are received at the Army Leader Level."
     }
   ]

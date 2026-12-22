@@ -10,4 +10,4 @@
 - `no_loss`：明确无损，losses 必须为 0。
 - 未提供表、行或单元格：missing，必须说明缺项，不得静默回退为无损。
 
-最小自造表验收见 `tests/core/fire.lua`，覆盖 T02、T13、T21。表值未人工校对前 `status` 保持 `transcribed_needs_proofread`；原始表卡图片不提交。
+最小自造表验收见 `tests/core/fire.lua`，覆盖 T02、T13、T21。表值 `status` 为 `proofread` 表示已对照原卡完成人工校读；原始表卡图片不提交。

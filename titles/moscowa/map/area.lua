@@ -75,7 +75,7 @@ function M.attack(defender, attackers)
     }
 end
 
--- 剧本覆盖：基础库不动，按剧本与日期得到生效值（专规 4.43 同类做法）
+-- 剧本覆盖：基础库不动，按剧本与日期得到生效值（专规 8.1.2/4.8.1 同类做法）
 function M.scenario(id) return dofile("titles/moscowa/scenarios/" .. id .. ".lua") end
 
 local function same_edge(o, hex, side)

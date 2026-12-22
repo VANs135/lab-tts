@@ -1,11 +1,11 @@
-﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
 PC,mos-RU-1c662a0cc39e,RU,骑兵,马里乌波尔骠骑兵团,,14,15,,42,16,,,,,,6,,,,,,,,,"散兵值：（6）
 近战值：42
-士气值：16",2,PC,11/M
+士气值：16",2,PC,11/M,
 PC,mos-RU-9382e06b3bee,RU,骑兵,苏梅骠骑兵团,,14,15,,42,15,,,,,,6,,,,,,,,,"散兵值：（6）
 近战值：42
-士气值：15",2,PC,11/S
+士气值：15",2,PC,11/S,
 PC,mos-RU-2caa946731f8,RU,骑兵,库尔兰龙骑兵团,,11,12,,33,25,,,,,,,,,,,,,,,"近战值：33
-士气值：25",2,PC,9/Co
+士气值：25",2,PC,9/Co,
 PC,mos-RU-4ef597f9f96c,RU,骑兵,奥伦堡龙骑兵团,,11,12,,36,24,,,,,,,,,,,,,,,"近战值：36
-士气值：24",2,PC,9/Or
+士气值：24",2,PC,9/Or,

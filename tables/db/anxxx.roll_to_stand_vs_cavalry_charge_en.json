@@ -4,10 +4,10 @@
   "title_en": "Roll to Stand vs. Cavalry Charge Modifiers Chart (19.6)",
   "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
   "kind": "modifier_list",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "source": {
     "raw": "raw/MK-139_地形效果表.png",
-    "card": "English chart card (30 Years Rules)",
+    "card": "Assault & Melee Table Results / Movement Point Cost Modifiers / Formation Change Cost / General Morale Check Modifiers / Stacking Violation Results",
     "marker": "MK-139",
     "rules": [
       "19.6"
@@ -52,11 +52,11 @@
       "modifier": "-3"
     },
     {
-      "condition": "If Charging across a hexside",
+      "condition": "If Charging across a stream hexside",
       "modifier": "+6"
     },
     {
-      "condition": "When the Target has an Assault marker",
+      "condition": "When the Target has an Assault marker (16.2.6.1)",
       "modifier": "-12"
     }
   ],

@@ -4,7 +4,7 @@
   "title_en": "Cavalry Skirmish Reform Table (12.10.9.1)",
   "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
   "kind": "modifier_list",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "source": {
     "raw": "raw/MK-145_战斗结算表C.png",
     "card": "战斗结算表 ~3~",
@@ -38,7 +38,7 @@
     {
       "condition": "距离冲锋骑兵2格",
       "modifier": "-6",
-      "note": "原文如此：连续两行均印“2格”（-4 / -6），疑似最后一行应为 1 格或邻格，待核原文"
+      "note": "中文表卡（MK-145）最后两行均印“距离冲锋骑兵 2 格”（-4 / -6），照录未擅改"
     }
   ],
   "notes": [

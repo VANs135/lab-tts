@@ -1,5 +1,6 @@
-# -*- coding: utf-8 -*-
-"""按「军(corpsGroup)×口径」对账：弹药车枚数 vs 该军炮兵单位数。"""
+﻿# -*- coding: utf-8 -*-
+"""按「军(corpsGroup)×口径」对账：弹药车枚数 vs 该军炮兵单位数。
+弹药车为编制内通用算子，份数不足复制同图即可，不算缺件；本脚本只揭示数量出入。"""
 import csv, os, collections, sqlite3
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -35,8 +36,12 @@ for r in own:
     art[(r['side'], corps_of(r), cal.get(r['unitId']))] += 1
 
 aaw = collections.Counter()
+missing = []
 for r in lib:
-    if r['类别'] != '弹药车' or '?/?' in r['原文']:
+    if r['类别'] != '弹药车':
+        continue
+    if not r['图案文件'].strip():
+        missing.append(r)
         continue
     _, rest = r['原文'].split(' ', 1)
     corps, cali = rest.split('/')
@@ -61,7 +66,8 @@ for k in sorted(set(A) | set(S)):
     if A[k] != S[k]:
         print(f'  {k[0]} 军={k[1]:5s} 炮兵={A[k]:2d} 弹药车={S[k]:2d}  差 {S[k]-A[k]:+d}')
 
-print('\n合计 炮兵', sum(art.values()), ' 弹药车', sum(aaw.values()))
+print('\n合计 炮兵', sum(art.values()), ' 可用弹药车', sum(aaw.values()))
 print('不匹配的军×口径组', len(bad))
-print('m027 若为 1W/9：', '补齐' if art[('RU', '1W', 9)] - aaw[('RU', '1W', 9)] == 1 else '不补')
-print('m027 若为 IV/8：', art[('FR', 'IV', 8)] - aaw[('FR', 'IV', 8)])
+print('缺图/未计入的 AAW 登记：', [(r['markerId'], r['原文'], r['中文名']) for r in missing] or '无')
+print('注：AAW为编制内通用算子，份数不足直接复制同图；法 IV 8磅已按法 IV 9磅版式生成补图，')
+print('    俄 1W/9磅已复制 m024 同图补足第4枚；法 IV/9磅比9磅炮兵多1枚，为图包内实体备件。')
