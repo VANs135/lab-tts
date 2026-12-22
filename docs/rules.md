@@ -54,6 +54,8 @@
 | 18.14–18.15 弹药、榴弹炮 | 核验补给距离、国籍、口径、路线、禁行边和 ZOI。扣弹、补给、散射和附带损失 | 选固有补给或弹药车、具体来源、榴弹炮攻击模式及目标 | 不替玩家决定资源用途 |
 | 18.15.5、7.5.6 火灾 | 城镇或村庄遭榴弹炮攻击自然 65 或 66 起火，空格也放标记。应用混乱或溃退，不叠加重复起火。重整时先检定士气再逐格掷单骰，5 或 6 灭火 | 随攻击和重整触发，无额外选择 | 不代选炮击地点 |
 
+**弹药车（AAW）口径**　按 5.1.6，开局在场每个炮兵连配 1 枚相邻的 AAW；AAW 属编制内通用算子，图包或存档实物份数不足时直接复制同图补齐，不算缺件。若图包缺少某口径的 AAW 图案，可按同国籍、同口径的既有版式生成补图（如法 IV 8 磅按法 IV 9 磅版式生成）。
+
 ### 骑兵、士气与夜间
 
 | 通规 | 自动 | 半自动 | 不约束 |
@@ -155,6 +157,7 @@
 | 用例 | 实现位置 | 规则依据 |
 |---|---|---|
 | T01 | `core/an_xxx/engine/dice.lua`、`tests/core/dice.lua` | 6.0–6.1 |
+| T02 | `core/an_xxx/engine/fire.lua`、`tests/core/fire.lua` | 15.4（比率列选择、骰点列移与查表；测试用合成表） |
 | T03 | `core/an_xxx/rules/morale.lua`、`tests/core/morale.lua` | 20.1、20.1.2、20.1.3 |
 | T04 | `core/an_xxx/rules/morale.lua`、`tests/core/morale.lua` | 20.1.1 |
 | T05 | `core/an_xxx/rules/morale.lua`、`core/an_xxx/rules/casualty.lua`、`tests/core/morale.lua`、`tests/core/casualty.lua` | 20.1.6、17.3.3、17.3.4 |
@@ -162,10 +165,14 @@
 | T08 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 10.1、10.1.2、10.1.3、10.1.3.2、10.4、10.5、10.5.1.1、12.9.1 |
 | T09 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 15.6、15.6.2、15.6.3、18.8、18.8.1、18.8.2、18.14 |
 | T10 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 19.7、19.7.1、19.7.2、12.9.3 |
+| T13 | `core/an_xxx/engine/fire.lua`、`tests/core/fire.lua` | 突击近战/火力查表中的空白与缺表区分（`blank` ≠ `no_loss` ≠ `missing`；查表引擎部分，预备队与第二轮流程待接） |
+| T14 | `titles/moscowa/map/area.lua`、`tests/titles/moscowa/map.lua` | 4.2.3 工事正面与剧本覆盖（地图样区部分；守军抵抗与防御火力规则待接） |
+| T15 | `titles/moscowa/map/area.lua`、`tests/titles/moscowa/map.lua` | 专规 4.46–4.48 陡坡方向、全体/部分跨陡坡判定（地图样区部分；守方 +6 与接近修正待接） |
 | T16 | `core/an_xxx/rules/night.lua`、`titles/moscowa/rules/night.lua`、`tests/titles/moscowa/night.lua` | 21.1.2、专规 6.12 |
 | T17 | `tts/session.lua`、`tts/panel.lua`、`tests/tts/reactions.lua` | 13.1.1 移动力消耗、11.1.4 违反堆叠上限；越界提示差额，取消／改动不改局面，覆盖记录原因并继续 |
 | T18 | `tts/session.lua`、`tests/tts/reactions.lua` | 14.0–14.2 LOS 由玩家判定、13.1.8 行动权不约束、剧本胜负不约束 |
 | T19 | `titles/moscowa/bindings/roster.lua`、`tests/titles/moscowa/bindings.lua` | 12.1 呈现形式互斥、12.1.2 非自愿拆分、12.1.4 拆分与损失 |
 | T20 | `tts/session.lua`、`tts/panel.lua`、`titles/moscowa/bindings/pending.lua`、`tests/tts/reactions.lua`、`tests/titles/moscowa/bindings.lua` | 接入层约定（撤销、读档、幂等）；不重复的损失副作用见 17.1 |
+| T21 | `core/an_xxx/engine/fire.lua`、`titles/moscowa/map/area.lua`、`tests/core/fire.lua`、`tests/titles/moscowa/map.lua` | 缺表/缺行/缺单元格显式报 `missing`；未标格边返回 `known=false` 且不给坡种（不把未知当平地或零伤亡） |
 
 未列出的编号仍是开发目标。T08–T10 的测试只用虚构编号与合成数据：方阵结成表用自造夹具（`FR`／`RU` 行，`square`／`disorder`／`pgd` 三种结果范围，范围端点只用合法有序双骰 11–66）；19.7.2 重整方阵另用自造距离修正与失败结果夹具；均不含原版表值。影响区的相邻格由调用方传入，地形阻挡以 `allowed = false` 标注，不内置地图。T19 的拆分损失示例（三营团损失 7 点拆为 1/2/2）直接取自 12.1.4 原文示例。T06 的步炮分配取 17.1.1.1 示例（三点损失：步兵 2、炮兵 1），近战例外取 18.10.5；T03 的自然 11 例外取 20.1.3。T17 的超支例取架构文档「已确认的违规处理」（剩 2 MP 走 3 MP，保留原始花费并显示超支 1 MP）；T18 对应规则分工表的「不约束」列。
