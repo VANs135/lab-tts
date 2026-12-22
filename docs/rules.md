@@ -42,7 +42,7 @@
 
 | 通规 | 自动 | 半自动 | 不约束 |
 |---|---|---|---|
-| 15.1–15.5、15.7 射击 | 算射程、弧、密度、火防、合射、列移、骰点和结果。记录环节内射击格和目标格，处理例外 | 玩家点射手、合射者、目标格、多格火力分配，首发射击开局可选 | LOS、射谁、是否漏射 |
+| 15.1–15.5、15.7 射击 | 算射程、弧、密度、火防、合射、列移、骰点和结果。记录环节内射击格和目标格，处理例外。15.3.1 首发射击默认不开，须显式开启才生效 | 玩家点射手、合射者、目标格、多格火力分配，首发射击开局可选 | LOS、射谁、是否漏射 |
 | 15.6 机会射击 | 在原位置和原阵型结算，合并符合条件的火力、减半，临时堆叠只让移动单位承损。炮兵须有弹药但不扣弹 | 提示反应方处理参射范围与需人工判定的条件，强制项只通知 | 玩家判 LOS |
 | 16.1–16.3 宣告突击 | 记宣告时到最近敌军的接近距离、目标、费用、标记，处理空目标和自动推进 | 玩家宣告、选目标、选择突击前撤退或后续目标 | 不代选下一场突击 |
 | 16.4–16.10 突击结算 | 接近与抵抗、同步攻防射击、近战比率、掷骰、撤退、推进、冲力、清理。首轮空白才进入第二轮，最多两轮 | 预备队投入、可选特殊行动、多种推进或撤退去向、老近卫军特殊冲锋 | 不裁定战术优劣 |
@@ -158,7 +158,9 @@
 | T03 | `core/an_xxx/rules/morale.lua`、`tests/core/morale.lua` | 20.1、20.1.2、20.1.3 |
 | T04 | `core/an_xxx/rules/morale.lua`、`tests/core/morale.lua` | 20.1.1 |
 | T05 | `core/an_xxx/rules/morale.lua`、`core/an_xxx/rules/casualty.lua`、`tests/core/morale.lua`、`tests/core/casualty.lua` | 20.1.6、17.3.3、17.3.4 |
+| T02 | `core/an_xxx/engine/fire.lua`、`core/an_xxx/rules/shooting.lua`、`tests/core/fire.lua`、`tests/core/shooting.lua` | 15.4、15.4.3 |
 | T06 | `core/an_xxx/rules/casualty.lua`、`tests/core/casualty.lua` | 17.1.1、17.1.1.1、17.1.2、17.2.1–17.2.4、18.10.5 |
+| T07 | `core/an_xxx/rules/shooting.lua`、`core/an_xxx/engine/fire.lua`、`tests/core/shooting.lua` | 15.1–15.5、15.7（15.7.1 第 2、3 项由核心改判，第 1、4 项由表格声明）；15.3.1 首发射击为可选开关 |
 | T08 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 10.1、10.1.2、10.1.3、10.1.3.2、10.4、10.5、10.5.1.1、12.9.1 |
 | T09 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 15.6、15.6.2、15.6.3、18.8、18.8.1、18.8.2、18.14 |
 | T10 | `core/an_xxx/rules/opportunity.lua`、`tests/core/opportunity.lua` | 19.7、19.7.1、19.7.2、12.9.3 |
@@ -169,3 +171,5 @@
 | T20 | `tts/session.lua`、`tts/panel.lua`、`titles/moscowa/bindings/pending.lua`、`tests/tts/reactions.lua`、`tests/titles/moscowa/bindings.lua` | 接入层约定（撤销、读档、幂等）；不重复的损失副作用见 17.1 |
 
 未列出的编号仍是开发目标。T08–T10 的测试只用虚构编号与合成数据：方阵结成表用自造夹具（`FR`／`RU` 行，`square`／`disorder`／`pgd` 三种结果范围，范围端点只用合法有序双骰 11–66）；19.7.2 重整方阵另用自造距离修正与失败结果夹具；均不含原版表值。影响区的相邻格由调用方传入，地形阻挡以 `allowed = false` 标注，不内置地图。T19 的拆分损失示例（三营团损失 7 点拆为 1/2/2）直接取自 12.1.4 原文示例。T06 的步炮分配取 17.1.1.1 示例（三点损失：步兵 2、炮兵 1），近战例外取 18.10.5；T03 的自然 11 例外取 20.1.3。T17 的超支例取架构文档「已确认的违规处理」（剩 2 MP 走 3 MP，保留原始花费并显示超支 1 MP）；T18 对应规则分工表的「不约束」列。
+
+T07 的验收只用自造表：最小比率列集（`1:3`／`1:1`／`2.5:1`／`10:1`）、自造火力值与火防行、自造密度档，不含原版表值。15.3.1 首发射击是 15.x 里唯一的「可选」条文，按显式开关 `opts.optional.first_fire = true` 启用，默认（含 `opts` 缺省、`optional = {}`）一律走标准流程；开启与关闭各有用例，且开启不改变未开启者的既有结果。开关位置、取值、默认值、未知规则名与非法取值的处理见 `core/an_xxx/contracts/README.md`。
