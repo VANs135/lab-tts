@@ -1,7 +1,100 @@
--- Composition root. The builder injects the selected modules.
--- 纯 Lua 模块在这里装配；真实 TTS 回调由生成包顶层包装函数转入 onGlobalEvent，
--- 已有 Global 回调由包装函数保留并继续分发。
-return function(dice, night, policy, tts)
+-- Composition root and data entry. The builder injects the selected modules and
+-- a bundle table; this layer never opens files or touches a TTS save.
+local function parseCsv(text)
+    if text:sub(1, 3) == "\239\187\191" then
+        text = text:sub(4)
+    end
+    local records, row, field = {}, {}, {}
+    local inQuotes = false
+    local function addField()
+        row[#row + 1] = table.concat(field)
+        field = {}
+    end
+    local function addRecord()
+        addField()
+        if not (#row == 1 and row[1] == "") then
+            records[#records + 1] = row
+        end
+        row = {}
+    end
+    local i, n = 1, #text
+    while i <= n do
+        if inQuotes then
+            local q = text:find('"', i, true)
+            if not q then
+                field[#field + 1] = text:sub(i)
+                i = n + 1
+            else
+                if q > i then
+                    field[#field + 1] = text:sub(i, q - 1)
+                end
+                if text:sub(q + 1, q + 1) == '"' then
+                    field[#field + 1] = '"'
+                    i = q + 2
+                else
+                    inQuotes = false
+                    i = q + 1
+                end
+            end
+        else
+            local p = text:find('[,"\r\n]', i)
+            if not p then
+                field[#field + 1] = text:sub(i)
+                i = n + 1
+            else
+                if p > i then
+                    field[#field + 1] = text:sub(i, p - 1)
+                end
+                local ch = text:sub(p, p)
+                if ch == '"' then
+                    if #field == 0 then
+                        inQuotes = true
+                    else
+                        field[#field + 1] = '"'
+                    end
+                    i = p + 1
+                elseif ch == ',' then
+                    addField()
+                    i = p + 1
+                else
+                    if ch == '\r' and text:sub(p + 1, p + 1) == '\n' then
+                        i = p + 2
+                    else
+                        i = p + 1
+                    end
+                    addRecord()
+                end
+            end
+        end
+    end
+    if inQuotes then
+        error("unterminated quoted CSV field")
+    end
+    if #field > 0 or #row > 0 then
+        addRecord()
+    end
+    local headers = records[1] or {}
+    local rows = {}
+    for r = 2, #records do
+        local record = records[r]
+        local obj = {}
+        local count = math.max(#headers, #record)
+        for c = 1, count do
+            local key = headers[c]
+            if key == nil or key == "" then
+                key = tostring(c)
+            end
+            if obj[key] == nil then
+                obj[key] = record[c] or ""
+            end
+        end
+        rows[#rows + 1] = obj
+    end
+    return { headers = headers, rows = rows, count = #rows }
+end
+
+-- Composition root. The builder injects selected modules and packaged data.
+return function(dice, night, policy, tts, bundle)
     local api = {}
     api.shiftRoll = dice.shift
 
@@ -9,71 +102,197 @@ return function(dice, night, policy, tts)
         return night.cavalry(unit, policy)
     end
 
-    if tts then
-        api.session = tts.session
-        api.panel = tts.panel
-        api.opportunity = tts.opportunity
-        api.fire = tts.fire
-        api.shooting = tts.shooting
-        api.artillery = tts.artillery
-        api.coords = tts.coords
-        api.adapter = tts.adapter
-        api.roster = tts.roster
-        api.pending = tts.pending
-        api.titleBindings = tts.bindings or {}
-        api.adapterInstance = nil
-        api.pendingLoad = nil
+    local meta = bundle and bundle.meta or {
+        id = "unknown",
+        title = "unknown",
+        displayName = "unknown",
+        api = 1,
+        dataPath = "",
+    }
+    local files = bundle and bundle.files or {}
+    local documents = bundle and bundle.documents or {}
+    local index = bundle and bundle.index or {}
+    local csvCache = {}
 
-        -- TTS 在 Global 加载后立即调用 onLoad；若适配器尚未安装，先留住存档串，
-        -- 等 createAdapter 拿到 roster 状态后再恢复，不丢待决决定与骰点。
-        function api.onGlobalEvent(name, ...)
-            local instance = api.adapterInstance
-            if not instance then
-                if name == "onLoad" then
-                    local saved = ...
-                    if saved ~= nil and saved ~= "" then
-                        api.pendingLoad = saved
-                    end
+    api.meta = meta
+    api.id = meta.id
+    api.title = meta.title or meta.id
+    api.displayName = meta.displayName or meta.id
+    api.dataPath = meta.dataPath or ""
+    api.NULL = bundle and bundle.null or nil
+    api.files = files
+    api.documents = documents
+    api.index = index
+
+    local function resolve(path)
+        if type(path) ~= "string" or path == "" then
+            return nil
+        end
+        path = path:gsub("^%./", "")
+        if files[path] ~= nil or documents[path] ~= nil then
+            return path
+        end
+        if api.dataPath ~= "" then
+            local candidate = api.dataPath .. "/" .. path
+            if files[candidate] ~= nil or documents[candidate] ~= nil then
+                return candidate
+            end
+        end
+        return nil
+    end
+
+    function api.text(path)
+        local key = resolve(path)
+        if not key then
+            return nil
+        end
+        return files[key]
+    end
+
+    function api.json(path)
+        local key = resolve(path)
+        if not key then
+            return nil
+        end
+        return documents[key]
+    end
+
+    function api.csv(path)
+        local key = resolve(path)
+        if not key then
+            return nil, "missing file " .. tostring(path)
+        end
+        local cached = csvCache[key]
+        if cached ~= nil then
+            return cached
+        end
+        local raw = files[key]
+        if raw == nil then
+            return nil, "not a text file " .. tostring(path)
+        end
+        local ok, parsed = pcall(parseCsv, raw)
+        if not ok then
+            return nil, parsed
+        end
+        csvCache[key] = parsed
+        return parsed
+    end
+
+    api.tables = {}
+    for _, entry in ipairs(index) do
+        if entry.kind == "tables" and entry.format == "json" then
+            local doc = documents[entry.path]
+            if doc ~= nil then
+                local stem = entry.path:match("([^/]+)%.json$")
+                if stem and api.tables[stem] == nil then
+                    api.tables[stem] = doc
                 end
-                return nil
             end
-            return instance:dispatch(name, ...)
         end
+    end
+    -- Only fill missing IDs: a compatibility/derived document sharing an ID
+    -- with a real table file must not overwrite that file's stem entry.
+    for _, entry in ipairs(index) do
+        if entry.kind == "tables" and entry.format == "json" then
+            local doc = documents[entry.path]
+            if type(doc) == "table" and type(doc.id) == "string"
+                    and api.tables[doc.id] == nil then
+                api.tables[doc.id] = doc
+            end
+        end
+    end
 
-        -- 注入作品常量（格网、锚点、容差）与运行期依赖（roster、state、runtime），
-        -- 创建适配器实例并作为 Global 事件的统一收件人。
-        function api.createAdapter(opts)
-            opts = opts or {}
-            local bindings = opts.bindings or api.titleBindings or {}
-            local merged = {}
-            for k, v in pairs(opts) do
-                merged[k] = v
-            end
-            merged.coords = merged.coords or api.coords
-            merged.bindings = bindings
-            if merged.grid == nil then
-                merged.grid = bindings.grid
-            end
-            if merged.anchors == nil then
-                merged.anchors = bindings.anchors
-            end
-            if merged.edgeTolerance == nil then
-                merged.edgeTolerance = bindings.edgeTolerance
-            end
-            local instance = api.adapter.new(merged)
-            api.adapterInstance = instance
-            if api.pendingLoad ~= nil then
-                local saved = api.pendingLoad
-                api.pendingLoad = nil
-                local ok, loaded = pcall(instance.onLoad, instance, saved)
-                instance.bootLoad = ok and loaded or { ok = false, reason = tostring(loaded) }
-            end
-            return instance
-        end
+    function api.table(id)
+        return api.tables[id]
+    end
 
-        function api.installAdapter(opts)
-            return api.createAdapter(opts)
+    api.data = {
+        tables = api.tables,
+        files = files,
+        documents = documents,
+        index = index,
+    }
+
+    api.modules = {}
+    if tts then
+        for name, value in pairs(tts) do
+            api[name] = value
+            api.modules[name] = value
         end
+    end
+    api.titleBindings = tts and tts.bindings or {}
+    api.adapterInstance = nil
+    api.pendingLoad = nil
+
+    local eventAliases = {
+        onObjectPickUp = "onObjectPickedUp",
+        onObjectDrop = "onObjectDropped",
+    }
+    local function canonicalEvent(name)
+        return eventAliases[name] or name
+    end
+
+    api.handlers = {}
+    function api.onEvent(name, handler)
+        api.handlers[canonicalEvent(name)] = handler
+    end
+
+    function api.onGlobalEvent(name, ...)
+        local key = canonicalEvent(name)
+        local instance = api.adapterInstance
+        if not instance and key == "onLoad" then
+            local saved = ...
+            if saved ~= nil and saved ~= "" then
+                api.pendingLoad = saved
+            end
+        end
+        local result = nil
+        local handler = api.handlers[key]
+        if type(handler) == "function" then
+            result = handler(...)
+        end
+        if instance then
+            local dispatched = instance:dispatch(key, ...)
+            if result == nil then
+                result = dispatched
+            end
+        end
+        return result
+    end
+
+    -- 注入作品常量（格网、锚点、容差）与运行期依赖（roster、state、runtime），
+    -- 创建适配器实例并作为 Global 事件的统一收件人。
+    function api.createAdapter(opts)
+        opts = opts or {}
+        local bindings = opts.bindings or api.titleBindings or {}
+        local merged = {}
+        for k, v in pairs(opts) do
+            merged[k] = v
+        end
+        merged.coords = merged.coords or api.coords
+        merged.bindings = bindings
+        if merged.grid == nil then
+            merged.grid = bindings.grid
+        end
+        if merged.anchors == nil then
+            merged.anchors = bindings.anchors
+        end
+        if merged.edgeTolerance == nil then
+            merged.edgeTolerance = bindings.edgeTolerance
+        end
+        local instance = api.adapter.new(merged)
+        api.adapterInstance = instance
+        if api.pendingLoad ~= nil then
+            local saved = api.pendingLoad
+            api.pendingLoad = nil
+            local ok, loaded = pcall(instance.onLoad, instance, saved)
+            instance.bootLoad = ok and loaded or { ok = false, reason = tostring(loaded) }
+        end
+        return instance
+    end
+
+    function api.installAdapter(opts)
+        return api.createAdapter(opts)
     end
 
     return api

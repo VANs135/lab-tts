@@ -28,7 +28,7 @@ python tools/build.py --title moscowa
 lua tests/run.lua
 ```
 
-生成的 `dist/moscowa/Global.lua` 仅验证装配。不要覆盖自己的 TTS 存档。已实现的测试覆盖 T01–T06、T08–T10、T13–T21（T07、T11、T12、T22 仍是开发目标），逐项实现位置见 [规则与验收用例](docs/rules.md) 的「已实现用例与规则依据」。
+生成的 `dist/moscowa/Global.lua` 已包含装配模块、表格／单位／地图／剧本等文本数据入口与真实 TTS 回调包装，可粘贴进自己的 TTS 存档副本测试；不要覆盖自己的 TTS 存档，也不要覆盖非构建生成的文件。已实现的测试覆盖 T01–T06、T08–T10、T13–T21（T07、T11、T12、T22 仍是开发目标），逐项实现位置见 [规则与验收用例](docs/rules.md) 的「已实现用例与规则依据」。
 
 ## 规则边界
 

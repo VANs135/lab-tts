@@ -25,7 +25,6 @@ class TtsLayerTest(unittest.TestCase):
         self.assertIn("opts.runtime", text)
         self.assertIn("runtime.getObject", text)
         self.assertIn("runtime.place", text)
-        # 存档只由 onSave/onLoad 处理，不得调用任何“写入/覆盖存档”的接口。
         lowered = text.lower()
         for forbidden in ("steam", "autosave", "writefile", "savefile", "filesystem", "removefile"):
             self.assertNotIn(forbidden, lowered)
@@ -37,19 +36,21 @@ class TtsLayerTest(unittest.TestCase):
             "local panel = ",
             "local coords = ",
             "local adapter = ",
-            "local roster = ",
-            "local pending = ",
             "local bindings = ",
             "local opportunity = ",
             "local fire = ",
             "local shooting = ",
             "local artillery = ",
-            "LAB = compose(dice, night, policy, { session = session, panel = panel,",
-            " opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery,",
-            " coords = coords, adapter = adapter, bindings = bindings,",
-            " roster = roster, pending = pending })",
-            "function onLoad(",
-            "function onSave(",
+            "local roster = ",
+            "local pending = ",
+            "local assault = ",
+            "local bundle = {",
+            "LAB = compose(dice, night, policy, { session = session, panel = panel,"
+            " opportunity = opportunity, fire = fire, shooting = shooting,"
+            " artillery = artillery, coords = coords, adapter = adapter,"
+            " bindings = bindings, assault = assault, pending = pending, roster = roster }, bundle)",
+            "function onLoad(saved_state)",
+            "function onSave()",
             "function onObjectPickedUp(player_color, object)",
             "function onObjectDropped(player_color, object)",
             "function onClick(player_color, object, pointer)",
@@ -62,6 +63,18 @@ class TtsLayerTest(unittest.TestCase):
         ):
             self.assertIn(needle, lua)
         self.assertNotIn("dofile(", lua)
+        self.assertNotIn('LAB.onGlobalEvent("onObjectDrop"', lua)
+        self.assertIn(
+            'function onSave()\n'
+            '    local result = nil\n'
+            '    if LAB and LAB.onGlobalEvent then result = LAB.onGlobalEvent("onSave") end\n'
+            '    local previous = nil\n'
+            '    if type(labPrev_onSave) == "function" then previous = labPrev_onSave() end\n'
+            '    if result ~= nil then return result end\n'
+            '    return previous\n'
+            'end',
+            lua,
+        )
 
     def test_title_bindings_carry_map_constants_not_saves(self):
         path = ROOT / "titles" / "moscowa" / "bindings" / "tts.lua"

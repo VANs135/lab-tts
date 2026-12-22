@@ -2,7 +2,7 @@
 
 桌面交互、面板与保存恢复。对应验收 **T17、T18、T19、T20、T21**（见 [规则与验收用例](../../docs/rules.md)）。
 
-本层是纯 Lua 的会话、坐标与面板构造，不直接读 TTS 全局对象；由 `global.lua` 装配进 `Global.lua`。真实 TTS 回调只在 `adapter.lua` 内经注入的 `runtime` 访问物件与广播，其他模块不引用任何作品名或目录。
+本层是纯 Lua 的会话、坐标与面板构造，不直接读 TTS 全局对象；由 `global.lua` 装配进 `Global.lua`。真实 TTS 回调只在 `adapter.lua` 内经注入的 `runtime` 访问物件与广播，其他模块不引用任何作品名或目录。通规 (`core/`) 不依赖本层。
 
 ## 文件
 
@@ -12,7 +12,7 @@
 | `panel.lua` | 把 `session` 的结果渲染为 TTS XML 面板；分发模拟回调（option／supply／ack） |
 | `coords.lua` | 至少三个不共线锚点的图板仿射变换；TTS 世界坐标 → 图板局部（图面像素）→ 格号；路线与跨缝邻格 |
 | `adapter.lua` | 真实 TTS 事件适配：选子、落子、逐格移动状态机、GUID↔实例绑定／重绑、公开日志、onSave／onLoad |
-| `global.lua` | 装配根：`LAB.session`、`LAB.panel`、`LAB.opportunity`（通规 10／15.6／18.8／18.14／19.7 的纯函数，源码在 `core/an_xxx/rules/opportunity.lua`）、`LAB.coords`、`LAB.adapter`、`LAB.roster`、`LAB.pending`、`LAB.installAdapter`、`LAB.onGlobalEvent`，以及原有的 `LAB.shiftRoll`、`LAB.nightCavalry` |
+| `global.lua` | 装配根与数据入口：`LAB.session`、`LAB.panel`、`LAB.opportunity`（通规 10／15.6／18.8／18.14／19.7 的纯函数，源码在 `core/an_xxx/rules/opportunity.lua`）、`LAB.coords`、`LAB.adapter`、`LAB.roster`、`LAB.pending`、`LAB.installAdapter`、`LAB.onGlobalEvent`、`LAB.shiftRoll`、`LAB.nightCavalry`，以及注入包的数据和标题模块入口 |
 
 ## 真实 TTS 事件
 
@@ -68,6 +68,15 @@
 | `adapter:bind / rebind` | `guid`、`instanceId`、重绑选项 `{confirm=true}` | 绑定结果；歧义重绑先要求确认，确认后保留兵力／损失 |
 | `adapter:onSave / onLoad` | —／存档字符串 | 序列化／恢复动态记录；不写存档 |
 | `LAB.installAdapter(opts)`／`LAB.onGlobalEvent(name, ...)` | roster 状态与 runtime；TTS 回调名 | 真实 Global 事件统一入口 |
+| `LAB.meta` / `LAB.displayName` / `LAB.dataPath` | — | 构建包的作品元信息、显示名与默认数据路径前缀 |
+| `LAB.table(id)` / `LAB.tables` | 表 ID 或 `tables/db/<id>.json` 的文件名主干 | 已解析的表格 JSON（不含本地来源路径） |
+| `LAB.text(path)` / `LAB.json(path)` | 包内路径，或相对 `LAB.dataPath` 的路径 | 原始文本／解析后的 JSON 文档 |
+| `LAB.csv(path)` | 同上 | `{headers, rows, count}`；行是以表头为键的记录 |
+| `LAB.onEvent(name, fn)` / `LAB.onGlobalEvent(name, ...)` | 事件名与处理函数 | 装配层分发入口；生成包顶层回调统一转发到这里并保留旧回调 |
+
+## 打包数据与回调
+
+`tools/build.py` 按作品 `manifest.json` 把选定文本／表数据嵌入 `Global.lua`：`LAB.files` 保留文本、`LAB.documents` 保留解析后的 JSON、`LAB.index` 列出条目；数据可配置在 manifest，图片、PDF、原始存档会在构建时被拒绝。生成的顶层 `onLoad / onSave / onObjectPickedUp / onObjectDropped / onClick` 包装统一经过 `LAB.onGlobalEvent`，并兼容 `onObjectPickUp / onObjectDrop` 拼写；若包内原有同名回调存在，会继续调用。
 
 ## 验收对照
 
@@ -75,7 +84,7 @@
 - **T18** 玩家自行更换行动单位、判定视线、推进到剧本末回合：不设行动权锁、不出现 LOS 对话框、不自动判定胜负。
 - **T20** 模拟 `choice`、`missing`、`done` 三类结果驱动 XML 面板与回调：保存再加载回到同一决定与待恢复步骤；重复点击、重掷、重扣弹只生效一次；标记丢失后修复不重算。
 
-测试见 `tests/tts/reactions.lua`、`tests/tts/adapter.lua` 与 `tests/test_tts.py`。本地验证：
+测试见 `tests/tts/reactions.lua`、`tests/tts/adapter.lua`、`tests/tts/global.lua` 与 `tests/test_tts.py`。本地验证：
 
 ```sh
 python -m unittest discover -s tests -p "test_*.py"
