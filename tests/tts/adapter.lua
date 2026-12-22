@@ -355,6 +355,12 @@ local chosen = "035.030"
 local pickedHex = assert(restored:confirmDrop({ hex = chosen }))
 yes(pickedHex.ok and pickedHex.kind == "free" and pickedHex.to == chosen, "confirmed ambiguous hex commits free position")
 eq(restored.positions[freeGuid], chosen, "confirmed position stored")
+local chosenWorld = worldAt(chosen)
+local lastPlaced = freshRuntime.placed[#freshRuntime.placed]
+yes(lastPlaced ~= nil, "confirmed ambiguous drop calls runtime.place")
+eq(lastPlaced.hex, chosen, "confirmed ambiguous drop places object at chosen hex")
+near(lastPlaced.world.x, chosenWorld.x, 1e-5, "confirmed ambiguous drop places object at chosen hex x")
+near(lastPlaced.world.z, chosenWorld.z, 1e-5, "confirmed ambiguous drop places object at chosen hex z")
 local rejectHex = restored:onDrop("FR", objects[freeGuid], boardWorld((c1.x + c2.x) / 2, (c1.y + c2.y) / 2))
 yes(rejectHex.ambiguous, "ambiguous again")
 local badChoice = restored:confirmDrop({ hex = "034.031" })
@@ -392,5 +398,102 @@ end
 -- 未知事件名被拒绝。
 local unknown = adapter:dispatch("onSomethingElse", "FR", objects["tst-guid-01"])
 yes(not unknown.ok and unknown.reason:find("unknown event"), "unknown TTS event refused")
+
+-- ⑥ 审查回归：中断门禁、终点判定、步骤日志玩家、过期路线与歧义确认物理落位 -------
+
+local regObjects = {}
+local regRuntime = { placed = {}, broadcasts = {} }
+function regRuntime.getObject(guid)
+    return regObjects[guid]
+end
+function regRuntime.broadcast(text)
+    regRuntime.broadcasts[#regRuntime.broadcasts + 1] = text
+end
+function regRuntime.place(guid, world, hex)
+    regRuntime.placed[#regRuntime.placed + 1] = { guid = guid, world = { x = world.x, z = world.z }, hex = hex }
+    if regObjects[guid] then
+        regObjects[guid]._world = world
+    end
+end
+local regGuid = "tst-guid-77"
+regObjects[regGuid] = makeObject(regGuid, worldAt("010.010"))
+local function newRegAdapter(positions, onStep)
+    return adapterModule.new({
+        coords = coords,
+        grid = G,
+        anchors = anchors,
+        runtime = regRuntime,
+        positions = positions,
+        onMoveStep = onStep,
+    })
+end
+
+-- 移动步骤公开日志必须带行动玩家；中断期间不得继续落子推进。
+local intCalls = 0
+local intAdapter = newRegAdapter({ [regGuid] = "010.010" }, function(_step)
+    intCalls = intCalls + 1
+    if intCalls == 1 then
+        return { pending = { id = "reg-react-01", roll = 43 } }
+    end
+end)
+yes(intAdapter:declareMove("FR", { id = "reg-int", guid = regGuid, side = "FR" }).ok, "declare interrupted regression move")
+regObjects[regGuid]._world = worldAt("011.011")
+local intStep = intAdapter:onDrop("FR", regObjects[regGuid])
+yes(intStep.ok and intStep.kind == "move" and intStep.status == "interrupted", "step interrupted by pending reaction")
+local stepPlayer
+for _, entry in ipairs(intAdapter:logEntries()) do
+    if entry.event == "move.step" then
+        stepPlayer = entry.player
+    end
+end
+eq(stepPlayer, "FR", "move.step public log keeps player")
+regObjects[regGuid]._world = worldAt("012.012")
+local blocked = intAdapter:onDrop("FR", regObjects[regGuid])
+yes(not blocked.ok and blocked.reason:find("interrupted"), "drop rejected while interrupted")
+eq(intAdapter.positions[regGuid], "011.011", "interrupted drop does not move position")
+eq(intAdapter.action.current, "011.011", "interrupted drop does not advance action")
+eq(intAdapter.action.status, "interrupted", "interrupted status preserved")
+eq(intCalls, 1, "interrupted drop does not invoke move step callback")
+local restoredBack = regObjects[regGuid]:getPosition()
+local currentWorld = worldAt("011.011")
+near(restoredBack.x, currentWorld.x, 1e-5, "rejected drop returns physical object x")
+near(restoredBack.z, currentWorld.z, 1e-5, "rejected drop returns physical object z")
+
+-- 抵达声明终点后遇反应：恢复即结束，不得继续越界移动。
+local destCalls = 0
+local destAdapter = newRegAdapter({ [regGuid] = "010.010" }, function(_step)
+    destCalls = destCalls + 1
+    if destCalls == 1 then
+        return { pending = { id = "reg-react-02" } }
+    end
+end)
+yes(destAdapter:declareMove("FR", { id = "reg-dest", guid = regGuid, side = "FR", to = "011.011" }).ok,
+    "declare destination regression move")
+regObjects[regGuid]._world = worldAt("011.011")
+local arrived = destAdapter:onDrop("FR", regObjects[regGuid])
+yes(arrived.ok and arrived.status == "interrupted", "reaction interrupts arrival at destination")
+local destResume = destAdapter:resumeMove()
+yes(destResume.ok and destResume.status == "done", "resume at destination finishes move")
+eq(destAdapter.mode, "free", "finished destination move returns to free mode")
+regObjects[regGuid]._world = worldAt("012.012")
+local passedEnd = destAdapter:onDrop("FR", regObjects[regGuid])
+yes(passedEnd.ok and passedEnd.kind == "free" and not passedEnd.declared, "drop past finished destination is free placement")
+eq(destAdapter.action.status, "done", "finished action stays done")
+
+-- 待确认预览被新的相邻落子取代：不得确认过期路线或重复触发步骤。
+local staleCalls = {}
+local staleAdapter = newRegAdapter({ [regGuid] = "010.010" }, function(step)
+    staleCalls[#staleCalls + 1] = step
+end)
+yes(staleAdapter:declareMove("FR", { id = "reg-stale", guid = regGuid, side = "FR" }).ok, "declare stale preview move")
+regObjects[regGuid]._world = worldAt("012.012")
+local farPreview = staleAdapter:onDrop("FR", regObjects[regGuid])
+yes(farPreview.ok and farPreview.kind == "preview" and farPreview.needsConfirm, "far drop creates preview")
+regObjects[regGuid]._world = worldAt("011.011")
+local adjacent = staleAdapter:onDrop("FR", regObjects[regGuid])
+yes(adjacent.ok and adjacent.kind == "move" and adjacent.to == "011.011", "adjacent drop supersedes preview")
+eq(#staleCalls, 1, "superseded preview does not trigger extra step callback")
+local staleConfirm = staleAdapter:confirmRoute()
+yes(not staleConfirm.ok and staleConfirm.reason:find("no preview"), "superseded preview cannot be confirmed")
 
 print("PASS: Issue #25 TTS adapter -- anchors/world->board->hex, selection vs declaration, free drop, move state machine, preview/interrupt, save/load, bindings")

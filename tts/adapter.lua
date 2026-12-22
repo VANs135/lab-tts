@@ -803,7 +803,7 @@ function M:_step(guid, from, to, target)
     end
     self:_log("move.step", {
         actionId = stepRecord.actionId,
-        player = self.held and self.held.player or nil,
+        player = (action and action.player) or (self.held and self.held.player) or nil,
         guid = guid,
         from = from,
         to = to,
@@ -821,6 +821,15 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
     if not action or not contains(self:_actionGuids(action), guid) then
         return self:_freeDrop(player, guid, from, hex)
     end
+    if action.status == "interrupted" then
+        return fail("move interrupted; resolve pending reaction first", {
+            actionId = action.id,
+            status = action.status,
+            pending = action.pending and deepcopy(action.pending) or nil,
+        })
+    end
+    -- 新的落子会取代旧预览，避免确认时执行过期路线。
+    self.preview = nil
     if not from then
         from = action.current or action.from
     end
@@ -916,6 +925,22 @@ function M:onDrop(player, object, world)
         })
     end
     local hex = located.hex
+    local action = self:_actionActive()
+    if action and action.status == "interrupted" and contains(self:_actionGuids(action), guid) then
+        local current = self.positions[guid] or from
+        if current then
+            self:_placeObject(guid, current)
+        end
+        return fail("move interrupted; resolve pending reaction first", {
+            guid = guid,
+            actionId = action.id,
+            status = action.status,
+            pending = action.pending and deepcopy(action.pending) or nil,
+        })
+    end
+    if self.preview and self.preview.guid == guid then
+        self.preview = nil
+    end
     if located.ambiguous then
         local p = self:_preview("ambiguous", player, guid, from, hex, {
             ambiguous = true,
@@ -930,7 +955,6 @@ function M:onDrop(player, object, world)
         self:_restoreAfterPreview(guid, from)
         return p
     end
-    local action = self:_actionActive()
     if action and contains(self:_actionGuids(action), guid) then
         return self:_moveDrop(player, guid, from, hex, point, located)
     end
@@ -1056,9 +1080,16 @@ function M:resumeMove()
         return fail("no move action")
     end
     if action.status == "interrupted" then
-        action.status = "moving"
-        self.mode = "move"
-        self:_log("move.resume", { actionId = action.id, player = self.action.player })
+        local destination = action.destination or action.to
+        if destination and action.current == destination then
+            -- 已抵达声明终点时，反应结算后直接结束该次移动，不得继续越界。
+            action.status = "done"
+            self.mode = "free"
+        else
+            action.status = "moving"
+            self.mode = "move"
+        end
+        self:_log("move.resume", { actionId = action.id, player = self.action.player, status = action.status })
     end
     return { ok = true, actionId = action.id, status = action.status }
 end
@@ -1108,6 +1139,15 @@ function M:confirmRoute(opts)
         return fail("no preview to confirm")
     end
     local p = self.preview
+    local currentPos = self.positions[p.guid]
+    if p.from and currentPos and currentPos ~= p.from then
+        self.preview = nil
+        return fail("preview is stale; unit position changed", {
+            guid = p.guid,
+            from = p.from,
+            current = currentPos,
+        })
+    end
     if p.ambiguous or p.previewKind == "ambiguous" then
         local targetHex = opts.hex or p.to
         if p.candidates and #p.candidates > 0 and not contains(p.candidates, targetHex) then
@@ -1118,7 +1158,12 @@ function M:confirmRoute(opts)
         if action and contains(self:_actionGuids(action), p.guid) then
             return self:_moveDrop(p.player, p.guid, p.from, targetHex, p.world, nil)
         end
-        return self:_freeDrop(p.player, p.guid, p.from, targetHex, "confirmed ambiguous hex")
+        local res = self:_freeDrop(p.player, p.guid, p.from, targetHex, "confirmed ambiguous hex")
+        if res and res.ok then
+            -- 预览阶段已把桌面物件退回旧格，确认后必须同步把物件放回所选候选格。
+            self:_placeObject(p.guid, targetHex)
+        end
+        return res
     end
     local action = self.action
     if not action or action.id ~= p.actionId then
