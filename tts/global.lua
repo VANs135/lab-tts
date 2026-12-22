@@ -13,6 +13,7 @@ return function(dice, night, policy, tts)
         api.opportunity = tts.opportunity
         api.fire = tts.fire
         api.shooting = tts.shooting
+        api.artillery = tts.artillery
     end
 
     return api
