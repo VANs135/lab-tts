@@ -29,7 +29,7 @@
 | `opportunity.opportunityFire(spec)`／`defensiveFire(spec)`／`fire(spec)` | `attackers`（`unit`、`kind`、`base_firepower`、炮兵另需 `artillery_state`、`has_ammo`）、`adjacent` | 有效火力（机会射击合计后 ½，防御射击原值）、`effective_value`、`column_shift`（有放列炮兵参与且目标相邻时 +2，即 18.8.1 的右移两列）、`ammo_spent`／`ammo_consumed`（机会射击不扣，防御射击扣 1）、`used`、`blocked`、`prompts`（如 `artillery_no_ammo_supply`、`artillery_limbered`、`cavalry_has_no_firepower`） |
 | `opportunity.squarePrompt(spec)` | `move`（`id`、`kind` 自愿／冲锋／非自愿、`charge_id`、`cavalry.side`；冲锋移动只需 `id`／`charge_id` 之一，按 `charge_id` 去重）、`infantry` 列表（`unit`、`side`、`kind`、`formation`、`strength`、`distance`、`state`（`disorder` 不得结方阵，19.3）、`los`、`limbered_artillery_stacked`）、可选 `attempts` | `prompt` 是否有提醒；`candidates`（模式 `square`／`reformed_square`、`needs_los`、`eligible`、`can_attempt`）与 `excluded`（逐项原因）。LOS 由玩家判定，`los` 未给时只提醒不自动计算；非自愿移动不提醒 |
 | `opportunity.recordSquareAttempt(attempts, unitId, move)` | 尝试列表、单位、移动或冲锋（冲锋按 `charge_id` 去重） | 登记或 `duplicate = true` |
-| `opportunity.squareTable(spec)` | `table`（`id`、`version`、`cells[nationality][distance] = {kind}`）、`nationality`、`distance`（1–4）、`dice`、`dice_shift`、`mode`（`square`／`reformed`） | status=`result`／`missing`／`invalid`、`outcome`（`square`／`disorder`／`pgd`）、`formed`／`disordered`／`pgd`、修正骰点与依据条款（19.7.1／19.7.2）。缺行、缺格、越界显式报缺，不推断 |
+| `opportunity.squareTable(spec)` | `table`（`id`、`version`、`cells[nationality][distance] = {kind}`）、`nationality`、`distance`（1–4）、`dice`、`dice_shift`、`mode`（`square`／`reformed`） | status=`result`／`missing`／`invalid`、`outcome`（`square`／`disorder`／`pgd`）、`formed`／`disordered`／`pgd`、修正骰点与依据条款（19.7.1／19.7.2）。缺行、缺格显式报缺；修正后骰点超过 66 按方阵结成表表注钳为 66（`trace.dice_clamped = "above_66"`），低于 11 显式报缺 `dice_shift_out_of_range`，不推断 |
 
 ## 火力查表输入
 
