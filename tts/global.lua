@@ -11,6 +11,8 @@ return function(dice, night, policy, tts)
         api.session = tts.session
         api.panel = tts.panel
         api.opportunity = tts.opportunity
+        api.fire = tts.fire
+        api.shooting = tts.shooting
     end
 
     return api
