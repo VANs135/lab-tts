@@ -1,5 +1,8 @@
 -- Generic fire-ratio column selection and injected-table lookup.
 -- No title-specific values or TTS objects belong in this module.
+--
+-- Public helpers reused by rules/shooting.lua (15.4–15.5): the ordered-dice shift must stay
+-- in one place, so the shooting flow calls M.shift_dice instead of re-deriving 36-grid indices.
 local M = {}
 
 local function result(status, reason, trace, fields)
@@ -45,7 +48,10 @@ local function validate_columns(columns)
     return true
 end
 
-local function shift_dice(raw, steps)
+-- 6.0–6.1: an ordered 2d6 roll (11–66) lives on a 36-cell grid indexed from 0 as
+-- (tens-1)*6 + ones-1. Returns shifted roll and index, or nil when the shift leaves the grid.
+-- The table resolver owns underflow and overflow policy; callers just get both values.
+function M.shift_dice(raw, steps)
     local tens, ones = math.floor(raw / 10), raw % 10
     local index = (tens - 1) * 6 + ones - 1 + steps
     if index < 0 or index >= 36 then
@@ -131,7 +137,7 @@ function M.resolve(input)
         denominator = effective_column.denominator
     }
 
-    local modified_dice, dice_index = shift_dice(input.dice, dice_shift)
+    local modified_dice, dice_index = M.shift_dice(input.dice, dice_shift)
     trace.dice_index = dice_index
     trace.modified_dice = modified_dice
     if not modified_dice then
