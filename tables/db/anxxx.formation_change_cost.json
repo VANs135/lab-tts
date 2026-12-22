@@ -1,0 +1,42 @@
+{
+  "id": "anxxx.formation_change_cost",
+  "title": "阵形改变消耗表(12.2)",
+  "title_en": "Formation Change Cost Chart (12.2)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-144_战斗结算表B.png",
+    "card": "战斗结算表 ~4~",
+    "marker": "MK-144",
+    "rules": [
+      "12.2",
+      "18.2",
+      "12.3.7"
+    ],
+    "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+  },
+  "columns": [
+    "单位类型",
+    "消耗移动点数"
+  ],
+  "rows": [
+    {
+      "unit_type": "步兵",
+      "cost": "1"
+    },
+    {
+      "unit_type": "炮兵(18.2)",
+      "cost": "2^1"
+    },
+    {
+      "unit_type": "骑兵",
+      "cost": "3^2"
+    }
+  ],
+  "footnotes": [
+    "1. 炮兵变为牵引时，须掷1骰并查炮兵牵引表。",
+    "2. 骑兵使用90度回旋的，消耗1MP（12.3.7）。",
+    "注：特殊规则中可能会有其他的修正。"
+  ]
+}

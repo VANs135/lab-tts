@@ -1,0 +1,34 @@
+{
+  "id": "anxxx.spike_guns",
+  "title": "刺塞火炮表(18.12)",
+  "title_en": "Spiking Guns Table (18.12)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "rules": [
+      "18.12"
+    ],
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "columns": [
+    "条件",
+    "掷骰"
+  ],
+  "rows": [
+    {
+      "condition": "步兵突击",
+      "dice": "1-2"
+    },
+    {
+      "condition": "骑兵冲锋",
+      "dice": "1"
+    }
+  ],
+  "notes": [
+    "注：对于因为突击或冲锋，而发生畏缩或溃败的火炮单位掷骰，以检定该炮是否被刺塞。"
+  ]
+}

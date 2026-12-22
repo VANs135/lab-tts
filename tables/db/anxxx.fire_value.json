@@ -1,0 +1,82 @@
+{
+  "id": "anxxx.fire_value",
+  "title": "射击值表",
+  "title_en": "Fire Value Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-143_战斗结算表A.png",
+    "card": "战斗结算表 ~5~",
+    "marker": "MK-143",
+    "rules": [
+      "12.4.3",
+      "12.6.5",
+      "12.7.3",
+      "12.10.12",
+      "12.9.6",
+      "12.11.3",
+      "12.12.3",
+      "12.8.4",
+      "12.10.8",
+      "15.3.1",
+      "8.5.2",
+      "17.2.2"
+    ],
+    "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+  },
+  "columns": [
+    "阵形",
+    "射击值"
+  ],
+  "rows": [
+    {
+      "formation": "步兵纵队(12.4.3)",
+      "value": "印刷值"
+    },
+    {
+      "formation": "步兵横队(12.6.5)",
+      "value": "至多4点军力 x 射击系数^1"
+    },
+    {
+      "formation": "一般队形(12.7.3)",
+      "value": "印刷值"
+    },
+    {
+      "formation": "步兵散兵(12.10.12)",
+      "value": "至多3点军力 x 射击系数"
+    },
+    {
+      "formation": "方阵(12.9.6)",
+      "value": "(至多9点军力 x 射击系数 + 炮兵)/3"
+    },
+    {
+      "formation": "混乱(12.11.3)",
+      "value": "印刷值 x 1/2"
+    },
+    {
+      "formation": "PGD(12.12.3)",
+      "value": "不可射击"
+    },
+    {
+      "formation": "公路纵队(12.8.4)",
+      "value": "不可射击"
+    },
+    {
+      "formation": "散兵骑兵(12.10.8)",
+      "value": "散兵射击值^2"
+    },
+    {
+      "formation": "横队或纵队的骑兵",
+      "value": "不可射击"
+    },
+    {
+      "formation": "首次射击(15.3.1)",
+      "value": "射击乘数加1"
+    }
+  ],
+  "footnotes": [
+    "1. 横队时，每格中最多4点兵力可以射击。如果与炮堆叠，则该格内步兵可以射击的兵力点数为4减去火炮的兵力点数（8.5.2）。",
+    "2. 每损失3点兵力则减1（17.2.2）。"
+  ]
+}

@@ -1,0 +1,56 @@
+{
+  "id": "anxxx.cavalry_charge_zone",
+  "title": "骑兵冲锋区域汇总表",
+  "title_en": "Cavalry Charge Zone Summary",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "rules": [
+      "19.2.1",
+      "19.17.1",
+      "19.18.2",
+      "19.16.3"
+    ],
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "columns": [
+    "冲锋",
+    "骑兵就绪状态（格子数）",
+    "疲劳（格子数）"
+  ],
+  "rows": [
+    {
+      "charge": "冲锋(19.2.1)",
+      "ready": "5",
+      "fatigue": "不可^1"
+    },
+    {
+      "charge": "轻骑兵反应冲锋(19.17.1)",
+      "ready": "5",
+      "fatigue": "3"
+    },
+    {
+      "charge": "重骑兵反应冲锋(19.17.1)",
+      "ready": "3",
+      "fatigue": "3"
+    },
+    {
+      "charge": "临机冲锋(19.18.2)",
+      "ready": "2",
+      "fatigue": "2"
+    },
+    {
+      "charge": "大冲锋(19.16.3)",
+      "ready": "MP^2",
+      "fatigue": "不可^1"
+    }
+  ],
+  "footnotes": [
+    "1. 不可-骑兵在疲劳状态下，不可发起冲锋或大冲锋，因为这会导致其超过力竭状态。",
+    "2. 该冲锋区域，为所有参与大冲锋的骑兵中，MP最低的骑兵可达的所有格子。"
+  ]
+}

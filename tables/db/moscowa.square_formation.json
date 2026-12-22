@@ -1,0 +1,117 @@
+{
+  "id": "moscowa.square_formation",
+  "title": "方阵结成表",
+  "title_en": "Square Formation Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "mixed",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 2,
+    "card": "辅助表卡 Page 2 of 4",
+    "rules": [
+      "12.9",
+      "19.7"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "rows": [
+    {
+      "table": "square_dice",
+      "nationality": "法国",
+      "distance": "4格",
+      "形成方阵": "11-64",
+      "混乱": "65-66",
+      "大混乱": "-"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "法国",
+      "distance": "3格",
+      "形成方阵": "11-61",
+      "混乱": "62-65",
+      "大混乱": "66"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "法国",
+      "distance": "2格",
+      "形成方阵": "11-51",
+      "混乱": "52-63",
+      "大混乱": "64-66"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "法国",
+      "distance": "临格",
+      "形成方阵": "11-33",
+      "混乱": "34-52",
+      "大混乱": "53-66"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "俄国",
+      "distance": "4格",
+      "形成方阵": "11-65",
+      "混乱": "66",
+      "大混乱": "-"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "俄国",
+      "distance": "3格",
+      "形成方阵": "11-56",
+      "混乱": "61-66",
+      "大混乱": "-"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "俄国",
+      "distance": "2格",
+      "形成方阵": "11-46",
+      "混乱": "51-63",
+      "大混乱": "64-66"
+    },
+    {
+      "table": "square_dice",
+      "nationality": "俄国",
+      "distance": "临格",
+      "形成方阵": "11-36",
+      "混乱": "41-56",
+      "大混乱": "61-66"
+    },
+    {
+      "table": "modifiers",
+      "condition": "如果是葡萄牙部队、克罗地亚部队或约瑟夫·拿破仑团",
+      "modifier": "+3"
+    },
+    {
+      "table": "modifiers",
+      "condition": "如果是法国近卫军、维斯瓦河军团、意大利近卫军或俄罗斯禁卫",
+      "modifier": "-3"
+    },
+    {
+      "table": "modifiers",
+      "condition": "如果有将领在同格",
+      "modifier": "-6"
+    },
+    {
+      "table": "modifiers",
+      "condition": "如果冲锋的骑兵堆叠中包括枪骑兵的",
+      "modifier": "+6^1"
+    },
+    {
+      "table": "modifiers",
+      "condition": "如果处于骑兵大冲锋区域的，该规则仅在玩家使用30年规则时生效",
+      "modifier": "+6^1"
+    }
+  ],
+  "footnotes": [
+    "1. 该修正仅计算一次，不累计。"
+  ],
+  "notes": [
+    "掷骰为修正后的有序双骰 11-66。",
+    "当修正后骰点超过66的按66处理。",
+    "该修正仅计算一次，不累计。"
+  ]
+}
