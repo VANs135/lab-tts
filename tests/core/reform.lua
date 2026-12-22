@@ -102,15 +102,25 @@ assert(#mixed.choices == 1 and mixed.choices[1].unit == "pgd-fail")
 assert(mixed.updates[1].state == "good" and mixed.updates[1].formation == "column")
 assert(mixed.updates[1].passive == true and mixed.updates[1].triggers_opportunity == false)
 local resumed = reform.resumeRecovery(mixed.checkpoint, {
-    ["pgd-fail"] = { hex = "h2", occupants = {}, distance_to_good_enemy = 15 }
+    ["pgd-fail"] = { hex = "h2", other_state_units = {}, distance_to_good_enemy = 15 }
 })
 assert(resumed.status == "ok" and resumed.updates[2].displaced == true)
 assert(resumed.updates[2].hex == "h2" and resumed.updates[2].must_rout ~= true)
 local forcedRout = reform.resumeRecovery(mixed.checkpoint, {
-    ["pgd-fail"] = { hex = "h3", occupants = { "other" }, distance_to_good_enemy = 20 }
+    ["pgd-fail"] = { hex = "h3", other_state_units = { "other" }, distance_to_good_enemy = 20 }
 })
 assert(forcedRout.status == "ok" and forcedRout.updates[2].must_rout == true)
 assert(forcedRout.rout_required[1] == "pgd-fail")
+
+
+-- 20.3 当前编队修正通过 morale.lua.addReason 注入恢复检定，不重算/覆盖既有 20.1。
+local levelAffected = reform.recoverStack({
+    event_id = "R-LEVEL-MOD", dice = 22, current_morale_levels = counts,
+    stack = { { id = "level-unit", state = "disorder", adjacent_to_enemy = false,
+        morale = 21, arm = "infantry", formation = "line", corps = "I Corps", side = "french" } }
+})
+assert(levelAffected.status == "ok" and levelAffected.updates[1].state == "pgd")
+assert(levelAffected.morale.results[1].total_modifier == -3)
 
 -- PGD 与指挥官堆叠且不邻敌可尝试恢复；失败仍保持 PGD。
 local pgdTry = reform.recoverStack({

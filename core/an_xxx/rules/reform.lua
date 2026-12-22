@@ -93,8 +93,8 @@ local function make(deps)
                         if hex == decision.hex then legal = true break end
                     end
                     if not legal then return result("invalid", "illegal_displacement_destination", { unit = id, hex = decision.hex }) end
-                    if type(decision.occupants) ~= "table" then
-                        return result("missing", "destination_occupants_missing", { unit = id })
+                    if type(decision.other_state_units) ~= "table" then
+                        return result("missing", "destination_other_state_units_missing", { unit = id })
                     end
                     if not nonnegative(decision.distance_to_good_enemy) then
                         return result("missing", "destination_enemy_distance_missing", { unit = id })
@@ -104,9 +104,9 @@ local function make(deps)
                     update.hex = decision.hex
                     update.displaced = true
                     -- 20.2.3：位移后 PGD 与其他状态单位同堆叠，或无法保持距良好状态敌军至少 15 格，必须溃退。
-                    if #decision.occupants > 0 or decision.distance_to_good_enemy < 15 then
+                    if #decision.other_state_units > 0 or decision.distance_to_good_enemy < 15 then
                         update.must_rout = true
-                        update.rout_reason = #decision.occupants > 0 and "pgd_stacked_with_other_units" or "within_15_hexes_of_good_enemy"
+                        update.rout_reason = #decision.other_state_units > 0 and "pgd_stacked_with_other_state_units" or "within_15_hexes_of_good_enemy"
                         routRequired[#routRequired + 1] = id
                     end
                 end
@@ -150,13 +150,17 @@ local function make(deps)
                 if not nonnegative(unit.distance_to_good_enemy) then
                     return result("missing", "pgd_enemy_distance_missing", { unit = unit.id })
                 end
-                if type(unit.commander_stacked) ~= "boolean" or type(unit.adjacent_to_good_enemy) ~= "boolean" then
-                    return result("missing", "pgd_commander_or_adjacency_missing", { unit = unit.id })
-                end
-                if unit.distance_to_good_enemy < 15 and not unit.commander_stacked then
-                    routRequired[#routRequired + 1] = { unit = unit.id, reason = "pgd_within_15_hexes_without_commander" }
-                elseif unit.distance_to_good_enemy < 15 and unit.commander_stacked and unit.adjacent_to_good_enemy then
-                    excluded[#excluded + 1] = { unit = unit.id, reason = "pgd_commander_stacked_but_adjacent_to_enemy" }
+                if unit.distance_to_good_enemy < 15 then
+                    if type(unit.commander_stacked) ~= "boolean" or type(unit.adjacent_to_good_enemy) ~= "boolean" then
+                        return result("missing", "pgd_commander_or_adjacency_missing", { unit = unit.id })
+                    end
+                    if not unit.commander_stacked then
+                        routRequired[#routRequired + 1] = { unit = unit.id, reason = "pgd_within_15_hexes_without_commander" }
+                    elseif unit.adjacent_to_good_enemy then
+                        excluded[#excluded + 1] = { unit = unit.id, reason = "pgd_commander_stacked_but_adjacent_to_enemy" }
+                    else
+                        eligible[#eligible + 1] = unit
+                    end
                 else
                     eligible[#eligible + 1] = unit
                 end
