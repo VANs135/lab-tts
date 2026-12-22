@@ -15,21 +15,68 @@ class TtsLayerTest(unittest.TestCase):
                 self.assertNotIn(forbidden, text, str(path))
 
     def test_no_direct_tts_api_in_modules(self):
-        for name in ("session.lua", "panel.lua"):
+        for name in ("session.lua", "panel.lua", "coords.lua"):
             text = (TTS / name).read_text(encoding="utf-8").lower()
             for forbidden in ("getobjectfromguid", "broadcasttoall", "ui.", "self."):
                 self.assertNotIn(forbidden, text, name)
 
+    def test_adapter_only_touches_tts_through_runtime(self):
+        text = (TTS / "adapter.lua").read_text(encoding="utf-8")
+        self.assertIn("opts.runtime", text)
+        self.assertIn("runtime.getObject", text)
+        self.assertIn("runtime.place", text)
+        # 存档只由 onSave/onLoad 处理，不得调用任何“写入/覆盖存档”的接口。
+        lowered = text.lower()
+        for forbidden in ("steam", "autosave", "writefile", "savefile", "filesystem", "removefile"):
+            self.assertNotIn(forbidden, lowered)
+
     def test_bundle_exposes_tts_modules(self):
         lua = build("moscowa")
-        self.assertIn("local session = ", lua)
-        self.assertIn("local panel = ", lua)
-        self.assertIn("local opportunity = ", lua)
-        self.assertIn("local fire = ", lua)
-        self.assertIn("local shooting = ", lua)
-        self.assertIn("LAB = compose(dice, night, policy, { session = session, panel = panel,"
-            " opportunity = opportunity, fire = fire, shooting = shooting })", lua)
+        for needle in (
+            "local session = ",
+            "local panel = ",
+            "local coords = ",
+            "local adapter = ",
+            "local roster = ",
+            "local pending = ",
+            "local bindings = ",
+            "local opportunity = ",
+            "local fire = ",
+            "local shooting = ",
+            "LAB = compose(dice, night, policy, { session = session, panel = panel,",
+            " opportunity = opportunity, fire = fire, shooting = shooting,",
+            " coords = coords, adapter = adapter, bindings = bindings,",
+            " roster = roster, pending = pending })",
+            "function onLoad(",
+            "function onSave(",
+            "function onObjectPickedUp(player_color, object)",
+            "function onObjectDropped(player_color, object)",
+            "function onClick(player_color, object, pointer)",
+            'LAB.onGlobalEvent("onLoad"',
+            'LAB.onGlobalEvent("onSave"',
+            'LAB.onGlobalEvent("onObjectPickedUp"',
+            'LAB.onGlobalEvent("onObjectDropped"',
+            'LAB.onGlobalEvent("onClick"',
+            "labPrev_onLoad",
+        ):
+            self.assertIn(needle, lua)
         self.assertNotIn("dofile(", lua)
+
+    def test_title_bindings_carry_map_constants_not_saves(self):
+        path = ROOT / "titles" / "moscowa" / "bindings" / "tts.lua"
+        text = path.read_text(encoding="utf-8")
+        for needle in (
+            "ox = 138.1236",
+            "oy = 12813.3178",
+            "col = 121.5",
+            "row = 105.22208655980927",
+            "radius = 70.14805770653952",
+            "half = 60.75",
+            "anchors = {}",
+        ):
+            self.assertIn(needle, text)
+        for forbidden in ("steamusercontent", "TS_AutoSave", "http://", "https://", "getObjectFromGUID"):
+            self.assertNotIn(forbidden, text)
 
 
 if __name__ == "__main__":

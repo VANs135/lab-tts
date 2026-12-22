@@ -20,6 +20,7 @@
 |---|---|
 | `roster.lua` | 呈现形式切换（12.1）、统计口径（T19）、拆分损失分配（12.1.4）、强制拆分判定（12.1.2）、GUID 绑定与重绑 |
 | `pending.lua` | 反应待决状态的保存、恢复、幂等 |
+| `tts.lua` | 图格格网常量（`ox/oy/col/row/radius/half`、图幅范围）与适配器配置；真实图板锚点留在 private/ 校准备份，不入库 |
 | `fixtures/fictional.lua` | 虚构单位与虚构 GUID，供测试与示例使用 |
 
 ## T19 呈现形式与统计
@@ -68,7 +69,7 @@ pending.spendAmmo(p, n) / pending.loseMarker(p, id) / pending.repairMarker(p, id
 pending.save(p) / pending.load(data) / pending.sameDecision(a, b)
 ```
 
-模块只处理数据，不调用 TTS 接口，不读写存档。接入层（`tts/`）负责把物件事件转成实例状态，再调用这里的函数；`dist/` 构建暂不包含本目录，等接入层确定调用点后再挂进 `manifest.json`。
+模块只处理数据，不调用 TTS 接口，不读写存档。接入层（`tts/adapter.lua`）负责把物件事件转成实例状态，再调用这里的函数；`tools/build.py` 已将 `roster.lua`、`pending.lua` 与 `tts.lua` 注入 `Global.lua` 的 `LAB.roster`、`LAB.pending` 与 `LAB.titleBindings`。
 
 ## 完整示例（虚构）
 
