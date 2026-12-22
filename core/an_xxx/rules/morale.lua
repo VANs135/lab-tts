@@ -13,6 +13,19 @@
 --   20.1.6   同一战斗事件对同一单位只检定一次，该事件触发的所有修正合并。
 -- 事件对象按事件编号登记来源；同一来源在同一事件内只生效一次，不同来源合并后只掷一次骰。
 --
+-- 两个**通用**扩展点（只吃调用方给的参数，通规不解释其作品含义；专规用它表达
+-- 「本条规定该堆叠本次自动抵抗」「本条只替换失败后果、不改变检定成败」这类差异）：
+--   堆叠条目可选 forced_outcome = "pass" | "fail"：**强制结果**，跳过掷骰比较直接给出该结果；
+--     结果上标 forced = true 与 forced_outcome；自然 11（20.1.3）不再介入（标
+--     forced_skips_natural_11）；20.1.1 的链式语义照旧（通过给下一层 +3，失败则其下全败）。
+--     没有印刷士气值的单位（20.1.2 总是通过）不接受 forced_outcome = "fail"（报 invalid）。
+--     若上方单位已失败（20.1.1 链式失败），强制结果让位于链式语义，只在结果上标
+--     forced_deferred_to_stack_failure = true，不静默丢弃调用方的声明。
+--   堆叠条目可选 on_failure = { state = "keep" }：**局部替换**，失败时保持当前状态、不做
+--     20.1.4 的状态迁移；结果上标 state_kept = true。检定成败本身仍如实记为 fail
+--     （调用方可据此判「防御火力不翻倍」等后果），只是后果被局部替换。
+-- 两者都可缺省；缺省时与既有 20.1 行为逐一相同。
+--
 -- 返回 status：
 --   ok               已检定
 --   already_resolved 同一事件重复检定，返回先前结果，不重掷
@@ -193,12 +206,43 @@ function M.resolve(event, input)
         if unit.state ~= nil and not STATES[unit.state] then
             return result("invalid", "unknown_morale_state", trace)
         end
+        -- 通用扩展点：强制结果与失败后果的局部替换。取值不合法一律显式报错，不猜。
+        local forced = unit.forced_outcome
+        if forced ~= nil then
+            if forced ~= "pass" and forced ~= "fail" then
+                return result("invalid", "unknown_forced_outcome", trace, { forced_outcome = forced })
+            end
+            if forced == "fail" and (type(morale_value) == "string") then
+                -- 20.1.2：没有印刷士气值的单位总是通过，强制失败与条文冲突。
+                return result("invalid", "forced_outcome_conflicts_with_no_morale_value", trace)
+            end
+            if forced == "fail" and unit.auto_pass == true then
+                return result("invalid", "forced_outcome_conflicts_with_auto_pass", trace)
+            end
+        end
+        local replace_on_failure = false
+        if unit.on_failure ~= nil then
+            if type(unit.on_failure) ~= "table" then
+                return result("invalid", "on_failure_must_be_a_table", trace)
+            end
+            for key, value in pairs(unit.on_failure) do
+                if key ~= "state" then
+                    return result("invalid", "unknown_on_failure_key_" .. tostring(key), trace)
+                end
+                if value ~= "keep" then
+                    return result("invalid", "unknown_on_failure_state", trace, { state = value })
+                end
+                replace_on_failure = true
+            end
+        end
         units[index] = {
             id = unit.id,
             morale = morale_value,
             no_value = no_value,
             auto_pass = unit.auto_pass == true,
-            state = unit.state
+            state = unit.state,
+            forced_outcome = forced,
+            replace_on_failure = replace_on_failure
         }
     end
     trace.unit_index = nil
@@ -218,6 +262,20 @@ function M.resolve(event, input)
             -- 20.1.1：上方单位失败后，其下方所有单位一并失败。
             entry.outcome = "fail"
             entry.chain = "stack_failure_above"
+            if unit.forced_outcome ~= nil then
+                -- 链式语义优先；不静默丢弃调用方的强制声明。
+                entry.forced_deferred_to_stack_failure = true
+                entry.forced_outcome = unit.forced_outcome
+            end
+        elseif unit.forced_outcome ~= nil then
+            -- 强制结果：跳过掷骰比较，直接给出调用方声明的结果。
+            entry.outcome = unit.forced_outcome
+            entry.forced = true
+            entry.forced_outcome = unit.forced_outcome
+            if input.dice == 11 then
+                entry.natural_11 = true
+                entry.forced_skips_natural_11 = true
+            end
         elseif unit.no_value or unit.auto_pass then
             entry.outcome = "pass"
             entry.auto = unit.no_value and "no_morale_value" or "auto_pass"
@@ -288,7 +346,16 @@ function M.resolve(event, input)
         else
             failed[#failed + 1] = entry.id
             local unit = units[entry.index]
-            if unit.state ~= nil then
+            if unit.replace_on_failure then
+                -- 局部替换：失败只如实记为 fail，不施加 20.1.4 的状态迁移。
+                entry.state_kept = true
+                if unit.state ~= nil then
+                    entry.next_state = unit.state
+                else
+                    -- 当前状态未知时不假设为良好秩序，只报出「未迁移」。
+                    entry.state_unknown = true
+                end
+            elseif unit.state ~= nil then
                 entry.next_state = NEXT_STATE[unit.state]
             else
                 -- 状态未知时不假设为良好秩序，只报出结果。
