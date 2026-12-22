@@ -12,15 +12,15 @@ Outputs:
   * index.json          — index of every table with provenance
   * tables.sqlite       — generic queryable copy
 
-All extracted values are marked status=transcribed_needs_proofread: they were
-transcribed from the scanned/original cards found in the mod package and must
-be proofread before being treated as authoritative. The JSON/SQLite outputs in
-this directory are committed text data; raw scans/images are not.
+Embedded transcriptions are unreviewed. Versioned review_overrides.json records
+verified corrections and source digests independently of the generated files.
+Raw scans/images are not committed.
 """
-import hashlib
 import json
 import os
 import sqlite3
+
+from review_overrides import PENDING, apply_reviews
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_DIR = os.path.join(HERE, "db")
@@ -31,7 +31,7 @@ EDITION_CARD = "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中�
 EDITION_30 = "30年规则（Réglement des Marie-Louise）· 中文战斗结算表"
 EDITION_EN = "30年规则（Réglement des Marie-Louise）· 英文原版表卡"
 EDITION_MOD = "莫斯科瓦（La Bataille de la Moscowa）· 图包内游戏配件"
-STATUS = "transcribed_needs_proofread"
+STATUS = PENDING
 
 TABLES = []
 
@@ -1091,6 +1091,7 @@ def build_fire_lua_table():
     }
 
 
+apply_reviews(TABLES, HERE)
 FIRE_LUA = build_fire_lua_table()
 
 # ---------------------------------------------------------------------------
@@ -1102,10 +1103,6 @@ for t in TABLES:
     if t["id"] in ids:
         raise SystemExit(f"duplicate table id: {t['id']}")
     ids.add(t["id"])
-    raw_path = os.path.join(HERE, t["source"]["raw"])
-    if os.path.exists(raw_path):
-        with open(raw_path, "rb") as fh:
-            t["source"]["sha256"] = hashlib.sha256(fh.read()).hexdigest().upper()
     with open(os.path.join(DB_DIR, t["id"] + ".json"), "w", encoding="utf-8") as fh:
         json.dump(t, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
@@ -1115,9 +1112,13 @@ for t in TABLES:
         "source": t["source"], "row_count": len(t["rows"]),
         "file": f"db/{t['id']}.json",
     })
+    if "review" in t:
+        index[-1]["review"] = t["review"]
 
+statuses = {t["status"] for t in TABLES}
+index_status = statuses.pop() if len(statuses) == 1 else "partially_proofread"
 with open(os.path.join(HERE, "index.json"), "w", encoding="utf-8") as fh:
-    json.dump({"schema": "tables-db-v1", "status": STATUS, "tables": index}, fh, ensure_ascii=False, indent=2)
+    json.dump({"schema": "tables-db-v1", "status": index_status, "tables": index}, fh, ensure_ascii=False, indent=2)
     fh.write("\n")
 
 with open(os.path.join(DB_DIR, "anxxx.fire_combat.lua_table.json"), "w", encoding="utf-8") as fh:
@@ -1145,7 +1146,9 @@ CREATE TABLE tables (
   source_marker TEXT,
   rules TEXT,
   row_count INTEGER NOT NULL,
-  json_file TEXT NOT NULL
+  json_file TEXT NOT NULL,
+  source_sha256 TEXT NOT NULL,
+  review_json TEXT
 );
 CREATE TABLE rows (
   table_id TEXT NOT NULL,
@@ -1158,10 +1161,11 @@ CREATE TABLE rows (
 for t in TABLES:
     rules = t["source"].get("rules") or []
     cur.execute(
-        "INSERT INTO tables VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO tables VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (t["id"], t["title"], t["title_en"], t["edition"], t["kind"], t["status"],
          t["source"].get("raw"), t["source"].get("page"), t["source"].get("marker"),
-         ",".join(rules), len(t["rows"]), f"db/{t['id']}.json"),
+         ",".join(rules), len(t["rows"]), f"db/{t['id']}.json",
+         t["source"]["sha256"], json.dumps(t["review"], ensure_ascii=False) if "review" in t else None),
     )
     for i, row in enumerate(t["rows"]):
         key = row.get("key") or row.get("odds") or row.get("condition") or row.get("terrain") or row.get("unit") or row.get("charge") or row.get("dice") or row.get("corps") or row.get("formation") or row.get("nationality") or row.get("band") or row.get("unit_type") or row.get("distance") or row.get("chain") or str(i)
