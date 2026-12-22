@@ -4,10 +4,10 @@
   "title_en": "Roll to Close Modifiers Chart (16.4)",
   "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
   "kind": "mixed",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "source": {
     "raw": "raw/MK-148_指挥跨度卡俄.png",
-    "card": "English chart card (30 Years Rules)",
+    "card": "Assault & Melee Tables",
     "marker": "MK-148",
     "rules": [
       "16.4",
@@ -21,7 +21,7 @@
       "distance": "6",
       "british": "0",
       "prussian": "0",
-      "french": "0"
+      "french": "+3"
     },
     {
       "table": "distance",
@@ -35,7 +35,7 @@
       "distance": "4",
       "british": "0",
       "prussian": "0",
-      "french": "0"
+      "french": "-3"
     },
     {
       "table": "distance",

@@ -1,34 +1,34 @@
-﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
 2CG,mos-RU-a68544b232fb,RU,步兵,第 24 师第 1 整合掷弹兵营,,5,8,8,14,16,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：16",2,2CG,24/1CG
+士气：16",2,2CG,24/1CG,
 2CG,mos-RU-d1c3c4bbbe30,RU,步兵,第 24 师第 2 整合掷弹兵,,5,8,8,13,21,,,,,,,,,,,,,,,"射击：8
 近战：13
-士气：21",2,2CG,24/2CG
+士气：21",2,2CG,24/2CG,
 2CG,mos-RU-a566acd7fe82,RU,步兵,第 12 师第 1 整合掷弹兵营,,5,8,8,14,16,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：16",2,2CG,12/1CG
+士气：16",2,2CG,12/1CG,
 2CG,mos-RU-2b7c97b2a1b0,RU,步兵,第 12 师第 2 整合掷弹兵营,,5,8,8,14,15,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：15",2,2CG,12/2CG
+士气：15",2,2CG,12/2CG,
 2CG,mos-RU-898c215e2f1e,RU,步兵,第 26 师第 2 整合掷弹兵营,,5,8,8,14,15,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：15",2,2CG,26/2CG
+士气：15",2,2CG,26/2CG,
 2CG,mos-RU-a9b5dbe641ad,RU,步兵,第 27 师第 1 整合掷弹兵营,,5,8,8,14,15,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：15",2,2CG,27/1CG
+士气：15",2,2CG,27/1CG,
 2CG,mos-RU-bfbd2262d664,RU,步兵,第 27 师第 2 整合掷弹兵营,,5,8,8,14,15,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：15",2,2CG,27/2CG
+士气：15",2,2CG,27/2CG,
 2CG,mos-RU-2545bab5c758,RU,步兵,第 2 掷弹兵师第 1 整合掷弹兵营,,5,8,8,15,13,,,,,,,,,,,,,,,"射击：8
 近战：15
-士气：13",2,2CG,2Gr/1CG
+士气：13",2,2CG,2Gr/1CG,
 2CG,mos-RU-6fb237b1ff25,RU,步兵,第 2 掷弹兵师第 2 整合掷弹兵营,,5,8,8,18,11,,,,,,,,,,,,,,,"射击：8
 近战：18
-士气：11",2,2CG,2Gr/2CG
+士气：11",2,2CG,2Gr/2CG,
 2CG,mos-RU-ef1671afeeca,RU,步兵,第 7 师第 1 整合掷弹兵营,,5,8,8,14,16,,,,,,,,,,,,,,,"射击：8
 近战：14
-士气：16",2,2CG,7/1CG
+士气：16",2,2CG,7/1CG,
 2CG,mos-RU-bf20b1554179,RU,步兵,第 7 师第 2 整合掷弹兵营,,5,8,8,13,21,,,,,,,,,,,,,,,"射击：8
 近战：13
-士气：21",2,2CG,7/2CG
+士气：21",2,2CG,7/2CG,

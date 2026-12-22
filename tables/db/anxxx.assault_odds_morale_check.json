@@ -4,10 +4,10 @@
   "title_en": "Assault Odds Morale Check Chart (16.5.1)",
   "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
   "kind": "matrix",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "source": {
     "raw": "raw/MK-148_指挥跨度卡俄.png",
-    "card": "English chart card (30 Years Rules)",
+    "card": "Assault & Melee Tables",
     "marker": "MK-148",
     "rules": [
       "16.5.1"
@@ -24,15 +24,15 @@
       "modifier": "0"
     },
     {
-      "odds": "2:1",
+      "odds": "2:1*",
       "modifier": "-3"
     },
     {
-      "odds": "3:1",
+      "odds": "3:1**",
       "modifier": "-9"
     },
     {
-      "odds": "4:1",
+      "odds": "4:1***",
       "modifier": "-18"
     },
     {

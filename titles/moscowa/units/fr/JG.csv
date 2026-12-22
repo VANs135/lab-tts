@@ -1,51 +1,51 @@
-﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
 JG,mos-FR-edcb7127126b,FR,步兵,第 3 维斯瓦河团,,9,7,8,28,12,,,,,,,,,,,,,,,"射击：8
 近战：28
-士气：12",2,JG,VL/3
+士气：12",2,JG,VL/3,
 JG,mos-FR-96e0e22d0b83,FR,步兵,第 2 维斯瓦河团,,9,7,8,28,12,,,,,,,,,,,,,,,"射击：8
 近战：28
-士气：12",2,JG,VL/2
+士气：12",2,JG,VL/2,
 JG,mos-FR-efb1e84546aa,FR,步兵,第 1 维斯瓦河团,,9,7,8,28,12,,,,,,,,,,,,,,,"射击：8
 近战：28
-士气：12",2,JG,VL/1
+士气：12",2,JG,VL/1,
 JG,mos-FR-8ed54e0aa5f5,FR,炮兵,老近卫军第 6 骑炮连,,2,10,,4,12,,16,8,4,9,,,,,,,,,,"近距：16     最大射程：9
 中距：8       士气值：12
-远距：4       近战值：4",2,JG,VL
+远距：4       近战值：4",2,JG,VL,
 JG,mos-FR-7e0d03f99592,FR,炮兵,老近卫军第 5 骑炮连,,2,10,,4,12,,16,8,4,9,,,,,,,,,,"近距：16     最大射程：9
 中距：8       士气值：12
-远距：4       近战值：4",2,JG,VL
+远距：4       近战值：4",2,JG,VL,
 JG,mos-FR-59dae8c52f94,FR,将领,克拉帕雷德【师级将军】,,0,10,,,,,,,,,,,2,,,3,,,,"步兵近战修正：2
-士气检定修正：3",2,JG,VL
+士气检定修正：3",2,JG,VL,
 JG,mos-FR-67fd7af7a7a1,FR,将领,拉纳韦尔【旅级将军】,,0,10,,,,,,,,,,,2,,,3,,,,"步兵近战修正：2
-士气检定修正：3",2,JG,2/2
+士气检定修正：3",2,JG,2/2,
 JG,mos-FR-935cbe9d076f,FR,将领,布瓦勒迪厄【旅级将军】,,0,10,,,,,,,,,,,2,,,3,,,,"步兵近战修正：2
-士气检定修正：3",2,JG,2/1
+士气检定修正：3",2,JG,2/1,
 JG,mos-FR-eb008404f478,FR,炮兵,青年近卫军第 3 步炮连,,2,6,,4,15,,18,10,6,9,,,,,,,,,,"近距：18     最大射程：9
 中距：10     士气值：15
-远距：6       近战值：4",2,JG,2
+远距：6       近战值：4",2,JG,2,
 JG,mos-FR-4cd037d87245,FR,炮兵,青年近卫军第 3 步炮连（老近）,,2,5,,4,11,,24,17,9,12,,,,,,,,,,"近距：24     最大射程：12
 中距：17     士气值：11
-远距：9       近战值：4",2,JG,2
+远距：9       近战值：4",2,JG,2,
 JG,mos-FR-723751cb0fa4,FR,将领,罗盖【师级将军】,,0,10,,,,,,,,,,,2,,1,2,,,,"步兵近战修正：2
 炮兵射击修正：1
-士气检定修正：2",2,JG,2
+士气检定修正：2",2,JG,2,
 JG,mos-FR-26d5a0d7a5db,FR,将领,贝尔特泽纳【旅级将军】,,0,10,,,,,,,,,,,3,2,1,3,,,,"步兵近战修正：3
 骑兵近战修正：2
 炮兵射击修正：1
-士气检定修正：3",2,JG,1/1
+士气检定修正：3",2,JG,1/1,
 JG,mos-FR-da82bb6e11d9,FR,将领,德拉博尔德【师级将军】,,0,10,,,,,,,,,,,3,1,1,3,,,,"步兵近战修正：3
 骑兵近战修正：1
 炮兵射击修正：1
-士气检定修正：3",2,JG,1
+士气检定修正：3",2,JG,1,
 JG,mos-FR-b1e9f60efa28,FR,炮兵,青年近卫军第 1 步炮连（老近）,,2,5,,4,11,,24,17,9,12,,,,,,,,,,"近距：24     最大射程：12
 中距：17     士气值：11
-远距：9       近战值：4",2,JG,1
+远距：9       近战值：4",2,JG,1,
 JG,mos-FR-646fbffcc947,FR,炮兵,青年近卫军第 2 步炮连,,2,6,,4,15,,18,10,6,9,,,,,,,,,,"近距：18     最大射程：9
 中距：10     士气值：15
-远距：6       近战值：4",2,JG,1
+远距：6       近战值：4",2,JG,1,
 JG,mos-FR-bddb2585bb62,FR,将领,莫蒂埃【帝国元帅】,,0,10,,,,,,,,,,,5,1,2,5,,,,"步兵近战修正：5
 骑兵近战修正：1
 炮兵射击修正：2
-士气检定修正：5",2,JG,
+士气检定修正：5",2,JG,,
 JG,mos-FR-9c4be8df3250,FR,将领,梅纳迪耶【参谋上校】,,0,10,,,,,,,,,,,1,,,2,,,,"步兵近战修正：1
-士气检定修正：2",2,JG,
+士气检定修正：2",2,JG,,

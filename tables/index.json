@@ -1,6 +1,6 @@
 {
   "schema": "tables-db-v1",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "tables": [
     {
       "id": "moscowa.fire_effect",
@@ -8,7 +8,7 @@
       "title_en": "Fire Effect Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 1,
@@ -31,7 +31,7 @@
       "title_en": "Fire Defense Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 1,
@@ -52,7 +52,7 @@
       "title_en": "Movement Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 2,
@@ -74,7 +74,7 @@
       "title_en": "Square Formation Chart",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 2,
@@ -94,7 +94,7 @@
       "title_en": "Stacking Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 3,
@@ -116,7 +116,7 @@
       "title_en": "Depot Locations",
       "kind": "text_values",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 3,
@@ -135,7 +135,7 @@
       "title_en": "Command Span Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 3,
@@ -155,7 +155,7 @@
       "title_en": "Cavalry Recall Chart",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 4,
@@ -174,7 +174,7 @@
       "title_en": "Artillery Limbering Chart",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 4,
@@ -193,7 +193,7 @@
       "title_en": "Roll to Close Modifiers (Moscowa special)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 4,
@@ -215,7 +215,7 @@
       "title_en": "Roll to Stand Modifiers (Moscowa special)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 4,
@@ -234,7 +234,7 @@
       "title_en": "Additional Melee Modifiers (Moscowa special)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 4,
@@ -257,7 +257,7 @@
       "title_en": "Cavalry Skirmish Harassment Table",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/d_BC9F34.pdf",
         "page": 4,
@@ -276,7 +276,7 @@
       "title_en": "Fire Combat Table (Combat à Feu Chart)",
       "kind": "dice_range_matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-143_战斗结算表A.png",
         "card": "战斗结算表 ~5~",
@@ -297,7 +297,7 @@
       "title_en": "Fire Value Modifiers",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-143_战斗结算表A.png",
         "card": "战斗结算表 ~5~",
@@ -323,7 +323,7 @@
       "title_en": "Fire Value Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-143_战斗结算表A.png",
         "card": "战斗结算表 ~5~",
@@ -353,7 +353,7 @@
       "title_en": "Fire Defense Modifiers (15.7)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-143_战斗结算表A.png",
         "card": "战斗结算表 ~5~",
@@ -373,7 +373,7 @@
       "title_en": "Fire Table Dice Roll Modifiers",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-143_战斗结算表A.png",
         "card": "战斗结算表 ~5~",
@@ -389,7 +389,7 @@
       "title_en": "General Morale Check Modifiers Chart",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-144_战斗结算表B.png",
         "card": "战斗结算表 ~4~",
@@ -425,7 +425,7 @@
       "title_en": "Stacking Violation Results Chart (11.1.4)",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-144_战斗结算表B.png",
         "card": "战斗结算表 ~4~",
@@ -445,7 +445,7 @@
       "title_en": "Artillery Fire Range Chart (18.7)",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-144_战斗结算表B.png",
         "card": "战斗结算表 ~4~",
@@ -465,7 +465,7 @@
       "title_en": "Artillery Ammunition Summary (18.14)",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-144_战斗结算表B.png",
         "card": "战斗结算表 ~4~",
@@ -485,7 +485,7 @@
       "title_en": "Formation Change Cost Chart (12.2)",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-144_战斗结算表B.png",
         "card": "战斗结算表 ~4~",
@@ -506,7 +506,7 @@
       "title_en": "Howitzer Drift Chart (18.15)",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-144_战斗结算表B.png",
         "card": "战斗结算表 ~4~",
@@ -525,7 +525,7 @@
       "title_en": "Cavalry Charge Zone Summary",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -547,7 +547,7 @@
       "title_en": "Cavalry Reaction and Opportunistic Charge Modifiers",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -563,7 +563,7 @@
       "title_en": "Cavalry Skirmish Reform Table (12.10.9.1)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -582,7 +582,7 @@
       "title_en": "Reformed Square Table (19.7.2)",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -601,7 +601,7 @@
       "title_en": "Spiking Guns Table (18.12)",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -620,7 +620,7 @@
       "title_en": "Movement Point Cost Modifiers Chart",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -646,7 +646,7 @@
       "title_en": "Leader Casualty Table (8.2)",
       "kind": "dice_lookup",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-145_战斗结算表C.png",
         "card": "战斗结算表 ~3~",
@@ -665,7 +665,7 @@
       "title_en": "Cavalry Melee Modifiers Chart (19.12)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-146_战斗结算表D.png",
         "card": "战斗结算表 ~2~",
@@ -705,7 +705,7 @@
       "title_en": "Assault & Melee Table Modifiers Chart",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-146_战斗结算表D.png",
         "card": "战斗结算表 ~2~",
@@ -721,7 +721,7 @@
       "title_en": "Melee Defensive Column Shifts Chart",
       "kind": "dice_lookup",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-146_战斗结算表D.png",
         "card": "战斗结算表 ~2~",
@@ -741,7 +741,7 @@
       "title_en": "Assault & Melee Table Results Chart",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-146_战斗结算表D.png",
         "card": "战斗结算表 ~2~",
@@ -764,7 +764,7 @@
       "title_en": "Melee Modifiers for Infantry and Artillery Chart",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-146_战斗结算表D.png",
         "card": "战斗结算表 ~2~",
@@ -793,7 +793,7 @@
       "title_en": "Assault Advance Table (16.9.3)",
       "kind": "dice_lookup",
       "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-146_战斗结算表D.png",
         "card": "战斗结算表 ~2~",
@@ -812,12 +812,11 @@
       "title_en": "French Random Events Chart",
       "kind": "dice_lookup",
       "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-147_近战火力表.png",
         "card": "French / Russian Random Events Chart",
         "marker": "MK-147",
-        "note": "标记库中 MK-147 登记名为“近战/火力表”，实际图像为法/俄随机事件表，待核实图名映射",
         "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
       },
       "row_count": 6,
@@ -829,12 +828,11 @@
       "title_en": "Russian Random Events Chart",
       "kind": "dice_lookup",
       "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-147_近战火力表.png",
         "card": "French / Russian Random Events Chart",
         "marker": "MK-147",
-        "note": "标记库中 MK-147 登记名为“近战/火力表”，实际图像为法/俄随机事件表，待核实图名映射",
         "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
       },
       "row_count": 7,
@@ -846,7 +844,7 @@
       "title_en": "French Morale Level Track",
       "kind": "mixed",
       "edition": "莫斯科瓦（La Bataille de la Moscowa）· 图包内游戏配件",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/x_4896CCD0.png",
         "card": "FRENCH MORALE LEVEL TRACK",
@@ -862,7 +860,7 @@
       "title_en": "Russian Morale Level Track",
       "kind": "mixed",
       "edition": "莫斯科瓦（La Bataille de la Moscowa）· 图包内游戏配件",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/x_2C808327.png",
         "card": "RUSSIAN MORALE LEVEL TRACK",
@@ -878,10 +876,10 @@
       "title_en": "Roll to Close Modifiers Chart (16.4)",
       "kind": "mixed",
       "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-148_指挥跨度卡俄.png",
-        "card": "English chart card (30 Years Rules)",
+        "card": "Assault & Melee Tables",
         "marker": "MK-148",
         "rules": [
           "16.4",
@@ -898,10 +896,10 @@
       "title_en": "Roll to Stand vs. Assault Modifiers Chart (16.5)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-148_指挥跨度卡俄.png",
-        "card": "English chart card (30 Years Rules)",
+        "card": "Assault & Melee Tables",
         "marker": "MK-148",
         "rules": [
           "16.5"
@@ -917,10 +915,10 @@
       "title_en": "Assault Odds Morale Check Chart (16.5.1)",
       "kind": "matrix",
       "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-148_指挥跨度卡俄.png",
-        "card": "English chart card (30 Years Rules)",
+        "card": "Assault & Melee Tables",
         "marker": "MK-148",
         "rules": [
           "16.5.1"
@@ -936,10 +934,10 @@
       "title_en": "Roll to Stand vs. Cavalry Charge Modifiers Chart (19.6)",
       "kind": "modifier_list",
       "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
-      "status": "transcribed_needs_proofread",
+      "status": "proofread",
       "source": {
         "raw": "raw/MK-139_地形效果表.png",
-        "card": "English chart card (30 Years Rules)",
+        "card": "Assault & Melee Table Results / Movement Point Cost Modifiers / Formation Change Cost / General Morale Check Modifiers / Stacking Violation Results",
         "marker": "MK-139",
         "rules": [
           "19.6"

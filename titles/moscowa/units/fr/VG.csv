@@ -1,22 +1,22 @@
-﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
 VG,mos-FR-ad1936a8c183,FR,将领,米歇尔【旅级将军】,,0,10,,,,,,,,,,,2,,,3,,,,"步兵近战修正：2
-士气检定修正：3",2,VG,3/2
+士气检定修正：3",2,VG,3/2,
 VG,mos-FR-e79352a5d921,FR,将领,布瓦耶【旅级将军】,,0,10,,,,,,,,,,,2,,,3,,,,"步兵近战修正：2
-士气检定修正：3",2,VG,3/1
+士气检定修正：3",2,VG,3/1,
 VG,mos-FR-ec8a4c1e80e6,FR,炮兵,老近卫军第 1 步炮连（青近）,,2,6,,4,15,,18,10,6,9,,,,,,,,,,"近距：18     最大射程：9
 中距：10     士气值：15
-远距：6       近战值：4",2,VG,3
+远距：6       近战值：4",2,VG,3,
 VG,mos-FR-dff30b0ddaa9,FR,炮兵,老近卫军第 2 步炮连,,2,5,,4,11,,24,17,9,12,,,,,,,,,,"近距：24     最大射程：12
 中距：17     士气值：11
-远距：9       近战值：4",2,VG,3
+远距：9       近战值：4",2,VG,3,
 VG,mos-FR-861d3bdbf88a,FR,将领,屈里亚尔【师级将军】,,0,10,,,,,,,,,,,5,,,5,,,,"步兵近战修正：5
-士气检定修正：5",2,VG,3
+士气检定修正：5",2,VG,3,
 VG,mos-FR-0223df332b18,FR,特殊,老年近卫军骑乘军乐队,,2,9,,5,13,,,,,,,,,,,,9,,,"士气修正：+9
 近战：5
-士气：13",2,VG,MB
+士气：13",2,VG,MB,
 VG,mos-FR-88c475cf8b17,FR,步兵,第 5 工兵团第 6 连,,1,8,4,4,15,,,,,,,,,,,,,,,"射击：4
 近战：4
-士气：15",2,VG,5/6
+士气：15",2,VG,5/6,
 VG,mos-FR-377ff02815d0,FR,将领,勒菲弗【帝国元帅】,,0,10,,,,,,,,,,,4,,1,5,,,,"步兵近战修正：4
 炮兵射击修正：1
-士气检定修正：5",2,VG,
+士气检定修正：5",2,VG,,

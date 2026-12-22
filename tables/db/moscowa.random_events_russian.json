@@ -4,12 +4,11 @@
   "title_en": "Russian Random Events Chart",
   "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
   "kind": "dice_lookup",
-  "status": "transcribed_needs_proofread",
+  "status": "proofread",
   "source": {
     "raw": "raw/MK-147_近战火力表.png",
     "card": "French / Russian Random Events Chart",
     "marker": "MK-147",
-    "note": "标记库中 MK-147 登记名为“近战/火力表”，实际图像为法/俄随机事件表，待核实图名映射",
     "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
   },
   "columns": [
@@ -20,22 +19,20 @@
     {
       "dice": "11-13",
       "title": "Kutuzov",
-      "text": "In a sitzkrieg oversees Barclay de Tolly.",
+      "text": "In a snit Kutuzov overrules Barclay de Tolly.",
       "effect": "Zero Command Points received at the combined Army Leader Level."
     },
     {
       "dice": "14-16",
-      "title": "Kutuzov Suicidal",
-      "text": "Kutuzov has a premonition of his demise. At the beginning of the Assault Segment, Kutuzov must move to any friendly hex, of the Russian player's choice, which is closer to a non-Soviet, non-Cossack, French unit. If he can pick him up and move him to the desired hex. If no such hex exists ignore this result. Ignore this event if Kutuzov is not currently on the map due to a Leader Casualty.",
-      "effect": "In any event one Command Point is received at the combined Army Leader Level.",
-      "note": "扫描字迹部分待核（non-Soviet/non-Cossack 句）"
+      "title": "Kutaisov Suicidal",
+      "text": "Kutaisov has a premonition of his demise. At the beginning of the Assault Segment, Kutaisov must move to any friendly hex, of the Russian player's choice, which is being assaulted. Kutaisov does not spend MP's to move. Just pick him up and move him to the desired hex. If no such hex exists ignore this result. Ignore this event if Kutaisov is not currently on the map due to a Leader Casualty.",
+      "effect": "In any event One Command Point is received at the combined Army Leader Level."
     },
     {
       "dice": "21-23",
-      "title": "Uvarov's Faint",
-      "text": "Against Chasseur's better judgment Uvarov launches his attack before the French left. This event may be ignored if Uvarov starts in an EZOC or he is in Forest or Marsh hex. Russian player's option may ignore this event if the French have any units north of the Kolocha stream. If Uvarov's charge is canceled, return Kutuzov's ADC to Russian Leader Level. If the Russian receives a bonus CP, every turn, for the following three turns (i.e. the next nine turns) which must be spent to form a MU with Uvarov's 1st Reserve Cavalry Corps. Uvarov's command may charge and must charge, with Platoon and at least 1 Cossack regiments must move to and remain in the Forest (west) side of the Kolocha. This result is ignored if the Russian player has already chosen to do so with a subsequent event is a Barclay de Tolly in Command result. Ignore this event if Uvarov is not currently on the map due to a Leader Casualty.",
-      "effect": "In any event, one Command Point is received at the combined Army Leader Level.",
-      "note": "扫描字迹部分待核"
+      "title": "Uvarov's Feint",
+      "text": "Against Clausewitz's better judgment Uvarov launches his attack against the French left. This event may only occur if the current turn is 12:00 PM or later. At the Russian player's option he may ignore this event if the French have any units north of the Nikolaev stream. If Uvarov's feint is active, in addition to the one Army Leader Level CP received the Russians receive a bonus CP, every turn, for the following three hours (i.e the next nine turns) which must be spent to form a MU with Uvarov's 1st Reserve Cavalry Corps. During that time Uvarov and the 1st Reserve Cavalry Corps, and Platov and at least 7 Cossack regiments must move to and remain on the French (west) side of the Kalocha. This result may only occur once during the course of the battle. Treat subsequent events as a Barclay de Tolly in Command result. Ignore this event if Uvarov is not currently on the map due to a Leader Casualty.",
+      "effect": "In any event, one Command Point is received at the combined Army Leader Level."
     },
     {
       "dice": "24-36",
@@ -46,20 +43,19 @@
     {
       "dice": "41-53",
       "title": "Counterattack",
-      "text": "The Russians decide it's time for a counterattack. The army commanders, Barclay de Tolly and Tyatenhagel ride forward and the current turn command point only the usual command rules. That is, a corps commander must be activated in order to form a corps sized MU.",
-      "effect": "Two Command Points are received at the combined Army Leader Level.",
-      "note": "扫描字迹部分待核（Tyatenhagel 等拼写）"
+      "text": "The Russians decide it's time for a counterattack. The army commanders, Barclay de Tolly and Bagration each may create a single Corps sized MU for the current turn only per the usual command rules. That is a corps commander must be Activated in order to form a corps sized MU.",
+      "effect": "Two Command Points are received at the combined Army Leader Level."
     },
     {
       "dice": "54-63",
       "title": "Reserve Batteries Released",
-      "text": "More artillery is needed in the line of battle. Three batteries may be released from the army reserve. The batteries may come from either army.",
+      "text": "More artillery is needed in the line of battle. Three batteries may be released from the artillery reserve. The batteries may come from either army.",
       "effect": "One Command Point is received at the combined Army Leader Level."
     },
     {
       "dice": "64-66",
       "title": "Reserve Artillery Released",
-      "text": "If Kutuzov is still alive the entire Russian reserve artillery of both armies is released. If Kutuzov is dead ignore this result.",
+      "text": "If Kutaisov is still alive the entire Russian reserve artillery of both armies is released. If Kutaisov is not alive ignore this result.",
       "effect": "In any event, two Command Points are received at the combined Army Leader Level."
     }
   ]

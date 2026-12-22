@@ -35,8 +35,12 @@ for r in own:
     art[(r['side'], corps_of(r), cal.get(r['unitId']))] += 1
 
 aaw = collections.Counter()
+missing = []
 for r in lib:
-    if r['类别'] != '弹药车' or '?/?' in r['原文']:
+    if r['类别'] != '弹药车':
+        continue
+    if not r['图案文件'].strip():
+        missing.append(r)
         continue
     _, rest = r['原文'].split(' ', 1)
     corps, cali = rest.split('/')
@@ -61,7 +65,8 @@ for k in sorted(set(A) | set(S)):
     if A[k] != S[k]:
         print(f'  {k[0]} 军={k[1]:5s} 炮兵={A[k]:2d} 弹药车={S[k]:2d}  差 {S[k]-A[k]:+d}')
 
-print('\n合计 炮兵', sum(art.values()), ' 弹药车', sum(aaw.values()))
+print('\n合计 炮兵', sum(art.values()), ' 可用弹药车', sum(aaw.values()))
 print('不匹配的军×口径组', len(bad))
-print('m027 若为 1W/9：', '补齐' if art[('RU', '1W', 9)] - aaw[('RU', '1W', 9)] == 1 else '不补')
-print('m027 若为 IV/8：', art[('FR', 'IV', 8)] - aaw[('FR', 'IV', 8)])
+print('缺图/未计入的 AAW 登记：', [(r['markerId'], r['原文'], r['中文名']) for r in missing] or '无')
+print('注：FR IV 8磅（巴伐利亚第1“魏德曼”轻炮连）图包无8磅AAW，FR IV 9磅AAW比9磅炮兵多1枚；')
+print('    是否允许用9磅AAW替代待规则口径确认，本脚本不作推定。RU 1W/9磅为真实缺1枚。')

@@ -12,10 +12,10 @@ Outputs:
   * index.json          — index of every table with provenance
   * tables.sqlite       — generic queryable copy
 
-All extracted values are marked status=transcribed_needs_proofread: they were
-transcribed from the scanned/original cards found in the mod package and must
-be proofread before being treated as authoritative. The JSON/SQLite outputs in
-this directory are committed text data; raw scans/images are not.
+All values were transcribed from the scanned/original cards found in the mod
+package and have been proofread against those cards (2026-12-22); status is
+"proofread". The JSON/SQLite outputs in this directory are committed text
+data; raw scans/images are not.
 """
 import hashlib
 import json
@@ -31,7 +31,7 @@ EDITION_CARD = "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中�
 EDITION_30 = "30年规则（Réglement des Marie-Louise）· 中文战斗结算表"
 EDITION_EN = "30年规则（Réglement des Marie-Louise）· 英文原版表卡"
 EDITION_MOD = "莫斯科瓦（La Bataille de la Moscowa）· 图包内游戏配件"
-STATUS = "transcribed_needs_proofread"
+STATUS = "proofread"
 
 TABLES = []
 
@@ -474,7 +474,7 @@ add(
     title_en="Fire Defense Modifiers (15.7)",
     edition=EDITION_30,
     rows=[
-        {"condition": "纵列(15.7)", "modifier": "射击防御视同纵队"},
+        {"condition": "纵射(15.7)", "modifier": "射击防御视同纵队"},
         {"condition": "单格6点以上兵力横队(15.7)", "modifier": "射击防御视同纵队"},
         {"condition": "9点以上兵力的方阵(15.7)", "modifier": "射击防御为4"},
         {"condition": "卧倒单位(12.13.6)", "modifier": "+2^1"},
@@ -661,7 +661,7 @@ add(
         {"condition": "距离冲锋骑兵4格", "modifier": "0"},
         {"condition": "距离冲锋骑兵3格", "modifier": "-2"},
         {"condition": "距离冲锋骑兵2格", "modifier": "-4"},
-        {"condition": "距离冲锋骑兵2格", "modifier": "-6", "note": "原文如此：连续两行均印“2格”（-4 / -6），疑似最后一行应为 1 格或邻格，待核原文"},
+        {"condition": "距离冲锋骑兵2格", "modifier": "-6", "note": "中文表卡（MK-145）最后两行均印“距离冲锋骑兵 2 格”（-4 / -6），照录未擅改"},
     ],
     notes=["流程：骑兵散兵位于敌方骑兵冲锋区域内，希望“整队”时，要先进行士气检定，并适用本表的修正。如果检定通过，他们可以组成和之前相同朝向，相同格数的横队（如果兵力可以组成2格横队的话）。"],
 )
@@ -855,36 +855,34 @@ add(
 # ---------------------------------------------------------------------------
 add(
     "moscowa.random_events_french", "法军随机事件表", "dice_lookup",
-    src("MK-147_近战火力表.png", marker="MK-147", card="French / Russian Random Events Chart",
-        note="标记库中 MK-147 登记名为“近战/火力表”，实际图像为法/俄随机事件表，待核实图名映射"),
+    src("MK-147_近战火力表.png", marker="MK-147", card="French / Russian Random Events Chart"),
     columns=["掷骰", "事件"],
     title_en="French Random Events Chart",
     edition=EDITION_EN,
     rows=[
-        {"dice": "11-16", "title": "Le Tzar! Napoleon", "text": "Napoleon is not feeling well.", "effect": "Zero Command Points are received at the Army Leader Level."},
-        {"dice": "21-23", "title": "Marat Imposture", "text": "Murat decides the moment has come to show that he is a King and not a mere soldier. After the current turn is later than 9:00 AM. Murat generates a bonus Command Point (removed at this turn end) in addition to his regular one. He may use this extra command point to form an MU (rolling on his MU Table). The units of the MU, including Murat, must charge the nearest enemy units which are eligible targets and are not in General Order terrain. If Murat is not stacked with any cavalry then he must immediately, and in a direct ±90° motion if possible, move to the nearest friendly cavalry units and form an MU for the Charge. Murat forms a MU in this manner every turn until a Charge is launched. Murat must remain stacked with the cavalry units participating until the Charge and any resulting Mêlée is resolved. Ignore this event if Murat is not on the map because of a Leader Casualty.", "effect": "In any event, one Command Point is received at the Army Leader Level.", "note": "NOTE: Players using the Reglement de l'An XXX will have Murat launch a Grand Charge with any cavalry units stacked with or adjacent to Murat."},
-        {"dice": "24-46", "title": "Napoleon in Command", "text": "Napoleon feels well enough to climb the Shevardino redoubt for a better view.", "effect": "One Command Point is received at the Army Leader Level."},
-        {"dice": "51-53", "title": "Guard Artillery Released", "text": "Sorbier fumes \"This should have been done an hour ago.\" The Artillerie de la Garde is released (E5.3.6.2).", "effect": "In any event, one Command Point is received at the Army Leader Level."},
+        {"dice": "11-16", "title": "The Torpid Napoléon", "text": "Napoléon is not feeling well.", "effect": "Zero Command Points are received at the Army Leader Level."},
+        {"dice": "21-23", "title": "Murat Impetuous", "text": "Murat decides the moment has come and launches a Grande Charge à outrance, but only if the current turn is later than 9:00 AM. Murat generates a bonus Command Point for himself in addition to his regular one. He and any cavalry units he is stacked with form a MU that turn. The units of the MU, including Murat, must charge the nearest enemy units which are eligible targets and are not in General Order terrain. If Murat is not stacked with any cavalry then he must immediately, and in a direct fashion as possible, move to the nearest friendly cavalry units and form a MU for the Charge. Murat forms a MU in this manner every turn until a Charge is launched. Murat must remain stacked with the cavalry units participating until the Charge and any resulting Mêlée is resolved. Ignore this event if Murat is not on the map because of a Leader Casualty.", "effect": "In any event, one Command Point is received at the Army Leader Level.", "note": "NOTE: Players using the Réglement de l'An XXX will have Murat launch a Grand Charge with any cavalry units stacked with or adjacent to Murat."},
+        {"dice": "24-46", "title": "Napoléon in Command", "text": "Napoléon feels well enough to climb the Shevardino redoubt for a better view.", "effect": "One Command Point is received at the Army Leader Level."},
+        {"dice": "51-63", "title": "Guard Artillery Released", "text": "Sorbier fumes \"This should have been done an hour ago!\" The Artillerie de la Garde is released (E5.3.6.2).", "effect": "In any event, one Command Point is received at the Army Leader Level."},
         {"dice": "64-65", "title": "Guard Cavalry Released", "text": "The Cavalerie de la Garde is released, but only if the current turn is later than 12 noon.", "effect": "In any event, one Command Point is received at the Army Leader Level."},
-        {"dice": "66", "title": "Guard Infantry Released", "text": "The first time a 66 is rolled after the 12:00 noon turn the Young Guard is released. On turns following the release, if Young Guard if a 66 is again rolled the Old Guard is released. Also, regardless of the current time, Napoleon may move during the Leader Turn this turn. [Young Guard Released: Mortier edges closer to the battle under the gleam of his towering bearskin. \"Let them come!\" The Young Guard includes the 1st Division and 2nd Division de la Jeune Garde and the Légion de la Vistule.] [Old Guard Released: The time has come to end this accursed war in a single bold stroke. The Vieille Garde is released.]", "effect": "In any event, two Command Points are received at the Army Leader Level."},
+        {"dice": "66", "title": "Guard Infantry Released", "text": "The first time a 66 is rolled after the 12:00 noon turn the Young Guard is released. On turns following the release of the Young Guard if a 66 is again rolled the Old Guard is released. Also, regardless of the current time, Napoléon may move during the Leader Chit this turn. Young Guard Released: Mortier edges closer to the battle under the pretext of dressing the ranks. Napoléon tired of admonishing the eager Maréchal says \"Let them go.\" The Young Guard is released. The Young Guard includes the 1st Division and 2nd Division de la Jeune Garde and the Légion de la Vistule. Old Guard Released: The time has come to end this accursed war in a single bold stroke. The Vieille Garde is released.", "effect": "In any event, two Command Points are received at the Army Leader Level."},
     ],
 )
 
 add(
     "moscowa.random_events_russian", "俄军随机事件表", "dice_lookup",
-    src("MK-147_近战火力表.png", marker="MK-147", card="French / Russian Random Events Chart",
-        note="标记库中 MK-147 登记名为“近战/火力表”，实际图像为法/俄随机事件表，待核实图名映射"),
+    src("MK-147_近战火力表.png", marker="MK-147", card="French / Russian Random Events Chart"),
     columns=["掷骰", "事件"],
     title_en="Russian Random Events Chart",
     edition=EDITION_EN,
     rows=[
-        {"dice": "11-13", "title": "Kutuzov", "text": "In a sitzkrieg oversees Barclay de Tolly.", "effect": "Zero Command Points received at the combined Army Leader Level."},
-        {"dice": "14-16", "title": "Kutuzov Suicidal", "text": "Kutuzov has a premonition of his demise. At the beginning of the Assault Segment, Kutuzov must move to any friendly hex, of the Russian player's choice, which is closer to a non-Soviet, non-Cossack, French unit. If he can pick him up and move him to the desired hex. If no such hex exists ignore this result. Ignore this event if Kutuzov is not currently on the map due to a Leader Casualty.", "effect": "In any event one Command Point is received at the combined Army Leader Level.", "note": "扫描字迹部分待核（non-Soviet/non-Cossack 句）"},
-        {"dice": "21-23", "title": "Uvarov's Faint", "text": "Against Chasseur's better judgment Uvarov launches his attack before the French left. This event may be ignored if Uvarov starts in an EZOC or he is in Forest or Marsh hex. Russian player's option may ignore this event if the French have any units north of the Kolocha stream. If Uvarov's charge is canceled, return Kutuzov's ADC to Russian Leader Level. If the Russian receives a bonus CP, every turn, for the following three turns (i.e. the next nine turns) which must be spent to form a MU with Uvarov's 1st Reserve Cavalry Corps. Uvarov's command may charge and must charge, with Platoon and at least 1 Cossack regiments must move to and remain in the Forest (west) side of the Kolocha. This result is ignored if the Russian player has already chosen to do so with a subsequent event is a Barclay de Tolly in Command result. Ignore this event if Uvarov is not currently on the map due to a Leader Casualty.", "effect": "In any event, one Command Point is received at the combined Army Leader Level.", "note": "扫描字迹部分待核"},
+        {"dice": "11-13", "title": "Kutuzov", "text": "In a snit Kutuzov overrules Barclay de Tolly.", "effect": "Zero Command Points received at the combined Army Leader Level."},
+        {"dice": "14-16", "title": "Kutaisov Suicidal", "text": "Kutaisov has a premonition of his demise. At the beginning of the Assault Segment, Kutaisov must move to any friendly hex, of the Russian player's choice, which is being assaulted. Kutaisov does not spend MP's to move. Just pick him up and move him to the desired hex. If no such hex exists ignore this result. Ignore this event if Kutaisov is not currently on the map due to a Leader Casualty.", "effect": "In any event One Command Point is received at the combined Army Leader Level."},
+        {"dice": "21-23", "title": "Uvarov's Feint", "text": "Against Clausewitz's better judgment Uvarov launches his attack against the French left. This event may only occur if the current turn is 12:00 PM or later. At the Russian player's option he may ignore this event if the French have any units north of the Nikolaev stream. If Uvarov's feint is active, in addition to the one Army Leader Level CP received the Russians receive a bonus CP, every turn, for the following three hours (i.e the next nine turns) which must be spent to form a MU with Uvarov's 1st Reserve Cavalry Corps. During that time Uvarov and the 1st Reserve Cavalry Corps, and Platov and at least 7 Cossack regiments must move to and remain on the French (west) side of the Kalocha. This result may only occur once during the course of the battle. Treat subsequent events as a Barclay de Tolly in Command result. Ignore this event if Uvarov is not currently on the map due to a Leader Casualty.", "effect": "In any event, one Command Point is received at the combined Army Leader Level."},
         {"dice": "24-36", "title": "Barclay de Tolly in Command", "text": "Frustrated with Prince Kutuzov's inactivity Barclay is in command.", "effect": "One Command Point is received at the combined Army Leader Level."},
-        {"dice": "41-53", "title": "Counterattack", "text": "The Russians decide it's time for a counterattack. The army commanders, Barclay de Tolly and Tyatenhagel ride forward and the current turn command point only the usual command rules. That is, a corps commander must be activated in order to form a corps sized MU.", "effect": "Two Command Points are received at the combined Army Leader Level.", "note": "扫描字迹部分待核（Tyatenhagel 等拼写）"},
-        {"dice": "54-63", "title": "Reserve Batteries Released", "text": "More artillery is needed in the line of battle. Three batteries may be released from the army reserve. The batteries may come from either army.", "effect": "One Command Point is received at the combined Army Leader Level."},
-        {"dice": "64-66", "title": "Reserve Artillery Released", "text": "If Kutuzov is still alive the entire Russian reserve artillery of both armies is released. If Kutuzov is dead ignore this result.", "effect": "In any event, two Command Points are received at the combined Army Leader Level."},
+        {"dice": "41-53", "title": "Counterattack", "text": "The Russians decide it's time for a counterattack. The army commanders, Barclay de Tolly and Bagration each may create a single Corps sized MU for the current turn only per the usual command rules. That is a corps commander must be Activated in order to form a corps sized MU.", "effect": "Two Command Points are received at the combined Army Leader Level."},
+        {"dice": "54-63", "title": "Reserve Batteries Released", "text": "More artillery is needed in the line of battle. Three batteries may be released from the artillery reserve. The batteries may come from either army.", "effect": "One Command Point is received at the combined Army Leader Level."},
+        {"dice": "64-66", "title": "Reserve Artillery Released", "text": "If Kutaisov is still alive the entire Russian reserve artillery of both armies is released. If Kutaisov is not alive ignore this result.", "effect": "In any event, two Command Points are received at the combined Army Leader Level."},
     ],
 )
 
@@ -933,13 +931,13 @@ add(
 # ---------------------------------------------------------------------------
 add(
     "anxxx.roll_to_close_en", "Roll to Close Modifiers Chart (16.4)", "mixed",
-    src("MK-148_指挥跨度卡俄.png", marker="MK-148", card="English chart card (30 Years Rules)", rules=["16.4", "16.5"]),
+    src("MK-148_指挥跨度卡俄.png", marker="MK-148", card="Assault & Melee Tables", rules=["16.4", "16.5"]),
     title_en="Roll to Close Modifiers Chart (16.4)",
     edition=EDITION_EN,
     rows=[
-        {"table": "distance", "distance": "6", "british": "0", "prussian": "0", "french": "0"},
+        {"table": "distance", "distance": "6", "british": "0", "prussian": "0", "french": "+3"},
         {"table": "distance", "distance": "5", "british": "0", "prussian": "0", "french": "0"},
-        {"table": "distance", "distance": "4", "british": "0", "prussian": "0", "french": "0"},
+        {"table": "distance", "distance": "4", "british": "0", "prussian": "0", "french": "-3"},
         {"table": "distance", "distance": "3", "british": "-3", "prussian": "-6", "french": "-6"},
         {"table": "distance", "distance": "2", "british": "-6", "prussian": "-9", "french": "-9"},
         {"table": "distance", "distance": "1 (adjacent)", "british": "-12", "prussian": "-12", "french": "-12"},
@@ -960,7 +958,7 @@ add(
 
 add(
     "anxxx.roll_to_stand_vs_assault_en", "Roll to Stand vs. Assault Modifiers Chart (16.5)", "modifier_list",
-    src("MK-148_指挥跨度卡俄.png", marker="MK-148", card="English chart card (30 Years Rules)", rules=["16.5"]),
+    src("MK-148_指挥跨度卡俄.png", marker="MK-148", card="Assault & Melee Tables", rules=["16.5"]),
     title_en="Roll to Stand vs. Assault Modifiers Chart (16.5)",
     edition=EDITION_EN,
     rows=[
@@ -979,15 +977,15 @@ add(
 
 add(
     "anxxx.assault_odds_morale_check", "Assault Odds Morale Check Chart (16.5.1)", "matrix",
-    src("MK-148_指挥跨度卡俄.png", marker="MK-148", card="English chart card (30 Years Rules)", rules=["16.5.1"]),
+    src("MK-148_指挥跨度卡俄.png", marker="MK-148", card="Assault & Melee Tables", rules=["16.5.1"]),
     columns=["ODDS ASSAULTING THE TARGET HEX", "MORALE CHECK MODIFIER"],
     title_en="Assault Odds Morale Check Chart (16.5.1)",
     edition=EDITION_EN,
     rows=[
         {"odds": "1:1", "modifier": "0"},
-        {"odds": "2:1", "modifier": "-3"},
-        {"odds": "3:1", "modifier": "-9"},
-        {"odds": "4:1", "modifier": "-18"},
+        {"odds": "2:1*", "modifier": "-3"},
+        {"odds": "3:1**", "modifier": "-9"},
+        {"odds": "4:1***", "modifier": "-18"},
         {"odds": "5:1", "modifier": "-24"},
         {"odds": "6:1", "modifier": "-30"},
     ],
@@ -1001,7 +999,7 @@ add(
 
 add(
     "anxxx.roll_to_stand_vs_cavalry_charge_en", "Roll to Stand vs. Cavalry Charge Modifiers Chart (19.6)", "modifier_list",
-    src("MK-139_地形效果表.png", marker="MK-139", card="English chart card (30 Years Rules)", rules=["19.6"]),
+    src("MK-139_地形效果表.png", marker="MK-139", card="Assault & Melee Table Results / Movement Point Cost Modifiers / Formation Change Cost / General Morale Check Modifiers / Stacking Violation Results", rules=["19.6"]),
     title_en="Roll to Stand vs. Cavalry Charge Modifiers Chart (19.6)",
     edition=EDITION_EN,
     rows=[
@@ -1014,8 +1012,8 @@ add(
         {"condition": "If Charged by light and heavy cavalry^1", "modifier": "-12"},
         {"condition": "Modifiers from General Morale Check Chart", "modifier": "+/-N"},
         {"condition": "If the Charging cavalry is on higher ground", "modifier": "-3"},
-        {"condition": "If Charging across a hexside", "modifier": "+6"},
-        {"condition": "When the Target has an Assault marker", "modifier": "-12"},
+        {"condition": "If Charging across a stream hexside", "modifier": "+6"},
+        {"condition": "When the Target has an Assault marker (16.2.6.1)", "modifier": "-12"},
     ],
     notes=[
         "1. These modifiers are not cumulative with each other. Use the worst modifier, for the target, if more than one applies.",
