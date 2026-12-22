@@ -205,8 +205,8 @@ function M.checkStack(spec)
         if not lim.unlimited and lim.max_points ~= nil then
             local withinBattalionException = false
             if lim.max_battalions ~= nil and battleUnits > 0 then
-                -- 「N 点或一个营」：仅当整格就是一个营（没有其他战斗单位/AAW）时按营豁免点数。
-                withinBattalionException = (#spec.units <= lim.max_battalions and battalionCount == battleUnits
+                -- 「N 点或一个营」：仅按战斗单位计；将领/副官等无堆叠值单位不占营名额。
+                withinBattalionException = (battleUnits <= lim.max_battalions and battalionCount == battleUnits
                     and not hasAAW)
             end
             if points > lim.max_points and not withinBattalionException then
@@ -248,7 +248,7 @@ function M.checkStack(spec)
     if skirmishCount > 0 and nonSkirmishBattle > 0 then
         violations[#violations + 1] = { kind = "skirmish_mix", reason = "skirmish_mix", voluntary_forbidden = voluntary }
     end
-    if hasAAW and (#spec.units > 1) then
+    if hasAAW and (battleUnits + aawCount > 1) then
         violations[#violations + 1] = { kind = "aaw_stack", reason = "aaw_stack", voluntary_forbidden = voluntary }
     end
 
@@ -383,30 +383,48 @@ local PAIR_LABEL = {
     ["good+disorder"] = "良好秩序与混乱", ["good+pgd"] = "良好秩序与PGD",
     ["disorder+pgd"] = "混乱与PGD", ["pgd+pgd"] = "PGD与PGD"
 }
+local function countOccurrences(text, needle)
+    local n, pos = 0, 1
+    while true do
+        local s = string.find(text, needle, pos, true)
+        if not s then break end
+        n = n + 1
+        pos = s + #needle
+    end
+    return n
+end
 local function statesFromCondition(text)
     if type(text) ~= "string" then return nil end
-    local g, d, p = 0, 0, 0
     local t = text
-    -- 计数关键词出现次数（PFG 写作 PGD 或 PGD(溃退)）。
-    for _ in string.gmatch(t, "良好秩序") do g = g + 1 end
-    for _ in string.gmatch(t, "混乱") do
-        -- 「严重混乱」若出现也归 PGD；非严重混乱的「混乱」直接计数。
-        local pos = 1
-        while true do
-            local s = string.find(t, "混乱", pos, true)
-            if not s then break end
-            if s <= 2 or string.sub(t, s - 2, s - 1) ~= "严重" then d = d + 1 end
-            pos = s + 2
-        end
-        break
+    -- 计数关键词出现次数（PGD 写作 PGD 或 PGD(溃退)；严重混乱按 PGD 计）。
+    local g = countOccurrences(t, "良好秩序")
+    local p = countOccurrences(t, "PGD") + countOccurrences(t, "严重混乱")
+    local d, pos = 0, 1
+    while true do
+        local s = string.find(t, "混乱", pos, true)
+        if not s then break end
+        local before = string.sub(t, s - 6, s - 1)
+        if before ~= "严重" then d = d + 1 end
+        pos = s + 2
     end
-    for _ in string.gmatch(t, "PGD") do p = p + 1 end
     if g + d + p ~= 2 then return nil end
     local list = {}
     for _ = 1, g do list[#list + 1] = "good" end
     for _ = 1, d do list[#list + 1] = "disorder" end
     for _ = 1, p do list[#list + 1] = "pgd" end
     return list
+end
+-- 表中允许一行覆盖多个状态对，例如「良好秩序与良好秩序，或混乱与混乱」。
+local function conditionPairs(text)
+    if type(text) ~= "string" then return {} end
+    local out = {}
+    for part in string.gmatch(text, "[^，,；;]+") do
+        local cleaned = string.gsub(part, "^%s*或%s*", "")
+        local st = statesFromCondition(cleaned)
+        local k = st and pairKey(st)
+        if k then out[#out + 1] = k end
+    end
+    return out
 end
 local function parseRawResult(text)
     if type(text) ~= "string" then return nil end
@@ -446,8 +464,9 @@ function M.violationLookup(spec)
             if a and b then rowKey = pairKey({ a, b }) end
         end
         if rowKey == nil and type(row.condition) == "string" then
-            local st = statesFromCondition(row.condition)
-            if st then rowKey = pairKey(st) end
+            for _, pk in ipairs(conditionPairs(row.condition)) do
+                if pk == key then rowKey = key; break end
+            end
             -- 无显式状态文本时用表内固定中文标签比对。
             if rowKey == nil and row.condition == PAIR_LABEL[key] then rowKey = key end
         end
@@ -499,7 +518,10 @@ function M.violationResult(spec)
             return missing("footnote3_data_missing", { pair = lookup.pair })
         end
         base.pgd_retreat = true
-        if spec.terrain ~= "open" and spec.nearest_enemy_distance > 15 then
+        local terrainKey = string.lower(string.gsub(tostring(spec.terrain or ""), "^%s*(.-)%s*$", "%1"))
+        local openTerrain = terrainKey == "open" or terrainKey == "clear" or terrainKey == "plain"
+            or terrainKey == "平地" or terrainKey == "空地" or terrainKey == "开阔" or terrainKey == "开阔地"
+        if not openTerrain and spec.nearest_enemy_distance > 15 then
             base.exempt = true
             base.pgd_retreat = false
             base.effect = "none"
@@ -533,6 +555,8 @@ function M.commandStackModifier(spec)
             end
             if smaller then uncounted[#uncounted + 1] = unit.id
             else counted[#counted + 1] = unit.id end
+        elseif arm == "artillery" then
+            counted[#counted + 1] = unit.id
         end
     end
     local extra = math.max(0, #counted - 1)
@@ -556,13 +580,14 @@ function M.corpsMoraleModifier(spec)
         local arm = normArm(unit.arm or unit.kind)
         if not arm then return missing("unit_arm_missing") end
         if arm == "infantry" or arm == "cavalry" or arm == "artillery" then
-            battle[#battle + 1] = { index = i, unit = unit, arm = arm }
+            local battleIndex = #battle + 1
+            battle[#battle + 1] = { index = battleIndex, unit = unit, arm = arm }
             if unit.corps == nil or unit.nationality == nil then return missing("unit_corps_or_nationality_missing") end
             if not corpsSet[unit.corps] then corpsSet[unit.corps] = true; corps = corps + 1 end
             if not natSet[unit.nationality] then natSet[unit.nationality] = true; nats = nats + 1 end
             if unit.old_guard_infantry == true or (unit.old_guard == true and arm == "infantry") then
                 hasOldGuardInfantry = true
-                if not firstOldGuardInfantryIndex then firstOldGuardInfantryIndex = i end
+                if not firstOldGuardInfantryIndex then firstOldGuardInfantryIndex = battleIndex end
             end
         end
     end

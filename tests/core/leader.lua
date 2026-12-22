@@ -159,27 +159,48 @@ local none = leader.resolve({
 })
 must(none.status == "ok" and none.leader_state == "unaffected" and none.removed == false)
 
--- 恢复期限 + 增援签激活 + 玩家选格：不自动返回。
+-- 8.2.3 恢复期限：从受伤时点起算，不把当前钟面直接当经过时间。
 local recWait = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
-    current_time = { turn = 2, hour = 11, minute = 59 },
+    injured_at = { turn = 2, hour = 11, minute = 0 },
+    current_time = { turn = 2, hour = 12, minute = 0 },
     reinforcement_chit_activated = true, friendly_supply_hexes = { "S1" }, return_hex = "S1" })
-must(recWait.status == "ok" and recWait.due == false and recWait.can_return == false)
-local recChit = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
-    current_time = { turn = 2, hour = 12, minute = 0 },
+must(recWait.status == "ok" and recWait.due == false and recWait.can_return == false
+    and recWait.waiting_for == "recovery_deadline" and recWait.elapsed_minutes == 60)
+local recDue = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
+    injured_at = { turn = 2, hour = 11, minute = 0 },
+    current_time = { turn = 2, hour = 23, minute = 0 },
     reinforcement_chit_activated = false, friendly_supply_hexes = { "S1" }, return_hex = "S1" })
-must(recChit.status == "ok" and recChit.due == true and recChit.can_return == false
-    and recChit.waiting_for == "reinforcement_chit")
+must(recDue.status == "ok" and recDue.due == true and recDue.can_return == false
+    and recDue.waiting_for == "reinforcement_chit" and recDue.elapsed_minutes == 720)
 local recPick = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
-    current_time = { turn = 2, hour = 12, minute = 0 },
+    injured_at = { turn = 2, hour = 11, minute = 0 },
+    current_time = { turn = 2, hour = 23, minute = 0 },
     reinforcement_chit_activated = true, friendly_supply_hexes = { "S1" } })
 must(recPick.status == "ok" and recPick.can_return == true and recPick.pending_choice == "return_hex"
     and recPick.requires_player_choice == true)
 local recOk = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
-    current_time = { turn = 2, hour = 12, minute = 0 },
+    injured_at = { turn = 2, hour = 11, minute = 0 },
+    current_time = { turn = 2, hour = 23, minute = 0 },
     reinforcement_chit_activated = true, friendly_supply_hexes = { "S1" }, return_hex = "S1" })
 must(recOk.status == "ok" and recOk.returned == true and recOk.return_hex == "S1")
-local recTurns = leader.recoveryCheck({ duration = { unit = "turns", value = 2 },
-    current_time = { turn = 1 } })
-must(recTurns.status == "missing" and recTurns.reason == "minutes_per_turn_missing")
+-- 跨午夜按时间轨补足一日：20:00 受伤到次日 08:00 正好 12 小时。
+local recNight = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
+    injured_at = { turn = 10, hour = 20, minute = 0 },
+    current_time = { turn = 46, hour = 8, minute = 0 } })
+must(recNight.status == "ok" and recNight.due == true and recNight.elapsed_minutes == 720)
+-- 回合制恢复直接按回合差计算，不依赖分钟换算。
+local recTurnsWait = leader.recoveryCheck({ duration = { unit = "turns", value = 2 },
+    injured_at = { turn = 1 }, current_time = { turn = 2 } })
+must(recTurnsWait.status == "ok" and recTurnsWait.due == false and recTurnsWait.elapsed_turns == 1)
+local recTurnsDue = leader.recoveryCheck({ duration = { unit = "turns", value = 2 },
+    injured_at = { turn = 1 }, current_time = { turn = 3 } })
+must(recTurnsDue.status == "ok" and recTurnsDue.due == true and recTurnsDue.elapsed_turns == 2)
+-- 也允许调用方直接传入经过分钟数；两者都缺时必须报缺，不能猜。
+local recElapsed = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
+    current_time = { turn = 2, hour = 12, minute = 0 }, elapsed_minutes = 720 })
+must(recElapsed.status == "ok" and recElapsed.due == true)
+local recMissing = leader.recoveryCheck({ duration = { unit = "hours", value = 12 },
+    current_time = { turn = 2, hour = 12, minute = 0 } })
+must(recMissing.status == "missing" and recMissing.reason == "injured_at_or_elapsed_missing")
 
 print("PASS tests/core/leader.lua")

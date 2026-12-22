@@ -280,7 +280,26 @@ local function handleHookReturn(machine, frame, res)
         if err then return true, err end
         return true, res
     end
+    if res.ok == false then return true, res end
     return false, res
+end
+
+local function abortHookFailure(session, res)
+    if session and session.active then
+        local abortedSeq = session.active.seq
+        session.active = nil
+        if session.choices and abortedSeq ~= nil then
+            for i = #session.choices, 1, -1 do
+                if session.choices[i].seq == abortedSeq then table.remove(session.choices, i) end
+            end
+        end
+    end
+    if type(res) ~= "table" then return fail("hook_failed") end
+    local out = deepcopy(res)
+    out.ok = false
+    out.kind = out.kind or "failed"
+    out.status = out.status or out.kind
+    return out
 end
 
 local function candidateKey(c, index)
@@ -406,8 +425,8 @@ local function drive(session)
             if hooks.precheck then res = hooks.precheck(ctx) end
             local stopped, hookRes = handleHookReturn(machine, frame, res)
             if stopped then
-                if hookRes and hookRes.ok == false then
-                    return hookRes
+                if machine.status ~= "waiting" then
+                    return abortHookFailure(session, hookRes)
                 end
                 break
             end
@@ -455,7 +474,9 @@ local function drive(session)
                 if hooks.apply then res = hooks.apply(ctx, frame) end
                 local stopped, hookRes = handleHookReturn(machine, frame, res)
                 if stopped then
-                    if hookRes and hookRes.ok == false then return hookRes end
+                    if machine.status ~= "waiting" then
+                        return abortHookFailure(session, hookRes)
+                    end
                     break
                 end
                 frame.applied = true
@@ -755,7 +776,9 @@ function M.choose(session, optionId, by)
             local res = hooks.onChoice(ctx, optionId, selected)
             local stopped, hookRes = handleHookReturn(machine, frame, res)
             if stopped then
-                if hookRes and hookRes.ok == false then return hookRes end
+                if machine.status ~= "waiting" then
+                    return abortHookFailure(session, hookRes)
+                end
                 local r = M.result(machine)
                 if type(r) == "table" then r.ok = true; r.duplicate = false end
                 return r

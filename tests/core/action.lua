@@ -286,6 +286,78 @@ assert(u1.ok and u1.actionId == "S2" and stackState.units.inf1.hex == "h2")
 local u2 = action.undo(stackSession)
 assert(u2.ok and u2.actionId == "S1" and stackState.units.inf1.hex == "h1")
 
+-- 预检/应用返回 ok=false 时立即中止，不得进入反应或回写（动作状态机失败路径）。
+local preDeny = { precheck = 0, reactions = 0, apply = 0 }
+local preDenyState = makeState()
+local preDenySession = action.newSession(preDenyState, { deny_pre = {
+    precheck = function() preDeny.precheck = preDeny.precheck + 1; return { ok = false, reason = "precheck_denied" } end,
+    reactions = function() preDeny.reactions = preDeny.reactions + 1; return {} end,
+    apply = function() preDeny.apply = preDeny.apply + 1; return { ok = true } end
+} })
+local preDenyRes = action.start(preDenySession, baseSpec("A-deny-pre", "deny_pre"))
+assert(preDenyRes.ok == false and preDenyRes.reason == "precheck_denied" and preDenyRes.kind == "failed")
+assert(preDeny.precheck == 1 and preDeny.reactions == 0 and preDeny.apply == 0)
+assert(preDenySession.active == nil and #preDenyState.log == 0 and preDenyState.units.inf1.hex == "h1")
+local applyDeny = { apply = 0, writeback = 0 }
+local applyDenyState = makeState()
+local applyDenySession = action.newSession(applyDenyState, { deny_apply = {
+    precheck = function() return { ok = true } end,
+    apply = function(ctx)
+        applyDeny.apply = applyDeny.apply + 1
+        ctx.apply({ logs = { { type = "must_not_commit" } }, units = { inf1 = { hex = "h3" } } })
+        return { ok = false, reason = "apply_denied" }
+    end,
+    writeback = function() applyDeny.writeback = applyDeny.writeback + 1; return { ok = true } end
+} })
+local applyDenyRes = action.start(applyDenySession, baseSpec("A-deny-apply", "deny_apply"))
+assert(applyDenyRes.ok == false and applyDenyRes.reason == "apply_denied" and applyDenyRes.kind == "failed")
+assert(applyDeny.apply == 1 and applyDeny.writeback == 0)
+assert(applyDenySession.active == nil and #applyDenyState.log == 0 and applyDenyState.units.inf1.hex == "h1")
+assert(#applyDenySession.history == 0)
+
+-- 已记录选择后 hook 失败：中止必须清掉本次动作的选择记录，重试不得误报 done。
+local choiceDeny = { applies = 0 }
+local choiceDenyState = makeState()
+local choiceDenySession = action.newSession(choiceDenyState, { deny_choice = {
+    precheck = function() return { ok = true } end,
+    apply = function(ctx)
+        choiceDeny.applies = choiceDeny.applies + 1
+        if ctx.decision("table:choice") == nil then
+            return { choice = { step = "table", key = "table:choice", side = "FR",
+                options = { { id = "resolve" }, { id = "cancel" } } } }
+        end
+        return { ok = false, reason = "choice_apply_denied" }
+    end
+} })
+local choiceDenyPending = action.start(choiceDenySession, baseSpec("A-deny-choice", "deny_choice"))
+assert(choiceDenyPending.kind == "choice")
+local choiceDenyRes = action.choose(choiceDenySession, "resolve", "FR")
+assert(choiceDenyRes.ok == false and choiceDenyRes.reason == "choice_apply_denied" and choiceDenyRes.kind == "failed")
+assert(choiceDenySession.active == nil and #choiceDenySession.choices == 0 and #choiceDenySession.history == 0)
+assert(#choiceDenyState.log == 0 and choiceDenyState.units.inf1.hex == "h1")
+local choiceRetry = action.choose(choiceDenySession, "resolve", "FR")
+assert(choiceRetry.ok == false and choiceRetry.reason == "no_active_action")
+
+-- onChoice 返回 ok=false 的对称路径同样不得遗留选择记录。
+local onChoiceSession = action.newSession(makeState(), { deny_on_choice = {
+    precheck = function() return { ok = true } end,
+    apply = function(ctx)
+        if ctx.decision("table:choice") == nil then
+            return { choice = { step = "table", key = "table:choice", side = "FR",
+                options = { { id = "resolve" } } } }
+        end
+        return { ok = true }
+    end,
+    onChoice = function() return { ok = false, reason = "choice_hook_denied" } end
+} })
+local onChoicePending = action.start(onChoiceSession, baseSpec("A-deny-on-choice", "deny_on_choice"))
+assert(onChoicePending.kind == "choice" and #onChoiceSession.choices == 0)
+local onChoiceRes = action.choose(onChoiceSession, "resolve", "FR")
+assert(onChoiceRes.ok == false and onChoiceRes.reason == "choice_hook_denied" and onChoiceRes.kind == "failed")
+assert(onChoiceSession.active == nil and #onChoiceSession.choices == 0)
+local onChoiceRetry = action.choose(onChoiceSession, "resolve", "FR")
+assert(onChoiceRetry.ok == false and onChoiceRetry.reason == "no_active_action")
+
 -- TTS 会话层衔接接口复用同一状态机，不破坏原单步 action 接口。
 local ttsSession = dofile("tts/session.lua").setActionEngine(action)
 local bound = ttsSession.newActionSession(makeState(), {})

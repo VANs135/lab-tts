@@ -913,7 +913,11 @@ function M.retreatPath(spec)
 
     local function loopLimit() return maxSteps or math.huge end
     while stepIndex < loopLimit() do
-        if spec.use_all_mp == true and mode ~= "flinch" and remaining <= 0 then break end
+        -- 溃退/弹跳按 MP 撤退；MP 已耗尽即停止，不能把普通撤退当成无路可退而投降（13.2.4）。
+        if mode ~= "flinch" and remaining <= 0 then
+            ended = "mp_exhausted"
+            break
+        end
         stepIndex = stepIndex + 1
         local cur = path[#path]
         local stepSpec = deepcopy(spec)
@@ -1110,12 +1114,10 @@ function M.forcedMarchEligibility(spec)
     if type(spec.units) ~= "table" or #spec.units == 0 then return missing("units_missing") end
     local reasons, infantryIds, artilleryIds = {}, {}, {}
     local anyInfantry = false
-    -- 师/旅一致性：若一部分宣布强行军，其余部分也必须。
-    local marchingFlags, unknownFlag = 0, false
+    -- 师/旅一致性：若一部分宣布强行军，所有步兵与配属炮兵都必须宣布强行军。
+    local anyMarchesTrue = false
     for _, u in ipairs(spec.units) do
-        if u.marches ~= nil then
-            if u.marches == true then marchingFlags = marchingFlags + 1 end
-        end
+        if u.marches == true then anyMarchesTrue = true end
     end
     for _, u in ipairs(spec.units) do
         local arm = ARM(u.arm or u.kind)
@@ -1138,11 +1140,14 @@ function M.forcedMarchEligibility(spec)
             if u.terrain_forbids_column == true or spec.terrain_forbids_column == true then
                 reasons[#reasons + 1] = "terrain_forbids_column:" .. tostring(u.id)
             end
-            if u.marches == false and marchingFlags > 0 then
+            if anyMarchesTrue and u.marches ~= true then
                 reasons[#reasons + 1] = "division_part_not_marching:" .. tostring(u.id)
             end
         elseif arm == "artillery" then
             artilleryIds[#artilleryIds + 1] = u.id
+            if anyMarchesTrue and u.marches ~= true then
+                reasons[#reasons + 1] = "division_part_not_marching:" .. tostring(u.id)
+            end
         else
             reasons[#reasons + 1] = "not_infantry:" .. tostring(u.id)
         end
@@ -1168,10 +1173,17 @@ function M.forcedMarchEligibility(spec)
     if inCmdStart ~= true then reasons[#reasons + 1] = "not_in_command_at_start" end
     if inCmdEnd ~= true then reasons[#reasons + 1] = "not_in_command_at_end" end
     local eligible = (#reasons == 0)
+    local allPartsMarch = true
+    for _, u in ipairs(spec.units) do
+        local arm = ARM(u.arm or u.kind)
+        if (arm == "infantry" or arm == "artillery") and u.marches ~= true then
+            allPartsMarch = false
+        end
+    end
     return result("ok", nil, {
         eligible = eligible, reasons = reasons,
         infantry_ids = infantryIds, attached_artillery_ids = artilleryIds,
-        all_division_parts_march = marchingFlags == 0 or marchingFlags == (#infantryIds + #artilleryIds),
+        all_division_parts_march = (not anyMarchesTrue) or allPartsMarch,
         rule = "13.3 / 13.3.1"
     })
 end

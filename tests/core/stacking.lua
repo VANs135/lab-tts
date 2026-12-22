@@ -75,6 +75,17 @@ truthy(findViolation(r, "skirmish_mix"))
 r = cs({ { id = "i1", arm = "infantry", points = 2, state = "good", echelon = "battalion" },
          { id = "w1", arm = "aaw", points = 0, state = "good" } })
 truthy(findViolation(r, "aaw_stack"))
+-- 11.1.1/11.1.2：将领/副官无堆叠值，不占营例外名额，也不构成 AAW 冲突。
+r = cs({ { id = "b1", arm = "infantry", points = 7, state = "good", echelon = "battalion" },
+         { id = "ld", arm = "leader" } })
+eq(r.status, "ok", "one battalion plus leader")
+r = cs({ { id = "w1", arm = "aaw", points = 0, state = "good" },
+         { id = "ld", arm = "leader" } })
+eq(r.status, "ok", "aaw plus leader")
+-- AAW 的数量本身仍受 11.1.2 限制：两个 AAW 不得同堆。
+r = cs({ { id = "w1", arm = "aaw", points = 0, state = "good" },
+         { id = "w2", arm = "aaw", points = 0, state = "good" } })
+truthy(findViolation(r, "aaw_stack"))
 
 -- 良好+混乱自愿：终局自动混乱，不判堆叠违规。
 r = cs({ { id = "g1", arm = "infantry", points = 2, state = "good", echelon = "battalion" },
@@ -142,6 +153,26 @@ eq(vr.pgd_retreat, true); eq(vr.exempt, false)
 vr = stacking.violationResult({ table = vt, states = { "pgd", "pgd" }, terrain = "forest", nearest_enemy_distance = 16 })
 eq(vr.exempt, true); eq(vr.pgd_retreat, false); eq(vr.effect, "none")
 eq(stacking.violationResult({ table = vt, states = { "pgd", "pgd" } }).reason, "footnote3_data_missing")
+-- 真实通规表第一行包含「，或」，同时匹配良好+良好与混乱+混乱（11.1.4）。
+local realConditionRows = { rows = {
+    { condition = "良好秩序与良好秩序，或混乱与混乱", result = "转移^1,2" },
+    { condition = "良好秩序与混乱", result = "转移^1,2" },
+    { condition = "良好秩序与PGD(溃退)", result = "士气检定^2 且有掷骰修正-12" },
+    { condition = "混乱与PGD(溃退)", result = "PGD(溃退)" },
+    { condition = "PGD(溃退)与PGD(溃退)", result = "PGD(溃退)^3" },
+} }
+for _, st in ipairs({ { "good", "good" }, { "disorder", "disorder" } }) do
+    local realvl = stacking.violationLookup({ table = realConditionRows, states = st })
+    eq(realvl.status, "ok"); eq(realvl.effect, "transfer"); eq(realvl.text, "转移^1,2")
+end
+eq(stacking.violationLookup({ table = realConditionRows, states = { "good", "pgd" } }).modifier, -12)
+-- 地形的空地判定忽略大小写：Clear 属空地，不享受脚注 3 的非空地豁免。
+vr = stacking.violationResult({ table = vt, states = { "pgd", "pgd" }, terrain = "Clear", nearest_enemy_distance = 20 })
+eq(vr.pgd_retreat, true); eq(vr.exempt, false)
+vr = stacking.violationResult({ table = vt, states = { "pgd", "pgd" }, terrain = "Forest", nearest_enemy_distance = 20 })
+eq(vr.exempt, true); eq(vr.pgd_retreat, false)
+vr = stacking.violationResult({ table = vt, states = { "pgd", "pgd" }, terrain = "Forest", nearest_enemy_distance = 15 })
+eq(vr.exempt, false); eq(vr.pgd_retreat, true)
 
 -- 11.1.3 无将领堆叠士气 -3/每多一个营团。
 local cm = stacking.commandStackModifier({ has_leader = false, units = {
@@ -152,6 +183,18 @@ local cm = stacking.commandStackModifier({ has_leader = false, units = {
 eq(cm.status, "ok"); eq(cm.modifier, -3); eq(cm.extra_units, 1)
 eq(stacking.commandStackModifier({ has_leader = true, units = {} }).modifier, 0)
 eq(stacking.commandStackModifier({ has_leader = false, units = { { id = "b", arm = "infantry" } } }).reason, "unit_echelon_missing")
+-- 炮兵也计为战斗单位；骑炮混堆或步炮混堆均按超出第一个的单位数 -3。
+local cmArt = stacking.commandStackModifier({ has_leader = false, units = {
+    { id = "b1", arm = "infantry", echelon = "battalion" },
+    { id = "a1", arm = "artillery" },
+} })
+eq(cmArt.modifier, -3); eq(#cmArt.counted, 2)
+local cmArt2 = stacking.commandStackModifier({ has_leader = false, units = {
+    { id = "b1", arm = "infantry", echelon = "battalion" },
+    { id = "b2", arm = "infantry", echelon = "battalion" },
+    { id = "a1", arm = "artillery" },
+} })
+eq(cmArt2.modifier, -6); eq(#cmArt2.counted, 3)
 
 -- 11.3 建制/国籍混堆 -6；共同将领或老近卫军在上例外。
 local mixed = {
@@ -171,6 +214,19 @@ local ogBelow = stacking.corpsMoraleModifier({ units = {
     { id = "og", arm = "infantry", corps = "G", nationality = "FR", old_guard = true },
 } })
 eq(ogBelow.modifier, -6); eq(ogBelow.per_unit_bonus.i2, nil)
+-- 无堆叠值的将领在堆叠顶部时不改变老近卫军的相对先后。
+local ogLeaderTop = stacking.corpsMoraleModifier({ units = {
+    { id = "ld", arm = "leader" },
+    { id = "og", arm = "infantry", corps = "G", nationality = "FR", old_guard = true },
+    { id = "i2", arm = "infantry", corps = "II", nationality = "FR" },
+} })
+eq(ogLeaderTop.modifier, 0); eq(ogLeaderTop.ignored_by_old_guard_above, true); eq(ogLeaderTop.per_unit_bonus.i2, 6)
+local ogLeaderBelow = stacking.corpsMoraleModifier({ units = {
+    { id = "ld", arm = "leader" },
+    { id = "i2", arm = "infantry", corps = "II", nationality = "FR" },
+    { id = "og", arm = "infantry", corps = "G", nationality = "FR", old_guard = true },
+} })
+eq(ogLeaderBelow.modifier, -6); eq(ogLeaderBelow.ignored_by_old_guard_above, false); eq(ogLeaderBelow.per_unit_bonus.i2, nil)
 
 -- 位移顺序与执行：PGD 先，再混乱，再良好；同秩序最近进入先；炮兵与步兵混堆按 6 点折算。
 local order = stacking.displacementOrder({

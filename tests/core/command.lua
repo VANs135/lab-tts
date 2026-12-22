@@ -47,6 +47,26 @@ assert(command.commandRange({ level = "division", span = 3, distance = 0, assaul
 assert(command.commandRange({ level = "division", span = 3, distance = 9, aaw_adjacent_to_in_command = true }).in_command == true)
 assert(command.commandRange({ level = "unknown", distance = 2 }).status == "missing")
 assert(command.commandRange({ level = "division", span = 3 }).status == "missing")
+-- 8.3.1 通规默认范围：旅将领指挥范围同为 3 格。
+local brigadeIn = command.commandRange({ superior_level = "brigade", level = "unit", distance = 3, state = "good" })
+assert(brigadeIn.in_command == true and brigadeIn.trace.span == 3)
+local brigadeOut = command.commandRange({ superior_level = "brigade", level = "unit", distance = 4, state = "good" })
+assert(brigadeOut.in_command == false and brigadeOut.reason == "out_of_range")
+-- 同一上级编制的路径不阻断指挥。
+assert(command.commandRange({
+    level = "division", span = 3, distance = 2, same_higher_command = true,
+    blocks = { { hex = "h1", different_command = true } }
+}).in_command == true)
+-- commandStatus 应使用上级将领的等级与目标单位/将领的层级解析范围。
+local csCorpsIn = command.commandStatus({ id = "div1", level = "division", distance = 6, state = "good" },
+    { id = "corps1", level = "corps" })
+assert(csCorpsIn.status == "ok" and csCorpsIn.in_command == true and csCorpsIn.trace.span == 6)
+local csCorpsOut = command.commandStatus({ id = "div1", level = "division", distance = 7, state = "good" },
+    { id = "corps1", level = "corps" })
+assert(csCorpsOut.in_command == false and csCorpsOut.reason == "out_of_range")
+local csBrigade = command.commandStatus({ id = "u1", distance = 3, state = "good" },
+    { id = "brig1", level = "brigade" })
+assert(csBrigade.in_command == true and csBrigade.trace.span == 3)
 
 -- 轻骑兵主动（8.5）：加成限制 1–5，掷骰 ≤ 主动通过；受上级指挥/CP 未花完均不得检定。
 local lh = command.lightCavalryInitiative({

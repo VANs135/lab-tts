@@ -294,6 +294,15 @@ eq(ret.steps[1].to, "103.101"); eq(ret.steps[2].to, "102.101")
 eq(ret.steps[1].farther, true); eq(ret.steps[2].farther, true)
 eq(ret.retreated_hexes, 2); eq(ret.final_hex, "102.101"); eq(ret.ended, "steps_completed")
 eq(ret.total_cost, 4, "infantry column clear 2 per step x 2 steps")
+-- 13.2.4：非畏缩撤退耗尽 MP 即结束，不得因下一格无剩余 MP 而误判投降。
+local retMp = move.retreatPath({
+    unit = inf({ remaining_mp = 2 }), map = wide, start = start, mode = "rout",
+    enemies = { { hex = enemyHex, kind = "combat" } }, choices = { [1] = "103.101" },
+    chart = chart, zones = {},
+})
+eq(retMp.status, "ok"); eq(retMp.ended, "mp_exhausted"); eq(retMp.surrendered, false)
+eq(retMp.removed, false); eq(retMp.retreated_hexes, 1); eq(retMp.remaining_mp, 0)
+eq(retMp.final_hex, "103.101")
 -- 机会反应必须为 false；离开受影响区每格损失 1（起步格与 103.101 都在 ZOI， 102.101 不在；departed={104.101,103.101}）。
 eq(ret.opportunity.opportunity_fire, false); eq(ret.opportunity.opportunity_reactions, false)
 eq(ret.retreat_loss, 2); eq(#ret.lost_hexes, 2)
@@ -436,6 +445,23 @@ local feMixed = move.forcedMarchEligibility({ units = {
     { id = "i2", arm = "infantry", state = "good", morale_grade = 0, formation = "column", marches = false },
 }, in_command_start = true, in_command_end = true })
 eq(feMixed.eligible, false); truthy(hasReason(feMixed, "division_part_not_marching"))
+-- 配属炮兵同样必须随师强行军；未声明或声明 false 均不满足一致性。
+local feArtMixed = move.forcedMarchEligibility({ units = {
+    { id = "i1", arm = "infantry", state = "good", morale_grade = 0, formation = "column", marches = true },
+    { id = "a1", arm = "artillery", marches = false },
+}, in_command_start = true, in_command_end = true })
+eq(feArtMixed.eligible, false); truthy(hasReason(feArtMixed, "division_part_not_marching:a1"))
+eq(feArtMixed.all_division_parts_march, false)
+local feArtUndeclared = move.forcedMarchEligibility({ units = {
+    { id = "i1", arm = "infantry", state = "good", morale_grade = 0, formation = "column", marches = true },
+    { id = "a1", arm = "artillery" },
+}, in_command_start = true, in_command_end = true })
+eq(feArtUndeclared.eligible, false); truthy(hasReason(feArtUndeclared, "division_part_not_marching:a1"))
+local feAllMarch = move.forcedMarchEligibility({ units = {
+    { id = "i1", arm = "infantry", state = "good", morale_grade = 0, formation = "column", marches = true },
+    { id = "a1", arm = "artillery", marches = true },
+}, in_command_start = true, in_command_end = true })
+eq(feAllMarch.eligible, true); eq(feAllMarch.all_division_parts_march, true)
 local fg = move.forcedMarchGain({ announced = true, die = 5 })
 eq(fg.status, "ok"); eq(fg.mp_bonus, 5)
 eq(move.forcedMarchGain({ announced = false, die = 5 }).reason, "forced_march_not_announced")

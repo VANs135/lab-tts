@@ -344,6 +344,7 @@ function M.resolve(spec)
         die = spec.die, table_outcome = deepcopy(outcome),
         affects = outcome.effect, severity = outcome.severity,
         duration = deepcopy(outcome.duration),
+        injured_at = deepcopy(spec.injured_at or spec.current_time),
         removed = outcome.fatal or (outcome.severity ~= nil and outcome.severity ~= "none"),
         requires_player_choice = {},
         replacement = spec.replacement,
@@ -447,38 +448,104 @@ function M.validateReturnHex(spec)
     return invalid("return_hex_not_friendly_supply")
 end
 
--- 8.2.3 恢复期限判定：时间轨到期且增援行动签激活才可在友方补给站格返回。
+-- 8.2.3 恢复期限判定：按时间轨从受伤时点起算，到期且增援行动签激活才可在友方补给站格返回。
 -- spec = { duration = {unit="hours"|"turns", value=n}, current_time = {turn=, hour=, minute=},
+--          injured_at = {turn=, hour=, minute=} 或 elapsed_minutes = n,
 --          minutes_per_turn?, reinforcement_chit_activated?, friendly_supply_hexes?, return_hex? }
+local function clockMinutes(t)
+    if type(t) ~= "table" then return nil, "clock_missing" end
+    if t.hour == nil and t.minute == nil then return nil, nil end
+    if not integer(t.hour) or not integer(t.minute)
+        or t.hour < 0 or t.hour > 23 or t.minute < 0 or t.minute > 59 then
+        return nil, "clock_invalid"
+    end
+    return t.hour * 60 + t.minute, nil
+end
 function M.recoveryCheck(spec)
     if type(spec) ~= "table" then return missing("spec_missing") end
     local duration = spec.duration
     if type(duration) ~= "table" or not integer(duration.value) or duration.value < 0 then
         return missing("duration_missing")
     end
-    local ct = spec.current_time
-    if type(ct) ~= "table" or not integer(ct.turn) then return missing("current_time_missing") end
-    local minutes = nil
-    if duration.unit == "turns" then
-        if not integer(spec.minutes_per_turn) or spec.minutes_per_turn <= 0 then
-            return missing("minutes_per_turn_missing")
-        end
-        minutes = duration.value * spec.minutes_per_turn
-    elseif duration.unit == "hours" then
-        minutes = duration.value * 60
-    else
+    if duration.unit ~= "turns" and duration.unit ~= "hours" then
         return invalid("unknown_duration_unit")
     end
-    local elapsed = 0
-    if ct.hour ~= nil or ct.minute ~= nil then
-        if not integer(ct.hour) or not integer(ct.minute) then return invalid("clock_invalid") end
-        elapsed = ct.hour * 60 + ct.minute
+    local ct = spec.current_time
+    if type(ct) ~= "table" or not integer(ct.turn) then return missing("current_time_missing") end
+    local injuredAt = spec.injured_at
+    if injuredAt ~= nil and (type(injuredAt) ~= "table"
+        or (injuredAt.turn ~= nil and not integer(injuredAt.turn))) then
+        return invalid("injured_at_invalid")
     end
-    local due = elapsed >= minutes
+    local minutesPerTurn = integer(spec.minutes_per_turn) and spec.minutes_per_turn > 0
+        and spec.minutes_per_turn or nil
+    local deadlineMinutes, elapsedMinutes, elapsedTurns, due = nil, nil, nil, nil
+
+    if spec.elapsed_minutes ~= nil then
+        elapsedMinutes = spec.elapsed_minutes
+        if not integer(elapsedMinutes) or elapsedMinutes < 0 then
+            return invalid("elapsed_minutes_invalid")
+        end
+        if duration.unit == "turns" then
+            if not minutesPerTurn then return missing("minutes_per_turn_missing") end
+            deadlineMinutes = duration.value * minutesPerTurn
+            elapsedTurns = math.floor(elapsedMinutes / minutesPerTurn)
+            due = elapsedMinutes >= deadlineMinutes
+        else
+            deadlineMinutes = duration.value * 60
+            due = elapsedMinutes >= deadlineMinutes
+        end
+    else
+        if injuredAt == nil or (injuredAt.turn == nil and injuredAt.hour == nil and injuredAt.minute == nil) then
+            return missing("injured_at_or_elapsed_missing")
+        end
+        if injuredAt.turn ~= nil and injuredAt.turn > ct.turn then
+            return invalid("recovery_time_before_injury")
+        end
+        if duration.unit == "turns" then
+            if injuredAt.turn == nil then return missing("injured_at_turn_missing") end
+            elapsedTurns = ct.turn - injuredAt.turn
+            if elapsedTurns < 0 then return invalid("recovery_time_before_injury") end
+            due = elapsedTurns >= duration.value
+            if minutesPerTurn then
+                deadlineMinutes = duration.value * minutesPerTurn
+                elapsedMinutes = elapsedTurns * minutesPerTurn
+            end
+        else
+            local cmin, cerr = clockMinutes(ct)
+            if cerr then return invalid(cerr) end
+            local imin, ierr = clockMinutes(injuredAt)
+            if ierr then return invalid(ierr) end
+            if cmin ~= nil and imin ~= nil then
+                elapsedMinutes = cmin - imin
+                if elapsedMinutes < 0 then
+                    -- 跨过午夜：按经过的整日补齐；有 minutes_per_turn 时用回合差判断跨了几天。
+                    local addDays = 1
+                    if minutesPerTurn and injuredAt.turn ~= nil and ct.turn > injuredAt.turn then
+                        local turnsPerDay = 1440 / minutesPerTurn
+                        if turnsPerDay == math.floor(turnsPerDay) then
+                            addDays = math.ceil((ct.turn - injuredAt.turn) / turnsPerDay)
+                        end
+                    end
+                    elapsedMinutes = elapsedMinutes + addDays * 1440
+                end
+            elseif minutesPerTurn and injuredAt.turn ~= nil then
+                elapsedTurns = ct.turn - injuredAt.turn
+                elapsedMinutes = elapsedTurns * minutesPerTurn
+            else
+                return missing("injured_at_clock_missing")
+            end
+            if elapsedMinutes < 0 then return invalid("recovery_time_before_injury") end
+            deadlineMinutes = duration.value * 60
+            due = elapsedMinutes >= deadlineMinutes
+        end
+    end
+
     local activated = spec.reinforcement_chit_activated == true
     local base = {
         due = due, activated = activated, can_return = due and activated,
-        deadline_minutes = minutes, elapsed_minutes = elapsed,
+        deadline_minutes = deadlineMinutes, elapsed_minutes = elapsedMinutes,
+        elapsed_turns = elapsedTurns, injured_at = deepcopy(injuredAt),
         requires_player_placement = true
     }
     if not base.can_return then

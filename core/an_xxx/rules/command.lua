@@ -57,7 +57,7 @@ M.MU_KINDS = {
 M.DEFAULT_SPANS = {
     army_corps = 10, corps_division = 6, corps_brigade = 6, division_brigade = 3,
     army_division = 10, army_brigade = 10, army_unit = 10, corps_unit = 6,
-    division_unit = 3, brigade_unit = 2, light_cavalry = 1
+    division_unit = 3, brigade_unit = 3, light_cavalry = 1
 }
 
 local function phaseIndex(name)
@@ -324,9 +324,6 @@ function M.commandRange(spec)
     if spec.aaw_adjacent_to_in_command == true then
         return { ok = true, status = "ok", in_command = true, reason = "aaw_adjacent", trace = { rule = "8.3.1.2" } }
     end
-    if spec.same_higher_command == true and spec.blocked_by_path then
-        -- 同一上级编制的附属单位不计为不同指挥建制（8.3.1 注意）。
-    end
     if spec.state == "pgd" or spec.pgd == true then
         return { ok = true, status = "ok", in_command = false, reason = "pgd", trace = { rule = "8.3.1" } }
     end
@@ -354,7 +351,8 @@ function M.commandRange(spec)
     local blocks = spec.blocks or spec.path or {}
     for _, item in ipairs(blocks) do
         local different = item.different_command == true or item.different == true
-        if different and item.same_higher_command ~= true and item.same_formation ~= true then
+        if different and spec.same_higher_command ~= true and item.same_higher_command ~= true
+            and item.same_formation ~= true then
             return { ok = true, status = "ok", in_command = false, reason = "path_blocked_by_other_command", trace = trace }
         end
     end
@@ -366,11 +364,12 @@ function M.commandStatus(unit, leader, opts)
     opts = opts or {}
     if type(unit) ~= "table" or type(leader) ~= "table" then return missing("unit_and_leader_required") end
     local spec = {
-        level = leader.level, superior_level = leader.superior_level,
+        level = opts.level or unit.level or "unit",
+        superior_level = opts.superior_level or leader.level or leader.superior_level,
         span = opts.span, span_table = opts.span_table or leader.span_table,
-        distance = unit.distance, distances = unit.distances,
+        distance = opts.distance or unit.distance, distances = opts.distances or unit.distances,
         state = unit.state, pgd = unit.pgd, blocks = unit.path_blocks or unit.blocks,
-        same_higher_command = unit.same_higher_command,
+        same_higher_command = (opts.same_higher_command == true) or unit.same_higher_command,
         attachment = unit.attachment, assigned_to_superior_in_command = unit.assigned_to_superior_in_command,
         aaw_adjacent_to_in_command = unit.aaw_adjacent_to_in_command,
         assault_pinned = unit.assault_pinned
