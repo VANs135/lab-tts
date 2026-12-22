@@ -258,7 +258,9 @@ function M.resolve(event, input)
                 out_of_range = out_of_range,
                 value = value_of(clamped)
             }
-            local pass = clamped > index_of(unit.morale)
+            -- 20.1：比较修正后的骰点是否超过印刷士气值；clamped 只用于显示，不能用它比较，
+            -- 否则印刷士气 66 遇到正修正时会把「超过 66」误判为平手失败。
+            local pass = shifted > index_of(unit.morale)
             if input.dice == 11 then
                 entry.natural_11 = true
                 if (unit.morale == 11 or unit.morale == 12) and pass then

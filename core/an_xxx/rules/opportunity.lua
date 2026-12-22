@@ -26,9 +26,16 @@
 -- 返回 status：
 --   ok       已得出结论
 --   none     对外不施加影响区域（zones）
---   result   查表命中（squareTable）
+--   result   查表命中（squareTable／reformedSquare）
 --   missing  缺少必要数据或全部攻击者被排除，显式报缺，不推断
 --   invalid  数据非法（类型、取值、越界）
+--
+-- 19.7.2 重整方阵需要一次 20.1 士气检定，因此由构建时注入 morale 模块。
+local function make(morale)
+    assert(type(morale) == "table" and type(morale.newEvent) == "function"
+        and type(morale.addReason) == "function" and type(morale.resolve) == "function",
+        "morale module required")
+
 local M = {}
 
 local function result(status, reason, trace, fields)
@@ -45,6 +52,18 @@ end
 
 local function nonEmpty(value)
     return type(value) == "string" and value ~= ""
+end
+
+-- 6.0–6.1：有序双骰 11–66 与 0 起 36 格序号（与 engine/dice.lua 同一约定）。
+-- 六进制进位下 16 之后是 21，因此合法骰点里不存在 57–60 这类码。
+local function valid_die(value)
+    if not integer(value) or value < 11 or value > 66 then return false end
+    local tens, ones = math.floor(value / 10), value % 10
+    return tens >= 1 and tens <= 6 and ones >= 1 and ones <= 6
+end
+
+local function die_index(value)
+    return (math.floor(value / 10) - 1) * 6 + (value % 10) - 1
 end
 
 local function contains(list, value)
@@ -635,16 +654,50 @@ local function shiftDice(raw, steps)
     return shifted, index
 end
 
--- 19.7.1／19.7.2：按国籍与距离查注入的方阵组建表；骰点修正由玩家按表底选择后作为 dice_shift 传入。
+-- 19.7.1：按国籍与距离查注入的方阵结成表；骰点修正由玩家按表底选择后作为 dice_shift 传入。
 -- 方阵结成表表注：修正后骰点超过 66 的按 66 处理；低于 11 的表上未规定，仍显式报缺。
--- table = { id, version, cells = { [nationality] = { [distance] = { kind = "square"|"disorder"|"pgd" } } } }
+-- table = { id, version, cells = { [nationality] = { [distance] = {
+--     { kind = "square"|"disorder"|"pgd", from = <dice>, to = <dice> }, ...
+-- } } } }
+-- 范围端点必须是合法有序双骰（11–66），按六进制序号比较；范围不得重叠，可不铺满 36 格，未命中即报缺。
+-- 19.7.2（重整方阵）走 reformedSquare，不查国籍表。
+local SQUARE_KINDS = { square = true, disorder = true, pgd = true }
+
+local function validate_square_ranges(ranges, trace)
+    if type(ranges) ~= "table" or #ranges == 0 then
+        return false, "square_cell_must_be_a_range_list"
+    end
+    local previous_to
+    for index, range in ipairs(ranges) do
+        trace.range_index = index
+        if type(range) ~= "table" then
+            return false, "square_range_must_be_a_table"
+        end
+        if not SQUARE_KINDS[range.kind] then
+            return false, "unknown_square_range_kind"
+        end
+        if not valid_die(range.from) or not valid_die(range.to) then
+            return false, "square_range_endpoints_must_be_ordered_2d6"
+        end
+        local from_index, to_index = die_index(range.from), die_index(range.to)
+        if from_index > to_index then
+            return false, "square_range_from_after_to"
+        end
+        if previous_to ~= nil and from_index <= previous_to then
+            return false, "square_ranges_not_ascending_or_overlap"
+        end
+        previous_to = to_index
+    end
+    trace.range_index = nil
+    return true
+end
+
 function M.squareTable(spec)
     if type(spec) ~= "table" then
         return result("invalid", "input_must_be_a_table")
     end
-    local mode = spec.mode or "square"
-    if mode ~= "square" and mode ~= "reformed" then
-        return result("invalid", "unknown_square_mode")
+    if spec.mode ~= nil and spec.mode ~= "square" then
+        return result("invalid", "square_table_handles_19_7_1_only")
     end
     if not nonEmpty(spec.nationality) then
         return result("missing", "nationality_missing")
@@ -656,9 +709,7 @@ function M.squareTable(spec)
         return result("invalid", "distance_must_be_1_to_4")
     end
     local raw = spec.dice
-    local tens = type(raw) == "number" and math.floor(raw / 10) or 0
-    local ones = type(raw) == "number" and raw % 10 or 0
-    if not integer(raw) or tens < 1 or tens > 6 or ones < 1 or ones > 6 then
+    if not valid_die(raw) then
         return result("invalid", "dice_must_be_an_ordered_2d6_value")
     end
     local diceShift = spec.dice_shift or 0
@@ -674,8 +725,7 @@ function M.squareTable(spec)
     local trace = {
         table_id = tableData.id, table_version = tableData.version,
         nationality = spec.nationality, distance = spec.distance,
-        raw_dice = raw, dice_shift = diceShift, mode = mode,
-        rule = mode == "reformed" and "19.7.2" or "19.7.1"
+        raw_dice = raw, dice_shift = diceShift, rule = "19.7.1"
     }
     local modified, diceIndex = shiftDice(raw, diceShift)
     local clampedAbove66 = false
@@ -699,24 +749,171 @@ function M.squareTable(spec)
     if type(row) ~= "table" then
         return result("missing", "nationality_row_missing", trace)
     end
-    local cell = row[spec.distance]
-    if cell == nil then
+    local ranges = row[spec.distance]
+    if ranges == nil then
         return result("missing", "square_table_cell_missing", trace)
     end
-    if type(cell) ~= "table" then
-        return result("invalid", "cell_must_use_an_explicit_kind", trace)
+    local ranges_ok, ranges_error = validate_square_ranges(ranges, trace)
+    if not ranges_ok then
+        return result("invalid", ranges_error, trace)
     end
-    if cell.kind ~= "square" and cell.kind ~= "disorder" and cell.kind ~= "pgd" then
-        return result("invalid", "unknown_cell_kind", trace)
+    local hit
+    for _, range in ipairs(ranges) do
+        if die_index(range.from) <= diceIndex and diceIndex <= die_index(range.to) then
+            hit = range
+            break
+        end
     end
-    trace.cell_kind = cell.kind
+    if not hit then
+        return result("missing", "square_table_result_missing", trace)
+    end
+    trace.cell_kind = hit.kind
     return result("result", nil, trace, {
-        outcome = cell.kind,
-        formed = cell.kind == "square",
-        disordered = cell.kind == "disorder",
-        pgd = cell.kind == "pgd",
-        cell = cell
+        outcome = hit.kind,
+        formed = hit.kind == "square",
+        disordered = hit.kind == "disorder",
+        pgd = hit.kind == "pgd",
+        range = hit
+    })
+end
+
+-- 19.7.2 组成重整方阵：该堆叠进行一次士气检定（20.1），按表适用距离修正与道路纵队修正；
+-- 通过者组成方阵（占据多格时合并至 1 格），失败者按表得到失败结果（混乱或 PGD）；部分通过时失败者位移（11.1.5）。
+-- table = { id, version, road_column_per_hex = <整数>, cells = { [distance] = {
+--     modifier = <整数>, failure = "disorder"|"pgd" } } }
+-- stack 条目同 morale.resolve；可选 road_column_hexes 为该单位在道路纵队中的部署格数。
+function M.reformedSquare(spec)
+    if type(spec) ~= "table" then
+        return result("invalid", "input_must_be_a_table")
+    end
+    if not nonEmpty(spec.event_id) then
+        return result("missing", "event_id_missing")
+    end
+    if spec.distance == nil then
+        return result("missing", "distance_missing")
+    end
+    if not integer(spec.distance) or spec.distance < 1 or spec.distance > 4 then
+        return result("invalid", "distance_must_be_1_to_4")
+    end
+    if spec.dice == nil then
+        return result("missing", "dice_missing")
+    end
+    if not valid_die(spec.dice) then
+        return result("invalid", "dice_must_be_an_ordered_2d6_value")
+    end
+    if type(spec.stack) ~= "table" or #spec.stack == 0 then
+        return result("missing", "stack_missing")
+    end
+    local tableData = spec.table
+    if type(tableData) ~= "table" then
+        return result("missing", "table_missing", {
+            distance = spec.distance, raw_dice = spec.dice
+        })
+    end
+    local trace = {
+        table_id = tableData.id, table_version = tableData.version,
+        rule = "19.7.2", distance = spec.distance, raw_dice = spec.dice
+    }
+    if type(tableData.cells) ~= "table" then
+        return result("missing", "table_cells_missing", trace)
+    end
+    local cell = tableData.cells[spec.distance]
+    if cell == nil then
+        return result("missing", "reformed_square_cell_missing", trace)
+    end
+    if type(cell) ~= "table" then
+        return result("invalid", "cell_must_be_a_table", trace)
+    end
+    if not integer(cell.modifier) then
+        return result("invalid", "reformed_square_modifier_must_be_integer", trace)
+    end
+    if cell.failure ~= "disorder" and cell.failure ~= "pgd" then
+        return result("invalid", "unknown_reformed_square_failure", trace)
+    end
+    trace.distance_modifier = cell.modifier
+    trace.failure = cell.failure
+
+    local roadModifier = tableData.road_column_per_hex
+    local roadApplies = false
+    for index, unit in ipairs(spec.stack) do
+        trace.unit_index = index
+        if type(unit) ~= "table" then
+            return result("invalid", "unit_must_be_a_table", trace)
+        end
+        if not nonEmpty(unit.id) then
+            return result("missing", "unit_id_missing", trace)
+        end
+        if unit.road_column_hexes ~= nil then
+            if not integer(unit.road_column_hexes) or unit.road_column_hexes < 0 then
+                return result("invalid", "road_column_hexes_must_be_non_negative_integer", trace)
+            end
+            if unit.road_column_hexes > 0 then roadApplies = true end
+        end
+    end
+    trace.unit_index = nil
+    if roadApplies then
+        if not integer(roadModifier) then
+            return result("missing", "road_column_modifier_missing", trace)
+        end
+        trace.road_column_per_hex = roadModifier
+    end
+
+    local event = morale.newEvent({ id = spec.event_id, cause = spec.cause or "reformed_square" })
+    for _, unit in ipairs(spec.stack) do
+        local added = morale.addReason(event, {
+            unit = unit.id, source = "reformed_square_distance",
+            value = cell.modifier, rules = { "19.7.2" }
+        })
+        if not added.ok then
+            return result("invalid", "morale_reason_" .. tostring(added.reason), trace)
+        end
+        if unit.road_column_hexes ~= nil and unit.road_column_hexes > 0 then
+            local roadAdded = morale.addReason(event, {
+                unit = unit.id, source = "reformed_square_road_column",
+                value = roadModifier * unit.road_column_hexes, rules = { "19.7.2" }
+            })
+            if not roadAdded.ok then
+                return result("invalid", "morale_reason_" .. tostring(roadAdded.reason), trace)
+            end
+        end
+    end
+    local checked = morale.resolve(event, { dice = spec.dice, stack = spec.stack })
+    if checked.status ~= "ok" then
+        return result(checked.status, checked.reason, trace, { morale = checked })
+    end
+
+    local outcomes, passed, failed = {}, {}, {}
+    for index, entry in ipairs(checked.results) do
+        local item = { id = entry.id, morale_entry = entry }
+        if entry.outcome == "pass" then
+            item.outcome = "square"
+            item.formed = true
+            -- 19.7.2 表注：如占据多格，则合并至 1 格（具体格由所属玩家选择）。
+            item.collapse_to_one_hex = true
+            passed[#passed + 1] = entry.id
+        else
+            item.outcome = cell.failure
+            item.disordered = cell.failure == "disorder"
+            item.pgd = cell.failure == "pgd"
+            failed[#failed + 1] = entry.id
+        end
+        outcomes[index] = item
+    end
+    local mixed = #passed > 0 and #failed > 0
+    return result("result", nil, trace, {
+        rule = "19.7.2",
+        event_id = spec.event_id,
+        failure = cell.failure,
+        passed = passed,
+        failed = failed,
+        mixed = mixed,
+        displace = mixed and failed or {},
+        outcomes = outcomes,
+        morale = checked
     })
 end
 
 return M
+end
+
+return make
