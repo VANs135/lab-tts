@@ -1,10 +1,15 @@
 -- Composition root. The builder injects the selected modules.
-return function(dice, night, policy)
+return function(dice, night, policy, tts)
     local api = {}
     api.shiftRoll = dice.shift
 
     function api.nightCavalry(unit)
         return night.cavalry(unit, policy)
+    end
+
+    if tts then
+        api.session = tts.session
+        api.panel = tts.panel
     end
 
     return api

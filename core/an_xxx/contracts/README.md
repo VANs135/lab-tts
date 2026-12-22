@@ -1,6 +1,6 @@
 # 模块接口 v1
 
-每个 Lua 文件返回模块表或构造函数，不在加载时操作桌面。Python 构建器只负责绑定。现有示例从 tts/global.lua 暴露两个入口。
+每个 Lua 文件返回模块表或构造函数，不在加载时操作桌面。Python 构建器只负责绑定。现有示例从 tts/global.lua 暴露入口。
 
 | 接口 | 输入 | 输出 |
 |---|---|---|
@@ -10,6 +10,12 @@
 | LAB.allocateCasualties(input) | 事件编号、伤亡原因、攻击信息、自上而下的堆叠、各单位当前与初始兵力、队级 | status、适用条款、逐单位损失与剩余兵力、士气触发与原因 |
 | LAB.deriveCapabilities(unit) | 兵种、初始与当前兵力、印刷火力与近战（骑兵另有散兵与长矛） | status、重算后的火力/近战/散兵/长矛、是否被消灭 |
 | LAB.moraleEvent(spec) / LAB.moraleAddReason(event, reason) / LAB.moraleResolve(event, input) | 事件编号与原因、逐单位修正来源、自上而下的堆叠、注入的有序双骰 | status、逐单位通过或失败、合并后的修正、自然 11 与精英例外、失败后的状态 |
+| LAB.session.* | 行动编号、作答方、待恢复步骤；违规种类与差额；局面 | choice／missing／done 三态结果；违规覆盖记录；不设行动权／LOS／胜负门槛 |
+| LAB.panel.render / LAB.panel.dispatch | session 的结果；模拟回调 `{name, value, side, answer?, reason?}` | TTS XML 面板与按钮表；分发到 session 并附上最新结果 |
+
+## 接入层（TTS）
+
+`LAB.session` 与 `LAB.panel` 是纯 Lua 会话与面板构造，不直接调用 TTS 全局对象、不引用作品目录；真实回调适配在装配层。行动编号、作答方、待恢复步骤强制非空，业务结果只有 `choice`、`missing`、`done`。规则依据与逐项接口见 `tts/README.md`，最小验收见 `tests/tts/reactions.lua` 与 `tests/test_tts.py`，覆盖 T17、T18、T20。
 
 ## 火力查表输入
 
