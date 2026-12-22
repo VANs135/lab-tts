@@ -185,3 +185,64 @@ local bad_state = morale.resolve(event("E-T21-bad-state"),
 assert(bad_state.status == "invalid" and bad_state.reason == "unknown_morale_state")
 assert(not pcall(morale.newEvent, { cause = "fire_combat" }))
 assert(not pcall(morale.newEvent))
+
+-- 通用扩展点（20.1.1／20.1.4 的强制结果与局部替换）：专规用参数声明「本条规定该堆叠
+-- 本次自动抵抗」「失败不改状态」，通规只按参数执行，不认识任何作品条件。
+local forced_pass = morale.resolve(event("E-HOOK-forced-pass"),
+    { dice = 24, stack = { unit("inf", 24, { forced_outcome = "pass" }) } })
+assert(forced_pass.status == "ok" and forced_pass.results[1].outcome == "pass")
+assert(forced_pass.results[1].forced == true)
+assert(forced_pass.results[1].forced_outcome == "pass")
+assert(forced_pass.results[1].roll == nil)
+-- 强制结果不介入自然 11（20.1.3）：明确报出被跳过，不静默改写。
+local forced_natural_11 = morale.resolve(event("E-HOOK-forced-11"),
+    { dice = 11, stack = { unit("inf", 24, { forced_outcome = "pass" }) } })
+assert(forced_natural_11.results[1].outcome == "pass")
+assert(forced_natural_11.results[1].forced_skips_natural_11 == true)
+-- 强制失败照旧参与 20.1.1 链式语义：其下单位一并失败。
+local forced_fail = morale.resolve(event("E-HOOK-forced-fail"),
+    { dice = 66, stack = { unit("top", 24, { forced_outcome = "fail" }), unit("below", 24) } })
+assert(forced_fail.results[1].outcome == "fail" and forced_fail.results[1].forced == true)
+assert(forced_fail.results[2].outcome == "fail")
+assert(forced_fail.results[2].chain == "stack_failure_above")
+-- 上方已失败时强制结果让位于链式语义，但绝不静默丢弃调用方的声明。
+local deferred = morale.resolve(event("E-HOOK-deferred"),
+    { dice = 24, stack = { unit("top", 24), unit("below", 24, { forced_outcome = "pass" }) } })
+assert(deferred.results[1].outcome == "fail")
+assert(deferred.results[2].outcome == "fail")
+assert(deferred.results[2].forced_deferred_to_stack_failure == true)
+assert(deferred.results[2].forced_outcome == "pass")
+-- 20.1.2 没有印刷士气值的单位总是通过：强制失败与条文冲突，显式报非法。
+local conflict_no_value = morale.resolve(event("E-HOOK-no-value"),
+    { dice = 24, stack = { unit("inf", "-", { forced_outcome = "fail" }) } })
+assert(conflict_no_value.status == "invalid")
+assert(conflict_no_value.reason == "forced_outcome_conflicts_with_no_morale_value")
+local conflict_auto = morale.resolve(event("E-HOOK-auto"),
+    { dice = 24, stack = { unit("inf", 24, { auto_pass = true, forced_outcome = "fail" }) } })
+assert(conflict_auto.status == "invalid")
+assert(conflict_auto.reason == "forced_outcome_conflicts_with_auto_pass")
+local bad_forced = morale.resolve(event("E-HOOK-bad-forced"),
+    { dice = 24, stack = { unit("inf", 24, { forced_outcome = "maybe" }) } })
+assert(bad_forced.status == "invalid" and bad_forced.reason == "unknown_forced_outcome")
+
+-- 局部替换（20.1.4）：失败只如实记为 fail，状态迁移被替换为「保持当前状态」。
+local kept = morale.resolve(event("E-HOOK-keep"),
+    { dice = 24, stack = { unit("inf", 24, { state = "good", on_failure = { state = "keep" } }) } })
+assert(kept.results[1].outcome == "fail")
+assert(kept.results[1].state_kept == true)
+assert(kept.results[1].next_state == "good")
+assert(kept.failed[1] == "inf")
+local kept_unknown = morale.resolve(event("E-HOOK-keep-unknown"),
+    { dice = 24, stack = { unit("inf", 24, { on_failure = { state = "keep" } }) } })
+assert(kept_unknown.results[1].state_kept == true)
+assert(kept_unknown.results[1].next_state == nil and kept_unknown.results[1].state_unknown == true)
+local bad_on_failure = morale.resolve(event("E-HOOK-bad-keep"),
+    { dice = 24, stack = { unit("inf", 24, { on_failure = { state = "wipe" } }) } })
+assert(bad_on_failure.status == "invalid" and bad_on_failure.reason == "unknown_on_failure_state")
+local bad_on_failure_key = morale.resolve(event("E-HOOK-bad-keep-key"),
+    { dice = 24, stack = { unit("inf", 24, { on_failure = { rout = true } }) } })
+assert(bad_on_failure_key.status == "invalid"
+    and bad_on_failure_key.reason == "unknown_on_failure_key_rout")
+local bad_on_failure_type = morale.resolve(event("E-HOOK-bad-keep-type"),
+    { dice = 24, stack = { unit("inf", 24, { on_failure = "keep" }) } })
+assert(bad_on_failure_type.status == "invalid" and bad_on_failure_type.reason == "on_failure_must_be_a_table")
