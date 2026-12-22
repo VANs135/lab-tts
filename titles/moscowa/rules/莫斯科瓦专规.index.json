@@ -1,11 +1,29 @@
 [
  {
-  "number": "3",
+  "number": "1.0",
+  "title": "介绍",
+  "page": 3,
+  "level": 1,
+  "parent": null,
+  "chars": 468,
+  "translated": true
+ },
+ {
+  "number": "2.0",
+  "title": "规则答疑",
+  "page": 3,
+  "level": 1,
+  "parent": null,
+  "chars": 316,
+  "translated": true
+ },
+ {
+  "number": "3.0",
   "title": "游戏组件",
   "page": 4,
   "level": 1,
   "parent": null,
-  "chars": 228,
+  "chars": 250,
   "translated": true
  },
  {
@@ -13,665 +31,683 @@
   "title": "游戏尺度",
   "page": 4,
   "level": 2,
-  "parent": "3",
-  "chars": 66,
+  "parent": "3.0",
+  "chars": 64,
   "translated": true
  },
  {
-  "number": "4",
+  "number": "4.0",
   "title": "地形",
   "page": 4,
   "level": 1,
   "parent": null,
-  "chars": 18,
+  "chars": 7,
   "translated": true
  },
  {
   "number": "4.1",
-  "title": "大多面堡（拉耶夫斯基炮",
+  "title": "大多面堡（拉耶夫斯基炮垒）",
   "page": 4,
   "level": 2,
-  "parent": "4",
-  "chars": 0,
-  "translated": true
- },
- {
-  "number": "4.2",
-  "title": "垒）",
-  "page": 4,
-  "level": 2,
-  "parent": "4",
-  "chars": 28,
-  "translated": true
- },
- {
-  "number": "4.3",
-  "title": "阵型",
-  "page": 4,
-  "level": 2,
-  "parent": "4",
-  "chars": 44,
-  "translated": true
- },
- {
-  "number": "4.4",
-  "title": "朝向",
-  "page": 4,
-  "level": 2,
-  "parent": "4",
-  "chars": 343,
-  "translated": true
- },
- {
-  "number": "4.5",
-  "title": "堆叠",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 133,
-  "translated": true
- },
- {
-  "number": "4.7",
-  "title": "影响区域）ZOI",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 17,
-  "translated": true
- },
- {
-  "number": "4.8",
-  "title": "视线）LOS",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 26,
-  "translated": true
- },
- {
-  "number": "4.9",
-  "title": "射击",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 153,
-  "translated": true
- },
- {
-  "number": "4.10",
-  "title": "自大多面堡 射击",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 52,
-  "translated": true
- },
- {
-  "number": "4.11",
-  "title": "向大多面堡突击和冲锋",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 37,
-  "translated": true
- },
- {
-  "number": "4.12",
-  "title": "掷骰抵抗",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 107,
-  "translated": true
- },
- {
-  "number": "4.13",
-  "title": "畏缩",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 72,
-  "translated": true
- },
- {
-  "number": "4.14",
-  "title": "突击",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 142,
-  "translated": true
- },
- {
-  "number": "4.15",
-  "title": "自大多面堡 内部发起的",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 0,
-  "translated": true
- },
- {
-  "number": "4.16",
-  "title": "突击",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 98,
-  "translated": true
- },
- {
-  "number": "4.17",
-  "title": "冲锋",
-  "page": 5,
-  "level": 2,
-  "parent": "4",
-  "chars": 260,
-  "translated": true
- },
- {
-  "number": "4.18",
-  "title": "炮兵弹药",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 198,
-  "translated": true
- },
- {
-  "number": "4.19",
-  "title": "土垒",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 203,
-  "translated": true
- },
- {
-  "number": "4.20",
-  "title": "阵型",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 25,
-  "translated": true
- },
- {
-  "number": "4.21",
-  "title": "朝向",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 165,
-  "translated": true
- },
- {
-  "number": "4.22",
-  "title": "箭头堡",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 45,
-  "translated": true
- },
- {
-  "number": "4.23",
-  "title": "月牙堡",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 25,
-  "translated": true
- },
- {
-  "number": "4.24",
-  "title": "多面堡",
-  "page": 6,
-  "level": 2,
-  "parent": "4",
-  "chars": 23,
-  "translated": true
- },
- {
-  "number": "4.25",
-  "title": "堆叠",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 173,
-  "translated": true
- },
- {
-  "number": "4.27",
-  "title": "影响区域",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 22,
-  "translated": true
- },
- {
-  "number": "4.28",
-  "title": "视线",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 11,
-  "translated": true
- },
- {
-  "number": "4.29",
-  "title": "射击",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 52,
-  "translated": true
- },
- {
-  "number": "4.30",
-  "title": "自土垒向外 射击",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 46,
-  "translated": true
- },
- {
-  "number": "4.31",
-  "title": "向土垒发起突击",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
+  "parent": "4.0",
   "chars": 29,
   "translated": true
  },
  {
-  "number": "4.32",
-  "title": "向土垒发起冲锋",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 215,
-  "translated": true
- },
- {
-  "number": "4.33",
-  "title": "莫斯科河",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 144,
-  "translated": true
- },
- {
-  "number": "4.34",
-  "title": "科洛恰河",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 99,
-  "translated": true
- },
- {
-  "number": "4.35",
-  "title": "骑兵穿越科洛恰河",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 158,
-  "translated": true
- },
- {
-  "number": "4.36",
-  "title": "骑兵跨过科洛恰河冲锋",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 133,
-  "translated": true
- },
- {
-  "number": "4.37",
-  "title": "骑兵重整与 科洛恰河",
-  "page": 7,
-  "level": 2,
-  "parent": "4",
-  "chars": 91,
-  "translated": true
- },
- {
-  "number": "4.38",
-  "title": "近战",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 86,
-  "translated": true
- },
- {
-  "number": "4.39",
-  "title": "沃伊纳溪",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 50,
-  "translated": true
- },
- {
-  "number": "4.40",
-  "title": "小溪",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 56,
-  "translated": true
- },
- {
-  "number": "4.41",
-  "title": "水库",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 100,
-  "translated": true
- },
- {
-  "number": "4.42",
-  "title": "桥梁和浅滩",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 82,
-  "translated": true
- },
- {
-  "number": "4.43",
-  "title": "木桥",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 170,
-  "translated": true
- },
- {
-  "number": "4.44",
-  "title": "桥梁和移动消耗",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 36,
-  "translated": true
- },
- {
-  "number": "4.45",
-  "title": "浅滩和移动消耗",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 42,
-  "translated": true
- },
- {
-  "number": "4.46",
-  "title": "斜坡",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 86,
-  "translated": true
- },
- {
-  "number": "4.47",
-  "title": "陡坡",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 122,
-  "translated": true
- },
- {
-  "number": "4.48",
-  "title": "常规斜坡",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 32,
-  "translated": true
- },
- {
-  "number": "4.49",
-  "title": "特殊建筑",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 89,
-  "translated": true
- },
- {
-  "number": "4.50",
-  "title": "视线",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 12,
-  "translated": true
- },
- {
-  "number": "4.51",
-  "title": "堆叠",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 27,
-  "translated": true
- },
- {
-  "number": "4.52",
-  "title": "沼泽",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 0,
-  "translated": true
- },
- {
-  "number": "4.53",
-  "title": "视线",
-  "page": 8,
-  "level": 2,
-  "parent": "4",
-  "chars": 14,
-  "translated": true
- },
- {
-  "number": "4.54",
-  "title": "堆叠",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 39,
-  "translated": true
- },
- {
-  "number": "4.55",
-  "title": "骑兵冲锋",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 94,
-  "translated": true
- },
- {
-  "number": "4.57",
-  "title": "耕地",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 10,
-  "translated": true
- },
- {
-  "number": "4.58",
-  "title": "果园和村庄",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 41,
-  "translated": true
- },
- {
-  "number": "4.59",
-  "title": "灌木丛",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 28,
-  "translated": true
- },
- {
-  "number": "4.60",
-  "title": "视线",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 94,
-  "translated": true
- },
- {
-  "number": "4.61",
-  "title": "骑兵冲锋",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 65,
-  "translated": true
- },
- {
-  "number": "4.62",
-  "title": "骑兵影响区和灌木 丛",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 16,
-  "translated": true
- },
- {
-  "number": "4.63",
-  "title": "骑兵散兵 区域",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 38,
-  "translated": true
- },
- {
-  "number": "4.64",
-  "title": "森林",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 0,
-  "translated": true
- },
- {
-  "number": "4.65",
-  "title": "视线",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 11,
-  "translated": true
- },
- {
-  "number": "4.66",
-  "title": "堆叠",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 39,
-  "translated": true
- },
- {
-  "number": "4.67",
-  "title": "骑兵冲锋",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 72,
-  "translated": true
- },
- {
-  "number": "4.69",
-  "title": "通用阵型",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 46,
-  "translated": true
- },
- {
-  "number": "4.70",
-  "title": "横队、纵队与方阵",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 38,
-  "translated": true
- },
- {
-  "number": "4.71",
-  "title": "补给站",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 0,
-  "translated": true
- },
- {
-  "number": "4.72",
-  "title": "法方",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
-  "chars": 52,
-  "translated": true
- },
- {
-  "number": "4.73",
-  "title": "俄方",
-  "page": 9,
-  "level": 2,
-  "parent": "4",
+  "number": "4.1.1",
+  "title": "阵型",
+  "page": 4,
+  "level": 3,
+  "parent": "4.1",
   "chars": 43,
   "translated": true
  },
  {
-  "number": "4.74",
+  "number": "4.1.2",
+  "title": "朝向",
+  "page": 4,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 329,
+  "translated": true
+ },
+ {
+  "number": "4.1.3",
+  "title": "堆叠",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 38,
+  "translated": true
+ },
+ {
+  "number": "4.1.3.1",
+  "title": "",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.3",
+  "chars": 82,
+  "translated": true
+ },
+ {
+  "number": "4.1.4",
+  "title": "影响区域（ZOI）",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 18,
+  "translated": true
+ },
+ {
+  "number": "4.1.5",
+  "title": "视线（LOS）",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.1.6",
+  "title": "射击",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 147,
+  "translated": true
+ },
+ {
+  "number": "4.1.6.1",
+  "title": "自大多面堡射击",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.6",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "4.1.7",
+  "title": "向大多面堡突击和冲锋",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 35,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.1",
+  "title": "掷骰抵抗",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 103,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.2",
+  "title": "畏缩",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 71,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.3",
+  "title": "突击",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 136,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.4",
+  "title": "自大多面堡内部发起的突击",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.5",
+  "title": "冲锋",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 247,
+  "translated": true
+ },
+ {
+  "number": "4.1.8",
+  "title": "炮兵弹药",
+  "page": 6,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 198,
+  "translated": true
+ },
+ {
+  "number": "4.2",
+  "title": "土垒",
+  "page": 6,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 203,
+  "translated": true
+ },
+ {
+  "number": "4.2.1",
+  "title": "阵型",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.2.2",
+  "title": "朝向",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 165,
+  "translated": true
+ },
+ {
+  "number": "4.2.3",
+  "title": "箭头堡",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "4.2.4",
+  "title": "月牙堡",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.2.5",
+  "title": "多面堡",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 23,
+  "translated": true
+ },
+ {
+  "number": "4.2.6",
+  "title": "堆叠",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 43,
+  "translated": true
+ },
+ {
+  "number": "4.2.6.1",
+  "title": "",
+  "page": 7,
+  "level": 4,
+  "parent": "4.2.6",
+  "chars": 116,
+  "translated": true
+ },
+ {
+  "number": "4.2.7",
+  "title": "影响区域",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 23,
+  "translated": true
+ },
+ {
+  "number": "4.2.8",
+  "title": "视线",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 11,
+  "translated": true
+ },
+ {
+  "number": "4.2.9",
+  "title": "射击",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "4.2.9.1",
+  "title": "自土垒向外射击",
+  "page": 7,
+  "level": 4,
+  "parent": "4.2.9",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "4.2.10",
+  "title": "向土垒发起突击",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 28,
+  "translated": true
+ },
+ {
+  "number": "4.2.11",
+  "title": "向土垒发起冲锋",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 206,
+  "translated": true
+ },
+ {
+  "number": "4.3",
+  "title": "莫斯科河",
+  "page": 7,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 140,
+  "translated": true
+ },
+ {
+  "number": "4.4",
+  "title": "科洛恰河",
+  "page": 7,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "4.4.1",
+  "title": "骑兵穿越科洛恰河",
+  "page": 7,
+  "level": 3,
+  "parent": "4.4",
+  "chars": 159,
+  "translated": true
+ },
+ {
+  "number": "4.4.2",
+  "title": "骑兵跨过科洛恰河冲锋",
+  "page": 7,
+  "level": 3,
+  "parent": "4.4",
+  "chars": 128,
+  "translated": true
+ },
+ {
+  "number": "4.4.2.1",
+  "title": "骑兵重整与科洛恰河",
+  "page": 7,
+  "level": 4,
+  "parent": "4.4.2",
+  "chars": 87,
+  "translated": true
+ },
+ {
+  "number": "4.4.3",
+  "title": "近战",
+  "page": 8,
+  "level": 3,
+  "parent": "4.4",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "4.5",
+  "title": "沃伊纳溪",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 48,
+  "translated": true
+ },
+ {
+  "number": "4.6",
+  "title": "小溪",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 55,
+  "translated": true
+ },
+ {
+  "number": "4.7",
+  "title": "水库",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 99,
+  "translated": true
+ },
+ {
+  "number": "4.8",
+  "title": "桥梁和浅滩",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 81,
+  "translated": true
+ },
+ {
+  "number": "4.8.1",
+  "title": "木桥",
+  "page": 8,
+  "level": 3,
+  "parent": "4.8",
+  "chars": 165,
+  "translated": true
+ },
+ {
+  "number": "4.8.2",
+  "title": "桥梁和移动消耗",
+  "page": 8,
+  "level": 3,
+  "parent": "4.8",
+  "chars": 35,
+  "translated": true
+ },
+ {
+  "number": "4.8.3",
+  "title": "浅滩和移动消耗",
+  "page": 8,
+  "level": 3,
+  "parent": "4.8",
+  "chars": 41,
+  "translated": true
+ },
+ {
+  "number": "4.9",
+  "title": "斜坡",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "4.9.1",
+  "title": "陡坡",
+  "page": 8,
+  "level": 3,
+  "parent": "4.9",
+  "chars": 119,
+  "translated": true
+ },
+ {
+  "number": "4.9.2",
+  "title": "常规斜坡",
+  "page": 8,
+  "level": 3,
+  "parent": "4.9",
+  "chars": 32,
+  "translated": true
+ },
+ {
+  "number": "4.10",
+  "title": "特殊建筑",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 71,
+  "translated": true
+ },
+ {
+  "number": "4.10.1",
+  "title": "视线",
+  "page": 8,
+  "level": 3,
+  "parent": "4.10",
+  "chars": 12,
+  "translated": true
+ },
+ {
+  "number": "4.10.2",
+  "title": "堆叠",
+  "page": 8,
+  "level": 3,
+  "parent": "4.10",
+  "chars": 27,
+  "translated": true
+ },
+ {
+  "number": "4.11",
+  "title": "沼泽",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.11.1",
+  "title": "视线",
+  "page": 8,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 12,
+  "translated": true
+ },
+ {
+  "number": "4.11.2",
+  "title": "堆叠",
+  "page": 9,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 38,
+  "translated": true
+ },
+ {
+  "number": "4.11.3",
+  "title": "骑兵冲锋",
+  "page": 9,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 46,
+  "translated": true
+ },
+ {
+  "number": "4.11.4",
+  "title": "",
+  "page": 9,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 36,
+  "translated": true
+ },
+ {
+  "number": "4.12",
+  "title": "耕地",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 10,
+  "translated": true
+ },
+ {
+  "number": "4.13",
+  "title": "果园和村庄",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 40,
+  "translated": true
+ },
+ {
+  "number": "4.14",
+  "title": "灌木丛",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 27,
+  "translated": true
+ },
+ {
+  "number": "4.14.1",
+  "title": "视线",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 94,
+  "translated": true
+ },
+ {
+  "number": "4.14.2",
+  "title": "骑兵冲锋",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 63,
+  "translated": true
+ },
+ {
+  "number": "4.14.3",
+  "title": "骑兵影响区和灌木丛",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 17,
+  "translated": true
+ },
+ {
+  "number": "4.14.4",
+  "title": "骑兵散兵区域",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 39,
+  "translated": true
+ },
+ {
+  "number": "4.15",
+  "title": "森林",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.15.1",
+  "title": "视线",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 11,
+  "translated": true
+ },
+ {
+  "number": "4.15.2",
+  "title": "堆叠",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 38,
+  "translated": true
+ },
+ {
+  "number": "4.15.3",
+  "title": "骑兵冲锋",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.15.4",
+  "title": "",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 36,
+  "translated": true
+ },
+ {
+  "number": "4.16",
+  "title": "通用阵型",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "4.16.1",
+  "title": "横队、纵队与方阵",
+  "page": 9,
+  "level": 3,
+  "parent": "4.16",
+  "chars": 37,
+  "translated": true
+ },
+ {
+  "number": "4.17",
+  "title": "补给站",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.17.1",
+  "title": "法方",
+  "page": 9,
+  "level": 3,
+  "parent": "4.17",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "4.17.2",
+  "title": "俄方",
+  "page": 9,
+  "level": 3,
+  "parent": "4.17",
+  "chars": 40,
+  "translated": true
+ },
+ {
+  "number": "4.18",
   "title": "地形和火炮跳弹",
   "page": 10,
   "level": 2,
-  "parent": "4",
-  "chars": 76,
+  "parent": "4.0",
+  "chars": 75,
   "translated": true
  },
  {
-  "number": "4.75",
+  "number": "4.18.1",
   "title": "斜坡和火炮跳弹",
   "page": 10,
-  "level": 2,
-  "parent": "4",
-  "chars": 92,
+  "level": 3,
+  "parent": "4.18",
+  "chars": 90,
   "translated": true
  },
  {
-  "number": "5",
+  "number": "5.0",
   "title": "指挥",
   "page": 10,
   "level": 1,
   "parent": null,
-  "chars": 480,
+  "chars": 474,
   "translated": true
  },
  {
@@ -679,8 +715,8 @@
   "title": "步兵旅旅长",
   "page": 10,
   "level": 2,
-  "parent": "5",
-  "chars": 281,
+  "parent": "5.0",
+  "chars": 274,
   "translated": true
  },
  {
@@ -688,381 +724,345 @@
   "title": "骑兵旅旅长",
   "page": 10,
   "level": 2,
-  "parent": "5",
+  "parent": "5.0",
   "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "5.2.1",
+  "title": "骑兵师",
+  "page": 10,
+  "level": 3,
+  "parent": "5.2",
+  "chars": 265,
+  "translated": true
+ },
+ {
+  "number": "5.2.2",
+  "title": "军",
+  "page": 10,
+  "level": 3,
+  "parent": "5.2",
+  "chars": 103,
   "translated": true
  },
  {
   "number": "5.3",
-  "title": "骑兵师",
-  "page": 10,
-  "level": 2,
-  "parent": "5",
-  "chars": 278,
-  "translated": true
- },
- {
-  "number": "5.4",
-  "title": "军",
-  "page": 10,
-  "level": 2,
-  "parent": "5",
-  "chars": 105,
-  "translated": true
- },
- {
-  "number": "5.5",
   "title": "法军的指挥",
   "page": 10,
   "level": 2,
-  "parent": "5",
-  "chars": 151,
+  "parent": "5.0",
+  "chars": 145,
   "translated": true
  },
  {
-  "number": "5.6",
-  "title": "指挥点）CP",
+  "number": "5.3.1",
+  "title": "指挥点（CP）",
   "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 245,
-  "translated": true
- },
- {
-  "number": "5.7",
-  "title": "规模MU",
-  "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 17,
-  "translated": true
- },
- {
-  "number": "5.8",
-  "title": "拿破仑",
-  "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 206,
-  "translated": true
- },
- {
-  "number": "5.9",
-  "title": "无精打采的 拿破仑",
-  "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 285,
-  "translated": true
- },
- {
-  "number": "5.10",
-  "title": "皇帝万岁！",
-  "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 50,
-  "translated": true
- },
- {
-  "number": "5.11",
-  "title": "拿破仑的性命",
-  "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 64,
-  "translated": true
- },
- {
-  "number": "5.12",
-  "title": "缪拉）Mur at",
-  "page": 11,
-  "level": 2,
-  "parent": "5",
-  "chars": 209,
-  "translated": true
- },
- {
-  "number": "5.13",
-  "title": "指挥官伤亡",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 221,
-  "translated": true
- },
- {
-  "number": "5.14",
-  "title": "近卫军",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 84,
-  "translated": true
- },
- {
-  "number": "5.15",
-  "title": "组织",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 246,
-  "translated": true
- },
- {
-  "number": "5.16",
-  "title": "老年近卫军炮兵）VG",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 203,
-  "translated": true
- },
- {
-  "number": "5.17",
-  "title": "近卫骑炮兵",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 21,
-  "translated": true
- },
- {
-  "number": "5.18",
-  "title": "预备近卫炮兵",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 88,
-  "translated": true
- },
- {
-  "number": "5.19",
-  "title": "法军随机事件表",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 60,
-  "translated": true
- },
- {
-  "number": "5.20",
-  "title": "法军随机事件表",
-  "page": 12,
-  "level": 2,
-  "parent": "5",
-  "chars": 909,
-  "translated": true
- },
- {
-  "number": "5.21",
-  "title": "指挥官特殊能力",
-  "page": 13,
-  "level": 2,
-  "parent": "5",
-  "chars": 122,
-  "translated": true
- },
- {
-  "number": "5.22",
-  "title": "轻骑兵指挥官",
-  "page": 13,
-  "level": 2,
-  "parent": "5",
-  "chars": 481,
-  "translated": true
- },
- {
-  "number": "5.23",
-  "title": "俄军的指挥",
-  "page": 13,
-  "level": 2,
-  "parent": "5",
-  "chars": 170,
-  "translated": true
- },
- {
-  "number": "5.24",
-  "title": "指挥点）CP",
-  "page": 13,
-  "level": 2,
-  "parent": "5",
-  "chars": 242,
-  "translated": true
- },
- {
-  "number": "5.25",
-  "title": "规模MU",
-  "page": 13,
-  "level": 2,
-  "parent": "5",
-  "chars": 203,
-  "translated": true
- },
- {
-  "number": "5.26",
-  "title": "俄军骑兵军",
-  "page": 13,
-  "level": 2,
-  "parent": "5",
-  "chars": 372,
-  "translated": true
- },
- {
-  "number": "5.27",
-  "title": "库图佐夫",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 212,
-  "translated": true
- },
- {
-  "number": "5.28",
-  "title": "昏沉的库图佐夫",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 257,
-  "translated": true
- },
- {
-  "number": "5.29",
-  "title": "库图佐夫的 性命",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 72,
-  "translated": true
- },
- {
-  "number": "5.30",
-  "title": "俄军各翼指挥官",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 121,
-  "translated": true
- },
- {
-  "number": "5.31",
-  "title": "普拉托夫",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 121,
-  "translated": true
- },
- {
-  "number": "5.32",
-  "title": "卡尔波夫",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 29,
-  "translated": true
- },
- {
-  "number": "5.33",
-  "title": "指挥官伤亡",
-  "page": 14,
-  "level": 2,
-  "parent": "5",
-  "chars": 234,
-  "translated": true
- },
- {
-  "number": "5.34",
-  "title": "预备炮兵",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 332,
-  "translated": true
- },
- {
-  "number": "5.37",
-  "title": "将预备炮兵 作为军团直",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 0,
-  "translated": true
- },
- {
-  "number": "5.38",
-  "title": "属单位",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 66,
-  "translated": true
- },
- {
-  "number": "5.40",
-  "title": "第一西方军团预备炮兵",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 101,
-  "translated": true
- },
- {
-  "number": "5.41",
-  "title": "第二西方军团预备炮兵",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 116,
-  "translated": true
- },
- {
-  "number": "5.42",
-  "title": "俄军随机事件表",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 60,
-  "translated": true
- },
- {
-  "number": "5.43",
-  "title": "俄军随机事件表",
-  "page": 15,
-  "level": 2,
-  "parent": "5",
-  "chars": 933,
-  "translated": true
- },
- {
-  "number": "5.44",
-  "title": "指挥官特殊能力",
-  "page": 16,
-  "level": 2,
-  "parent": "5",
-  "chars": 82,
-  "translated": true
- },
- {
-  "number": "5.45",
-  "title": "轻骑兵指挥官",
-  "page": 16,
-  "level": 2,
-  "parent": "5",
+  "level": 3,
+  "parent": "5.3",
   "chars": 240,
   "translated": true
  },
  {
-  "number": "5.46",
-  "title": "M标记U",
-  "page": 16,
-  "level": 2,
-  "parent": "5",
-  "chars": 28,
+  "number": "5.3.2",
+  "title": "MU 规模",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 18,
   "translated": true
  },
  {
-  "number": "6",
+  "number": "5.3.3",
+  "title": "拿破仑",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 202,
+  "translated": true
+ },
+ {
+  "number": "5.3.3.1",
+  "title": "无精打采的拿破仑",
+  "page": 11,
+  "level": 4,
+  "parent": "5.3.3",
+  "chars": 280,
+  "translated": true
+ },
+ {
+  "number": "5.3.3.2",
+  "title": "皇帝万岁！",
+  "page": 11,
+  "level": 4,
+  "parent": "5.3.3",
+  "chars": 47,
+  "translated": true
+ },
+ {
+  "number": "5.3.3.3",
+  "title": "拿破仑的性命",
+  "page": 11,
+  "level": 4,
+  "parent": "5.3.3",
+  "chars": 58,
+  "translated": true
+ },
+ {
+  "number": "5.3.4",
+  "title": "缪拉（Murat）",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 200,
+  "translated": true
+ },
+ {
+  "number": "5.3.5",
+  "title": "指挥官伤亡",
+  "page": 12,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 211,
+  "translated": true
+ },
+ {
+  "number": "5.3.6",
+  "title": "近卫军",
+  "page": 12,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 80,
+  "translated": true
+ },
+ {
+  "number": "5.3.6.1",
+  "title": "组织",
+  "page": 12,
+  "level": 4,
+  "parent": "5.3.6",
+  "chars": 253,
+  "translated": true
+ },
+ {
+  "number": "5.3.6.2",
+  "title": "老年近卫军炮兵（VG）",
+  "page": 12,
+  "level": 4,
+  "parent": "5.3.6",
+  "chars": 327,
+  "translated": true
+ },
+ {
+  "number": "5.3.7",
+  "title": "法军随机事件表",
+  "page": 12,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 930,
+  "translated": true
+ },
+ {
+  "number": "5.3.8",
+  "title": "指挥官特殊能力",
+  "page": 13,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "5.3.9",
+  "title": "轻骑兵指挥官",
+  "page": 13,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 466,
+  "translated": true
+ },
+ {
+  "number": "5.4",
+  "title": "俄军的指挥",
+  "page": 13,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 163,
+  "translated": true
+ },
+ {
+  "number": "5.4.1",
+  "title": "指挥点（CP）",
+  "page": 13,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 239,
+  "translated": true
+ },
+ {
+  "number": "5.4.2",
+  "title": "MU 规模",
+  "page": 13,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 190,
+  "translated": true
+ },
+ {
+  "number": "5.4.3",
+  "title": "俄军骑兵军",
+  "page": 13,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 359,
+  "translated": true
+ },
+ {
+  "number": "5.4.4",
+  "title": "库图佐夫",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 211,
+  "translated": true
+ },
+ {
+  "number": "5.4.4.1",
+  "title": "昏沉的库图佐夫",
+  "page": 14,
+  "level": 4,
+  "parent": "5.4.4",
+  "chars": 255,
+  "translated": true
+ },
+ {
+  "number": "5.4.4.2",
+  "title": "库图佐夫的性命",
+  "page": 14,
+  "level": 4,
+  "parent": "5.4.4",
+  "chars": 69,
+  "translated": true
+ },
+ {
+  "number": "5.4.5",
+  "title": "俄军各翼指挥官",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 105,
+  "translated": true
+ },
+ {
+  "number": "5.4.6",
+  "title": "普拉托夫",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "5.4.7",
+  "title": "卡尔波夫",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 29,
+  "translated": true
+ },
+ {
+  "number": "5.4.8",
+  "title": "指挥官伤亡",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 219,
+  "translated": true
+ },
+ {
+  "number": "5.4.9",
+  "title": "预备炮兵",
+  "page": 15,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 130,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.1",
+  "title": "",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 118,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.2",
+  "title": "",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 54,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.3",
+  "title": "将预备炮兵作为军团直属单位",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 43,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.4",
+  "title": "",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 276,
+  "translated": true
+ },
+ {
+  "number": "5.4.10",
+  "title": "俄军随机事件表",
+  "page": 15,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 956,
+  "translated": true
+ },
+ {
+  "number": "5.4.11",
+  "title": "指挥官特殊能力",
+  "page": 16,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "5.4.12",
+  "title": "轻骑兵指挥官",
+  "page": 16,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 232,
+  "translated": true
+ },
+ {
+  "number": "5.5",
+  "title": "MU 标记",
+  "page": 16,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 29,
+  "translated": true
+ },
+ {
+  "number": "6.0",
   "title": "特殊规则",
   "page": 16,
   "level": 1,
@@ -1075,170 +1075,152 @@
   "title": "大炮连",
   "page": 16,
   "level": 2,
-  "parent": "6",
-  "chars": 225,
+  "parent": "6.0",
+  "chars": 224,
   "translated": true
  },
  {
   "number": "6.2",
-  "title": "老 年 近 卫 军 （ Vieille",
+  "title": "老年近卫军（Vieille Garde）",
   "page": 16,
   "level": 2,
-  "parent": "6",
-  "chars": 0,
+  "parent": "6.0",
+  "chars": 110,
+  "translated": true
+ },
+ {
+  "number": "6.2.1",
+  "title": "老年近卫军骑乘军乐队（Musiciens à cheval de la Garde）",
+  "page": 16,
+  "level": 3,
+  "parent": "6.2",
+  "chars": 77,
   "translated": true
  },
  {
   "number": "6.3",
-  "title": "Garde）",
-  "page": 16,
+  "title": "哥萨克",
+  "page": 17,
   "level": 2,
-  "parent": "6",
-  "chars": 99,
+  "parent": "6.0",
+  "chars": 334,
   "translated": true
  },
  {
   "number": "6.4",
-  "title": "老年近卫军骑乘军乐队",
-  "page": 16,
+  "title": "俄国民兵",
+  "page": 17,
   "level": 2,
-  "parent": "6",
-  "chars": 0,
+  "parent": "6.0",
+  "chars": 79,
   "translated": true
  },
  {
   "number": "6.5",
-  "title": "老年近卫军骑乘军乐队（Musiciens à cheval de la Garde）",
-  "page": 16,
+  "title": "斯摩棱斯克圣像与遗物",
+  "page": 17,
   "level": 2,
-  "parent": "6",
-  "chars": 88,
+  "parent": "6.0",
+  "chars": 175,
+  "translated": true
+ },
+ {
+  "number": "6.6",
+  "title": "士气等级",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 115,
   "translated": true
  },
  {
   "number": "6.7",
-  "title": "哥萨克",
+  "title": "总部卫队",
   "page": 17,
   "level": 2,
-  "parent": "6",
-  "chars": 345,
+  "parent": "6.0",
+  "chars": 67,
   "translated": true
  },
  {
   "number": "6.8",
-  "title": "俄国民兵",
+  "title": "夜晚",
   "page": 17,
   "level": 2,
-  "parent": "6",
-  "chars": 82,
+  "parent": "6.0",
+  "chars": 132,
   "translated": true
  },
  {
   "number": "6.9",
-  "title": "斯摩棱斯克圣像与遗物",
+  "title": "脱离阶段",
   "page": 17,
   "level": 2,
-  "parent": "6",
-  "chars": 182,
+  "parent": "6.0",
+  "chars": 89,
+  "translated": true
+ },
+ {
+  "number": "6.9.1",
+  "title": "过程",
+  "page": 17,
+  "level": 3,
+  "parent": "6.9",
+  "chars": 204,
+  "translated": true
+ },
+ {
+  "number": "6.9.2",
+  "title": "限制",
+  "page": 18,
+  "level": 3,
+  "parent": "6.9",
+  "chars": 204,
   "translated": true
  },
  {
   "number": "6.10",
-  "title": "士气等级",
-  "page": 17,
+  "title": "剧本增援",
+  "page": 18,
   "level": 2,
-  "parent": "6",
-  "chars": 111,
+  "parent": "6.0",
+  "chars": 81,
   "translated": true
  },
  {
   "number": "6.11",
-  "title": "总部卫队",
-  "page": 17,
-  "level": 2,
-  "parent": "6",
-  "chars": 70,
-  "translated": true
- },
- {
-  "number": "6.12",
-  "title": "夜晚",
-  "page": 17,
-  "level": 2,
-  "parent": "6",
-  "chars": 128,
-  "translated": true
- },
- {
-  "number": "6.13",
-  "title": "脱离阶段",
-  "page": 17,
-  "level": 2,
-  "parent": "6",
-  "chars": 92,
-  "translated": true
- },
- {
-  "number": "6.14",
-  "title": "过程",
-  "page": 17,
-  "level": 2,
-  "parent": "6",
-  "chars": 213,
-  "translated": true
- },
- {
-  "number": "6.15",
-  "title": "限制",
-  "page": 18,
-  "level": 2,
-  "parent": "6",
-  "chars": 211,
-  "translated": true
- },
- {
-  "number": "6.16",
-  "title": "剧本增援",
-  "page": 18,
-  "level": 2,
-  "parent": "6",
-  "chars": 82,
-  "translated": true
- },
- {
-  "number": "6.17",
   "title": "大密集纵队",
   "page": 18,
   "level": 2,
-  "parent": "6",
+  "parent": "6.0",
   "chars": 86,
   "translated": true
  },
  {
-  "number": "6.18",
+  "number": "6.12",
   "title": "炮兵弹药",
   "page": 18,
   "level": 2,
-  "parent": "6",
-  "chars": 76,
+  "parent": "6.0",
+  "chars": 75,
   "translated": true
  },
  {
-  "number": "6.19",
+  "number": "6.13",
   "title": "骑兵散兵状态",
   "page": 18,
   "level": 2,
-  "parent": "6",
+  "parent": "6.0",
   "chars": 35,
   "translated": true
  },
  {
-  "number": "7",
+  "number": "7.0",
   "title": "胜利条件的确定",
   "page": 18,
   "level": 1,
   "parent": null,
-  "chars": 125,
+  "chars": 121,
   "translated": true
  },
  {
@@ -1246,57 +1228,57 @@
   "title": "损失",
   "page": 18,
   "level": 2,
-  "parent": "7",
-  "chars": 100,
+  "parent": "7.0",
+  "chars": 99,
   "translated": true
  },
  {
-  "number": "7.2",
+  "number": "7.1.1",
   "title": "法军近卫骑兵",
   "page": 18,
-  "level": 2,
-  "parent": "7",
-  "chars": 23,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 22,
   "translated": true
  },
  {
-  "number": "7.3",
+  "number": "7.1.2",
   "title": "法军老年近卫军",
   "page": 18,
-  "level": 2,
-  "parent": "7",
-  "chars": 33,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 32,
   "translated": true
  },
  {
-  "number": "7.4",
+  "number": "7.1.3",
   "title": "哥萨克",
   "page": 18,
-  "level": 2,
-  "parent": "7",
+  "level": 3,
+  "parent": "7.1",
   "chars": 39,
   "translated": true
  },
  {
-  "number": "7.5",
+  "number": "7.1.4",
   "title": "莫斯科民兵",
   "page": 18,
-  "level": 2,
-  "parent": "7",
-  "chars": 26,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 25,
   "translated": true
  },
  {
-  "number": "7.6",
+  "number": "7.2",
   "title": "地点",
   "page": 18,
   "level": 2,
-  "parent": "7",
-  "chars": 114,
+  "parent": "7.0",
+  "chars": 107,
   "translated": true
  },
  {
-  "number": "8",
+  "number": "8.0",
   "title": "舍瓦尔季诺（SCHEVARDINO）",
   "page": 19,
   "level": 1,
@@ -1309,296 +1291,134 @@
   "title": "特殊规则",
   "page": 19,
   "level": 2,
-  "parent": "8",
+  "parent": "8.0",
   "chars": 0,
   "translated": true
  },
  {
-  "number": "8.2",
+  "number": "8.1.1",
   "title": "指挥",
   "page": 19,
-  "level": 2,
-  "parent": "8",
+  "level": 3,
+  "parent": "8.1",
   "chars": 108,
   "translated": true
  },
  {
-  "number": "8.3",
+  "number": "8.1.2",
   "title": "桥梁",
   "page": 19,
-  "level": 2,
-  "parent": "8",
-  "chars": 107,
+  "level": 3,
+  "parent": "8.1",
+  "chars": 106,
   "translated": true
  },
  {
-  "number": "8.4",
+  "number": "8.1.3",
   "title": "莫斯科河会战",
   "page": 19,
-  "level": 2,
-  "parent": "8",
+  "level": 3,
+  "parent": "8.1",
   "chars": 26,
   "translated": true
  },
  {
-  "number": "8.5",
+  "number": "8.1.3.1",
   "title": "脱离",
   "page": 19,
-  "level": 2,
-  "parent": "8",
+  "level": 4,
+  "parent": "8.1.3",
   "chars": 37,
   "translated": true
  },
  {
-  "number": "8.6",
+  "number": "8.1.3.2",
   "title": "找回掉队者",
   "page": 19,
-  "level": 2,
-  "parent": "8",
-  "chars": 221,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 222,
   "translated": true
  },
  {
-  "number": "8.7",
+  "number": "8.1.3.3",
   "title": "弹药再补给",
   "page": 19,
-  "level": 2,
-  "parent": "8",
+  "level": 4,
+  "parent": "8.1.3",
   "chars": 29,
   "translated": true
  },
  {
-  "number": "8.8",
+  "number": "8.1.3.4",
   "title": "炮连格",
   "page": 19,
-  "level": 2,
-  "parent": "8",
-  "chars": 52,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 50,
   "translated": true
  },
  {
-  "number": "8.9",
+  "number": "8.1.3.5",
   "title": "胜利点数",
   "page": 19,
-  "level": 2,
-  "parent": "8",
+  "level": 4,
+  "parent": "8.1.3",
   "chars": 46,
   "translated": true
  },
  {
-  "number": "8.10",
+  "number": "8.2",
   "title": "胜利条件",
   "page": 19,
   "level": 2,
-  "parent": "8",
-  "chars": 97,
+  "parent": "8.0",
+  "chars": 95,
   "translated": true
  },
  {
-  "number": "8.11",
+  "number": "8.2.1",
   "title": "胜利地点位置",
   "page": 19,
-  "level": 2,
-  "parent": "8",
-  "chars": 83,
-  "translated": true
- },
- {
-  "number": "8.12",
-  "title": "俄军部署",
-  "page": 20,
-  "level": 2,
-  "parent": "8",
-  "chars": 591,
-  "translated": true
- },
- {
-  "number": "8.15",
-  "title": "第2掷弹兵师",
-  "page": 20,
-  "level": 2,
-  "parent": "8",
-  "chars": 99,
-  "translated": true
- },
- {
-  "number": "8.17",
-  "title": "第4预备骑兵军",
-  "page": 20,
-  "level": 2,
-  "parent": "8",
-  "chars": 18,
-  "translated": true
- },
- {
-  "number": "8.18",
-  "title": "第12骑兵旅",
-  "page": 20,
-  "level": 2,
-  "parent": "8",
-  "chars": 41,
-  "translated": true
- },
- {
-  "number": "8.19",
-  "title": "第13骑兵旅",
-  "page": 20,
-  "level": 2,
-  "parent": "8",
-  "chars": 102,
-  "translated": true
- },
- {
-  "number": "8.21",
-  "title": "第2胸甲骑兵师",
-  "page": 20,
-  "level": 2,
-  "parent": "8",
-  "chars": 78,
-  "translated": true
- },
- {
-  "number": "8.22",
-  "title": "法军部署",
-  "page": 21,
-  "level": 2,
-  "parent": "8",
-  "chars": 12,
-  "translated": true
- },
- {
-  "number": "8.23",
-  "title": "增援",
-  "page": 21,
-  "level": 2,
-  "parent": "8",
-  "chars": 286,
-  "translated": true
- },
- {
-  "number": "8.29",
-  "title": "第5军第16师",
-  "page": 21,
-  "level": 2,
-  "parent": "8",
-  "chars": 238,
-  "translated": true
- },
- {
-  "number": "8.34",
-  "title": "第1军骑兵",
-  "page": 21,
-  "level": 2,
-  "parent": "8",
-  "chars": 32,
-  "translated": true
- },
- {
-  "number": "8.35",
-  "title": "第1轻骑兵旅",
-  "page": 21,
-  "level": 2,
-  "parent": "8",
-  "chars": 19,
-  "translated": true
- },
- {
-  "number": "8.36",
-  "title": "第2轻骑兵旅",
-  "page": 21,
-  "level": 2,
-  "parent": "8",
-  "chars": 117,
-  "translated": true
- },
- {
-  "number": "8.37",
-  "title": "第1骑兵军第1轻骑兵师",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 25,
-  "translated": true
- },
- {
-  "number": "8.38",
-  "title": "第3轻骑兵旅",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 40,
-  "translated": true
- },
- {
-  "number": "8.39",
-  "title": "第4轻骑兵旅",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 45,
-  "translated": true
- },
- {
-  "number": "8.40",
-  "title": "第15轻骑兵旅",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 97,
-  "translated": true
- },
- {
-  "number": "8.42",
-  "title": "第2轻骑兵师",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 24,
-  "translated": true
- },
- {
-  "number": "8.43",
-  "title": "第7轻骑兵旅",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 26,
-  "translated": true
- },
- {
-  "number": "8.44",
-  "title": "第8轻骑兵旅",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 35,
-  "translated": true
- },
- {
-  "number": "8.45",
-  "title": "第16轻骑兵旅",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
-  "chars": 197,
-  "translated": true
- },
- {
-  "number": "8.47",
-  "title": "第2整合掷弹兵师",
-  "page": 22,
-  "level": 2,
-  "parent": "8",
+  "level": 3,
+  "parent": "8.2",
   "chars": 84,
   "translated": true
  },
  {
-  "number": "9",
+  "number": "8.3",
+  "title": "俄军部署",
+  "page": 20,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 1001,
+  "translated": true
+ },
+ {
+  "number": "8.4",
+  "title": "法军部署",
+  "page": 21,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 12,
+  "translated": true
+ },
+ {
+  "number": "8.5",
+  "title": "增援",
+  "page": 21,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 1456,
+  "translated": true
+ },
+ {
+  "number": "9.0",
   "title": "莫斯科河会战（LA BATAILLE DE LA MOSCOWA）",
   "page": 22,
   "level": 1,
   "parent": null,
-  "chars": 61,
+  "chars": 70,
   "translated": true
  },
  {
@@ -1606,1088 +1426,116 @@
   "title": "特殊规则",
   "page": 22,
   "level": 2,
-  "parent": "9",
-  "chars": 83,
+  "parent": "9.0",
+  "chars": 77,
   "translated": true
  },
  {
-  "number": "9.2",
-  "title": "9月日",
+  "number": "9.1.1",
+  "title": "9 月 8 日",
   "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 71,
+  "level": 3,
+  "parent": "9.1",
+  "chars": 75,
   "translated": true
  },
  {
-  "number": "9.3",
+  "number": "9.1.1.1",
   "title": "脱离",
   "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 37,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 39,
   "translated": true
  },
  {
-  "number": "9.4",
+  "number": "9.1.1.2",
   "title": "减少移动力上限",
   "page": 23,
-  "level": 2,
-  "parent": "9",
+  "level": 4,
+  "parent": "9.1.1",
   "chars": 44,
   "translated": true
  },
  {
-  "number": "9.5",
+  "number": "9.1.1.3",
   "title": "找回掉队者",
   "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 123,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 122,
   "translated": true
  },
  {
-  "number": "9.6",
+  "number": "9.1.1.4",
   "title": "弹药再补给",
   "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 27,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 26,
   "translated": true
  },
  {
-  "number": "9.7",
+  "number": "9.1.1.5",
   "title": "炮连格",
   "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 46,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 44,
   "translated": true
  },
  {
-  "number": "9.8",
+  "number": "9.2",
   "title": "胜利条件",
   "page": 23,
   "level": 2,
-  "parent": "9",
-  "chars": 201,
+  "parent": "9.0",
+  "chars": 218,
   "translated": true
  },
  {
-  "number": "9.9",
+  "number": "9.2.1",
   "title": "胜利地点位置",
   "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 140,
+  "level": 3,
+  "parent": "9.2",
+  "chars": 132,
   "translated": true
  },
  {
-  "number": "9.10",
+  "number": "9.3",
   "title": "俄军部署",
   "page": 23,
   "level": 2,
-  "parent": "9",
-  "chars": 278,
+  "parent": "9.0",
+  "chars": 6539,
   "translated": true
  },
  {
-  "number": "9.11",
-  "title": "总部卫队",
-  "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 58,
-  "translated": true
- },
- {
-  "number": "9.12",
-  "title": "第一西方军团",
-  "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 80,
-  "translated": true
- },
- {
-  "number": "9.13",
-  "title": "右翼",
-  "page": 23,
-  "level": 2,
-  "parent": "9",
-  "chars": 141,
-  "translated": true
- },
- {
-  "number": "9.14",
-  "title": "右翼近卫",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 104,
-  "translated": true
- },
- {
-  "number": "9.15",
-  "title": "第1哥萨克旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 103,
-  "translated": true
- },
- {
-  "number": "9.16",
-  "title": "哥萨克",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 22,
-  "translated": true
- },
- {
-  "number": "9.17",
-  "title": "第2哥萨克旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 58,
-  "translated": true
- },
- {
-  "number": "9.18",
-  "title": "第3哥萨克旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 50,
-  "translated": true
- },
- {
-  "number": "9.19",
-  "title": "第5哥萨克旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 74,
-  "translated": true
- },
- {
-  "number": "9.20",
-  "title": "第1预备骑兵军",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 39,
-  "translated": true
- },
- {
-  "number": "9.21",
-  "title": "近卫轻骑兵旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 35,
-  "translated": true
- },
- {
-  "number": "9.22",
-  "title": "近卫哥萨克骑兵旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 43,
-  "translated": true
- },
- {
-  "number": "9.23",
-  "title": "第4骑兵旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 110,
-  "translated": true
- },
- {
-  "number": "9.25",
-  "title": "第2预备骑兵军",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 48,
-  "translated": true
- },
- {
-  "number": "9.26",
-  "title": "第6骑兵旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 39,
-  "translated": true
- },
- {
-  "number": "9.27",
-  "title": "第8龙骑兵旅",
-  "page": 24,
-  "level": 2,
-  "parent": "9",
-  "chars": 141,
-  "translated": true
- },
- {
-  "number": "9.30",
-  "title": "马斯洛瓦前遣队",
-  "page": 25,
-  "level": 2,
-  "parent": "9",
-  "chars": 615,
-  "translated": true
- },
- {
-  "number": "9.42",
-  "title": "中军",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 374,
-  "translated": true
- },
- {
-  "number": "9.48",
-  "title": "博罗季诺前遣队",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 86,
-  "translated": true
- },
- {
-  "number": "9.49",
-  "title": "多罗霍夫暂编骑兵师",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 18,
-  "translated": true
- },
- {
-  "number": "9.50",
-  "title": "第9骑兵旅",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 36,
-  "translated": true
- },
- {
-  "number": "9.51",
-  "title": "第11骑兵旅",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 43,
-  "translated": true
- },
- {
-  "number": "9.52",
-  "title": "第3预备骑兵军",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 19,
-  "translated": true
- },
- {
-  "number": "9.53",
-  "title": "第10骑兵旅",
-  "page": 26,
-  "level": 2,
-  "parent": "9",
-  "chars": 96,
-  "translated": true
- },
- {
-  "number": "9.55",
-  "title": "第一西方军团预备队",
-  "page": 27,
-  "level": 2,
-  "parent": "9",
-  "chars": 126,
-  "translated": true
- },
- {
-  "number": "9.57",
-  "title": "禁卫师",
-  "page": 27,
-  "level": 2,
-  "parent": "9",
-  "chars": 125,
-  "translated": true
- },
- {
-  "number": "9.61",
-  "title": "禁卫师炮兵旅",
-  "page": 27,
-  "level": 2,
-  "parent": "9",
-  "chars": 91,
-  "translated": true
- },
- {
-  "number": "9.62",
-  "title": "第1整合掷弹兵师",
-  "page": 27,
-  "level": 2,
-  "parent": "9",
-  "chars": 160,
-  "translated": true
- },
- {
-  "number": "9.63",
-  "title": "第1胸甲骑兵师",
-  "page": 27,
-  "level": 2,
-  "parent": "9",
-  "chars": 212,
-  "translated": true
- },
- {
-  "number": "9.65",
-  "title": "第一西方军团预备炮兵第二西方军团",
-  "page": 27,
-  "level": 2,
-  "parent": "9",
-  "chars": 137,
-  "translated": true
- },
- {
-  "number": "9.67",
-  "title": "左翼",
-  "page": 28,
-  "level": 2,
-  "parent": "9",
-  "chars": 751,
-  "translated": true
- },
- {
-  "number": "9.73",
-  "title": "第2掷弹兵师",
-  "page": 28,
-  "level": 2,
-  "parent": "9",
-  "chars": 255,
-  "translated": true
- },
- {
-  "number": "9.76",
-  "title": "第2整合掷弹兵师",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 276,
-  "translated": true
- },
- {
-  "number": "9.78",
-  "title": "第4预备骑兵军",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 23,
-  "translated": true
- },
- {
-  "number": "9.79",
-  "title": "第12骑兵旅",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 41,
-  "translated": true
- },
- {
-  "number": "9.80",
-  "title": "第13骑兵旅",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 38,
-  "translated": true
- },
- {
-  "number": "9.81",
-  "title": "第14骑兵旅",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 78,
-  "translated": true
- },
- {
-  "number": "9.83",
-  "title": "第2胸甲骑兵师",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 95,
-  "translated": true
- },
- {
-  "number": "9.84",
-  "title": "第二西方军团预备炮兵",
-  "page": 29,
-  "level": 2,
-  "parent": "9",
-  "chars": 445,
-  "translated": true
- },
- {
-  "number": "9.88",
-  "title": "第1掷弹兵师",
-  "page": 30,
-  "level": 2,
-  "parent": "9",
-  "chars": 176,
-  "translated": true
- },
- {
-  "number": "9.89",
-  "title": "莫斯科民兵",
-  "page": 30,
-  "level": 2,
-  "parent": "9",
-  "chars": 117,
-  "translated": true
- },
- {
-  "number": "9.90",
-  "title": "左翼近卫",
-  "page": 30,
-  "level": 2,
-  "parent": "9",
-  "chars": 164,
-  "translated": true
- },
- {
-  "number": "9.91",
+  "number": "9.4",
   "title": "法军部署",
   "page": 30,
   "level": 2,
-  "parent": "9",
-  "chars": 534,
+  "parent": "9.0",
+  "chars": 8449,
   "translated": true
  },
  {
-  "number": "9.92",
-  "title": "帝国总部卫队左翼炮群",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 212,
-  "translated": true
- },
- {
-  "number": "9.94",
-  "title": "第3军预备炮兵中央炮群",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 168,
-  "translated": true
- },
- {
-  "number": "9.96",
-  "title": "青年近卫军炮兵右翼炮群",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 173,
-  "translated": true
- },
- {
-  "number": "9.98",
-  "title": "第1军预备炮兵",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 59,
-  "translated": true
- },
- {
-  "number": "9.99",
-  "title": "第5师师属炮兵",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 22,
-  "translated": true
- },
- {
-  "number": "9.100",
-  "title": "第2师师属炮兵帝国近卫军",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 28,
-  "translated": true
- },
- {
-  "number": "9.102",
-  "title": "青年近卫军",
-  "page": 31,
-  "level": 2,
-  "parent": "9",
-  "chars": 488,
-  "translated": true
- },
- {
-  "number": "9.108",
-  "title": "第1旅 第",
-  "page": 32,
-  "level": 2,
-  "parent": "9",
-  "chars": 151,
-  "translated": true
- },
- {
-  "number": "9.112",
-  "title": "维斯瓦河军团",
-  "page": 32,
-  "level": 2,
-  "parent": "9",
-  "chars": 171,
-  "translated": true
- },
- {
-  "number": "9.113",
-  "title": "老年近卫军",
-  "page": 32,
-  "level": 2,
-  "parent": "9",
-  "chars": 133,
-  "translated": true
- },
- {
-  "number": "9.114",
-  "title": "师",
-  "page": 32,
-  "level": 2,
-  "parent": "9",
-  "chars": 36,
-  "translated": true
- },
- {
-  "number": "9.115",
-  "title": "旅",
-  "page": 32,
-  "level": 2,
-  "parent": "9",
-  "chars": 48,
-  "translated": true
- },
- {
-  "number": "9.116",
-  "title": "旅",
-  "page": 32,
-  "level": 2,
-  "parent": "9",
-  "chars": 124,
-  "translated": true
- },
- {
-  "number": "9.117",
-  "title": "近卫骑兵",
-  "page": 33,
-  "level": 2,
-  "parent": "9",
-  "chars": 27,
-  "translated": true
- },
- {
-  "number": "9.118",
-  "title": "近卫骑兵师",
-  "page": 33,
-  "level": 2,
-  "parent": "9",
-  "chars": 331,
-  "translated": true
- },
- {
-  "number": "9.123",
-  "title": "近卫炮兵",
-  "page": 33,
-  "level": 2,
-  "parent": "9",
-  "chars": 49,
-  "translated": true
- },
- {
-  "number": "9.124",
-  "title": "骑炮兵",
-  "page": 33,
-  "level": 2,
-  "parent": "9",
-  "chars": 48,
-  "translated": true
- },
- {
-  "number": "9.125",
-  "title": "预备炮兵",
-  "page": 33,
-  "level": 2,
-  "parent": "9",
-  "chars": 711,
-  "translated": true
- },
- {
-  "number": "9.136",
-  "title": "第1军骑兵",
-  "page": 34,
-  "level": 2,
-  "parent": "9",
-  "chars": 32,
-  "translated": true
- },
- {
-  "number": "9.137",
-  "title": "第1轻骑兵旅",
-  "page": 34,
-  "level": 2,
-  "parent": "9",
-  "chars": 19,
-  "translated": true
- },
- {
-  "number": "9.138",
-  "title": "第2轻骑兵旅第3军骑兵",
-  "page": 34,
-  "level": 2,
-  "parent": "9",
-  "chars": 562,
-  "translated": true
- },
- {
-  "number": "9.147",
-  "title": "第9轻骑兵旅",
-  "page": 35,
-  "level": 2,
-  "parent": "9",
-  "chars": 53,
-  "translated": true
- },
- {
-  "number": "9.148",
-  "title": "第14轻骑兵旅",
-  "page": 35,
-  "level": 2,
-  "parent": "9",
-  "chars": 287,
-  "translated": true
- },
- {
-  "number": "9.150",
-  "title": "意大利王家近卫师",
-  "page": 35,
-  "level": 2,
-  "parent": "9",
-  "chars": 14,
-  "translated": true
- },
- {
-  "number": "9.151",
-  "title": "步兵旅",
-  "page": 35,
-  "level": 2,
-  "parent": "9",
-  "chars": 81,
-  "translated": true
- },
- {
-  "number": "9.152",
-  "title": "骑兵旅",
-  "page": 35,
-  "level": 2,
-  "parent": "9",
-  "chars": 415,
-  "translated": true
- },
- {
-  "number": "9.158",
-  "title": "第4军骑兵",
-  "page": 36,
-  "level": 2,
-  "parent": "9",
-  "chars": 25,
-  "translated": true
- },
- {
-  "number": "9.159",
-  "title": "第12轻骑兵旅",
-  "page": 36,
-  "level": 2,
-  "parent": "9",
-  "chars": 38,
-  "translated": true
- },
- {
-  "number": "9.160",
-  "title": "第13轻骑兵旅",
-  "page": 36,
-  "level": 2,
-  "parent": "9",
-  "chars": 63,
-  "translated": true
- },
- {
-  "number": "9.161",
-  "title": "第21轻骑兵旅",
-  "page": 36,
-  "level": 2,
-  "parent": "9",
-  "chars": 109,
-  "translated": true
- },
- {
-  "number": "9.162",
-  "title": "第22轻骑兵旅",
-  "page": 36,
-  "level": 2,
-  "parent": "9",
-  "chars": 141,
-  "translated": true
- },
- {
-  "number": "9.163",
-  "title": "第4军预备炮兵",
-  "page": 36,
-  "level": 2,
-  "parent": "9",
-  "chars": 422,
-  "translated": true
- },
- {
-  "number": "9.169",
-  "title": "第8军骑兵",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 27,
-  "translated": true
- },
- {
-  "number": "9.170",
-  "title": "第24轻骑兵旅",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 40,
-  "translated": true
- },
- {
-  "number": "9.171",
-  "title": "威斯特法伦近卫骑兵",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 67,
-  "translated": true
- },
- {
-  "number": "9.172",
-  "title": "第8军预备炮兵",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 29,
-  "translated": true
- },
- {
-  "number": "9.173",
-  "title": "预备骑兵",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 71,
-  "translated": true
- },
- {
-  "number": "9.174",
-  "title": "第1骑兵军",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 58,
-  "translated": true
- },
- {
-  "number": "9.175",
-  "title": "第1轻骑兵师",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 25,
-  "translated": true
- },
- {
-  "number": "9.176",
-  "title": "第3轻骑兵旅",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 40,
-  "translated": true
- },
- {
-  "number": "9.177",
-  "title": "第4轻骑兵旅",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 45,
-  "translated": true
- },
- {
-  "number": "9.178",
-  "title": "第15轻骑兵旅",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 95,
-  "translated": true
- },
- {
-  "number": "9.180",
-  "title": "第1重骑兵师",
-  "page": 37,
-  "level": 2,
-  "parent": "9",
-  "chars": 103,
-  "translated": true
- },
- {
-  "number": "9.182",
-  "title": "第5重骑兵师",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 185,
-  "translated": true
- },
- {
-  "number": "9.184",
-  "title": "第2骑兵军",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 54,
-  "translated": true
- },
- {
-  "number": "9.185",
-  "title": "第2轻骑兵师",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 24,
-  "translated": true
- },
- {
-  "number": "9.186",
-  "title": "第7轻骑兵旅",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 26,
-  "translated": true
- },
- {
-  "number": "9.187",
-  "title": "第8轻骑兵旅",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 35,
-  "translated": true
- },
- {
-  "number": "9.188",
-  "title": "第16轻骑兵旅",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 83,
-  "translated": true
- },
- {
-  "number": "9.190",
-  "title": "第2重骑兵师",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 87,
-  "translated": true
- },
- {
-  "number": "9.192",
-  "title": "第4重骑兵师",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 119,
-  "translated": true
- },
- {
-  "number": "9.194",
-  "title": "第3骑兵军",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 50,
-  "translated": true
- },
- {
-  "number": "9.195",
-  "title": "第3轻骑兵师",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 26,
-  "translated": true
- },
- {
-  "number": "9.196",
-  "title": "第10轻骑兵旅",
-  "page": 38,
-  "level": 2,
-  "parent": "9",
-  "chars": 45,
-  "translated": true
- },
- {
-  "number": "9.197",
-  "title": "第11轻骑兵旅",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 40,
-  "translated": true
- },
- {
-  "number": "9.198",
-  "title": "第17轻骑兵旅",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 89,
-  "translated": true
- },
- {
-  "number": "9.200",
-  "title": "第6重骑兵师",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 106,
-  "translated": true
- },
- {
-  "number": "9.202",
-  "title": "第4骑兵军",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 95,
-  "translated": true
- },
- {
-  "number": "9.203",
-  "title": "第4轻骑兵师",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 27,
-  "translated": true
- },
- {
-  "number": "9.204",
-  "title": "第29轻骑兵旅",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 76,
-  "translated": true
- },
- {
-  "number": "9.206",
-  "title": "第7重骑兵师",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 126,
-  "translated": true
- },
- {
-  "number": "9.208",
+  "number": "9.5",
   "title": "增援",
   "page": 39,
   "level": 2,
-  "parent": "9",
-  "chars": 80,
+  "parent": "9.0",
+  "chars": 612,
   "translated": true
  },
  {
-  "number": "9.210",
-  "title": "第5军骑兵",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 11,
-  "translated": true
- },
- {
-  "number": "9.211",
-  "title": "第18轻骑兵旅",
-  "page": 39,
-  "level": 2,
-  "parent": "9",
-  "chars": 47,
-  "translated": true
- },
- {
-  "number": "9.212",
-  "title": "第19轻骑兵旅",
-  "page": 40,
-  "level": 2,
-  "parent": "9",
-  "chars": 90,
-  "translated": true
- },
- {
-  "number": "9.213",
-  "title": "第20轻骑兵旅",
-  "page": 40,
-  "level": 2,
-  "parent": "9",
-  "chars": 196,
-  "translated": true
- },
- {
-  "number": "9.216",
-  "title": "第5军预备炮兵",
-  "page": 40,
-  "level": 2,
-  "parent": "9",
-  "chars": 126,
-  "translated": true
- },
- {
-  "number": "10",
+  "number": "10.0",
   "title": "巴格拉季昂箭堡（THE BAGRATION FLÈCHES）",
   "page": 40,
   "level": 1,
   "parent": null,
-  "chars": 126,
+  "chars": 119,
   "translated": true
  },
  {
@@ -2695,458 +1543,71 @@
   "title": "特殊规则",
   "page": 40,
   "level": 2,
-  "parent": "10",
+  "parent": "10.0",
   "chars": 0,
   "translated": true
  },
  {
-  "number": "10.2",
+  "number": "10.1.1",
   "title": "指挥",
   "page": 40,
-  "level": 2,
-  "parent": "10",
-  "chars": 58,
+  "level": 3,
+  "parent": "10.1",
+  "chars": 56,
   "translated": true
  },
  {
-  "number": "10.3",
+  "number": "10.2",
   "title": "胜利条件",
   "page": 41,
   "level": 2,
-  "parent": "10",
-  "chars": 92,
+  "parent": "10.0",
+  "chars": 99,
   "translated": true
  },
  {
-  "number": "10.4",
+  "number": "10.2.1",
   "title": "胜利点位置",
   "page": 41,
-  "level": 2,
-  "parent": "10",
-  "chars": 37,
-  "translated": true
- },
- {
-  "number": "10.5",
-  "title": "俄军初设",
-  "page": 41,
-  "level": 2,
-  "parent": "10",
-  "chars": 153,
-  "translated": true
- },
- {
-  "number": "10.6",
-  "title": "第二西方军团，左翼",
-  "page": 41,
-  "level": 2,
-  "parent": "10",
-  "chars": 249,
-  "translated": true
- },
- {
-  "number": "10.8",
-  "title": "第2掷弹兵师",
-  "page": 41,
-  "level": 2,
-  "parent": "10",
-  "chars": 252,
-  "translated": true
- },
- {
-  "number": "10.11",
-  "title": "第2整合掷弹兵师",
-  "page": 41,
-  "level": 2,
-  "parent": "10",
-  "chars": 259,
-  "translated": true
- },
- {
-  "number": "10.13",
-  "title": "第4预备骑兵军",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 23,
-  "translated": true
- },
- {
-  "number": "10.14",
-  "title": "第12骑兵旅",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 41,
-  "translated": true
- },
- {
-  "number": "10.15",
-  "title": "第13骑兵旅",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 38,
-  "translated": true
- },
- {
-  "number": "10.16",
-  "title": "第14骑兵旅",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 78,
-  "translated": true
- },
- {
-  "number": "10.18",
-  "title": "第2胸甲骑兵师",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 75,
-  "translated": true
- },
- {
-  "number": "10.19",
-  "title": "法军初设左翼炮群",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 25,
-  "translated": true
- },
- {
-  "number": "10.21",
-  "title": "第3军预备炮兵中央炮群",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 75,
-  "translated": true
- },
- {
-  "number": "10.23",
-  "title": "青年近卫军炮兵右翼炮群",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 173,
-  "translated": true
- },
- {
-  "number": "10.25",
-  "title": "第1军预备炮兵",
-  "page": 42,
-  "level": 2,
-  "parent": "10",
-  "chars": 62,
-  "translated": true
- },
- {
-  "number": "10.26",
-  "title": "第5师师属炮兵",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 22,
-  "translated": true
- },
- {
-  "number": "10.27",
-  "title": "第2师师属炮兵",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 299,
-  "translated": true
- },
- {
-  "number": "10.32",
-  "title": "第1军骑兵",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 32,
-  "translated": true
- },
- {
-  "number": "10.33",
-  "title": "第1轻骑兵旅",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 19,
-  "translated": true
- },
- {
-  "number": "10.34",
-  "title": "第2轻骑兵旅",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 171,
-  "translated": true
- },
- {
-  "number": "10.35",
-  "title": "增援",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 47,
-  "translated": true
- },
- {
-  "number": "10.36",
-  "title": "预备骑兵",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 51,
-  "translated": true
- },
- {
-  "number": "10.37",
-  "title": "第1骑兵军",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 58,
-  "translated": true
- },
- {
-  "number": "10.38",
-  "title": "第1轻骑兵师",
-  "page": 43,
-  "level": 2,
-  "parent": "10",
-  "chars": 28,
-  "translated": true
- },
- {
-  "number": "10.39",
-  "title": "第3轻骑兵旅",
-  "page": 44,
-  "level": 2,
-  "parent": "10",
-  "chars": 40,
-  "translated": true
- },
- {
-  "number": "10.40",
-  "title": "第4轻骑兵旅",
-  "page": 44,
-  "level": 2,
-  "parent": "10",
-  "chars": 45,
-  "translated": true
- },
- {
-  "number": "10.41",
-  "title": "第15轻骑兵旅",
-  "page": 44,
-  "level": 2,
-  "parent": "10",
-  "chars": 84,
-  "translated": true
- },
- {
-  "number": "10.43",
-  "title": "第1重骑兵师",
-  "page": 44,
-  "level": 2,
-  "parent": "10",
-  "chars": 100,
-  "translated": true
- },
- {
-  "number": "10.45",
-  "title": "第5重骑兵师第3军骑兵",
-  "page": 44,
-  "level": 2,
-  "parent": "10",
-  "chars": 657,
-  "translated": true
- },
- {
-  "number": "10.55",
-  "title": "第9轻骑兵旅",
-  "page": 45,
-  "level": 2,
-  "parent": "10",
-  "chars": 53,
-  "translated": true
- },
- {
-  "number": "10.56",
-  "title": "第14轻骑兵旅",
-  "page": 45,
-  "level": 2,
-  "parent": "10",
-  "chars": 239,
-  "translated": true
- },
- {
-  "number": "10.58",
-  "title": "第二西方军团预备炮兵",
-  "page": 45,
-  "level": 2,
-  "parent": "10",
-  "chars": 100,
-  "translated": true
- },
- {
-  "number": "10.59",
-  "title": "禁卫师炮兵旅",
-  "page": 45,
-  "level": 2,
-  "parent": "10",
-  "chars": 269,
-  "translated": true
- },
- {
-  "number": "10.61",
-  "title": "第1整合掷弹兵师",
-  "page": 45,
-  "level": 2,
-  "parent": "10",
-  "chars": 132,
-  "translated": true
- },
- {
-  "number": "10.62",
-  "title": "多罗霍夫暂编骑兵师",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 18,
-  "translated": true
- },
- {
-  "number": "10.63",
-  "title": "第9骑兵旅",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
+  "level": 3,
+  "parent": "10.2",
   "chars": 36,
   "translated": true
  },
  {
-  "number": "10.64",
-  "title": "第11骑兵旅",
-  "page": 46,
+  "number": "10.3",
+  "title": "俄军初设",
+  "page": 41,
   "level": 2,
-  "parent": "10",
-  "chars": 83,
+  "parent": "10.0",
+  "chars": 1287,
   "translated": true
  },
  {
-  "number": "10.65",
-  "title": "第8军骑兵",
-  "page": 46,
+  "number": "10.4",
+  "title": "法军初设",
+  "page": 42,
   "level": 2,
-  "parent": "10",
-  "chars": 27,
+  "parent": "10.0",
+  "chars": 1013,
   "translated": true
  },
  {
-  "number": "10.66",
-  "title": "第24轻骑兵旅",
-  "page": 46,
+  "number": "10.5",
+  "title": "增援",
+  "page": 43,
   "level": 2,
-  "parent": "10",
-  "chars": 40,
+  "parent": "10.0",
+  "chars": 3599,
   "translated": true
  },
  {
-  "number": "10.67",
-  "title": "威斯特法伦近卫骑兵",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 106,
-  "translated": true
- },
- {
-  "number": "10.68",
-  "title": "第二西方军团预备炮兵",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 195,
-  "translated": true
- },
- {
-  "number": "10.71",
-  "title": "第4骑兵军",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 90,
-  "translated": true
- },
- {
-  "number": "10.72",
-  "title": "第4轻骑兵师",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 30,
-  "translated": true
- },
- {
-  "number": "10.73",
-  "title": "第29轻骑兵旅",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 76,
-  "translated": true
- },
- {
-  "number": "10.75",
-  "title": "第7重骑兵师",
-  "page": 46,
-  "level": 2,
-  "parent": "10",
-  "chars": 168,
-  "translated": true
- },
- {
-  "number": "10.77",
-  "title": "第一西方军团预备队",
-  "page": 47,
-  "level": 2,
-  "parent": "10",
-  "chars": 126,
-  "translated": true
- },
- {
-  "number": "10.79",
-  "title": "禁卫师",
-  "page": 47,
-  "level": 2,
-  "parent": "10",
-  "chars": 153,
-  "translated": true
- },
- {
-  "number": "10.83",
-  "title": "第1胸甲骑兵师",
-  "page": 47,
-  "level": 2,
-  "parent": "10",
-  "chars": 178,
-  "translated": true
- },
- {
-  "number": "11",
+  "number": "11.0",
   "title": "大多面堡（THE GREAT REDOUBT）",
   "page": 47,
   "level": 1,
   "parent": null,
-  "chars": 248,
+  "chars": 242,
   "translated": true
  },
  {
@@ -3154,521 +1615,71 @@
   "title": "特殊规则",
   "page": 48,
   "level": 2,
-  "parent": "11",
+  "parent": "11.0",
   "chars": 0,
   "translated": true
  },
  {
-  "number": "11.2",
+  "number": "11.1.1",
   "title": "指挥",
   "page": 48,
+  "level": 3,
+  "parent": "11.1",
+  "chars": 79,
+  "translated": true
+ },
+ {
+  "number": "11.2",
+  "title": "胜利条件",
+  "page": 48,
   "level": 2,
-  "parent": "11",
-  "chars": 74,
+  "parent": "11.0",
+  "chars": 99,
+  "translated": true
+ },
+ {
+  "number": "11.2.1",
+  "title": "胜利地点位置",
+  "page": 48,
+  "level": 3,
+  "parent": "11.2",
+  "chars": 64,
   "translated": true
  },
  {
   "number": "11.3",
-  "title": "胜利条件",
+  "title": "俄军初设",
   "page": 48,
   "level": 2,
-  "parent": "11",
-  "chars": 92,
+  "parent": "11.0",
+  "chars": 1040,
   "translated": true
  },
  {
   "number": "11.4",
-  "title": "胜利地点位置",
-  "page": 48,
+  "title": "法军初设",
+  "page": 49,
   "level": 2,
-  "parent": "11",
-  "chars": 66,
+  "parent": "11.0",
+  "chars": 1089,
   "translated": true
  },
  {
   "number": "11.5",
-  "title": "俄军初设",
-  "page": 48,
-  "level": 2,
-  "parent": "11",
-  "chars": 761,
-  "translated": true
- },
- {
-  "number": "11.11",
-  "title": "多罗霍夫暂编骑兵师",
-  "page": 48,
-  "level": 2,
-  "parent": "11",
-  "chars": 21,
-  "translated": true
- },
- {
-  "number": "11.12",
-  "title": "第9骑兵旅",
-  "page": 49,
-  "level": 2,
-  "parent": "11",
-  "chars": 36,
-  "translated": true
- },
- {
-  "number": "11.13",
-  "title": "第11骑兵旅",
-  "page": 49,
-  "level": 2,
-  "parent": "11",
-  "chars": 43,
-  "translated": true
- },
- {
-  "number": "11.14",
-  "title": "第3预备骑兵军",
-  "page": 49,
-  "level": 2,
-  "parent": "11",
-  "chars": 19,
-  "translated": true
- },
- {
-  "number": "11.15",
-  "title": "第10骑兵旅",
-  "page": 49,
-  "level": 2,
-  "parent": "11",
-  "chars": 75,
-  "translated": true
- },
- {
-  "number": "11.17",
-  "title": "法军初设",
-  "page": 49,
-  "level": 2,
-  "parent": "11",
-  "chars": 214,
-  "translated": true
- },
- {
-  "number": "11.20",
-  "title": "第4军预备炮兵",
-  "page": 49,
-  "level": 2,
-  "parent": "11",
-  "chars": 331,
-  "translated": true
- },
- {
-  "number": "11.26",
-  "title": "第3骑兵军",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 50,
-  "translated": true
- },
- {
-  "number": "11.27",
-  "title": "第3轻骑兵师",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 26,
-  "translated": true
- },
- {
-  "number": "11.28",
-  "title": "第10轻骑兵旅",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 42,
-  "translated": true
- },
- {
-  "number": "11.29",
-  "title": "第11轻骑兵旅",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 40,
-  "translated": true
- },
- {
-  "number": "11.30",
-  "title": "第17轻骑兵旅",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 89,
-  "translated": true
- },
- {
-  "number": "11.32",
-  "title": "第6重骑兵师",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 185,
-  "translated": true
- },
- {
-  "number": "11.34",
   "title": "增援",
   "page": 50,
   "level": 2,
-  "parent": "11",
-  "chars": 293,
+  "parent": "11.0",
+  "chars": 3820,
   "translated": true
  },
  {
-  "number": "11.37",
-  "title": "第一西方军团预备炮兵",
-  "page": 50,
-  "level": 2,
-  "parent": "11",
-  "chars": 83,
-  "translated": true
- },
- {
-  "number": "11.38",
-  "title": "第一西方军团预备炮兵",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 80,
-  "translated": true
- },
- {
-  "number": "11.39",
-  "title": "近卫炮兵",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 138,
-  "translated": true
- },
- {
-  "number": "11.40",
-  "title": "第4骑兵军炮兵",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 76,
-  "translated": true
- },
- {
-  "number": "11.41",
-  "title": "第4军骑兵",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 51,
-  "translated": true
- },
- {
-  "number": "11.42",
-  "title": "第12轻骑兵旅",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 38,
-  "translated": true
- },
- {
-  "number": "11.43",
-  "title": "第13轻骑兵旅",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 44,
-  "translated": true
- },
- {
-  "number": "11.44",
-  "title": "第21轻骑兵旅",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 90,
-  "translated": true
- },
- {
-  "number": "11.45",
-  "title": "第22轻骑兵旅",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 83,
-  "translated": true
- },
- {
-  "number": "11.46",
-  "title": "第4军第13师",
-  "page": 51,
-  "level": 2,
-  "parent": "11",
-  "chars": 265,
-  "translated": true
- },
- {
-  "number": "11.48",
-  "title": "第1预备骑兵军",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 39,
-  "translated": true
- },
- {
-  "number": "11.49",
-  "title": "近卫轻骑兵旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 35,
-  "translated": true
- },
- {
-  "number": "11.50",
-  "title": "近卫哥萨克骑兵旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 43,
-  "translated": true
- },
- {
-  "number": "11.51",
-  "title": "第4骑兵旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 85,
-  "translated": true
- },
- {
-  "number": "11.53",
-  "title": "右翼近卫",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 22,
-  "translated": true
- },
- {
-  "number": "11.54",
-  "title": "第1哥萨克旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 84,
-  "translated": true
- },
- {
-  "number": "11.55",
-  "title": "第2哥萨克旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 58,
-  "translated": true
- },
- {
-  "number": "11.56",
-  "title": "第3哥萨克旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 50,
-  "translated": true
- },
- {
-  "number": "11.57",
-  "title": "第5哥萨克旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 104,
-  "translated": true
- },
- {
-  "number": "11.58",
-  "title": "意大利王家近卫师",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 20,
-  "translated": true
- },
- {
-  "number": "11.59",
-  "title": "步兵旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 37,
-  "translated": true
- },
- {
-  "number": "11.60",
-  "title": "骑兵旅",
-  "page": 52,
-  "level": 2,
-  "parent": "11",
-  "chars": 453,
-  "translated": true
- },
- {
-  "number": "11.66",
-  "title": "第2骑兵军",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 54,
-  "translated": true
- },
- {
-  "number": "11.67",
-  "title": "第2轻骑兵师",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 24,
-  "translated": true
- },
- {
-  "number": "11.68",
-  "title": "第7轻骑兵旅",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 26,
-  "translated": true
- },
- {
-  "number": "11.69",
-  "title": "第8轻骑兵旅",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 35,
-  "translated": true
- },
- {
-  "number": "11.70",
-  "title": "第16轻骑兵旅",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 83,
-  "translated": true
- },
- {
-  "number": "11.72",
-  "title": "第2重骑兵师",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 87,
-  "translated": true
- },
- {
-  "number": "11.74",
-  "title": "第4重骑兵师",
-  "page": 53,
-  "level": 2,
-  "parent": "11",
-  "chars": 102,
-  "translated": true
- },
- {
-  "number": "11.76",
-  "title": "第4骑兵军",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 72,
-  "translated": true
- },
- {
-  "number": "11.77",
-  "title": "第4轻骑兵师",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 27,
-  "translated": true
- },
- {
-  "number": "11.78",
-  "title": "第29轻骑兵旅",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 76,
-  "translated": true
- },
- {
-  "number": "11.80",
-  "title": "第7重骑兵师",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 177,
-  "translated": true
- },
- {
-  "number": "11.83",
-  "title": "第2预备骑兵军",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 48,
-  "translated": true
- },
- {
-  "number": "11.84",
-  "title": "第6骑兵旅",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 39,
-  "translated": true
- },
- {
-  "number": "11.85",
-  "title": "第8龙骑兵旅",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 90,
-  "translated": true
- },
- {
-  "number": "11.87",
-  "title": "禁卫师炮兵旅",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 107,
-  "translated": true
- },
- {
-  "number": "11.88",
-  "title": "第1胸甲骑兵师",
-  "page": 54,
-  "level": 2,
-  "parent": "11",
-  "chars": 85,
-  "translated": true
- },
- {
-  "number": "12",
+  "number": "12.0",
   "title": "乌季察（Utitsa）",
   "page": 55,
   "level": 1,
   "parent": null,
-  "chars": 162,
+  "chars": 161,
   "translated": true
  },
  {
@@ -3676,251 +1687,170 @@
   "title": "特殊规则",
   "page": 55,
   "level": 2,
-  "parent": "12",
+  "parent": "12.0",
   "chars": 0,
   "translated": true
  },
  {
-  "number": "12.2",
+  "number": "12.1.1",
   "title": "指挥",
   "page": 55,
+  "level": 3,
+  "parent": "12.1",
+  "chars": 57,
+  "translated": true
+ },
+ {
+  "number": "12.2.2",
+  "title": "胜利条件",
+  "page": 55,
   "level": 2,
-  "parent": "12",
-  "chars": 56,
+  "parent": "12.0",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "12.2.1",
+  "title": "胜利地点位置",
+  "page": 55,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 97,
   "translated": true
  },
  {
   "number": "12.3",
-  "title": "胜利条件",
+  "title": "俄军初设",
   "page": 55,
   "level": 2,
-  "parent": "12",
-  "chars": 88,
+  "parent": "12.0",
+  "chars": 816,
   "translated": true
  },
  {
   "number": "12.4",
-  "title": "胜利地点位置",
-  "page": 55,
+  "title": "法军初设",
+  "page": 56,
   "level": 2,
-  "parent": "12",
-  "chars": 98,
+  "parent": "12.0",
+  "chars": 484,
   "translated": true
  },
  {
   "number": "12.5",
-  "title": "俄军初设",
-  "page": 55,
-  "level": 2,
-  "parent": "12",
-  "chars": 19,
-  "translated": true
- },
- {
-  "number": "12.6",
-  "title": "莫斯科民兵",
-  "page": 55,
-  "level": 2,
-  "parent": "12",
-  "chars": 126,
-  "translated": true
- },
- {
-  "number": "12.7",
-  "title": "左翼近卫",
-  "page": 55,
-  "level": 2,
-  "parent": "12",
-  "chars": 414,
-  "translated": true
- },
- {
-  "number": "12.9",
-  "title": "第3师炮兵",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 67,
-  "translated": true
- },
- {
-  "number": "12.10",
-  "title": "第1掷弹兵师",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 130,
-  "translated": true
- },
- {
-  "number": "12.11",
-  "title": "法军初设",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 76,
-  "translated": true
- },
- {
-  "number": "12.13",
-  "title": "第5军骑兵",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 11,
-  "translated": true
- },
- {
-  "number": "12.14",
-  "title": "第18轻骑兵旅",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 37,
-  "translated": true
- },
- {
-  "number": "12.15",
-  "title": "第19轻骑兵旅",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 15,
-  "translated": true
- },
- {
-  "number": "12.16",
-  "title": "第20轻骑兵旅",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 215,
-  "translated": true
- },
- {
-  "number": "12.21",
-  "title": "第5军预备炮兵",
-  "page": 56,
-  "level": 2,
-  "parent": "12",
-  "chars": 66,
-  "translated": true
- },
- {
-  "number": "12.22",
   "title": "增援",
   "page": 57,
   "level": 2,
-  "parent": "12",
-  "chars": 570,
+  "parent": "12.0",
+  "chars": 586,
   "translated": true
  },
  {
-  "number": "13",
+  "number": "13.0",
   "title": "巴克莱接管指挥",
   "page": 57,
   "level": 1,
   "parent": null,
-  "chars": 190,
+  "chars": 187,
   "translated": true
  },
  {
-  "number": "13.1",
-  "title": "月日",
+  "number": "13.1.1",
+  "title": "9 月 8 日",
   "page": 58,
   "level": 2,
-  "parent": "13",
-  "chars": 71,
+  "parent": "13.0",
+  "chars": 75,
   "translated": true
  },
  {
-  "number": "13.2",
+  "number": "13.1.1.1",
   "title": "脱离",
   "page": 58,
-  "level": 2,
-  "parent": "13",
-  "chars": 37,
+  "level": 3,
+  "parent": "13.1.1",
+  "chars": 39,
   "translated": true
  },
  {
-  "number": "13.3",
+  "number": "13.1.1.2",
   "title": "减少移动力上限",
   "page": 58,
-  "level": 2,
-  "parent": "13",
+  "level": 3,
+  "parent": "13.1.1",
   "chars": 44,
   "translated": true
  },
  {
-  "number": "13.4",
+  "number": "13.1.1.3",
   "title": "找回掉队者",
   "page": 58,
-  "level": 2,
-  "parent": "13",
+  "level": 3,
+  "parent": "13.1.1",
   "chars": 123,
   "translated": true
  },
  {
-  "number": "13.5",
+  "number": "13.1.2",
   "title": "弹药再补给",
   "page": 58,
   "level": 2,
-  "parent": "13",
-  "chars": 27,
+  "parent": "13.0",
+  "chars": 26,
   "translated": true
  },
  {
-  "number": "13.6",
+  "number": "13.1.2.1",
   "title": "炮连格",
   "page": 58,
-  "level": 2,
-  "parent": "13",
-  "chars": 46,
+  "level": 3,
+  "parent": "13.1.2",
+  "chars": 44,
   "translated": true
  },
  {
-  "number": "13.7",
+  "number": "13.2",
   "title": "特殊规则",
   "page": 58,
   "level": 2,
-  "parent": "13",
-  "chars": 74,
+  "parent": "13.0",
+  "chars": 71,
   "translated": true
  },
  {
-  "number": "13.8",
+  "number": "13.3",
   "title": "胜利条件",
   "page": 58,
   "level": 2,
-  "parent": "13",
+  "parent": "13.0",
   "chars": 22,
   "translated": true
  },
  {
-  "number": "13.9",
+  "number": "13.4",
   "title": "俄军部署",
   "page": 58,
   "level": 2,
-  "parent": "13",
-  "chars": 256,
+  "parent": "13.0",
+  "chars": 248,
   "translated": true
  },
  {
-  "number": "13.10",
+  "number": "13.5",
   "title": "法军部署",
   "page": 58,
   "level": 2,
-  "parent": "13",
-  "chars": 309,
+  "parent": "13.0",
+  "chars": 298,
   "translated": true
  },
  {
-  "number": "14",
+  "number": "14.0",
   "title": "历史评述",
   "page": 59,
   "level": 1,
   "parent": null,
-  "chars": 2,
+  "chars": 0,
   "translated": true
  }
 ]
