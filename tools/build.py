@@ -34,7 +34,8 @@ def build(title):
         "local opportunity = " + module(core / "rules/opportunity.lua") + "(morale)",
         "local shooting = " + module(core / "rules/shooting.lua")
         + "({ fire = fire, casualty = casualty, morale = morale })",
-        "local session = " + module(ROOT / "tts/session.lua"),
+        "local action = " + module(core / "engine/action.lua"),
+        "local session = " + module(ROOT / "tts/session.lua") + ".setActionEngine(action)",
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local compose = " + module(ROOT / "tts/global.lua"),
         "LAB = compose(dice, night, policy, { session = session, panel = panel,"
