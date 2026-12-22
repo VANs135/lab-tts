@@ -31,6 +31,18 @@ end
 
 function M.hexes() return Fx.hexes end
 
+-- 格地形视图：格号 → { terrain, sub, settlement, ... }；未登记的格返回 nil。
+-- 未知不等于平地（T21）：调用方拿到 nil 必须报缺，不得当作 Clear。
+local terrain_idx = {}
+for _, h in ipairs(Fx.hexes) do
+    terrain_idx[h.hex] = {
+        hex = h.hex, terrain = h.terrain, sub = h.sub, settlement = h.settlement,
+        note = h.role,
+    }
+end
+
+function M.terrain(hex) return terrain_idx[hex] end
+
 -- 原始记录（含方向性属性）；未标返回 nil
 function M.edge(hex, side) return idx[hex .. "|" .. side] end
 
