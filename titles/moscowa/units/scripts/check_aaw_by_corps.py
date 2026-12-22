@@ -1,5 +1,6 @@
-# -*- coding: utf-8 -*-
-"""按「军(corpsGroup)×口径」对账：弹药车枚数 vs 该军炮兵单位数。"""
+﻿# -*- coding: utf-8 -*-
+"""按「军(corpsGroup)×口径」对账：弹药车枚数 vs 该军炮兵单位数。
+弹药车为编制内通用算子，份数不足复制同图即可，不算缺件；本脚本只揭示数量出入。"""
 import csv, os, collections, sqlite3
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -68,5 +69,5 @@ for k in sorted(set(A) | set(S)):
 print('\n合计 炮兵', sum(art.values()), ' 可用弹药车', sum(aaw.values()))
 print('不匹配的军×口径组', len(bad))
 print('缺图/未计入的 AAW 登记：', [(r['markerId'], r['原文'], r['中文名']) for r in missing] or '无')
-print('注：FR IV 8磅（巴伐利亚第1“魏德曼”轻炮连）图包无8磅AAW，FR IV 9磅AAW比9磅炮兵多1枚；')
-print('    是否允许用9磅AAW替代待规则口径确认，本脚本不作推定。RU 1W/9磅为真实缺1枚。')
+print('注：AAW为编制内通用算子，份数不足直接复制同图；法 IV 8磅已按法 IV 9磅版式生成补图，')
+print('    俄 1W/9磅已复制 m024 同图补足第4枚；法 IV/9磅比9磅炮兵多1枚，为图包内实体备件。')

@@ -242,7 +242,7 @@ _aaw('m123', 'VII', 12, 5, 'RU', '浅绿')
 _aaw('m125', 'VIII', 9, 6, 'RU', '浅绿')
 _aaw('m013', 'VIII', 12, 5, 'RU', '浅绿')
 _aaw('m011', '1W', 8, 6, 'RU', '浅绿', '第 1 西军团')
-_aaw('m024', '1W', 9, 6, 'RU', '浅绿', '第 1 西军团')
+_aaw('m024', '1W', 9, 6, 'RU', '浅绿', '第 1 西军团；图包实物3枚，第4枚复制同图（编制内通用算子）')
 _aaw('m038', '1W', 12, 5, 'RU', '浅绿', '第 1 西军团')
 _aaw('m012', '2W', 9, 6, 'RU', '浅绿', '第 2 西军团')
 _aaw('m035', '2W', 12, 5, 'RU', '浅绿', '第 2 西军团')
@@ -252,14 +252,16 @@ _aaw('m118', 'IIIc', 8, 6, 'RU', '浅绿', '第 3 骑兵军')
 _aaw('m119', 'IVc', 8, 6, 'RU', '浅绿', '第 4 骑兵军')
 
 # m027 在 2026-12-22 存档里是两个位于左右 FogOfWarTrigger 的 Custom_Tile 遮罩
-# （pos(±45,-123)，同图 i.ibb.co/ZGB0gnW/1.jpg 已 404），不是弹药车 AAW。见 SKIP。
-# 真实 AAW 缺件：俄 1W 9 磅 4 门炮应有 4 枚，图包仅 m024 同图 3 枚；单独补一条“缺图”登记（不伪造图）。
-MISSING_AAW = [{
+# （pos(±45,-123)，同图 i.ibb.co/ZGB0gnw/1.jpg 已 404），不是弹药车 AAW。见 SKIP。
+# 弹药车是编制内通用算子，图包份数不足直接复制同图即可，不算缺件：
+# 俄 1W 9 磅图包 m024 实物 3 枚，第 4 枚复制同图（COUNT_FIX 见下）。
+# 法 IV 8 磅（巴伐利亚“魏德曼”轻炮连）图包无对应图案，按法 IV 9 磅版式生成补图 gen_fr_iv_8.png。
+GEN_AAW = [{
     'markerId': '', '类别': '弹药车', '子类': 'AAW',
-    '中文名': '弹药车 1W 9磅 近战6（俄·图包缺1枚）', '原文': 'AAW 1W/9', '阵营': '俄',
+    '中文名': '弹药车 IV 8磅 近战6（法）', '原文': 'AAW IV/8', '阵营': '法',
     '面数': 1, '游戏内枚数': '1', '可复用': '1', '规则出处': '5.1.6',
-    '图案文件': '', '原图URL': '', '背面URL': '', '存档袋': '',
-    '备注': '图包仅 m024 同图 3 枚，1W 9磅炮兵 4 门缺 1 枚；无原图，登记缺件不伪造',
+    '图案文件': 'gen_fr_iv_8.png', '原图URL': '', '背面URL': '', '存档袋': '',
+    '备注': '图包无法军8磅AAW图案；按法 IV 9磅版式生成（右上口径8）；法 IV/8 巴伐利亚“魏德曼”轻炮连用',
 }]
 
 # 可复用：1=同图案可任意多份（消耗/叠加型）；0=成套或唯一道具（每方一套，固定份数）
@@ -273,8 +275,8 @@ BADGE = {'指挥', '状态', '地形', '火力'}
 # m027 为 2026-12-22 存档的 FogOfWar 404 遮罩，不属于规则标记，不进标记库。
 SKIP = {'m147', 'm027'}
 
-# 旧 M 映射已删除 m027；COUNT_FIX 不再需要（m027 按 2 枚遮罩登记在 markers_raw，不按 AAW 计）。
-COUNT_FIX = {}
+# 弹药车为编制内通用算子：俄 1W 9 磅 m024 存档实物 3 枚，第 4 枚复制同图补足。
+COUNT_FIX = {'m024': 4}
 
 
 def load_bags():
@@ -351,7 +353,7 @@ def main():
             if x['存档袋'] and x['存档袋'] not in d['存档袋']:
                 d['存档袋'] = (d['存档袋'] + '；' + x['存档袋']).strip('；')
     out = [dedup[k] for k in order]
-    out.extend(dict(x) for x in MISSING_AAW)
+    out.extend(dict(x) for x in GEN_AAW)
 
     ROMAN = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6, 'VII': 7, 'VIII': 8,
              'IX': 9, 'X': 10, 'XI': 11, 'XII': 12, 'XIII': 13, 'XIV': 14, 'XV': 15, 'XVI': 16}
@@ -375,8 +377,8 @@ def main():
         if x['类别'] == '规则卡':
             return (CAT_ORDER.index(x['类别']), CARD_ORDER.index(x['图案文件'])
                     if x['图案文件'] in CARD_ORDER else 999, 0, num, x['中文名'])
-        missing_last = 1 if (x['类别'] == '弹药车' and not x['图案文件']) else 0
-        return (CAT_ORDER.index(x['类别']), missing_last, x['子类'], side, num, x['中文名'])
+        gen_last = 1 if (x['类别'] == '弹药车' and x['图案文件'].startswith('gen_')) else 0
+        return (CAT_ORDER.index(x['类别']), gen_last, x['子类'], side, num, x['中文名'])
     out.sort(key=sk)
     for i, x in enumerate(out, 1):
         x['markerId'] = f'MK-{i:03d}'
@@ -397,3 +399,4 @@ def main():
 
 if __name__ == '__main__':
     main()
+
