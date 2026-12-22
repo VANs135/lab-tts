@@ -254,14 +254,20 @@ local function make(deps)
     --     cells = { [地形 .. "|" .. 朝向] = { defense = <正整数> } }    -- 依赖地形／侧射的行
     -- } } }
     -- spec = { personnel = { "infantry", "artillery" }, formation = "line",
-    --          terrain = "open", facing = "front" }
+    --          terrain = "open", facing = "front", row_suffix = <可选字符串> }
     -- 15.7.1 已经针对「侧射」改判的防御（侧射视同纵队、步炮同格行）仍由调用方在行键或
     -- 地形／朝向格上声明，本模块只查表；能由冻结兵力点直接算出的第 2、3 项见 M.denseDefense。
+    --
+    -- row_suffix 是**通用**扩展点：调用方行键的第三段（`兵种…|阵型|后缀`），通规不解释它的
+    -- 含义，只按原样拼键、原样回填 trace.row_suffix。调用方用它让「同一兵种同一阵型但在本条
+    -- 下另有印刷行」的组合可寻址（例如本条把某类状态或装备状态单独列行时，由调用方在自己的
+    -- 行键里声明该段，并在公开词表里给出取值）。缺省时不加该段，与既有行键完全一致。
     function M.fireDefense(lookup, spec)
         if type(spec) ~= "table" then
             return result("invalid", "input_must_be_a_table")
         end
-        local trace = { personnel = spec.personnel, formation = spec.formation, terrain = spec.terrain }
+        local trace = { personnel = spec.personnel, formation = spec.formation,
+            terrain = spec.terrain, row_suffix = spec.row_suffix }
         if type(lookup) ~= "table" then
             return result("missing", "fire_defense_table_missing", trace)
         end
@@ -286,6 +292,13 @@ local function make(deps)
         if spec.facing ~= nil and (type(spec.facing) ~= "string" or not DIRECTIONS[spec.facing]) then
             return result("invalid", "unknown_target_facing", trace, { facing = spec.facing })
         end
+        if spec.row_suffix ~= nil and not nonEmpty(spec.row_suffix) then
+            return result("invalid", "row_suffix_must_be_a_non_empty_string", trace,
+                { row_suffix = spec.row_suffix })
+        end
+        -- 行键第三段只在调用方显式给出时才拼上；`兵种…|阵型` 的既有形状不变。
+        local suffix = ""
+        if spec.row_suffix ~= nil then suffix = "|" .. spec.row_suffix end
 
         local kinds, seen = {}, {}
         for _, kind in ipairs(personnel) do
@@ -296,12 +309,12 @@ local function make(deps)
         end
         -- 行键 = 兵种列表 + 阵型。单兵种时两种顺序一致；多兵种（15.7.1 第 4 项步炮同格）
         -- 先按调用方给出的顺序查，再退回通规的规范顺序，避免调用方顺序改变结果。
-        local printed_key = table.concat(kinds, "+") .. "|" .. spec.formation
+        local printed_key = table.concat(kinds, "+") .. "|" .. spec.formation .. suffix
         local canonical_kinds = {}
         for _, kind in ipairs({ "infantry", "cavalry", "artillery", "caisson" }) do
             if seen[kind] then canonical_kinds[#canonical_kinds + 1] = kind end
         end
-        local canonical_key = table.concat(canonical_kinds, "+") .. "|" .. spec.formation
+        local canonical_key = table.concat(canonical_kinds, "+") .. "|" .. spec.formation .. suffix
         trace.printed_row_key = printed_key
         trace.canonical_row_key = canonical_key
 
@@ -349,7 +362,7 @@ local function make(deps)
         end
         return result("ok", nil, {
             row_key = key, cell_key = cell_key, formation = spec.formation,
-            terrain = spec.terrain, facing = spec.facing,
+            terrain = spec.terrain, facing = spec.facing, row_suffix = spec.row_suffix,
             table_id = lookup.id, table_version = lookup.version
         }, { defense = defense, cell_key = cell_key, row_key = key, rule = "15.2" })
     end

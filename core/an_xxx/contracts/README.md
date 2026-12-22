@@ -57,6 +57,21 @@
 
 最小自造验收见 `tests/core/casualty.lua` 与 `tests/core/morale.lua`，覆盖 T03–T06、T21。
 
+### 士气检定的两个通用扩展点（强制结果、失败后果的局部替换）
+
+`morale.resolve` 的堆叠条目除 `id`／`morale`／`state`／`auto_pass` 外还接受两项**通用**（不含任何作品语义）的可选声明：
+
+| 字段 | 取值 | 语义 |
+|---|---|---|
+| `forced_outcome` | `"pass"`／`"fail"` | **强制结果**：跳过掷骰比较，直接给出该结果；结果条目标 `forced = true` 与 `forced_outcome`。自然 11（20.1.3）不再介入（标 `forced_skips_natural_11`），20.1.1 的链式语义照旧（通过给下一层 +3，失败则其下全败）。没有印刷士气值的单位（20.1.2 总是通过）不接受 `forced_outcome = "fail"`，报 `invalid / forced_outcome_conflicts_with_no_morale_value` |
+| `on_failure` | `{ state = "keep" }` | **失败后果的局部替换**：失败时保持当前状态、不做 20.1.4 的状态迁移，结果条目标 `state_kept = true` 且 `next_state` 等于原状态；当前状态未知时只标 `state_unknown`，不假设为良好秩序。检定成败本身仍如实记为 `fail` |
+
+- 取值不合法一律显式报错（`unknown_forced_outcome`、`forced_outcome_conflicts_with_auto_pass`、`on_failure_must_be_a_table`、`unknown_on_failure_key_<名>`、`unknown_on_failure_state`），不猜、不静默忽略。
+- 与 20.1.1 的先后：上方单位失败已判本层失败时，链式语义优先，条目带 `forced_deferred_to_stack_failure = true` 与调用方声明的 `forced_outcome`，声明不被静默丢弃。
+- 这两个字段只**改结果**、不改数值，也不带任何作品条件；具体哪条专规用它们属作品侧（本仓用例：`titles/moscowa/rules/redoubt.lua` 以 `on_failure = { state = "keep" }` 实现 4.12「大多面堡守军抵抗失败仍抵抗」）。
+- 最小自造验收见 `tests/core/morale.lua`（强制通过／强制失败、自然 11 跳过、链式让位、无士气值冲突、状态保持、未知状态与非法取值）。
+- 核心只保证「声明不被静默丢弃、结果如实标出」，**不解释**这些声明背后的条号：装了作品语义的模块（如 `titles/moscowa/rules/redoubt.lua`）可以在**不改通规**的前提下自行把 4.12 的后果（防御射击是否加倍、位移档数）挂在自己的返回值上，并在强制结果模式下拒绝推断这些后果。
+
 ## 完整射击流程与同时射击快照（T07，15.1–15.7）
 
 `LAB.shooting` 只在加载时构造一次（`dofile(".../rules/shooting.lua")({ fire = ..., casualty = ..., morale = ... })`，构建器自动注入；`fire` 必需，`casualty`、`morale` 可缺省）。它**不重写查表逻辑**：比率列的选取、列移与骰移、单元格判定全部交给 `engine/fire.lua`（`fire.resolve`、`fire.shift_dice`），本模块只负责 15.4 之外的前后段——射程与弧、火防、密度、火力值、合射、快照与环节收尾。四张表（`fire_table`、`fire_value`、`fire_defense`、`density`）都由调用方经 `inject` 注入，核心不含任何作品表值。
@@ -66,7 +81,7 @@
 | `shooting.options(opts)` | `opts`（可缺省）、`opts.optional`（可缺省） | status=`ok`／`invalid`、`optional`（已启用的可选规则）、`explicit_off`（显式写 false 的规则名）。未知规则名返回 `invalid / unknown_optional_rule`，非布尔值返回 `invalid / optional_rule_must_be_boolean` |
 | `shooting.range(spec)` | `ranges = {short, medium, long}`（正整数，`short ≤ medium ≤ long`）、`distance`（非负整数格数） | status=`ok`／`missing`／`invalid`、`band`、`limit`。缺表 `ranges_missing`、缺距离 `distance_missing`、端点不递增 `range_bounds_must_ascend`、超出 `distance_out_of_range`；不把缺值当 0 |
 | `shooting.arc(spec)` | `front_arc`（合法朝向列表，可为空表）、`direction`（`front`／`flank`／`rear`） | status=`ok`／`none`／`missing`／`invalid`、`flank`。不在正面弧内返回 `none / outside_front_arc`（15.5.1）；缺弧、缺方向、未知方向显式报缺 |
-| `shooting.fireDefense(lookup, spec)` | `spec.personnel`（兵种列表或单个 `kind`）、`formation`、`terrain`、`facing`；表行键 `兵种…\|阵型` | status、`defense`、`row_key`。行可以是 `{defense = N}`，也可以给 `cells[地形\|朝向] = {defense = N}`。多兵种先按调用方给出的行键、再按固定兵种顺序（infantry／cavalry／artillery／caisson）找行；缺表、缺行、缺格、缺朝向、未知阵型各自显式报缺。15.7.1 第 1 项（侧射视同纵队）与第 4 项（步炮同格用单独一行）靠调用方的格键／行键声明，本接口只查表 |
+| `shooting.fireDefense(lookup, spec)` | `spec.personnel`（兵种列表或单个 `kind`）、`formation`、`terrain`、`facing`、可选 `row_suffix`；表行键 `兵种…\|阵型`（给了 `row_suffix` 时是 `兵种…\|阵型\|row_suffix`） | status、`defense`、`row_key`。行可以是 `{defense = N}`，也可以给 `cells[地形\|朝向] = {defense = N}`。多兵种先按调用方给出的行键、再按固定兵种顺序（infantry／cavalry／artillery／caisson）找行；缺表、缺行、缺格、缺朝向、未知阵型各自显式报缺。`row_suffix`（可选、必须是非空字符串）只由调用方声明、由核心原样拼进行键：核心**不解释**第三段的含义，用于让作品侧把「按状态／装备状态／混编单独列行」的表格行接进来（本仓用例：`titles/moscowa/rules/fire_defense.lua`）。15.7.1 第 1 项（侧射视同纵队）与第 4 项（步炮同格用单独一行）靠调用方的格键／行键声明，本接口只查表 |
 | `shooting.denseDefense(spec)` | `formation`、`strength`（该格全部兵力点，按 15.7 炮兵不折算 6 倍） | status、`row_formation`、`defense`、`requires_table`、`rule`。15.7.1 第 2 项：横队兵力点 > 6 的格子按纵队查表（`row_formation = "column"`，仍需要火力防御表）；第 3 项：方阵兵力点 > 9 时火防固定为 4（`requires_table = false`，不需要表，缺表也不报缺）。两项只看整格兵力点与阵型，故由核心改判；缺兵力、未知阵型显式报出 |
 | `shooting.density(spec, table)` | `spec.strength`（目标格兵力点）、表的 `cells = { {lower, upper, modifier}, ... }` | status、`modifier`、`reason`。≤9 点且不落在任何档时返回 status=`ok`、`modifier=0`、`reason="density_below_dense_threshold"`（15.7 明文阈值，非缺数据）；>9 点不落档返回 status=`missing / density_band_missing`。区间须递增不重叠 |
 | `shooting.fireValue(lookup, spec)` | `row_key`、`firing_points`（缺省用 `strength`）、`printed_fire`、`kind`、`formation`、`state`、炮兵另需 `artillery_state`／`has_ammo`，可选规则的已启用表 `opts.optional` | status=`ok`／`none`／`missing`／`invalid`、`value`、`multiplier`、`points`、`value_formula`、`first_fire`、`rule`。行模式 `multiplier`／`printed`／`none`；`none` 带条款标签（如 12.12.3 PGD、12.8.4 行军队列、15.5.4 突击中、18.2 挂车炮兵、15.5.5 无弹炮兵、15.6.3 无火力值）。缺值一律报 `missing`，不当作 0 |
@@ -162,5 +177,6 @@ artillery.howitzer({ opts = { optional = { howitzer = true } }, dice = 41, table
 - 缺射程段、缺距离、缺状态、缺弹药证据、缺补给（来源／距离／上限／国籍／口径／路线／单骰）、缺表或缺单元格、缺逐格重算回调、缺证据（在场／老近卫军身份／可征召伤亡数／可折算兵力）一律返回 `missing` 或 `invalid` 并附 `reason`，**不静默当 0、不当无事发生**。
 - 明确的无事发生与缺数据分开：表内 `kind = "blank"` 返回 status=`none`／`table_blank`，`kind = "no_effect"` 返回 status=`ok`／`no_effect`；自然骰不是 65/66 返回 `dice_not_65_or_66` 的 `ignited = false`，而缺 `dice` 是 `missing / dice_missing`。
 - 已登记的条文歧义／待核项（第二段须回核，不影响当前取值可测）：①7.5.6 士气检定失败后是否仍掷灭火单骰，本接口默认不掷、可用 `roll_if_morale_fails` 覆盖；②18.6 反炮兵走自然骰（本接口拒绝 `dice_shift`），但若专规另有骰移须由专规先行算好再传入；③18.9 跳弹的阻断地形判定权在调用方的 `trajectory[].stops_ricochet`；④已转录的散射表用 0–9 骰刻度且 `status = transcribed_needs_proofread`，故刻度由 `dice_scale` 显式声明（默认仍是有序双骰 11–66），校对后如与默认不符请更新调用方声明；⑤散射表不含方向，`howitzer` 的方向须由 `spec.direction` 给出，原表的偏移方向来源待核；⑥17.4 老近卫军损失减半的 2:1 倍数取自规则书，`volunteerGunners.ratio` 可覆盖。
+- 18.9 跳弹的逐格条目对调用方是**透传**的：核心只读 `stops_ricochet`／`empty`／`occupied`／`units`／`target`／`attack`，其余字段（作品侧可用来标「本格是下行斜坡边造成的阴影格」等）原样交回 `recompute` 回调。本仓用例：`titles/moscowa/rules/ricochet.lua` 以 `trajectory[].shadow` 实现 4.75 的一格阴影（回调对该格返回 `ok / ricochet_shadow_hex`、`no_effect`、`losses = 0`）。
 
 第一段只交付本模块与本文档；`tests/core/artillery.lua` 尚未新增（`tests/run.lua` 也未改动），用例、薄适配层与专规表数据由第二段补齐。自检在仓库外进行：`D:\VASSAL-3.7.16\.artillery-wip\smoke.lua`（156 项断言，全部通过，含「未知值报 missing 而不是 0」「可选规则默认关闭」「行式表适配」三组），由 `D:\VASSAL-3.7.16\.artillery-wip\driver.js` 在 fengari VM 上执行。
