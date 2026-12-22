@@ -69,3 +69,21 @@
 **未知不等于零。** "人工标记中／待核"的层，`0` 只表示"尚未标记"，不表示"确认为无"。
 消费方遇到 0 应先问（对应验收 **T21**：缺表、格边未知不得当平地或零伤亡），
 跨陡坡的多方向进攻还需按各进攻者穿越的格边分别取修正（对应验收 **T15**）。
+
+## 测试样区（Issue #4）
+
+`fixtures/sample_area.lua` 是**自造最小数据**（格号 901–903 段，与实际作品不重叠），集中覆盖主地形、上下坡方向、桥渡、工事正面，并**故意漏登一条格边**用于 T21。
+`area.lua` 是其接口，规则如下：
+
+| 接口 | 输入 → 输出 |
+|---|---|
+| `M.edge(格, 边)` | 原始格边记录（含 `slope_up_hex`、`front_hex` 等方向性属性）；未标返回 `nil` |
+| `M.crossing(起格, 止格)` | `{known, slope, steep, gentle, flat, uphill, downhill, front, bridge, ferry, river, stream}`；**未标格边 `known=false` 且不给 `slope`** |
+| `M.attack(守方格, {攻方…})` | 逐名攻方的 `per_attacker`、`steep_count`、`any_steep`、`all_steep`，以及 `unknown` 列表 |
+| `M.effective(格, 边, 剧本, 日期)` | 基础库叠加剧本覆盖后的生效值（剧本差异不改共用底图） |
+
+**未知不等于平地**：缺记录的格边返回 `known=false`，`M.attack` 会把它列进 `unknown` 并**拒绝**给出 `all_steep` 结论（T21）。
+**全体/部分跨陡坡**：`all_steep` 仅在全部攻方都跨 `slope=2` 时成立（T15）。
+
+剧本示例见 `titles/moscowa/scenarios/sample_scenario.lua`（自指定日期起停用样区木桥，专规 4.43 同类做法）。
+用例见 `tests/titles/moscowa/map.lua`，随 `tests/run.lua` 执行。
