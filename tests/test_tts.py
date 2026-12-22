@@ -27,8 +27,9 @@ class TtsLayerTest(unittest.TestCase):
         self.assertIn("local opportunity = ", lua)
         self.assertIn("local fire = ", lua)
         self.assertIn("local shooting = ", lua)
+        self.assertIn("local artillery = ", lua)
         self.assertIn("LAB = compose(dice, night, policy, { session = session, panel = panel,"
-            " opportunity = opportunity, fire = fire, shooting = shooting })", lua)
+            " opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery })", lua)
         self.assertNotIn("dofile(", lua)
 
 
