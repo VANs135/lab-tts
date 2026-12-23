@@ -206,11 +206,33 @@ local function supply(api,panel,guid,gun,decl)
             evidence=decl.evidence}
     elseif decl.source~="inherent" then return fail("unknown_artillery_supply_source",guid) end
     local source=panel:unitState(sourceGuid)
-    if not source or type(source.ammo)~="number" or source.ammo%1~=0 or source.ammo<=0 then return fail("artillery_ammo_empty_or_missing",sourceGuid) end
+    if not source or panel.adapter.positions[sourceGuid]~=source.hex or type(source.ammo)~="number" or source.ammo%1~=0 or source.ammo<=0 then return fail("artillery_ammo_empty_or_missing",sourceGuid) end
     local ammo=api.artillery.ammo({gun={unit=guid,kind="artillery",nationality=gun.nationality,caliber=gun.caliber,ammo_remaining=source.ammo},
         has_ammo=true,fire_kind="offensive",supply=checked,track_remaining=true})
     if ammo.status~="ok" then return fail("artillery_supply_unresolved",ammo) end
     return {ok=true,source_guid=sourceGuid,supply=checked}
+end
+function M.artilleryParticipant(api,panel,d)
+    local st=panel:unitState(d.guid)
+    if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false or st.assault_target~=false
+        or type(st.nationality)~="string" or type(st.caliber)~="string" or (st.formation~="line" and st.formation~="column")
+        or type(st.printed_fire_short)~="number" or type(st.printed_melee)~="number" then
+        return fail("ordinary_deployed_artillery_state_or_printed_value_missing",d.guid)
+    end
+    local range=ranges(api.table("anxxx.artillery_fire_range"),st)
+    if not range then return fail("proofread_artillery_range_or_max_missing",d.guid) end
+    local route=panel.adapter.coords.route(st.hex,d.target_hex,panel.adapter.grid)
+    local band=route.ok and api.artillery.band({ranges=range,distance=route.steps})
+    if not band or band.status~="ok" or band.band~="short" then return fail("artillery_ricochet_flow_required",d.guid) end
+    local ammo=supply(api,panel,d.guid,st,d.supply)
+    if not ammo.ok then return ammo end
+    local derived=api.casualty.derive({id=d.guid,kind="artillery",base=st.base,strength=st.strength,
+        fire=st.printed_fire_short,melee=st.printed_melee})
+    if derived.status~="ok" or type(derived.fire)~="number" or derived.fire<=0 then return fail("artillery_fire_value_unresolved",derived) end
+    local rec=copy(d)
+    rec.supply=nil;rec.fire_row=d.guid;rec.ranges=range;rec.printed_fire=derived.fire;rec.firing_points=st.strength
+    rec.artillery={source_guid=ammo.source_guid,supply=ammo.supply}
+    return {ok=true,shooter=rec,row={mode="printed"}}
 end
 function M.recipeWithArtillery(api,panel,spec)
     if not panel or type(spec)~="table" or type(spec.shooters)~="table" then return fail("title_fire_inputs_missing") end
@@ -231,29 +253,13 @@ function M.recipeWithArtillery(api,panel,spec)
     local usedTargets={}
     for _,shooter in ipairs(infantry) do usedTargets[shooter.target_hex]=true end
     for _,d in ipairs(guns) do
-        local st=panel:unitState(d.guid)
-        if st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false or st.assault_target~=false
-            or type(st.nationality)~="string" or type(st.caliber)~="string" or (st.formation~="line" and st.formation~="column")
-            or type(st.printed_fire_short)~="number" or type(st.printed_melee)~="number" then
-            return fail("ordinary_deployed_artillery_state_or_printed_value_missing",d.guid)
-        end
         if not targets[d.target_hex] or usedTargets[d.target_hex] then return fail("combined_artillery_fire_requires_18_5_resolver",d.guid) end
         usedTargets[d.target_hex]=true
-        local range=ranges(api.table("anxxx.artillery_fire_range"),st)
-        if not range then return fail("proofread_artillery_range_or_max_missing",d.guid) end
-        local route=panel.adapter.coords.route(st.hex,d.target_hex,panel.adapter.grid)
-        local band=route.ok and api.artillery.band({ranges=range,distance=route.steps})
-        if not band or band.status~="ok" or band.band~="short" then return fail("artillery_ricochet_flow_required",d.guid) end
-        local ammo=supply(api,panel,d.guid,st,d.supply)
-        if not ammo.ok then return ammo end
-        local derived=api.casualty.derive({id=d.guid,kind="artillery",base=st.base,strength=st.strength,
-            fire=st.printed_fire_short,melee=st.printed_melee})
-        if derived.status~="ok" or type(derived.fire)~="number" or derived.fire<=0 then return fail("artillery_fire_value_unresolved",derived) end
-        local rec=copy(d)
-        rec.supply=nil;rec.fire_row=d.guid;rec.ranges=range;rec.printed_fire=derived.fire;rec.firing_points=st.strength
-        rec.artillery={source_guid=ammo.source_guid,supply=ammo.supply}
+        local preparedGun=M.artilleryParticipant(api,panel,d)
+        if not preparedGun.ok then return preparedGun end
+        local rec=preparedGun.shooter
         out.shooters[#out.shooters+1]=rec
-        out.inject.fire_value.rows[d.guid]={mode="printed"}
+        out.inject.fire_value.rows[d.guid]=preparedGun.row
     end
     return {ok=true,spec=out}
 end
