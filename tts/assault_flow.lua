@@ -87,7 +87,12 @@ local function declaration(panel,id)
     local a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
     local applied=panel.ruleReceipts[key(id,"outcome")]
     local surrendered=applied and applied.result.surrender_guid
+    local routed=applied and applied.result.rout_guid
     local function valid(guid,st,flag)
+        if routed==guid then
+            return st and st.strength>0 and st.points==st.strength and st.state=="pgd" and st.formation=="pgd"
+                and st[flag]==true and bound(panel,guid,st)
+        end
         if surrendered==guid then
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and bound(panel,guid,st))
@@ -431,11 +436,12 @@ function M.presentResult(api,panel,player,spec)
     if not melee then return fail("confirmed melee result required") end
     local code=melee.result.code
     local surrender=code=="AS" or code=="DS"
-    local attackerLost=code:match("^AD%d*$")~=nil or code=="AS"
-    local defenderLost=code:match("^DD%d*$")~=nil or code=="DS"
-    if not attackerLost and not defenderLost and code~="blank" then return fail("rout requires dedicated resolver",code) end
+    local attackerLost=code:match("^AD%d*$")~=nil or code=="AS" or code=="AR"
+    local defenderLost=code:match("^DD%d*$")~=nil or code=="DS" or code=="DR"
+    if not attackerLost and not defenderLost and code~="blank" then return fail("unsupported melee result",code) end
     local guid=attackerLost and d.result.attacker or defenderLost and d.result.defender
     local losing=attackerLost and a or defenderLost and b or a
+    local rout=code=="AR" or code=="DR" or (not surrender and guid~=nil and losing.state=="disorder")
     if panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong or unmapped melee result player") end
     local id=key(spec.id,"outcome")
     local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=spec.harassment_clear}
@@ -449,7 +455,7 @@ function M.presentResult(api,panel,player,spec)
     local group={id="ordinary",attacker={combatUnit(d.result.attacker,a,"attacker")},defender={combatUnit(d.result.defender,b,"defender")}}
     if not group.attacker[1] or not group.defender[1] then return fail("printed combat data missing") end
     if guid and not surrender then
-        if losing.state~="good" or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then
+        if (losing.state~="good" and losing.state~="disorder") or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then
             return fail("ordered retreat choices, reviewed influence zones and no harassment required")
         end
         local zones=zonesFor(panel,losing,spec.zones)
@@ -466,27 +472,56 @@ function M.presentResult(api,panel,player,spec)
         local ctx=api.title_movement.retreatContext(api,map,losing)
         if not ctx.ok then return ctx end
         local spaces=tonumber(code:sub(3)) or 0
-        local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=losing,start=losing.hex,mode="flinch",
-            steps=spaces,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},
-            distance=function(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end})
+        local mover=copy(losing)
+        local allowance
+        if rout then
+            local printed=losing.printed_movement or losing.printed_mp
+            if type(printed)~="number" or printed<=0 or (losing.printed_movement and losing.printed_mp and losing.printed_movement~=losing.printed_mp) then
+                return fail("verified printed general-side movement required for rout")
+            end
+            allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
+            if allowance.status~="ok" then return fail("rout movement allowance unavailable",allowance) end
+            mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
+        end
+        local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+        local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=losing.hex,mode=rout and "rout" or "flinch",
+            steps=not rout and spaces or nil,use_all_mp=rout,remaining_mp=allowance and allowance.allowance,
+            choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance})
         if planned.status~="ok" then return fail(planned.reason or "retreat path unresolved",planned) end
-        if planned.removed or planned.retreated_hexes~=spaces or planned.retreat_loss>=losing.strength then
+        if planned.removed or (not rout and planned.retreated_hexes~=spaces) or planned.retreat_loss>=losing.strength then
             return fail("retreat removal or eliminated counter requires dedicated resolver",planned)
+        end
+        if rout then
+            if planned.remaining_mp~=0 or planned.retreated_hexes==0 then return fail("rout incomplete movement budget",planned) end
+            for _,hex in ipairs(planned.path) do
+                local nearest
+                for _,enemy in ipairs(enemies) do
+                    local n=distance(hex,enemy.hex)
+                    if not n then return fail("rout enemy distance missing") end
+                    nearest=not nearest and n or math.min(nearest,n)
+                end
+                if not nearest or nearest>=15 then return fail("rout seeking cover requires dedicated resolver",hex) end
+            end
+            planned.allowance=allowance
         end
         for i,choice in ipairs(spec.choices) do if planned.path[i+1]~=choice then return fail("retreat choice does not match verified path",planned) end end
         for i=2,#planned.path do
             for other,u in pairs(expected) do if other~=guid and u.hex==planned.path[i] then return fail("retreat occupied hex requires stack resolver",planned.path[i]) end end
         end
         pathPlan={status="ok",verified=planned,path=copy(planned.path),left=copy(planned.departed),through_friendly={},
-            zones=zones,from=losing.hex,to=planned.final_hex,mover={id=guid,side=losing.side,kind="infantry",state=losing.state,formation=losing.formation}}
+            zones=zones,from=losing.hex,to=planned.final_hex,mover={id=guid,side=losing.side,kind="infantry",state=mover.state,formation=mover.formation}}
     end
     local function unsupported()return {status="missing",reason="other assault result requires dedicated resolver"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=function(_,_,opts)
-            if not pathPlan or opts.mode~="flinch" then return unsupported() end
+            if not pathPlan or opts.mode~=(rout and "rout" or "flinch") then return unsupported() end
             return copy(pathPlan)
         end,
-        apply_retreat=function(_,stack,plan)stack[1].hex=plan.to;return {status="ok",moved_to=plan.to}end,
+        apply_retreat=function(_,stack,plan)
+            stack[1].hex=plan.to
+            if rout then stack[1].state="pgd";stack[1].formation="pgd";stack[1].facing={all_around=true} end
+            return {status="ok",moved_to=plan.to}
+        end,
         remove_stack=function(_,stack,reason)
             if not surrender or reason~="surrender" or #stack~=1 or stack[1].id~=guid then return unsupported() end
             stack[1].strength=0
@@ -506,14 +541,17 @@ function M.presentResult(api,panel,player,spec)
         else
             if after.strength~=losing.strength-pathPlan.verified.retreat_loss or after.hex~=pathPlan.to then return fail("retreat damage or position mismatch") end
             patches[1]={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+            if rout then
+                patches[1].formation=after.formation;patches[1].facing=after.facing;patches[1].remaining_mp=0
+            end
             if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
         end
     end
-    local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code,surrender_guid=surrender and guid or nil}
+    local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code,surrender_guid=surrender and guid or nil,rout_guid=rout and guid or nil}
     local receipt={kind="assault_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves=moves}
     local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
-        options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and "落实畏缩至 "..pathPlan.to or "确认空白进入预备队阶段"}},
+        options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and (rout and "落实溃退至 " or "落实畏缩至 ")..pathPlan.to or "确认空白进入预备队阶段"}},
         rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 结果 "..code}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
@@ -534,7 +572,7 @@ function M.presentAdvance(api,panel,player,spec)
     local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
     local retreat=outcome and outcome.result.path
     local surrendered=outcome and outcome.result.code=="DS" and b.removed==true
-    if not surrendered and (not outcome or not outcome.result.code:match("^DD[1-9]%d*$") or not retreat or #retreat.path<2
+    if not surrendered and (not outcome or (not outcome.result.code:match("^DD[1-9]%d*$") and outcome.result.code~="DR") or not retreat or #retreat.path<2
         or retreat.path[1]~=d.result.target_hex or retreat.final_hex~=b.hex) then return fail("ordinary defender flinch or confirmed surrender required") end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("advance influence source invalid") end
