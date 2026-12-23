@@ -23,7 +23,7 @@ end
 local function target()
     return {id=b,arm="infantry",side="RU",hex=h2,formation="line",facing="NW",state="good",
         strength=5,points=5,base=5,echelon="battalion",morale=33,charge_targeted=false,in_assault=false,assault_target=false,
-        fire_group="俄国",fire_class="火枪兵",printed_fire=8,printed_melee=10,first_fire_used=false}
+        fire_group="俄国",fire_class="火枪兵",printed_fire=8,printed_melee=10,printed_movement=4,first_fire_used=false}
 end
 local function install(third,winningRider,bounceRider)
     local positions,units={[a]=h0,[b]=h2},{[a]=rider(),[b]=target()}
@@ -383,6 +383,80 @@ end
 surrenderBattle("AS")
 surrenderBattle("DS")
 print("PASS cavalry AS/DS actual table, own-side physical elimination, undo, DS no pursuit, survivor-only readiness")
+-- AR/DR from the actual near-combat matrix. The rider's printed 14 MP
+-- is 21 while PGD; 1 clear + five verified brush hexes consume it before
+-- the 15-hex cover rule. Infantry 4 printed MP instead consumes 6 clear.
+local function chargeRoutBattle(code)
+    local id="charge-rout-"..code
+    local attack=code=="AR"
+    objects[a].position=world(h0);objects[b].position=world(h2)
+    ad,p=install(not attack,attack and 20 or 200)
+    start(id)
+    confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=3,
+        context_reviewed=true,evidence="fictional resistance",modifiers={}}))
+    local noLoss
+    for t=1,6 do for n=1,6 do
+        local die=t*10+n
+        local r=LAB.fire.resolve({firepower=24,defense=8,dice=die,table=combat})
+        if r.effects and r.effects.losses==0 then noLoss=die end
+    end end
+    assert(noLoss)
+    confirm("Red",LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=noLoss,
+        context_reviewed=true,evidence="fictional frontal zero-loss fire",additional_dice_shift=0,map=map}))
+    local hit=LAB.presentCavalryMelee("Blue",{id=id,dice=attack and 11 or 55,context_reviewed=true,
+        evidence="fictional real rout cell",target_direction="front",time_of_day="day",leader_modifier=0})
+    assert(hit.ok and hit.result.code==code,hit.reason or hit.result.code);confirm("Blue",hit)
+    local retreat=retreatMap
+    if attack then
+        retreat={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+            terrain=function(hex)return {terrain=hex==h0 and "Clear" or "Brush",sub=""}end}
+    end
+    local loser=attack and a or b;local player=attack and "Blue" or "Red"
+    local rs={id=id,context_reviewed=true,evidence="fictional verified ordinary rout",choices={},harassment_clear=true,
+        zones=attack and {{guid=b,hex=h1}} or {{guid=a,hex=h2}},map=retreat}
+    assert(not LAB.presentCavalryOutcome(attack and "Red" or "Blue",rs).ok)
+    local route=LAB.presentCavalryOutcome(player,rs)
+    for _=1,16 do
+        if route.ok then break end
+        assert(route.detail and route.detail.options and #route.detail.options>0,route.reason)
+        local choices={}
+        for i=2,#route.detail.path do choices[#choices+1]=route.detail.path[i] end
+        local current=route.detail.path[#route.detail.path]
+        local preferred=attack and (#choices==0 and h0 or LAB.coords.neighbor(current,"NW",grid)) or LAB.coords.neighbor(current,"SE",grid)
+        local chosen=route.detail.options[1].next_hex
+        for _,option in ipairs(route.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+        choices[#choices+1]=chosen;rs.choices=choices;route=LAB.presentCavalryOutcome(player,rs)
+    end
+    assert(route.ok,route.reason)
+    local budget=attack and 21 or 6
+    assert(route.result.path.allowance.allowance==budget and route.result.path.total_cost==budget and route.result.path.retreat_loss==1)
+    confirm(player,route)
+    assert(ad.positions[loser]==route.result.path.final_hex and ad.ruleUnits[loser].state=="pgd" and ad.ruleUnits[loser].formation=="pgd")
+    assert(ad.ruleUnits[loser].facing.all_around and ad.ruleUnits[loser].remaining_mp==0 and ad.ruleUnits[loser].strength==4)
+    assert(p:undoLast().ok and ad.ruleUnits[loser].state=="good")
+    confirm(player,route)
+    if attack then
+        assert(LAB.cavalryChargeStatus(id).stage=="finish")
+    else
+        assert(route.result.path.path[2]==h3 and LAB.cavalryChargeStatus(id).stage=="advance")
+        confirm("Blue",LAB.presentCavalryAdvance("Blue",{id=id,context_reviewed=true,evidence="fictional cleared former target",zones={},charge_zone_clear=true,map=retreatMap}))
+        local zones={{guid=c,hex=h3}}
+        confirm("Blue",LAB.presentCavalryRecall("Blue",{id=id,context_reviewed=true,evidence="fictional failed-to-recall decision",zones=zones,charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
+        local pursuit=LAB.presentCavalryPursuit("Blue",{id=id,context_reviewed=true,evidence="fictional PGD path and stop in cavalry ZOI",zones=zones,charge_zone_clear=true,map=retreatMap})
+        assert(pursuit.ok and pursuit.result.rules.trace.retreat_kind=="pgd" and pursuit.result.losses==2,pursuit.reason);confirm("Blue",pursuit)
+        assert(ad.positions[a]==h3 and ad.ruleUnits[b].strength==2 and ad.ruleUnits[b].state=="pgd")
+        confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=id,context_reviewed=true,evidence="fictional declined regroup",zones=zones,charge_zone_clear=true,path={},map=retreatMap}))
+    end
+    local fin=LAB.presentCavalryFinish("Blue",{id=id,marker_flipped=true,evidence="fictional confirmed flipped marker"})
+    assert(fin.ok,fin.reason)
+    if attack then assert(fin.result.formation_basis=="confirmed_original_charge") end
+    confirm("Blue",fin)
+    assert(LAB.cavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[a].readiness=="exhausted")
+    if attack then assert(ad.ruleUnits[a].formation=="pgd" and ad.ruleUnits[a].state=="pgd") end
+end
+chargeRoutBattle("AR")
+chargeRoutBattle("DR")
+print("PASS cavalry AR/DR actual PGD full printed movement, verified retreat damage, defender PGD pursuit and attacker readiness")
 objects[a].position=world(h0);objects[b].position=world(h2)
 ad,p=install()
 local badId="charge-failed-resist";start(badId)
