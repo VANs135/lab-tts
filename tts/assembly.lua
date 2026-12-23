@@ -385,12 +385,12 @@ local function defaultRuntime(opts)
 
     local function setFields(obj, state)
         local wrote = false
-        local keys = { "strength", "formation", "facing", "flipped", "ammo", "present" }
+        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp" }
         if type(obj.setVar) == "function" then
             for _, key in ipairs(keys) do
                 if state[key] ~= nil then
-                    pcall(obj.setVar, obj, "lab_" .. key, state[key])
-                    wrote = true
+                    local ok = pcall(obj.setVar, obj, "lab_" .. key, state[key])
+                    if ok then wrote = true end
                 end
             end
         end
@@ -562,14 +562,51 @@ local function copyFields(dst, src, fields)
     end
 end
 
+local function equalValue(a,b)
+    if type(a) ~= type(b) then return false end
+    if type(a) ~= "table" then return a == b end
+    for k,v in pairs(a) do if not equalValue(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "formation", "facing", "flipped", "ammo" }) do
-        if after[key] ~= nil and after[key] ~= before[key] then
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used" }) do
+        if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
     end
     return changes
+end
+
+-- One shared record per physical GUID. Legacy split saves may be reconciled
+-- only when overlapping values agree; never choose silently between two states.
+local function normalizeRuleUnit(guid, unit)
+    assert(type(unit)=="table","unit record required")
+    local st=deepcopy(unit)
+    assert(st.guid==nil or st.guid==guid,"unit GUID mismatch")
+    st.guid=guid
+    if st.points~=nil and st.strength~=nil then
+        assert(st.points==st.strength,"unit strength/points conflict: "..guid)
+    end
+    st.points=st.points or st.strength
+    st.strength=st.strength or st.points
+    return st
+end
+local function mergeRuleUnits(base, extras)
+    local merged={}
+    for guid,st in pairs(base or {}) do merged[guid]=normalizeRuleUnit(guid,st) end
+    for guid,st in pairs(extras or {}) do
+        local incoming=normalizeRuleUnit(guid,st)
+        local target=merged[guid] or {}
+        for k,v in pairs(incoming) do
+            assert(target[k]==nil or equalValue(target[k],v),"conflicting rule/panel unit state: "..guid.."/"..k)
+            target[k]=deepcopy(v)
+        end
+        merged[guid]=normalizeRuleUnit(guid,target)
+    end
+    return merged
 end
 
 -- Constructor -------------------------------------------------------------
@@ -613,8 +650,12 @@ function M.new(opts)
     self.lastPanel = nil
     self.panelVisible = false
 
-    for guid, state in pairs(opts.units or {}) do
-        self:registerUnit(guid, state)
+    if self.adapter and type(self.adapter.ruleUnits)=="table" then
+        self:_shareRuleUnits(mergeRuleUnits(self.adapter.ruleUnits,opts.units))
+    else
+        for guid, state in pairs(opts.units or {}) do
+            self:registerUnit(guid, state)
+        end
     end
     if type(opts.markers) == "table" then
         local list = #opts.markers > 0 and opts.markers or nil
@@ -730,9 +771,34 @@ end
 
 -- Unit / marker state -----------------------------------------------------
 
+function M:_shareRuleUnits(records)
+    assert(self.adapter and type(self.adapter.ruleUnits)=="table","rule adapter required")
+    local target=self.adapter.ruleUnits
+    local normalized=mergeRuleUnits(records,{})
+    for guid in pairs(target) do target[guid]=nil end
+    for guid,st in pairs(normalized) do target[guid]=st end
+    self.units=target
+    self.sharedRuleUnits=true
+    self.guidByInstance={}
+    self.instanceByGuid={}
+    for guid,st in pairs(target) do
+        st.instance=st.instance or (self.rosterState and self.rosterState.byGuid and self.rosterState.byGuid[guid])
+        if st.instance then
+            self.guidByInstance[st.instance]=guid
+            self.instanceByGuid[guid]=st.instance
+        end
+    end
+    self.adapter.ruleWritebackPending=function()
+        return self.pendingWriteback~=nil and not self.pendingWriteback.complete
+    end
+end
+
 function M:registerUnit(guid, state)
     assert(type(guid) == "string" and guid ~= "", "unit guid required")
     local st = deepcopy(state or {})
+    if self.sharedRuleUnits then
+        st=mergeRuleUnits({[guid]=self.units[guid]}, {[guid]=st})[guid]
+    end
     st.guid = guid
     if not st.instance and type(self.rosterState) == "table" then
         local instId = self.rosterState.byGuid and self.rosterState.byGuid[guid]
@@ -1054,7 +1120,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used" }
 
 function M:_effectsForSettle()
     if not self.current then
@@ -1113,6 +1179,10 @@ function M:_buildPlan(entry)
             if not before.guid then before.guid = guid end
             local after = deepcopy(before)
             copyFields(after, patch, UNIT_FIELDS)
+            if self.sharedRuleUnits and patch.strength~=nil then
+                if type(patch.strength)~="number" or patch.strength<0 then return nil,"invalid unit strength" end
+                after.points=patch.strength
+            end
             local delta = patch.ammoDelta
             if delta == nil and patch.ammoSpent ~= nil then
                 delta = -patch.ammoSpent
@@ -1295,6 +1365,7 @@ function M:_runWriteback(entry)
             actionId = entry.actionId,
             kind = entry.kind,
             before = entry.beforeSnapshot,
+            afterUnits = self.sharedRuleUnits and deepcopy(self.units) or nil,
             complete = true,
         }
     end
@@ -1450,6 +1521,20 @@ function M:undoLast()
     end
     local before = entry.before or {}
     local failures = {}
+    -- A panel undo must not silently undo a newer move (whose physical
+    -- position and movement log it does not own). An interrupted undo may
+    -- retry records already restored to the before snapshot.
+    if self.sharedRuleUnits then
+        if type(entry.afterUnits)~="table" then return fail("legacy undo missing shared-state checkpoint") end
+        for guid,st in pairs(self.units) do
+            if not equalValue(st,entry.afterUnits[guid]) and not equalValue(st,(before.units or {})[guid]) then
+                return fail("unit state changed since panel writeback",{guid=guid})
+            end
+        end
+        for guid in pairs(entry.afterUnits) do
+            if not self.units[guid] then return fail("unit missing since panel writeback",{guid=guid}) end
+        end
+    end
 
     -- Restore units that differ from the snapshot.
     local guids = {}
@@ -1654,6 +1739,9 @@ function M:onLoad(saved)
     if data.format ~= M.FORMAT then
         if self.adapter and type(self.adapter.onLoad) == "function" then
             local res = self.adapter:onLoad(deepcopy(data))
+            if (res==nil or res.ok~=false) and type(self.adapter.ruleUnits)=="table" then
+                self:_shareRuleUnits(self.adapter.ruleUnits)
+            end
             return {
                 ok = res == nil or res.ok ~= false,
                 restored = false,
@@ -1667,6 +1755,15 @@ function M:onLoad(saved)
         return fail("unsupported panel runtime save version " .. tostring(data.version))
     end
 
+    local sharedSaved=nil
+    if type(data.adapter)=="table" and type(data.adapter.ruleUnits)=="table" then
+        if not self.adapter then return fail("shared rule save requires adapter") end
+        local ok,combined=pcall(mergeRuleUnits,data.adapter.ruleUnits,data.units or {})
+        if not ok then return fail(tostring(combined)) end
+        sharedSaved=combined
+    elseif self.sharedRuleUnits then
+        return fail("saved panel has no shared rule state")
+    end
     self.units = deepcopy(data.units or {})
     self.guidByInstance = {}
     self.instanceByGuid = {}
@@ -1691,6 +1788,12 @@ function M:onLoad(saved)
         if adapterLoaded and self.adapter.rosterState ~= nil then
             self.rosterState = self.adapter.rosterState
         end
+    end
+    if sharedSaved then
+        if not adapterLoaded or type(self.adapter.ruleUnits)~="table" then
+            return fail("could not restore shared rule adapter state")
+        end
+        self:_shareRuleUnits(sharedSaved)
     end
     local adapterHasRoster = adapterLoaded and self.adapter
         and self.adapter.rosterState ~= nil

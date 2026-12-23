@@ -749,6 +749,11 @@ function M:_step(guid, from, to, target)
         return fail("not adjacent: " .. tostring(from) .. " -> " .. tostring(to))
     end
     local action = self:_actionActive()
+    if self.ruleUnits and self.ruleUnits[guid] and type(self.ruleWritebackPending)=="function"
+        and self.ruleWritebackPending() then
+        self:_restoreAfterPreview(guid,from)
+        return fail("panel writeback incomplete; retry first")
+    end
     local checked = nil
     if self.ruleUnits or self.opts.ruleMove then
         if not action or #self:_actionGuids(action) ~= 1 or not self.ruleUnits
@@ -959,6 +964,11 @@ function M:onDrop(player, object, world)
     end
     local held = self.held and self.held.guid == guid and self.held or nil
     local from = (held and held.hex) or self.positions[guid]
+    if self.ruleUnits and self.ruleUnits[guid] and type(self.ruleWritebackPending)=="function"
+        and self.ruleWritebackPending() then
+        self:_restoreAfterPreview(guid,from)
+        return fail("panel writeback incomplete; retry first")
+    end
     local located = self:_hexFromWorld(point)
     if not located.ok then
         return fail(located.reason or "outside map", {
@@ -1472,7 +1482,10 @@ function M:onLoad(data)
         end
     end
     self.positions = positions
-    if type(snap.ruleUnits)=="table" then self.ruleUnits=deepcopy(snap.ruleUnits) end
+    if type(snap.ruleUnits)=="table" then
+        if type(self.ruleUnits)=="table" then replaceTable(self.ruleUnits,deepcopy(snap.ruleUnits))
+        else self.ruleUnits=deepcopy(snap.ruleUnits) end
+    end
     self.selected = deepcopy(snap.selected)
     self.action = deepcopy(snap.action)
     self.preview = deepcopy(snap.preview)

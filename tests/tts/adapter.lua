@@ -565,3 +565,66 @@ assert(stopAdapter:declareMove("FR",{id="rule-stop",guid=regGuid,side="FR"}).ok)
 local stopped=dropAt(stopAdapter,"FR",nextHex)
 assert(stopped.ok and stopped.status=="done")
 print("PASS rule-backed move: missing/current state, player, MP, override receipt, save/load, reaction gate and stop")
+
+
+-- Canonical unit state across movement and the actual panel writeback, not
+-- parallel mirrored properties. Test with the same rule adapter above.
+zone={}; approval=nil; receipt=nil; known=true
+local sharedAdapter=newRuleAdapter()
+local session=dofile("tts/session.lua")
+local panel=dofile("tts/panel.lua")
+local assembly=dofile("tts/assembly.lua")
+local calls,failApply=0,false
+local panelRuntime={
+    applyUnit=function(g,after,before,changes)
+        calls=calls+1
+        if failApply then return false,"synthetic failure" end
+        return {ok=true}
+    end,
+    setXml=function() return {ok=true} end, show=function() return {ok=true} end,
+    hide=function() return {ok=true} end, broadcast=function() end
+}
+local function panelFor(ad)
+    return assembly.new({adapterInstance=ad,session=session,panel=panel,runtime=panelRuntime,
+        playerSides={Blue="FR"},strictPlayers=true,units={[regGuid]={strength=3}}})
+end
+local sharedPanel=panelFor(sharedAdapter)
+assert(sharedPanel.units==sharedAdapter.ruleUnits)
+local function presentLoss(p,id,newStrength)
+    local act=session.newAction({id=id,step="writeback",side="FR",
+        options={{id="accept",label="确认"}}, effects={units={{guid=regGuid,strength=newStrength}}}})
+    assert(p:present(act).ok)
+    return p:onButtonClick("Blue",id.."|option:accept","labBtn1")
+end
+assert(not pcall(assembly.new,{adapterInstance=sharedAdapter,session=session,panel=panel,
+    runtime=panelRuntime,units={[regGuid]={strength=99}}}))
+assert(sharedAdapter.ruleUnits[regGuid].points==3)
+assert(presentLoss(sharedPanel,"shared-loss-1",2).writeback.ok)
+assert(sharedAdapter.ruleUnits[regGuid].points==2 and sharedPanel:unitState(regGuid).strength==2)
+assert(sharedPanel:undoLast().ok)
+assert(sharedAdapter.ruleUnits[regGuid].points==3)
+assert(presentLoss(sharedPanel,"shared-loss-2",2).writeback.ok)
+assert(sharedAdapter:declareMove("FR",{id="shared-move",guid=regGuid,side="FR"}).ok)
+assert(dropAt(sharedAdapter,"FR",nextHex).ok)
+assert(sharedPanel:unitState(regGuid).remaining_mp==1 and sharedPanel:unitState(regGuid).hex==nextHex)
+assert(not sharedPanel:undoLast().ok) -- do not undo a newer physical move
+local savedShared=sharedPanel:onSave()
+local loadedAdapter=newRuleAdapter()
+local loadedPanel=panelFor(loadedAdapter)
+local loaded=loadedPanel:onLoad(savedShared)
+assert(loaded.ok and loadedPanel.units==loadedAdapter.ruleUnits)
+assert(loadedPanel:unitState(regGuid).remaining_mp==1 and loadedAdapter.ruleUnits[regGuid].points==2)
+local conflicting=loadedPanel:snapshot()
+conflicting.units[regGuid].strength=99
+assert(not loadedPanel:onLoad(conflicting).ok)
+assert(loadedPanel:unitState(regGuid).strength==2)
+failApply=true
+local partial=presentLoss(loadedPanel,"shared-loss-3",1)
+assert(partial.retry and not partial.writeback.ok)
+assert(not dropAt(loadedAdapter,"FR",lastHex).ok)
+assert(loadedAdapter.positions[regGuid]==nextHex and loadedAdapter.ruleUnits[regGuid].points==2)
+failApply=false
+assert(loadedPanel:retryWriteback().ok)
+assert(loadedAdapter.ruleUnits[regGuid].points==1 and loadedPanel:unitState(regGuid).strength==1)
+assert(loadedPanel:undoLast().ok and loadedAdapter.ruleUnits[regGuid].points==2)
+print("PASS shared panel and move state, strength alias, undo ordering, save/load conflict gate and retry")
