@@ -17,7 +17,7 @@ for _,hex in ipairs({"006.010","040.005","025.090"}) do anchors[#anchors+1]={hex
 local objects={[a]={position=world(h0)},[b]={position=world(h2)},[c]={position=world(hc)}}
 local function rider()
     return {id=a,arm="cavalry",side="FR",hex=h0,formation="line",facing={front={"SE","NE"}},state="good",
-        nationality="法国",readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",lance="-",
+        nationality="法国",readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",morale=33,lance="-",
         charge_flipped=false,charge_active=false,charge_contact=false,in_assault=false,assault_target=false}
 end
 local function target()
