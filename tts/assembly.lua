@@ -1487,6 +1487,17 @@ function M:onButtonClick(playerColor, value, buttonId)
     end
     if kind=="action" and subject.rule_commit and not subject.decision then
         if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        if subject.rule_commit.move_step then
+            local step=subject.rule_commit.move_step
+            local move=self.adapter and self.adapter.action
+            local pending=move and move.rulePending and move.rulePending.detail
+            if not move or move.id~=step.actionId or (move.step or 0)+1~=step.step
+                or move.current~=step.from or not pending or not pending.path or pending.path[1]~=step.to
+                or not equalValue(pending.opportunity,subject.rule_commit.opportunity)
+                or not equalValue(pending.morale_checks,subject.rule_commit.morale_checks) then
+                return fail("movement reaction snapshot changed")
+            end
+        end
         if subject.rule_commit.kind=="elimination" then
             local checked=self.adapter:checkElimination(subject.rule_commit.guid)
             if not checked.ok then return checked end
@@ -1616,6 +1627,9 @@ function M:undoLast()
     local active=self.current and self.current.action
     if active and active.rule_commit and not active.decision then return fail("finish pending rule decision before undo") end
     local commit=before.action and before.action.rule_commit
+    if commit and self.ruleReceipts[before.action.id] and self.ruleReceipts[before.action.id].used then
+        return fail("movement already used this reaction; cannot undo receipt")
+    end
     if commit and commit.fire_batch_id and (not self.fireBatch or self.fireBatch.id~=commit.fire_batch_id) then
         return fail("fire removal history changed; cannot undo earlier phase")
     end

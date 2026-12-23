@@ -406,6 +406,10 @@ return function(dice, night, policy, tts, bundle)
         end
         local runtime = api.assembly.new(merged)
         api.panelRuntime = runtime
+        if runtime.sharedRuleUnits and runtime.adapter and api.reactionFlow then
+            runtime.adapter.ruleReactionReceipt=function(step,plan) return api.reactionFlow.receipt(runtime,step,plan) end
+            runtime.adapter.consumeRuleReaction=function(ids) api.reactionFlow.consume(runtime,ids) end
+        end
         if api.pendingPanelLoad ~= nil then
             local saved = api.pendingPanelLoad
             api.pendingPanelLoad = nil
@@ -417,6 +421,13 @@ return function(dice, night, policy, tts, bundle)
 
     function api.installPanel(opts)
         return api.createPanelRuntime(opts)
+    end
+
+    function api.presentLeaveZoneMorale(player,spec)
+        return api.reactionFlow.presentMorale(api.morale,api.panelRuntime,player,spec)
+    end
+    function api.presentOpportunityDecline(player)
+        return api.reactionFlow.presentDecline(api.panelRuntime,player)
     end
 
     function api.presentElimination(player,guid)

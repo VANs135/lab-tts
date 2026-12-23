@@ -806,7 +806,27 @@ function M:_step(guid, from, to, target)
             from=from,to=to,step=(action.step or 0)+1}
         local ok, context=pcall(self.opts.moveContext, deepcopy(request), self)
         if not ok then self:_restoreAfterPreview(guid,from); return fail("movement context failed") end
+        -- A composed panel owns the reaction receipts; a standalone adapter
+        -- can still accept an explicitly injected rule caller's resolution.
+        local receipt
+        if self.ruleReactionReceipt and type(context)=="table" then
+            local adjusted={}
+            for k,v in pairs(context) do adjusted[k]=v end
+            adjusted.resolution=nil
+            context=adjusted
+        end
         checked=self.opts.ruleMove.prepare(self.opts.move,request,self.ruleUnits[guid],context)
+        if not checked.ok and checked.reason=="reaction_or_morale_pending" and self.ruleReactionReceipt then
+            receipt=self.ruleReactionReceipt(request,checked.detail)
+            if receipt.ok then
+                context.resolution=receipt.resolution
+                checked=self.opts.ruleMove.prepare(self.opts.move,request,self.ruleUnits[guid],context)
+            elseif receipt.blocked then
+                checked.reason=receipt.reason
+            else
+                checked.reaction_status=receipt.reason
+            end
+        end
         if not checked.ok then
             self:_restoreAfterPreview(guid,from)
             action.rulePending=deepcopy(checked)
@@ -825,6 +845,7 @@ function M:_step(guid, from, to, target)
         end
         action.rulePending=nil
         self.ruleUnits[guid]=deepcopy(checked.after)
+        if receipt and receipt.ok and self.consumeRuleReaction then self.consumeRuleReaction(receipt.ids) end
     end
     for _, g in ipairs(action and self:_actionGuids(action) or {}) do
         local gFrom = self.positions[g]
