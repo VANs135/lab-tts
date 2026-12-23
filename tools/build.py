@@ -399,6 +399,59 @@ def _callback_blocks():
     return blocks
 
 
+def _assault_melee_lua(document):
+    """Adapt the canonical packaged review matrix to the core's numeric dice keys.
+
+    Do not load a second handwritten table: corrections and review state must
+    be the same as LAB.table() and the checked JSON/SQLite generator outputs.
+    """
+    ids = ["1:3", "1:2", "1:1.5", "1:1", "1.5:1", "2:1", "3:1", "4:1", "5:1"]
+    ratios = [(1, 3), (1, 2), (2, 3), (1, 1), (3, 2), (2, 1), (3, 1), (4, 1), (5, 1)]
+    expected_columns = [
+        {"id": col, "numerator": n, "denominator": d}
+        for col, (n, d) in zip(ids, ratios)
+    ]
+    if (document.get("id") != "anxxx.assault_melee_matrix"
+            or document.get("columns") != ids
+            or document.get("ratio_columns") != expected_columns):
+        raise ValueError("Invalid assault melee odds columns")
+    status = document.get("status")
+    if status not in ("transcribed_needs_proofread", "partially_proofread", "proofread"):
+        raise ValueError("Invalid assault melee review status")
+    dice = {str(10 * tens + ones) for tens in range(1, 7) for ones in range(1, 7)}
+    outcomes = {"AS", "AR", "AD1", "AD2", "AD3", "blank", "DD1", "DD2", "DD3", "DR", "DS"}
+    rows = {}
+    fire_fight = {}
+    for row in document.get("rows", []):
+        if not isinstance(row, dict) or row.get("dice") not in dice or row["dice"] in rows:
+            raise ValueError("Invalid or duplicate assault melee dice row")
+        cells = row.get("cells")
+        if (not isinstance(cells, dict) or set(cells) != set(ids)
+                or any(not isinstance(code, str) or code not in outcomes for code in cells.values())
+                or not isinstance(row.get("fire_fight"), str) or row["fire_fight"] not in outcomes):
+            raise ValueError("Invalid or incomplete assault melee cell")
+        roll = row["dice"]
+        rows[roll] = {col: {"kind": "blank"} if code == "blank"
+                     else {"kind": "result", "code": code}
+                     for col, code in cells.items()}
+        fire_fight[roll] = row["fire_fight"]
+    if set(rows) != dice:
+        raise ValueError("Assault melee matrix must contain all 36 dice rows")
+    meta = {"id": document["id"], "version": document.get("edition", ""),
+            "status": status, "columns": expected_columns,
+            "footnotes": document.get("footnotes", [])}
+    if "review" in document:
+        meta["review"] = document["review"]
+    # The common JSON literal encoder preserves string keys, so emit numeric
+    # keys only for the already validated dice indices of these two maps.
+    return ("(function() local t = " + _lua_literal(meta)
+            + "; t.rows = {" + ", ".join(
+                "[" + roll + "] = " + _lua_literal(rows[roll]) for roll in sorted(rows))
+            + "}; t.fire_fight = {" + ", ".join(
+                "[" + roll + "] = " + _lua_literal(fire_fight[roll]) for roll in sorted(fire_fight))
+            + "}; return t end)()")
+
+
 def build(title):
     if not re.fullmatch(r"[a-z][a-z0-9_]*", title):
         raise ValueError("Invalid title ID")
@@ -457,7 +510,7 @@ def build(title):
         "local assaultModifiers = " + module(core / "rules/assault_modifiers.lua"),
         "local assaultReserves = " + module(core / "rules/assault_reserves.lua"),
         "local assaultResults = " + module(core / "rules/assault_results.lua"),
-        "local assaultMeleeTable = " + module(ROOT / "tables/db/anxxx.assault_melee.lua"),
+        "local assaultMeleeTable = " + _assault_melee_lua(documents["tables/db/anxxx.assault_melee_matrix.json"]),
         "local scenario = " + module(core / "engine/scenario.lua"),
         "local artillery = " + module(core / "rules/artillery.lua")
         + "({ fire = fire, shooting = shooting, casualty = casualty, morale = morale,"

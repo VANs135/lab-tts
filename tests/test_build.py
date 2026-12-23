@@ -1,9 +1,14 @@
 import json
+import copy
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from tools.build import ROOT, build, collect_data, write_bundle
+from tools.build import ROOT, build, collect_data, write_bundle, _assault_melee_lua
+from tables.review_overrides import apply_change
 
 
 class BuildTest(unittest.TestCase):
@@ -128,6 +133,69 @@ class BuildTest(unittest.TestCase):
                 write_bundle("moscowa", target)
             with self.assertRaises(ValueError):
                 write_bundle("moscowa", Path(tmp) / "TS_AutoSave_1.json")
+
+    def test_assault_matrix_rejects_incomplete_or_invalid_review(self):
+        rel = "tables/db/anxxx.assault_melee_matrix.json"
+        original = json.loads((ROOT / rel).read_text(encoding="utf-8"))
+        missing = copy.deepcopy(original)
+        missing["rows"].pop()
+        with self.assertRaises(ValueError):
+            _assault_melee_lua(missing)
+        invalid = copy.deepcopy(original)
+        invalid["rows"][0]["cells"]["1:1"] = "not-a-result"
+        with self.assertRaises(ValueError):
+            _assault_melee_lua(invalid)
+        duplicate = copy.deepcopy(original)
+        duplicate["rows"][1]["dice"] = duplicate["rows"][0]["dice"]
+        with self.assertRaises(ValueError):
+            _assault_melee_lua(duplicate)
+
+    @unittest.skipUnless(shutil.which("lua5.2"), "generated Lua runtime requires lua5.2")
+    def test_reviewed_assault_matrix_drives_generated_bundle(self):
+        # Synthetic review only: never change the committed matrix or its
+        # review state. Exercise the same before/after path helper used by
+        # the review generator and the actual generated Lua bundle.
+        manifest = json.loads((ROOT / "titles/moscowa/manifest.json").read_text(encoding="utf-8"))
+        files, documents, index = collect_data(manifest, ROOT / "titles/moscowa", "moscowa")
+        rel = "tables/db/anxxx.assault_melee_matrix.json"
+        documents = copy.deepcopy(documents)
+        matrix = documents[rel]
+        row = next(i for i, entry in enumerate(matrix["rows"]) if entry["dice"] == "11")
+        apply_change(matrix, {"path": ["rows", row, "cells", "1:1"],
+                              "before": matrix["rows"][row]["cells"]["1:1"], "after": "DS"}, "synthetic")
+        apply_change(matrix, {"path": ["rows", row, "fire_fight"],
+                              "before": matrix["rows"][row]["fire_fight"], "after": "DD1"}, "synthetic")
+        matrix["status"] = "proofread"
+        # Keep the text view consistent with normal sanitized collect_data.
+        files = dict(files)
+        files[rel] = json.dumps(matrix, ensure_ascii=False)
+        with patch("tools.build.collect_data", return_value=(files, documents, index)):
+            lua = build("moscowa")
+        checks = """
+local chart=LAB.assaultMeleeTable
+local doc=LAB.table("anxxx.assault_melee_matrix")
+assert(chart.status==doc.status and chart.status=="proofread")
+for _,row in ipairs(doc.rows) do
+    local roll=tonumber(row.dice)
+    for col,code in pairs(row.cells) do
+        local actual=chart.rows[roll][col]
+        assert((actual.kind=="blank" and "blank" or actual.code)==code)
+    end
+    assert(chart.fire_fight[roll]==row.fire_fight)
+end
+local function unit(id)
+    return {id=id,kind="infantry",base=10,strength=10,melee=8,fire=2,echelon="battalion"}
+end
+local a,d={unit("a")},{unit("d")}
+local result=LAB.assaultMelee.resolve({attacker=a,defender=d,dice=11})
+assert(result.status=="ok" and result.code=="DS" and result.source_status=="proofread",result.reason)
+local ff=LAB.assaultMelee.resolve({attacker=a,defender=d,dice=11,use_fire_fight=true})
+assert(ff.status=="ok" and ff.code=="DD1" and ff.source_status=="proofread",ff.reason)
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            script = Path(tmp) / "generated.lua"
+            script.write_text(lua + "\n" + checks, encoding="utf-8")
+            subprocess.run(["lua5.2", str(script)], check=True, capture_output=True, text=True)
 
     def test_core_boundary(self):
         for path in (ROOT / "core").rglob("*.lua"):
