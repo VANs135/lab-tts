@@ -139,3 +139,7 @@ lua tests/run.lua
 ## 骑兵通规与冲锋结束
 
 生成包暴露合并后的原作者通规 `LAB.cavalry`（19.1–19.19），未改变核心源码。已完成并由玩家核对的冲锋阶段，可按阵营在 `LAB.presentCavalryComplete(playerColor,{phase_id=...,side=...,units={{guid=...,melee=true,charge_kind={cavalry=true},steps_completed=true,marker_flipped=true,evidence="..."}}})` 登记一次：每个算子需要真实绑定和已知备战度、强度、冲锋标记状态。核心 `completeCharges` 计算结果，面板确认才回写；阶段 ID 必须在同一局唯一，存读、冲突、重试与撤销受保护。玩家实际翻转冲锋标记后才提交明确凭证，程序记录 `charge_flipped` 而不盲目旋转实体。此入口不是冲锋流程的自动替代：宣告、移动、反应、近战、集结及重整移除仍待逐步连接，不能用该凭证伪造完成。
+
+## 零兵力算子移除
+
+步炮骑兵强度归零后不能再宣告移动或自由入格。所属方将实际实体摆至已校准地图外（保留对象与 GUID，不销毁），调用 `LAB.presentElimination(playerColor,guid)`，确认面板后清除占位、堆叠索引并保存 `removed=true`。物理位置不明、仍在图内、未完成移动、尚未落实射击损失均显式拒绝；失败可重试。单算子同时射击若已被消灭，相关士气与结果变阵不再强行检定；原事件留档。撤销移除时把算子放回原格且恢复待结算，重新确认前须再次摆至地图外。实际物件未经过实机验收，需在图包副本用真实校准与算子绑定核对。

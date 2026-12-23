@@ -62,13 +62,17 @@ end
 local function outstanding(batch)
     local follow=batch.final and batch.final.followups
     if not follow then return true end
+    local eliminated=batch.eliminations or {}
     for _,check in ipairs(follow.morale or {}) do
-        if check.required and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
+        local allGone=#(check.check_units or {})>0
+        for _,guid in ipairs(check.check_units or {}) do if not eliminated[guid] then allGone=false end end
+        if check.required and not allGone and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
             return true
         end
     end
     for _,entry in ipairs(follow.shifts or {}) do
-        if entry.shifts and next(entry.shifts) then return true end
+        local target=batch.targets and batch.targets[entry.target_hex]
+        if entry.shifts and next(entry.shifts) and not (target and eliminated[target.guid]) then return true end
     end
     return false
 end

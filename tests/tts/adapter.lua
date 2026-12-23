@@ -532,9 +532,10 @@ local function dropAt(instance,player,hex)
 end
 local deadAdapter=newRuleAdapter()
 deadAdapter.ruleUnits[regGuid].points=0
-assert(deadAdapter:declareMove("FR",{id="dead-unit",guid=regGuid,side="FR"}).ok)
+local deadDeclaration=deadAdapter:declareMove("FR",{id="dead-unit",guid=regGuid,side="FR"})
+assert(not deadDeclaration.ok and deadDeclaration.reason=="destroyed counter cannot declare move")
 local deadMove=dropAt(deadAdapter,"FR",nextHex)
-assert(not deadMove.ok and deadMove.reason=="destroyed_unit_cannot_move")
+assert(not deadMove.ok and deadMove.reason=="destroyed counter must be removed off map")
 assert(deadAdapter.positions[regGuid]==start and deadAdapter.ruleUnits[regGuid].remaining_mp==3)
 known=false
 local unknownRule=dropAt(ruleAdapter,"FR",nextHex)

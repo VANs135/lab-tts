@@ -399,7 +399,10 @@ function M:rebuildStacks()
     end
 end
 
-function M:syncPosition(guid, hex)
+function M:syncPosition(guid, hex, restoringEliminated)
+    if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true and not restoringEliminated then
+        return fail("eliminated counter cannot occupy a hex")
+    end
     if type(guid) ~= "string" or guid == "" then
         return fail("guid required")
     end
@@ -543,11 +546,48 @@ function M:_placeObject(guid, hex)
     end
 end
 
+-- Removal preserves the physical counter and binding. The user moves it
+-- off the calibrated board; only that observed location permits removal.
+function M:checkElimination(guid)
+    local unit=self.ruleUnits and self.ruleUnits[guid]
+    local kind=unit and (unit.arm or unit.kind)
+    if not unit or (kind~="infantry" and kind~="artillery" and kind~="cavalry")
+        or unit.points~=0 or unit.strength~=0 or unit.removed==true or self.positions[guid]~=unit.hex then
+        return fail("destroyed bound counter required")
+    end
+    local action=self:_actionActive()
+    if action and contains(self:_actionGuids(action),guid) then return fail("finish or cancel active move before elimination") end
+    local _,obj,point=self:_object(guid)
+    if not obj or not point or not self.transform then return fail("calibrated counter position required") end
+    local located=self:_hexFromWorld(point)
+    if located.ok or located.reason~="outside map" then return fail("place destroyed counter outside calibrated map") end
+    return {ok=true,hex=unit.hex}
+end
+function M:forgetEliminatedPosition(guid)
+    local old=self.positions[guid]
+    self.positions[guid]=nil
+    self:rebuildStacks()
+    if self.selected and old==self.selected.hex then
+        self.selected=self.stacks[old] and self:stackAt(old) or nil
+    end
+    if self.held and self.held.guid==guid then self.held=nil end
+    if self.preview and self.preview.guid==guid then self.preview=nil end
+    return {ok=true}
+end
+function M:placeRestoredCounter(guid,hex)
+    local world=self:_worldOfHex(hex)
+    if not world or not self.runtime or type(self.runtime.place)~="function" then return fail("restore counter placement unavailable") end
+    local ok,res=pcall(self.runtime.place,guid,world,hex)
+    if not ok or res==false or (type(res)=="table" and res.ok==false) then return fail("restore counter placement failed") end
+    return {ok=true}
+end
+
 function M:onClick(player, object, world)
     local guid, _obj, point = self:_object(object, world)
     if not guid then
         return fail("object guid required")
     end
+    if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
     local hex = self.positions[guid]
     if not hex and point then
         local located = self:_hexFromWorld(point)
@@ -587,6 +627,7 @@ function M:onPickUp(player, object, world)
     if not guid then
         return fail("object guid required")
     end
+    if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
     local hex = self.positions[guid]
     if hex then
         -- 若该格已有同堆叠索引，保留；否则补登记。
@@ -970,6 +1011,15 @@ function M:onDrop(player, object, world)
         return fail("panel writeback incomplete; retry first")
     end
     local located = self:_hexFromWorld(point)
+    local unit=self.ruleUnits and self.ruleUnits[guid]
+    if unit and unit.removed==true then return fail("counter eliminated; undo removal to restore it") end
+    if unit and (unit.arm=="infantry" or unit.arm=="artillery" or unit.arm=="cavalry"
+            or unit.kind=="infantry" or unit.kind=="artillery" or unit.kind=="cavalry") and unit.points==0 then
+        self.held=nil
+        if located.reason=="outside map" then return {ok=true,kind="elimination_pending",guid=guid,from=from} end
+        self:_restoreAfterPreview(guid,from)
+        return fail("destroyed counter must be removed off map")
+    end
     if not located.ok then
         return fail(located.reason or "outside map", {
             guid = guid,
@@ -1026,6 +1076,11 @@ function M:declareMove(player, spec)
     local guid = spec.guid or (spec.guids and spec.guids[1])
     if type(guid) ~= "string" or guid == "" then
         return fail("guid required")
+    end
+    local unit=self.ruleUnits and self.ruleUnits[guid]
+    if unit and (unit.removed==true or ((unit.arm=="infantry" or unit.arm=="artillery" or unit.arm=="cavalry"
+        or unit.kind=="infantry" or unit.kind=="artillery" or unit.kind=="cavalry") and unit.points==0)) then
+        return fail("destroyed counter cannot declare move")
     end
     local existing = self:_actionActive()
     if existing and not spec.replace then
