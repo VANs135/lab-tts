@@ -490,7 +490,7 @@ confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=ma,role="attacker",tar
 confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=ma,role="defender",target_guid=ux,dice=11,context_reviewed=true,evidence="fictional selected target"}))
 local secondEx=LAB.presentAssaultMultiExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional frozen group",map=retreatMap})
 assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==2,secondEx.reason)
-local combined=secondEx.result.exchange.attacks[1].resolution
+local combined=secondEx.result.exchange.results[1].resolution
 assert(#combined.shooters==2 and combined.firepower==32)
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
