@@ -271,10 +271,11 @@ objects[a].position={x=-100000,y=1,z=-100000}
 confirm("Blue",LAB.presentElimination("Blue",a))
 assert(LAB.assaultStatus(fireEnd).stage=="cleanup")
 assert(onLoad(onSave()).ok and LAB.assaultStatus(fireEnd).stage=="cleanup")
-confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=fireEnd}))
+local fclean=LAB.presentAssaultCleanup("Blue",{id=fireEnd})
+confirm("Blue",fclean)
 assert(LAB.assaultStatus(fireEnd).stage=="complete" and not ad.ruleUnits[b].assault_target)
 assert(p:undoLast().ok and LAB.assaultStatus(fireEnd).stage=="cleanup")
-confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=fireEnd}))
+confirm("Blue",fclean)
 print("PASS actual ordinary assault attacker eliminated by simultaneous fire, physical removal and cleanup without melee")
 -- Actual AS/DS outcomes use zero-strength removal receipts, not an
 -- invented disappearance. The opponent cannot confirm the removal.
