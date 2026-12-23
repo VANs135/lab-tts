@@ -1713,8 +1713,10 @@ function M.presentGrandChargeStep(api,panel,player,spec)
             return fail("grand moving participant changed",guid)
         end
         local to=panel.adapter.coords.neighbor(st.hex,d.request.direction,panel.adapter.grid)
-        if not to or (map.exists and not map.exists(to)) then
+        if not to then
             progress.active[guid]=nil;progress.stopped[guid]="board_edge"
+        elseif map.exists and not map.exists(to) then
+            return fail("grand charge map cell unverified",to)
         else
             local enemy,friend
             for other,u in pairs(expected) do if other~=d.request.leader and u.hex==to then
@@ -1729,6 +1731,11 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 if (target.arm or target.kind)~="infantry" or target.state~="good" or target.formation~="line" and target.formation~="column" then
                     return fail("grand charge special target contact pending",enemy)
                 end
+                local eligible=false
+                for _,p in ipairs(d.result.potential_targets) do if p.rider==guid and p.target==enemy and p.hex==to then eligible=true end end
+                if not eligible then return fail("grand charge contact beyond verified original zone",enemy) end
+                local edge=api.title_movement.chargeStep(api,map,st,st.hex,to)
+                if not edge.ok then return fail("grand charge contact edge or terrain unverified",edge) end
                 if target.charge_targeted then
                     local same=false;for _,g in pairs(progress.contacts) do if g.target==enemy then same=true end end
                     if not same then return fail("grand charge target already committed elsewhere",enemy) end
@@ -1755,7 +1762,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     until false
     local leaderTo=moving[anchor] and moving[anchor].to or leader.hex
     if leaderTo~=leader.hex and not sameSideAdjacent(leader.hex,leaderTo) then return fail("grand leader move not adjacent") end
-    if progress.leader_spent+max>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
+    if leaderTo~=leader.hex and progress.leader_spent+max>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
     for guid,m in pairs(moving) do
         if not sameSideAdjacent(m.to,leaderTo) then return fail("grand leader redistribution required before advance",guid) end
         local st=expected[guid]
