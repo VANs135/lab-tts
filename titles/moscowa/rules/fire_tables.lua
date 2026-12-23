@@ -236,9 +236,11 @@ function M.recipe(api,panel,spec)
                         if panel.adapter.coords.neighbor(d.target_hex,direction,panel.adapter.grid)==u.hex then reverse=direction end
                     end
                     if not forward or api.move.edgeRelation(u.facing,forward)~="front" or not reverse then return fail("volley_source_outside_actual_front",guid) end
-                    local relation=api.move.edgeRelation(targetState.facing,reverse)
-                    if not relation then return fail("volley_target_facing_unverified",guid) end
-                    if relation=="flank" then flank=true end
+                    if targetState.formation=="line" then
+                        local relation=api.move.edgeRelation(targetState.facing,reverse)
+                        if not relation then return fail("volley_target_facing_unverified",guid) end
+                        if relation=="flank" then flank=true end
+                    end
                 end
                 if targetState.formation=="line" and ((flank and target.facing~="flank") or (not flank and target.facing=="flank")) then
                     return fail("volley_target_flank_defense_mismatch")
