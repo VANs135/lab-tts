@@ -200,6 +200,8 @@ local function charge(panel,id)
     local outcome=panel.ruleReceipts[key(id,"outcome")]
     local bounce=panel.ruleReceipts[key(id,"bounce-morale")]
     local surrendered=outcome and outcome.result.surrender_guid
+    local pursuit=panel.ruleReceipts[key(id,"pursuit")]
+    local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
     local function validSurrender(guid,st)
         return st and st.strength==0 and st.points==0
             and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and single(panel,guid,st))
@@ -215,7 +217,7 @@ local function charge(panel,id)
         riderValid=eligibleRider(rider,outcome~=nil or bounce~=nil) and rider.charge_active and single(panel,d.request.guid,rider)
     end
     local targetValid
-    if surrendered==d.request.target then
+    if surrendered==d.request.target or pursuitEliminated==d.request.target then
         targetValid=validSurrender(d.request.target,target) and target.charge_targeted==false
     else
         targetValid=single(panel,d.request.target,target)
@@ -303,20 +305,22 @@ function M.chargeStatus(api,panel,id)
         local regroup=panel.ruleReceipts[key(id,"regroup")]
         local latest=regroup or pursuit or recall or advance or outcome
         local post=latest.postExpected or latest.expected
-        local surrendered=outcome.result.surrender_guid
+        local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
+        local surrendered=outcome.result.surrender_guid or pursuitEliminated
+        local removalSource=pursuitEliminated and pursuit or outcome
         local removed=false
         if surrendered then
             local st=panel:unitState(surrendered)
             local receipt=panel.ruleReceipts["eliminate-"..surrendered]
             if st.removed then
-                if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[surrendered],outcome.postExpected[surrendered])
+                if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[surrendered],removalSource.postExpected[surrendered])
                     or not equal(receipt.postExpected[surrendered],st) then return fail("charge surrender removal receipt missing") end
                 removed=true
             elseif receipt then return fail("charge surrender removal snapshot changed") end
         end
         if not (removed and surrendered==d.request.guid) and not equal(rider,post[d.request.guid]) then return fail("charge result snapshot changed") end
         if not (removed and surrendered==d.request.target) and not equal(target,post[d.request.target]) then return fail("charge result snapshot changed") end
-        if surrendered and not removed then return {ok=true,stage="surrender_removal",guid=surrendered,result=copy(outcome.result)} end
+        if surrendered and not removed then return {ok=true,stage=pursuitEliminated and "pursuit_removal" or "surrender_removal",guid=surrendered,result=copy(removalSource.result)} end
         local stage
         if outcome.result.code=="AS" then stage="finish"
         elseif outcome.result.code=="DS" then stage=regroup and "finish" or advance and "regroup" or "advance"
@@ -871,11 +875,14 @@ function M.presentPursuit(api,panel,player,spec)
             local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,false)
             if not step then return why end
             steps[#steps+1]=step;current=to
-            if cavalryZone(current) then break end
+            -- 19.11.1: stop on the first actual pursuit hex that exhausts
+            -- the target's strength, not at the originally planned maximum.
+            -- Reuse the author rule's cumulative light bonus (only once).
+            rule=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,max_hexes=#steps,target_strength=target.strength})
+            if rule.status~="ok" or rule.hexes~=#steps then return fail("pursuit rule unresolved",rule) end
+            if rule.losses>=target.strength or cavalryZone(current) then break end
         end
-        if #steps==0 then return fail("pursuit path unresolved") end
-        rule=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,max_hexes=#steps,target_strength=target.strength})
-        if rule.status~="ok" or rule.hexes~=#steps or rule.losses>=target.strength then return fail("pursuit loss elimination requires dedicated resolver",rule) end
+        if #steps==0 or not rule then return fail("pursuit path unresolved") end
     end
     local losses=rule and rule.losses or 0
     local targetAfter=target.strength
@@ -886,12 +893,15 @@ function M.presentPursuit(api,panel,player,spec)
         targetAfter=target.strength-losses
     end
     local moves={};if current~=rider.hex then moves[d.request.guid]={from=rider.hex,to=current} end
-    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current}
+    local eliminated=targetAfter==0
+    local targetPatch={guid=d.request.target,strength=targetAfter}
+    if eliminated then targetPatch.charge_targeted=false end
+    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="cavalry_charge_pursuit",side=rider.side,
-        options={{id="apply",label="落实追击"}},rule_commit=receipt,
-        effects={units={{guid=d.request.guid,hex=current},{guid=d.request.target,strength=targetAfter}},log="骑兵追击结算 "..spec.id}})
+        options={{id="apply",label=eliminated and "落实追击全灭，等待实体移除" or "落实追击"}},rule_commit=receipt,
+        effects={units={{guid=d.request.guid,hex=current},targetPatch},log="骑兵追击结算 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -941,7 +951,8 @@ function M.presentFinish(api,panel,player,spec)
     local id=key(spec.id,"finish")
     local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
     local attackerSurrender=outcome and outcome.result.code=="AS"
-    local defenderSurrender=outcome and outcome.result.code=="DS"
+    local pursuit=panel.ruleReceipts[key(spec.id,"pursuit")]
+    local defenderSurrender=(outcome and outcome.result.code=="DS") or (pursuit and pursuit.result.eliminated_guid==d.request.target)
     if (attackerSurrender and spec.marker_flipped) or (not attackerSurrender and not spec.marker_flipped) then
         return fail("actual marker required for surviving rider; no marker for removed rider")
     end
