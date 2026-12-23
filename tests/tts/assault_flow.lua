@@ -484,11 +484,15 @@ elseif variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or
     end
     multiObjects[groupDef]={position=world(origin)}
 end
-if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" then
+if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" or variant=="reaction-cavalry" or variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-failed" then
     local src="multi-advance-reaction"
     local h=LAB.coords.neighbor(firstContact,"NE",grid)
     positions[src]=h;units[src]=unit(src,"RU",h);units[src].facing="SW"
     if variant=="reaction-kill" then units[src].printed_fire=reactionKillPower end
+    if variant=="reaction-cavalry" or variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-failed" then
+        units[src].arm="cavalry";units[src].formation="line";units[src].readiness="ready";units[src].cavalry_class="light"
+        units[src].charge_active=false;units[src].charge_contact=false;units[src].charge_flipped=false;units[src].printed_movement=14
+    end
     multiObjects[src]={position=world(h)}
 end
 local extraDir=more=="three" and "SW" or "NE"
@@ -814,6 +818,7 @@ local function defenderLoss(code,three,advance,variant)
         local order={ux,uz};if three then order[#order+1]=extra end
         local req={id=id,sequence=0,order=order,context_reviewed=true,evidence="fictional coordinated advance",zones={},charge_zone_clear=true,map=retreatMap}
         if variant=="reaction" then req.zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="infantry"}} end
+        if variant=="reaction-cavalry" or variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-failed" then req.zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="cavalry"}} end
         assert(not LAB.presentAssaultMultiAdvance("Red",req).ok)
         local plan=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",plan)
         for _,guid in ipairs(order) do assert(ad.ruleUnits[guid].state=="disorder") end
@@ -830,6 +835,32 @@ local function defenderLoss(code,three,advance,variant)
                 assert(onLoad(onSave()).ok)
                 local resumed=LAB.presentAssaultMultiAdvance("Blue",req);assert(resumed.ok,resumed.reason);confirm("Blue",resumed)
                 assert(p.ruleReceipts[shot.action_id].used,"opportunity receipt must be consumed")
+            elseif (variant=="reaction-cavalry" or variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-failed") and index==1 then
+                assert(proposed.result.status=="pending" and proposed.result.opportunity.opportunity_reactions and not proposed.result.opportunity.opportunity_fire)
+                assert(proposed.result.opportunity.reaction_proposals[1]==proposed.action_id.."-RU")
+                assert(ad.positions[guid]==firstContact and not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                local decision={proposal=proposed.action_id,guid="multi-advance-reaction",decision="decline",context_reviewed=true,evidence="fictional actual cavalry opportunity decline"}
+                if variant~="reaction-cavalry" then
+                    decision.decision="opportunity_charge";decision.depth=1;decision.voluntary=true;decision.adjacent_intent=false
+                    decision.rider_charging=false;decision.target_square_attempt=false;decision.target_reform_attempt=false;decision.target_retreating=false
+                    decision.dice=variant=="reaction-cavalry-failed" and 11 or 66;decision.modifiers={}
+                    decision.move={adjacent_before=true,adjacent_after=true,move_hexes=0}
+                end
+                assert(not LAB.presentCavalryReaction("Blue",decision).ok)
+                local declined=LAB.presentCavalryReaction("Red",decision);assert(declined.ok,tostring(declined.reason).." / "..tostring(declined.detail and declined.detail.reason));confirm("Red",declined)
+                assert(ad.positions[guid]==firstContact and onLoad(onSave()).ok)
+                if variant=="reaction-cavalry-charge" then
+                    assert(declined.result.decision=="opportunity_charge" and ad.ruleUnits[guid].charge_targeted)
+                    local blocked=LAB.presentAssaultMultiAdvance("Blue",req)
+                    assert(not blocked.ok and blocked.reason=="cavalry contact interrupts advance; actual combat resolution pending",blocked.reason)
+                    assert(ad.positions[guid]==firstContact and not p.ruleReceipts[declined.action_id].used)
+                    assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+                    print("PASS actual #92 opportunity charge locks #98 advance pending combat, no fake forward movement")
+                    return
+                end
+                assert(declined.result.decision=="decline")
+                local resumed=LAB.presentAssaultMultiAdvance("Blue",req);assert(resumed.ok,resumed.reason);confirm("Blue",resumed)
+                assert(p.ruleReceipts[declined.action_id].used and p.ruleReceipts[proposed.action_id].used)
             end
             assert(ad.positions[guid]==targetHex)
             local dup=LAB.presentAssaultMultiAdvance("Blue",req);assert(dup.duplicate,dup.reason)
@@ -890,6 +921,9 @@ defenderLoss("DD2",false,true)
 defenderLoss("DS",true,true)
 defenderLoss("DS",false,true,"legal")
 defenderLoss("DS",false,true,"reaction")
+defenderLoss("DS",false,true,"reaction-cavalry")
+defenderLoss("DS",false,true,"reaction-cavalry-failed")
+defenderLoss("DS",false,true,"reaction-cavalry-charge")
 defenderLoss("DS",false,true,"free")
 defenderLoss("DD2",false,true,"momentum-kill")
 local function interruptedAdvance(variant)

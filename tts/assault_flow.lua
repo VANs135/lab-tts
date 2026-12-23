@@ -2412,8 +2412,22 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local record=panel.ruleReceipts[proposal]
             local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
             local op=api.opportunity.check({action="leave",from=from,to=to,zones=zones,mover=mover})
-            if op.status~="ok" or op.opportunity_reactions then return fail("multi-advance cavalry reaction pending",op) end
-            if facingPatch and op.opportunity_fire then return fail("momentum turn with opportunity fire needs separate facing resolver",op) end
+            if op.status~="ok" then return fail("multi-advance opportunity unresolved",op) end
+            if facingPatch and (op.opportunity_fire or op.opportunity_reactions) then return fail("momentum turn with opportunity requires separate facing resolver",op) end
+            local cavalrySide,cavalrySources
+            if op.opportunity_reactions then
+                if op.opportunity_fire or #guids~=1 then return fail("combined fire or joined-stack cavalry reaction requires separate resolver",op) end
+                cavalrySources={}
+                for _,source in ipairs(op.reaction_sources or {}) do
+                    local guid=type(source.unit)=="table" and source.unit.id or source.unit
+                    if not token(guid) or not token(source.side) or source.side==a.side or (cavalrySide and cavalrySide~=source.side) then
+                        return fail("multi-side cavalry reaction requires separate resolver",op)
+                    end
+                    cavalrySide=source.side;cavalrySources[guid]=true
+                end
+                if not cavalrySide then return fail("cavalry reaction source missing",op) end
+                op.reaction_proposals={proposal.."-"..cavalrySide}
+            end
             if record then
                 if not equal(record.request,request) or record.guid~=guids[1] or record.result.from~=from or record.result.to~=to then
                     return fail("multi-advance opportunity proposal conflict")
@@ -2421,15 +2435,23 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 local res=api.reactionFlow.receipt(panel,{actionId=proposal,step=1,guid=guids[1],from=from,to=to,side=a.side},
                     {opportunity=record.result.opportunity,morale_checks={},special={proposal_id=proposal,record=record}})
                 if not res.ok then return res end
-                if not res.resolution.allow_move then return fail("multi-advance interrupted by elimination, dedicated resolver pending",res) end
+                if record.result.opportunity.opportunity_reactions then
+                    -- #92 owns eligibility and the decision receipt. Never
+                    -- let a different cavalry unit stand in for the source.
+                    local decided=panel.ruleReceipts[proposal.."-"..tostring(cavalrySide).."-decided"]
+                    if not decided or not cavalrySources[decided.guid] then return fail("cavalry decision must be from actual opportunity source") end
+                    if not res.resolution.allow_move then return fail("cavalry contact interrupts advance; actual combat resolution pending",res) end
+                    if decided.decision~="decline" then return fail("cavalry reaction movement requires updated verified influence before advancing",res) end
+                    if not equal(record.position_snapshot,panel.adapter.positions) then return fail("declined cavalry reaction changed positions") end
+                elseif not res.resolution.allow_move then return fail("multi-advance interrupted by elimination, dedicated resolver pending",res) end
                 consumed=copy(res.ids or {})
                 expected=positionSnapshot(panel);if not expected then return fail("multi-advance post-reaction board missing") end
                 for _,guid in ipairs(guids) do
                     local st=expected[guid]
                     if not ordinary(st) or st.state~="disorder" or st.hex~=from then return fail("multi-advance interrupted by morale, dedicated resolver pending",guid) end
                 end
-            elseif op.opportunity_fire then
-                local side
+            elseif op.opportunity_fire or op.opportunity_reactions then
+                local side=cavalrySide
                 for _,source in ipairs(op.fire_sources or {}) do
                     if not token(source.side) or source.side==a.side or (side and side~=source.side) then return fail("multi-side reaction pending") end
                     side=source.side
