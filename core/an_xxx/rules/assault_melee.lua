@@ -122,6 +122,7 @@ function M.make(deps)
         if input.dice == 11 or input.dice == 12 then commanderInjurySide = "attacker"
         elseif input.dice == 64 or input.dice == 65 or input.dice == 66 then commanderInjurySide = "defender" end
         trace.commander_injury_side = commanderInjurySide
+        trace.source_status = tableData.status
         if input.use_fire_fight == true then
             local modifiedDice, diceIndex = fire.shift_dice(input.dice, diceModifier)
             if not modifiedDice then
@@ -139,7 +140,7 @@ function M.make(deps)
             trace.fire_fight_code = code
             return result("ok", nil, trace, {
                 code = code, fire_fight_code = code, commander_injury_side = commanderInjurySide,
-                table_status = "fire_fight",
+                source_status = tableData.status, table_status = "fire_fight",
                 table = { table_id = tableData.id, modified_dice = modifiedDice }
             })
         end
@@ -177,7 +178,7 @@ function M.make(deps)
         if resolved.status == "blank" then
             return result("ok", nil, trace, {
                 code = "blank", fire_fight_code = fireFightCode,
-                table_status = "blank", table = resolved.trace,
+                source_status = tableData.status, table_status = "blank", table = resolved.trace,
                 cell = resolved.cell
             })
         end
@@ -190,7 +191,7 @@ function M.make(deps)
             code = resolved.result_code,
             fire_fight_code = fireFightCode,
             commander_injury_side = commanderInjurySide,
-            table_status = resolved.status,
+            source_status = tableData.status, table_status = resolved.status,
             effects = resolved.effects,
             cell = resolved.cell,
             table = resolved.trace
