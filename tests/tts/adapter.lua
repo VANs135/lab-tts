@@ -497,3 +497,71 @@ local staleConfirm = staleAdapter:confirmRoute()
 yes(not staleConfirm.ok and staleConfirm.reason:find("no preview"), "superseded preview cannot be confirmed")
 
 print("PASS: Issue #25 TTS adapter -- anchors/world->board->hex, selection vs declaration, free drop, move state machine, preview/interrupt, save/load, bindings")
+
+-- Rule-backed declared moves, unlike free placement, validate map/state and spend MP.
+local moraleModule=dofile("core/an_xxx/rules/morale.lua")
+local ruleMove=dofile("core/an_xxx/rules/move.lua")(
+    dofile("core/an_xxx/rules/formation.lua"),dofile("core/an_xxx/rules/stacking.lua"),
+    moraleModule,dofile("core/an_xxx/rules/opportunity.lua")(moraleModule))
+local ruleFlow=dofile("tts/move_flow.lua")
+local start,nextHex,lastHex="010.010","011.011","012.012"
+local known=true
+local zone={}
+local receipt=nil
+local approval=nil
+local map={
+    terrain=function() return "clear" end,
+    crossing=function(from,to) return {known=known,side="SE",slope=0,river=0,stream=0,bridge=0,ferry=0} end
+}
+local function context(_step)
+    return {map=map,chart={costs={infantry={clear=2}}},zones=zone,enemy_combat_hexes={},
+        stacking={existing_units={},chart={terrains={clear={max_points=6}}}},
+        resolution=receipt,approval=approval}
+end
+local function newRuleAdapter()
+    return adapterModule.new({coords=coords,grid=G,anchors=anchors,runtime=regRuntime,
+        positions={[regGuid]=start},ruleMove=ruleFlow,move=ruleMove,moveContext=context,
+        ruleUnits={[regGuid]={id="test-unit",arm="infantry",side="FR",formation="column",
+            state="good",facing="SE",remaining_mp=3,points=3,hex=start}}})
+end
+local ruleAdapter=newRuleAdapter()
+assert(ruleAdapter:declareMove("FR",{id="rule-motion",guid=regGuid,side="FR"}).ok)
+local function dropAt(instance,player,hex)
+    regObjects[regGuid]._world=worldAt(hex)
+    return instance:onDrop(player,regObjects[regGuid])
+end
+known=false
+local unknownRule=dropAt(ruleAdapter,"FR",nextHex)
+assert(not unknownRule.ok and unknownRule.kind=="missing")
+assert(ruleAdapter.positions[regGuid]==start and ruleAdapter.ruleUnits[regGuid].remaining_mp==3)
+known=true
+assert(not dropAt(ruleAdapter,"RU",nextHex).ok)
+local firstRule=dropAt(ruleAdapter,"FR",nextHex)
+assert(firstRule.ok and ruleAdapter.ruleUnits[regGuid].remaining_mp==1 and ruleAdapter.positions[regGuid]==nextHex)
+local save=ruleAdapter:onSave()
+local restoredRule=newRuleAdapter()
+assert(restoredRule:onLoad(save).ok and restoredRule.ruleUnits[regGuid].remaining_mp==1)
+local budget=dropAt(restoredRule,"FR",lastHex)
+assert(not budget.ok and budget.kind=="choice" and restoredRule.positions[regGuid]==nextHex)
+approval={actionId="rule-motion",step=2,from=nextHex,to=lastHex,player="FR",shortfall=1,reason="synthetic override"}
+local secondRule=dropAt(restoredRule,"FR",lastHex)
+assert(secondRule.ok and restoredRule.ruleUnits[regGuid].remaining_mp==-1)
+assert(secondRule.steps[1].rule.override_reason=="synthetic override")
+-- A reaction or morale choice must not silently spend movement or advance position.
+approval=nil
+zone={{unit={id="enemy"},side="RU",hex=start,arm="infantry"}}
+local reactionAdapter=newRuleAdapter()
+assert(reactionAdapter:declareMove("FR",{id="rule-react",guid=regGuid,side="FR"}).ok)
+local pendingRule=dropAt(reactionAdapter,"FR",nextHex)
+assert(not pendingRule.ok and pendingRule.reason=="reaction_or_morale_pending")
+assert(reactionAdapter.positions[regGuid]==start and reactionAdapter.ruleUnits[regGuid].remaining_mp==3)
+receipt={actionId="rule-react",step=1,from=start,to=nextHex,completed=true,allow_move=true,evidence="synthetic settled reaction"}
+assert(dropAt(reactionAdapter,"FR",nextHex).ok)
+assert(reactionAdapter.ruleUnits[regGuid].remaining_mp==1)
+-- Entering a zone stops declared movement even when no destination was stated.
+receipt=nil; zone={{unit={id="enemy"},side="RU",hex=nextHex,arm="infantry"}}
+local stopAdapter=newRuleAdapter()
+assert(stopAdapter:declareMove("FR",{id="rule-stop",guid=regGuid,side="FR"}).ok)
+local stopped=dropAt(stopAdapter,"FR",nextHex)
+assert(stopped.ok and stopped.status=="done")
+print("PASS rule-backed move: missing/current state, player, MP, override receipt, save/load, reaction gate and stop")
