@@ -12,7 +12,9 @@
     "title_scenarios": "scenarios/init.lua",
     "title_map": "map/index.lua",
     "title_movement": "rules/movement.lua",
-    "title_fire_tables": "rules/fire_tables.lua"
+    "title_fire_tables": "rules/fire_tables.lua",
+    "title_ricochet": "rules/ricochet.lua",
+    "title_terrain": "tables/terrain.lua"
   },
   "data": [
     {

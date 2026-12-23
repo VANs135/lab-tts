@@ -24,7 +24,7 @@
 --     并在条目上标 `stop_suppressed_by_shadow` 与 `suppressed_stop_rules` 供回核。
 --
 -- 构造式注入（与 core 各模块同风格）：
---   local ricochet = dofile("titles/moscowa/rules/ricochet.lua")({
+--   local ricochet = injectedRicochetFactory({
 --       area = <实现 crossing(from,to) 与 terrain(hex) 的地图视图>,
 --       terrain = <titles/moscowa/tables/terrain.lua 地形语义数据>,
 --       core = <core/an_xxx/rules/artillery.lua 模块（用 M.ricochet 与 M.ricochetRecompute）> })

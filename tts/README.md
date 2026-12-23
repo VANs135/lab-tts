@@ -170,3 +170,7 @@ lua tests/run.lua
 抵抗后普通良好步兵可用 `LAB.presentCavalryDefensiveFire(playerColor,{id=...,fire=true/false,defender_front_verified=true/false,dice=...,context_reviewed=true,evidence=...,additional_dice_shift=0})`，真实校读骑兵火力防御与步兵火力值，抵抗通过的倍数，按 19.1.2 即时写回伤亡、每点伤亡近战骰 -6。然后普通正面冲锋 `LAB.presentCavalryMelee(playerColor,{id=...,dice=...,context_reviewed=true,evidence=...,target_direction="front",time_of_day="day",leader_modifier=...})`，计算最后连续直线至接触的格数、短冲锋、保持备战、时段、长枪与兵力比例影响；真实作者赔率与近战查表接口使用通规已转录但尚待最终校读的近战矩阵（明确标记），记录结果而不捏造退移或追击。仅存活良好单格骑兵、普通形成步兵、正面、无特殊修正；方阵、混乱防御火力、溃退/弹回/追击与集结仍待落实。
 
 普通 AD#/DD# 骑兵近战畏缩可由失利方调用 `LAB.presentCavalryOutcome(playerColor,{id=...,context_reviewed=true,evidence=...,choices={...},zones={{guid=...,hex=...}},harassment_clear=true,edge_review=...})`，与步兵突击共享已核实际撤退优先、地形与离影响区损失及实体回写。若为攻方畏缩，按 19.12 不得重新集结；在玩家实际翻转冲锋标记后 `LAB.presentCavalryFinish(playerColor,{id=...,marker_flipped=true,evidence=...})` 从阶段化结果调用作者完成规则，处理 19.15.2 保持备战度仅免近战一级、普通冲锋仍减一级，清冲锋待决旗标。防御方畏缩后的骑兵推进/追击、召回、弹回、溃退、投降及其他可集结情形仍待接入，不能提交任意完成凭证代替。
+
+## 普通直线中/远程跳弹
+
+`LAB.beginTitleFirePhase` 炮兵射手可声明 `ricochet={direction="SE",context_reviewed=true,los=true,evidence=...}`，普通直线初始目标须在第3格，前置格与格边明确已核；按实际地图邻格逐格延伸至射程上限或专规终止地形，原专规模块处理斜坡阴影与阻断。登记所有实际受影响的普通单格步兵（包括友军），每一格调用 `LAB.resolveRicochetAttack(playerColor,{id=...,guid=炮GUID,dice_by_hex={["格"]=骰点}})`；阴影/空格/终止后的格不掷骰，按校读射程和炮连当前兵力重算中/远程火力。整条弹道只预留一点弹药，可与不重叠的普通火力同一快照结算；结束面板才落实全体伤亡、弹药并生成士气待办。当前不覆盖初始上坡例外、格脊半火力、初始目标非第3格、交汇弹道或特殊目标/堆叠；元数据未核的格边与水库地形明确阻断，不当成可通行。未实机验证。

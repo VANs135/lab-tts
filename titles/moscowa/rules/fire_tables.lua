@@ -234,6 +234,70 @@ function M.artilleryParticipant(api,panel,d)
     rec.artillery={source_guid=ammo.source_guid,supply=ammo.supply}
     return {ok=true,shooter=rec,row={mode="printed"}}
 end
+-- Straight centre-to-centre 18.9 path starting at the third hex. LOS and
+-- completeness of physical counter bindings remain explicitly player reviewed.
+function M.ricochetParticipant(api,panel,d,map,targets)
+    local st=panel:unitState(d.guid)
+    local rc=d.ricochet
+    if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false
+        or st.assault_target~=false or (st.formation~="line" and st.formation~="column")
+        or type(st.nationality)~="string" or type(st.caliber)~="string" or type(st.printed_melee)~="number"
+        or type(rc)~="table" or rc.context_reviewed~=true or rc.los~=true or type(rc.evidence)~="string" or rc.evidence==""
+        or api.move.edgeRelation(st.facing,rc.direction)~="front" then return fail("reviewed straight artillery trajectory required") end
+    local range=ranges(api.table("anxxx.artillery_fire_range"),st)
+    if not range then return fail("proofread_artillery_range_or_max_missing") end
+    local ammo=supply(api,panel,d.guid,st,d.supply)
+    if not ammo.ok then return ammo end
+    local values={}
+    for band,printed in pairs({medium=st.printed_fire_medium,long=st.printed_fire_long}) do
+        local derive=api.casualty.derive({id=d.guid,kind="artillery",base=st.base,strength=st.strength,fire=printed,melee=st.printed_melee})
+        if derive.status~="ok" or type(derive.fire)~="number" or derive.fire<=0 then return fail("ricochet printed fire band missing",band) end
+        values[band]=derive.fire
+    end
+    if not values.medium or not values.long or not map or type(map.exists)~="function" or type(map.terrain)~="function"
+        or type(map.crossing)~="function" then return fail("ricochet map or printed bands missing") end
+    local adapter=api.title_ricochet({area=map,terrain=api.title_terrain,core=api.artillery})
+    local entries,previous={},st.hex
+    for distance=1,range.long do
+        local h=panel.adapter.coords.neighbor(previous,rc.direction,panel.adapter.grid)
+        if not h or not map.exists(h) then break end
+        if distance<=3 then
+            local edge=map.crossing(previous,h)
+            if not edge or not edge.known or edge.slope~=0 then return fail("initial ricochet edge requires verified flat geometry",h) end
+            if distance<3 then
+                local terrain=map.terrain(h)
+                if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
+                    return fail("pre-target ricochet line requires ordinary clear terrain",h)
+                end
+            elseif h~=d.target_hex then return fail("initial ricochet target must be third hex on declared ray") end
+        end
+        if distance>=3 then
+            local classified=adapter.trajectory({hexes={h},from=previous})
+            if classified.status~="ok" then return fail("ricochet terrain or edge unknown",classified) end
+            local entry=classified.trajectory[1]
+            local occupant
+            for guid,hex in pairs(panel.adapter.positions) do
+                if hex==h then
+                    if occupant then return fail("ricochet stacked target requires stack allocation",h) end
+                    occupant=guid
+                end
+            end
+            if occupant and not entry.shadow then
+                if not targets[h] or targets[h]~=occupant then return fail("ricochet actual target missing from frozen targets",h) end
+                entry.target_guid=occupant
+            else entry.empty=occupant==nil end
+            if distance==3 and (not entry.target_guid or entry.shadow) then return fail("initial ricochet target missing",h) end
+            entries[#entries+1]=entry
+            if entry.stops_ricochet then break end
+        end
+        previous=h
+    end
+    if #entries==0 then return fail("ricochet trajectory outside map") end
+    local rec=copy(d);rec.supply=nil;rec.fire_row=d.guid;rec.ranges=range;rec.printed_fire=values.medium;rec.firing_points=st.strength
+    rec.artillery={source_guid=ammo.source_guid,supply=ammo.supply}
+    rec.ricochet={trajectory=entries,values=values,distance_start=3,direction=rc.direction,evidence=rc.evidence}
+    return {ok=true,shooter=rec,row={mode="printed"}}
+end
 function M.recipeWithArtillery(api,panel,spec)
     if not panel or type(spec)~="table" or type(spec.shooters)~="table" then return fail("title_fire_inputs_missing") end
     local infantry,guns={},{}
@@ -249,15 +313,27 @@ function M.recipeWithArtillery(api,panel,spec)
     if not prepared.ok then return prepared end
     local out=prepared.spec
     local targets={}
-    for _,target in ipairs(out.targets) do local st=panel:unitState(target.guid);targets[st.hex]=true end
+    for _,target in ipairs(out.targets) do local st=panel:unitState(target.guid);targets[st.hex]=target.guid end
     local usedTargets={}
     for _,shooter in ipairs(infantry) do usedTargets[shooter.target_hex]=true end
     for _,d in ipairs(guns) do
         if not targets[d.target_hex] or usedTargets[d.target_hex] then return fail("combined_artillery_fire_requires_18_5_resolver",d.guid) end
-        usedTargets[d.target_hex]=true
-        local preparedGun=M.artilleryParticipant(api,panel,d)
+        local preparedGun
+        if d.ricochet then
+            preparedGun=M.ricochetParticipant(api,panel,d,spec.map or api.newTitleMap(spec.edge_review),targets)
+        else
+            preparedGun=M.artilleryParticipant(api,panel,d)
+        end
         if not preparedGun.ok then return preparedGun end
         local rec=preparedGun.shooter
+        if rec.ricochet then
+            for _,entry in ipairs(rec.ricochet.trajectory) do
+                if entry.target_guid then
+                    if usedTargets[entry.hex] then return fail("intersecting ricochet paths require combined ledger",entry.hex) end
+                    usedTargets[entry.hex]=true
+                end
+            end
+        else usedTargets[d.target_hex]=true end
         out.shooters[#out.shooters+1]=rec
         out.inject.fire_value.rows[d.guid]=preparedGun.row
     end

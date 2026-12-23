@@ -1477,6 +1477,7 @@ function M:onButtonClick(playerColor, value, buttonId)
         if not batch or batch.id~=subject.fire_phase_id or batch.stage~="presented" then
             return fail("fire phase panel no longer active")
         end
+        if batch.positionSnapshot and not equalValue(batch.positionSnapshot,self.adapter.positions) then return fail("trajectory occupancy changed") end
         for guid,st in pairs(batch.expected or {}) do
             if not equalValue(st,self.units[guid]) then return fail("fire snapshot changed; cancel and redeclare",{guid=guid}) end
             if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then

@@ -504,6 +504,9 @@ return function(dice, night, policy, tts, bundle)
     function api.resolveFireAttack(player,shot)
         return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery)
     end
+    function api.resolveRicochetAttack(player,shot)
+        return api.fireFlow.ricochet(api,api.panelRuntime,player,shot)
+    end
     function api.presentFirePhase()
         return api.fireFlow.present(api.shooting,api.panelRuntime)
     end
