@@ -253,10 +253,9 @@ function M.presentExchange(api,panel,player,spec)
     for _,role in ipairs({"attacker","defender"}) do
         if not rolls[role] or not equal(rolls[role].postExpected or rolls[role].expected,expected) then return fail("both unchanged assault fire roll receipts required") end
     end
-    local ft=api.title_fire_tables
-    local combat,defense=ft.combat(api.table("anxxx.fire_combat")),ft.defense(api.table("moscowa.fire_defense"))
-    local density=ft.density(api.table("anxxx.fire_roll_mods"),math.max(a.strength,b.strength))
-    if not combat.ok or not defense.ok or not density.ok then return fail("proofread ordinary assault tables missing") end
+    local tables=api.title_fire_tables.assaultLookups(api,expected)
+    if not tables.ok then return tables end
+    local combat,defense,density=tables.combat,tables.defense,tables.density
     if a.strength>9 or b.strength>9 then return fail("dense assault requires special fire defense") end
     local map=spec.map or api.newTitleMap()
     if not map or type(map.terrain)~="function" then return fail("assault map unavailable") end
@@ -278,8 +277,8 @@ function M.presentExchange(api,panel,player,spec)
         targets[#targets+1]={hex=st.hex,side=side.role,personnel={"infantry"},formation=st.formation,
             terrain=terrain.terrain,facing=side.facing,strength=st.strength,stack={unit}}
         if rolls[side.role].result.fire then
-            local v=ft.fireValue(api.table("moscowa.fire_effect"),api.table("anxxx.fire_value"),st)
-            if not v.ok then return v end
+            local v=tables.values[side.guid]
+            if not v or not v.ok then return fail("assault fire value missing") end
             local rowValue=copy(v.row)
             local shoot=copy(unit)
             if rowValue.mode=="multiplier" then rowValue.multiplier=rowValue.multiplier*side.check.fire_multiplier
