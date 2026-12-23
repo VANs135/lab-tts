@@ -1060,6 +1060,9 @@ function M:present(subject, opts)
             writeback = self.pendingWriteback,
         })
     end
+    if self.fireBatch and self.fireBatch.pendingMorale then
+        return fail("fire morale decision pending")
+    end
     local isViolation = subject.kind == "over_mp" or subject.kind == "over_stack"
     local action = subject
     if isViolation then
@@ -1362,7 +1365,20 @@ function M:_runWriteback(entry)
     entry.complete = true
     entry.error = nil
     if entry.action and entry.action.fire_phase_id and self.fireBatch
-        and self.fireBatch.id==entry.action.fire_phase_id then self.fireBatch.stage="applied" end
+        and self.fireBatch.id==entry.action.fire_phase_id then
+        self.fireBatch.stage="applied"
+        self.fireBatch.postExpected={}
+        self.fireBatch.moraleSettled={}
+        for guid in pairs(self.fireBatch.expected) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
+    end
+    if entry.action and entry.action.fire_morale and self.fireBatch
+        and self.fireBatch.id==entry.action.fire_morale_batch then
+        local record=entry.action.fire_morale
+        self.fireBatch.moraleSettled=self.fireBatch.moraleSettled or {}
+        self.fireBatch.moraleSettled[record.event_id]=deepcopy(record)
+        self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        self.fireBatch.pendingMorale=nil
+    end
     if not entry.undoRecorded then
         entry.undoRecorded = true
         self.undoStack[#self.undoStack + 1] = {
@@ -1430,6 +1446,20 @@ function M:onButtonClick(playerColor, value, buttonId)
             for other,hex in pairs(self.adapter.positions) do
                 if other~=guid and hex==st.hex then return fail("fire snapshot stack changed",{guid=guid}) end
             end
+        end
+    end
+    if kind=="action" and subject.fire_morale and not subject.decision then
+        local batch=self.fireBatch
+        local record=subject.fire_morale
+        if not batch or batch.id~=subject.fire_morale_batch or batch.stage~="applied"
+            or not equalValue(batch.pendingMorale,record) or not equalValue(self.units[record.guid],record.expected) then
+            return fail("fire morale snapshot changed")
+        end
+        if not self.adapter or not self.adapter.positions or self.adapter.positions[record.guid]~=record.expected.hex then
+            return fail("fire morale position changed")
+        end
+        for other,hex in pairs(self.adapter.positions) do
+            if other~=record.guid and hex==record.expected.hex then return fail("fire morale stack changed") end
         end
     end
     local rawValue = tostring(event.value or "")
@@ -1543,6 +1573,10 @@ function M:undoLast()
     if before.action and before.action.fire_phase_id and (not self.fireBatch or self.fireBatch.id~=before.action.fire_phase_id) then
         return fail("fire phase history changed; cannot undo earlier phase")
     end
+    if self.fireBatch and self.fireBatch.pendingMorale then return fail("finish pending fire morale before undo") end
+    if before.action and before.action.fire_morale and (not self.fireBatch or self.fireBatch.id~=before.action.fire_morale_batch) then
+        return fail("fire morale history changed; cannot undo earlier phase")
+    end
     local failures = {}
     -- A panel undo must not silently undo a newer move (whose physical
     -- position and movement log it does not own). An interrupted undo may
@@ -1636,7 +1670,8 @@ function M:undoLast()
         self.current = {
             kind = "action",
             action = deepcopy(before.action),
-            effects = self.current and self.current.effects or nil,
+            effects = (before.action.fire_phase_id or before.action.fire_morale) and deepcopy(before.action.effects)
+                or (self.current and self.current.effects or nil),
             effectsFunc = self.current and self.current.effectsFunc or nil,
         }
     else
@@ -1652,7 +1687,17 @@ function M:undoLast()
     end
     self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
     table.remove(self.undoStack)
-    if before.action and before.action.fire_phase_id and self.fireBatch then self.fireBatch.stage="presented" end
+    if before.action and before.action.fire_phase_id and self.fireBatch then
+        self.fireBatch.stage="presented"
+        self.fireBatch.postExpected=nil
+        self.fireBatch.moraleSettled=nil
+    end
+    if before.action and before.action.fire_morale and self.fireBatch then
+        local record=before.action.fire_morale
+        self.fireBatch.moraleSettled[record.event_id]=nil
+        self.fireBatch.pendingMorale=deepcopy(record)
+        self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+    end
     self.result = self:_computeResult()
     if self.current then
         self:renderCurrent()

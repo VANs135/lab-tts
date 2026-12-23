@@ -530,6 +530,12 @@ local function dropAt(instance,player,hex)
     regObjects[regGuid]._world=worldAt(hex)
     return instance:onDrop(player,regObjects[regGuid])
 end
+local deadAdapter=newRuleAdapter()
+deadAdapter.ruleUnits[regGuid].points=0
+assert(deadAdapter:declareMove("FR",{id="dead-unit",guid=regGuid,side="FR"}).ok)
+local deadMove=dropAt(deadAdapter,"FR",nextHex)
+assert(not deadMove.ok and deadMove.reason=="destroyed_unit_cannot_move")
+assert(deadAdapter.positions[regGuid]==start and deadAdapter.ruleUnits[regGuid].remaining_mp==3)
 known=false
 local unknownRule=dropAt(ruleAdapter,"FR",nextHex)
 assert(not unknownRule.ok and unknownRule.kind=="missing")

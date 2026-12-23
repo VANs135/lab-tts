@@ -131,3 +131,7 @@ python -m unittest discover -s tests -p "test_*.py"
 python tools/build.py --title moscowa
 lua tests/run.lua
 ```
+
+## 射击后士气交接
+
+同时射击损失面板完成后，普通单算子步兵的伤亡士气事件可通过 `LAB.presentFireMorale(playerColor, {event_id=..., dice=..., context_reviewed=true, evidence=..., modifiers={{source=...,value=...}}})` 提交。检定事件来自 `LAB.presentFirePhase().followups.morale`；调用方必须核实除伤亡与当前混乱/PGD状态外适用的其他士气修正，明确没有额外修正时传空列表并记录依据。掷骰、检查结果与修正被锁定，只有该方确认面板才回写士气状态；重复提交、存档、重试及撤销不重掷。缺少资料、算子状态变化、非空射击结果位移/变阵、已消灭算子和多算子堆叠不自动结算。未完成的必要士气或非空射击结果移位记录阻止开启新的射击环节。兵力为零的步炮算子不得执行规则移动；实体移除、特殊结果位移、整堆叠检定与环境修正自动获取尚待接入。

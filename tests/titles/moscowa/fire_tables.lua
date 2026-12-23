@@ -22,7 +22,7 @@ local a,b="synthetic-fr","synthetic-ru"
 local h1,h2="010.010","011.011"
 local function unit(side,hex,group,class)
     return {id=side,arm="infantry",side=side,hex=hex,formation="line",facing="E",state="good",
-        points=5,strength=5,base=5,echelon="battalion",morale=20,remaining_mp=4,
+        points=5,strength=5,base=5,echelon="battalion",morale=33,remaining_mp=4,
         fire_group=group,fire_class=class,printed_fire=8,first_fire_used=false,in_assault=false,assault_target=false}
 end
 local ua=unit("FR",h1,"法国","线列步兵、工兵")
@@ -34,10 +34,18 @@ local cv=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_val
 assert(cv.ok and cv.printed_fire==4)
 one.fire_class="unknown"
 assert(not ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),one).ok)
-local ad=LAB.installAdapter({ruleUnits={[a]=ua,[b]=ub},positions={[a]=h1,[b]=h2},validateObjects=false})
-local panel=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},
-    runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
-        show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+local failGuid
+local function install()
+    local ad=LAB.installAdapter({ruleUnits={[a]=ua,[b]=ub},positions={[a]=h1,[b]=h2},validateObjects=false})
+    local panel=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},
+        runtime={applyUnit=function(guid)
+            if guid==failGuid then return {ok=false,reason="fictional host failure"} end
+            return {ok=true}
+        end,setXml=function()return {ok=true}end,show=function()return {ok=true}end,
+            hide=function()return {ok=true}end,broadcast=function()end}})
+    return ad,panel
+end
+local ad,panel=install()
 local spec={id="title-proofread",finish_side="FR",map={terrain=function()return {terrain="Clear",sub=""}end},
     shooters={{guid=a,target_hex=h2,facing="front",direction="front",arc={"front"}},
         {guid=b,target_hex=h1,facing="front",direction="front",arc={"front"}}},
@@ -54,4 +62,54 @@ local shown=LAB.presentFirePhase()
 assert(shown.ok and shown.losses==2)
 assert(labPanelClick("Blue","fire-title-proofread|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[a].strength==4 and ad.ruleUnits[b].strength==4)
-print("PASS production 576 fire cells, density/defense/line cap, actual title fire through bundled panel")
+-- The proofread ordinary fire table has losses and no state/formation shifts.
+-- Resolve morale only after that simultaneous loss panel, with explicit context.
+local events={}
+for index,check in ipairs(shown.followups.morale) do
+    assert(check.required and #check.check_units==1)
+    events[check.check_units[1]]={id=check.event_id,index=index}
+end
+assert(events[a] and events[b])
+local nextSpec={id="next",finish_side="FR",shooters={{}},targets={{}},inject={}}
+assert(LAB.beginFirePhase(nextSpec).reason=="fire_followups_pending")
+local function request(guid,roll)
+    return {event_id=events[guid].id,dice=roll,context_reviewed=true,
+        evidence="fictional ordinary daytime isolated counter, no extra modifiers",modifiers={}}
+end
+local ra=request(a,11)
+assert(not LAB.presentFireMorale("Red",ra).ok)
+assert(not LAB.presentFireMorale("Blue",{event_id=ra.event_id,dice=11}).ok)
+local startedMorale=LAB.presentFireMorale("Blue",ra)
+assert(startedMorale.ok,startedMorale.reason)
+assert(startedMorale.result.results[1].outcome=="fail")
+assert(ad.ruleUnits[a].state=="good") -- only confirmation writes the result
+assert(LAB.presentFireMorale("Blue",ra).duplicate)
+assert(not LAB.presentFireMorale("Blue",request(a,66)).ok)
+local saved=onSave()
+dofile("dist/moscowa/Global.lua")
+ad,panel=install()
+assert(onLoad(saved).ok)
+local click="fire-morale-title-proofread-"..events[a].index.."|option:apply"
+assert(not labPanelClick("Red",click,"labBtn1").ok)
+failGuid=a
+local failed=labPanelClick("Blue",click,"labBtn1")
+assert(failed.ok and failed.retry and not failed.writeback.ok)
+assert(panel.fireBatch.pendingMorale and ad.ruleUnits[a].state=="good")
+failGuid=nil
+assert(panel:retryWriteback().ok)
+assert(ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].strength==4)
+assert(panel.fireBatch.moraleSettled[ra.event_id].result.dice==11)
+assert(LAB.presentFireMorale("Blue",ra).duplicate)
+assert(not LAB.presentFireMorale("Blue",request(a,66)).ok)
+assert(panel:undoLast().ok)
+assert(ad.ruleUnits[a].state=="good" and panel.fireBatch.pendingMorale)
+assert(not LAB.presentFireMorale("Blue",request(a,66)).ok)
+assert(labPanelClick("Blue",click,"labBtn1").writeback.ok)
+assert(ad.ruleUnits[a].state=="disorder")
+local rb=request(b,66)
+local passed=LAB.presentFireMorale("Red",rb)
+assert(passed.ok and passed.result.results[1].outcome=="pass")
+assert(labPanelClick("Red","fire-morale-title-proofread-"..events[b].index.."|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[b].state=="good")
+assert(LAB.beginFirePhase(nextSpec).reason~="fire_followups_pending")
+print("PASS production 576 fire cells, density/defense/line cap, actual title fire through bundled panel, morale save/retry/undo and no skipped followups")
