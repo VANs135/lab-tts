@@ -199,7 +199,10 @@ local function charge(panel,id)
     local rider,target=panel:unitState(d.request.guid),panel:unitState(d.request.target)
     local outcome=panel.ruleReceipts[key(id,"outcome")]
     local bounce=panel.ruleReceipts[key(id,"bounce-morale")]
+    local bounceRout=panel.ruleReceipts[key(id,"bounce-rout")]
     local surrendered=outcome and outcome.result.surrender_guid
+    local pursuit=panel.ruleReceipts[key(id,"pursuit")]
+    local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
     local function validSurrender(guid,st)
         return st and st.strength==0 and st.points==0
             and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and single(panel,guid,st))
@@ -207,7 +210,7 @@ local function charge(panel,id)
     local riderValid
     if surrendered==d.request.guid then
         riderValid=validSurrender(d.request.guid,rider) and rider.charge_active==false and rider.charge_contact==false
-    elseif outcome and outcome.result.rout_guid==d.request.guid then
+    elseif (outcome and outcome.result.rout_guid==d.request.guid) or bounceRout then
         riderValid=rider and rider.strength>0 and rider.points==rider.strength and rider.state=="pgd" and rider.formation=="pgd"
             and rider.readiness=="ready" and rider.charge_active and rider.charge_contact and not rider.charge_flipped
             and single(panel,d.request.guid,rider)
@@ -215,7 +218,7 @@ local function charge(panel,id)
         riderValid=eligibleRider(rider,outcome~=nil or bounce~=nil) and rider.charge_active and single(panel,d.request.guid,rider)
     end
     local targetValid
-    if surrendered==d.request.target then
+    if surrendered==d.request.target or pursuitEliminated==d.request.target then
         targetValid=validSurrender(d.request.target,target) and target.charge_targeted==false
     else
         targetValid=single(panel,d.request.target,target)
@@ -303,20 +306,22 @@ function M.chargeStatus(api,panel,id)
         local regroup=panel.ruleReceipts[key(id,"regroup")]
         local latest=regroup or pursuit or recall or advance or outcome
         local post=latest.postExpected or latest.expected
-        local surrendered=outcome.result.surrender_guid
+        local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
+        local surrendered=outcome.result.surrender_guid or pursuitEliminated
+        local removalSource=pursuitEliminated and pursuit or outcome
         local removed=false
         if surrendered then
             local st=panel:unitState(surrendered)
             local receipt=panel.ruleReceipts["eliminate-"..surrendered]
             if st.removed then
-                if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[surrendered],outcome.postExpected[surrendered])
+                if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[surrendered],removalSource.postExpected[surrendered])
                     or not equal(receipt.postExpected[surrendered],st) then return fail("charge surrender removal receipt missing") end
                 removed=true
             elseif receipt then return fail("charge surrender removal snapshot changed") end
         end
         if not (removed and surrendered==d.request.guid) and not equal(rider,post[d.request.guid]) then return fail("charge result snapshot changed") end
         if not (removed and surrendered==d.request.target) and not equal(target,post[d.request.target]) then return fail("charge result snapshot changed") end
-        if surrendered and not removed then return {ok=true,stage="surrender_removal",guid=surrendered,result=copy(outcome.result)} end
+        if surrendered and not removed then return {ok=true,stage=pursuitEliminated and "pursuit_removal" or "surrender_removal",guid=surrendered,result=copy(removalSource.result)} end
         local stage
         if outcome.result.code=="AS" then stage="finish"
         elseif outcome.result.code=="DS" then stage=regroup and "finish" or advance and "regroup" or "advance"
@@ -326,10 +331,11 @@ function M.chargeStatus(api,panel,id)
     local bounceMove=panel.ruleReceipts[key(id,"bounce-move")]
     local bounceMorale=panel.ruleReceipts[key(id,"bounce-morale")]
     if bounceMove then
-        local latest=bounceMorale or bounceMove
+        local bounceRout=panel.ruleReceipts[key(id,"bounce-rout")]
+        local latest=bounceRout or bounceMorale or bounceMove
         local post=latest.postExpected or latest.expected
         if not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge bounce snapshot changed") end
-        return {ok=true,stage=bounceMorale and (bounceMorale.result.passed and "finish" or "bounce_rout_pending") or "bounce_morale",result=copy(latest.result)}
+        return {ok=true,stage=bounceRout and "finish" or bounceMorale and (bounceMorale.result.passed and "finish" or "bounce_rout_pending") or "bounce_morale",result=copy(latest.result)}
     end
     local moved=panel.ruleReceipts[key(id,"move")]
     if not moved then return {ok=true,stage="charge_movement",stages=copy(d.result.stages)} end
@@ -612,6 +618,79 @@ function M.presentBounceMorale(api,panel,player,spec)
         options={{id="apply",label=passed and "弹回检定通过，陷入混乱；不能集结" or "锁定失败检定，等待严重混乱溃退处理"}},
         rule_commit={kind="cavalry_bounce_morale",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}},
         effects={units=patches,log="骑兵弹回士气 "..spec.id.." "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 19.9.3 and glossary 24.0: failed bounce spends the full PGD
+-- allowance (12.12.2) minus the *actual* preceding bounce expenditure.
+-- The author module supplies the locked morale result, but its rout_mp
+-- adds a third of the printed rate; use the already verified formation
+-- allowance instead and expose both quantities. Nonintegral bounce
+-- rounding is deliberately still rejected by presentBounceMove.
+function M.presentBounceRout(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed bounce rout context required") end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong bounce rout player") end
+    local id=key(spec.id,"bounce-rout")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=true}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    local moved=panel.ruleReceipts[key(spec.id,"bounce-move")]
+    local morale=panel.ruleReceipts[key(spec.id,"bounce-morale")]
+    if not status.ok or status.stage~="bounce_rout_pending" or not moved or not morale or morale.result.passed or morale.result.rule.state~="pgd" then
+        return fail("confirmed failed bounce morale required")
+    end
+    local printed=rider.printed_movement
+    local spent=moved.result.path.total_cost
+    if type(printed)~="number" or printed<=0 or printed%3~=0 or spent~=printed/3 or spent~=moved.result.budget then
+        return fail("verified integral preceding bounce expenditure required")
+    end
+    local allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
+    if allowance.status~="ok" or allowance.allowance<=spent then return fail("bounce rout allowance unresolved",allowance) end
+    local budget=allowance.allowance-spent
+    local expected=board(panel);local zones=zoneSources(panel,rider,spec.zones)
+    if not expected or not zones then return fail("bounce rout occupancy or influence missing") end
+    local enemies={}
+    for guid,u in pairs(expected) do
+        local arm=u.arm or u.kind
+        if u.side~=rider.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+            if type(u.strength)~="number" then return fail("enemy strength missing") end
+            if u.strength>0 then enemies[#enemies+1]={id=guid,hex=u.hex,kind=arm} end
+        end
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,rider);if not ctx.ok then return ctx end
+    local mover=copy(rider);mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
+    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=rider.hex,mode="rout",use_all_mp=true,
+        remaining_mp=budget,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance})
+    if planned.status~="ok" then return fail(planned.reason or "bounce rout unresolved",planned) end
+    if planned.removed or planned.remaining_mp~=0 or planned.retreated_hexes==0 or planned.retreat_loss>=rider.strength then
+        return fail("bounce rout removal or incomplete budget requires dedicated resolver",planned)
+    end
+    for _,hex in ipairs(planned.path) do
+        local nearest
+        for _,enemy in ipairs(enemies) do
+            local n=distance(hex,enemy.hex);if not n then return fail("bounce rout distance missing") end
+            nearest=not nearest and n or math.min(nearest,n)
+        end
+        if not nearest or nearest>=15 then return fail("bounce rout seeking cover requires dedicated resolver",hex) end
+    end
+    for index,choice in ipairs(spec.choices) do if planned.path[index+1]~=choice then return fail("bounce rout choice mismatch") end end
+    for index=2,#planned.path do
+        for guid,u in pairs(expected) do if guid~=d.request.guid and u.hex==planned.path[index] then return fail("bounce rout occupied hex requires stack resolver",planned.path[index]) end end
+    end
+    local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
+        stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
+    if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce rout loss allocation unresolved",allocated) end
+    local result={status="ok",budget=budget,printed=printed,bounce_spent=spent,full_allowance=allowance,author_rout_mp=morale.result.rule.rout_mp,
+        budget_basis="12.12.2/19.9.3/24.0",path=planned,allocation=allocated}
+    local action=panel.session.newAction({id=id,step="cavalry_bounce_rout",side=rider.side,options={{id="apply",label="落实失败弹回后的PGD溃退"}},
+        rule_commit={kind="cavalry_bounce_rout",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+            position_moves={[d.request.guid]={from=rider.hex,to=planned.final_hex}}},
+        effects={units={{guid=d.request.guid,hex=planned.final_hex,strength=rider.strength-planned.retreat_loss,
+            state="pgd",formation="pgd",facing={all_around=true},remaining_mp=0}},log="骑兵弹回失败溃退 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -999,11 +1078,14 @@ function M.presentPursuit(api,panel,player,spec)
             end
             if not step then return why end
             steps[#steps+1]=step;current=to
-            if cavalryZone(current) then break end
+            -- 19.11.1: stop on the first actual pursuit hex that exhausts
+            -- the target's strength, not at the originally planned maximum.
+            -- Reuse the author rule's cumulative light bonus (only once).
+            rule=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,max_hexes=#steps,target_strength=target.strength})
+            if rule.status~="ok" or rule.hexes~=#steps then return fail("pursuit rule unresolved",rule) end
+            if rule.losses>=target.strength or cavalryZone(current) then break end
         end
-        if #steps==0 then return fail("pursuit path unresolved") end
-        rule=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,max_hexes=#steps,target_strength=target.strength})
-        if rule.status~="ok" or rule.hexes~=#steps or rule.losses>=target.strength then return fail("pursuit loss elimination requires dedicated resolver",rule) end
+        if #steps==0 or not rule then return fail("pursuit path unresolved") end
     end
     local losses=rule and rule.losses or 0
     local targetAfter=target.strength
@@ -1015,13 +1097,16 @@ function M.presentPursuit(api,panel,player,spec)
     end
     local moves={};if current~=rider.hex then moves[d.request.guid]={from=rider.hex,to=current} end
     ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
-    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current}
+    local eliminated=targetAfter==0
+    local targetPatch={guid=d.request.target,strength=targetAfter}
+    if eliminated then targetPatch.charge_targeted=false end
+    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     if #opportunity.consumed>0 then receipt.consumed_receipts=copy(opportunity.consumed) end
     local action=panel.session.newAction({id=id,step="cavalry_charge_pursuit",side=rider.side,
-        options={{id="apply",label="落实追击"}},rule_commit=receipt,
-        effects={units={{guid=d.request.guid,hex=current},{guid=d.request.target,strength=targetAfter}},log="骑兵追击结算 "..spec.id}})
+        options={{id="apply",label=eliminated and "落实追击全灭，等待实体移除" or "落实追击"}},rule_commit=receipt,
+        effects={units={{guid=d.request.guid,hex=current},targetPatch},log="骑兵追击结算 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -1071,7 +1156,8 @@ function M.presentFinish(api,panel,player,spec)
     local id=key(spec.id,"finish")
     local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
     local attackerSurrender=outcome and outcome.result.code=="AS"
-    local defenderSurrender=outcome and outcome.result.code=="DS"
+    local pursuit=panel.ruleReceipts[key(spec.id,"pursuit")]
+    local defenderSurrender=(outcome and outcome.result.code=="DS") or (pursuit and pursuit.result.eliminated_guid==d.request.target)
     if (attackerSurrender and spec.marker_flipped) or (not attackerSurrender and not spec.marker_flipped) then
         return fail("actual marker required for surviving rider; no marker for removed rider")
     end
@@ -1089,7 +1175,8 @@ function M.presentFinish(api,panel,player,spec)
         expected={[d.request.target]=target}
     else
         local chargedUnit=normalized(d.request.guid,rider)
-        if outcome and outcome.result.rout_guid==d.request.guid then
+        local bouncedRout=panel.ruleReceipts[key(spec.id,"bounce-rout")]
+        if (outcome and outcome.result.rout_guid==d.request.guid) or bouncedRout then
             -- The author's readiness calculation describes the charge just completed,
             -- not the now-PGD counter's ability to initiate a new charge.
             local original=d.postExpected[d.request.guid]
@@ -1099,7 +1186,7 @@ function M.presentFinish(api,panel,player,spec)
         result=api.cavalry.completeCharges({phase=d.request.turn_id,units={{unit=chargedUnit,
             melee=not d.request.keep_readiness,charge_kind={cavalry=true}}}})
         if result.status~="ok" or #result.updates~=1 then return fail("charge readiness unresolved",result) end
-        if outcome and outcome.result.rout_guid==d.request.guid then result.formation_basis="confirmed_original_charge" end
+        if (outcome and outcome.result.rout_guid==d.request.guid) or bouncedRout then result.formation_basis="confirmed_original_charge" end
         patches={{guid=d.request.guid,readiness=result.updates[1].to,charge_flipped=true,charge_active=false,charge_contact=false}}
         expected={[d.request.guid]=rider}
         if not defenderSurrender then patches[#patches+1]={guid=d.request.target,charge_targeted=false};expected[d.request.target]=target end
