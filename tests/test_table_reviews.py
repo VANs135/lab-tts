@@ -68,6 +68,7 @@ class TableReviewPersistence(unittest.TestCase):
         self.assertEqual(len(before["tables"]), 46)
         self.assertEqual(sum("sha256" in t["source"] for t in before["tables"]), 45)
         docs = {entry["id"]: self.table(entry["id"]) for entry in before["tables"]}
+        self.assert_mirrors()  # committed SQLite, not only the regenerated copy
         self.build()
         after = read(self.root / "index.json")
         self.assertEqual(before["status"], after["status"])
@@ -114,4 +115,12 @@ class TableReviewPersistence(unittest.TestCase):
                                   "evidence": "TEST ONLY", "changes": []}}
         write(self.manifest, data)
         self.assertIn("unverified source", self.build(ok=False).stderr)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_different_local_original_rejected_before_output_changes(self):
+        before = self.snapshot()
+        raw = self.root / self.table(SQUARE)["source"]["raw"]
+        raw.parent.mkdir(exist_ok=True)
+        raw.write_bytes(b"synthetic wrong original")
+        self.assertIn("original SHA-256 differs", self.build(ok=False).stderr)
         self.assertEqual(self.snapshot(), before)
