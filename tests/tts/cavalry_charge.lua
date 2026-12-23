@@ -1,21 +1,23 @@
 -- Real packaged author cavalry module drives a single ordinary line charge,
 -- with actual board zone/path validation and explicit defender resistance.
 dofile("dist/moscowa/Global.lua")
-local a,b="charge-light","charge-target"
+local a,b,c="charge-light","charge-target","charge-third-cavalry"
 local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
     radius=70.14805770653952,half=60.75,colMin=1,colMax=68,rowMin=0,rowMax=120,edgeTolerance=0.75}
 local h0="010.010"
 local h1=LAB.coords.neighbor(h0,"SE",grid)
 local h2=LAB.coords.neighbor(h1,"SE",grid)
+local h3=LAB.coords.neighbor(h2,"SE",grid)
+local hc=LAB.coords.neighbor(h3,"NE",grid)
 local function world(hex)
     local c=LAB.coords.hexCenter(hex,grid);return {x=c.x,z=c.y,y=1}
 end
 local anchors={}
 for _,hex in ipairs({"006.010","040.005","025.090"}) do anchors[#anchors+1]={hex=hex,world=world(hex)} end
-local objects={[a]={position=world(h0)},[b]={position=world(h2)}}
+local objects={[a]={position=world(h0)},[b]={position=world(h2)},[c]={position=world(hc)}}
 local function rider()
     return {id=a,arm="cavalry",side="FR",hex=h0,formation="line",facing={front={"SE","NE"}},state="good",
-        readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",lance="-",
+        nationality="法国",readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",lance="-",
         charge_flipped=false,charge_active=false,charge_contact=false,in_assault=false,assault_target=false}
 end
 local function target()
@@ -23,8 +25,15 @@ local function target()
         strength=5,points=5,base=5,echelon="battalion",morale=33,charge_targeted=false,in_assault=false,assault_target=false,
         fire_group="俄国",fire_class="火枪兵",printed_fire=8,printed_melee=10,first_fire_used=false}
 end
-local function install()
-    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=h0,[b]=h2},ruleUnits={[a]=rider(),[b]=target()},validateObjects=false,
+local function install(third,winningRider)
+    local positions,units={[a]=h0,[b]=h2},{[a]=rider(),[b]=target()}
+    if winningRider then units[a].printed_melee=40 end
+    if third then
+        positions[c]=hc
+        units[c]={id=c,arm="cavalry",side="RU",hex=hc,formation="line",facing="SW",state="good",strength=4,points=4,base=4,echelon="regiment",
+            cavalry_class="heavy",readiness="ready",printed_movement=12,nationality="俄罗斯"}
+    end
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
         applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,show=function()return {ok=true}end,
@@ -171,6 +180,94 @@ assert(p:undoLast().ok)
 assert(LAB.cavalryChargeStatus(id).stage=="finish" and ad.ruleUnits[a].readiness=="ready")
 assert(labPanelClick("Blue",finished.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.cavalryChargeStatus(id).stage=="complete")
+-- Win an ordinary frontal charge; no defensive shift and stronger fictional
+-- horse counter. Select a DD2/3 cell from the real melee matrix after fire.
+local function confirm(player,shown)
+    assert(shown.ok,shown.reason)
+    assert(labPanelClick(player,shown.action_id.."|option:apply","labBtn1").writeback.ok)
+end
+local function win(id,third)
+    ad,p=install(third,true);start(id)
+    local r={id=id,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional",modifiers={}}
+    confirm("Red",LAB.presentCavalryResist("Red",r))
+    confirm("Red",LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=oneLoss,context_reviewed=true,
+        evidence="fictional frontal defensive fire",additional_dice_shift=0,map=map}))
+    local o=LAB.cavalry.odds({attacker_melee=16,defender_melee=10,column_shift=0,columns=LAB.assaultMeleeTable.columns})
+    local winning
+    for tens=1,6 do for ones=1,6 do
+        local die=tens*10+ones
+        local shifted=LAB.fire.shift_dice(die,-6)
+        local cell=shifted and LAB.assaultMeleeTable.rows[shifted][o.column]
+        if cell and type(cell.code)=="string" and cell.code:match("^DD[23]$") then winning=die end
+    end end
+    assert(winning,"ordinary win DD2/3 required")
+    local m={id=id,dice=winning,context_reviewed=true,evidence="fictional frontal day charge",target_direction="front",time_of_day="day",leader_modifier=0}
+    local hit=LAB.presentCavalryMelee("Blue",m)
+    assert(hit.ok and hit.result.code:match("^DD[23]$"),hit.reason or (hit.result and hit.result.code))
+    confirm("Blue",hit)
+    local rs={id=id,context_reviewed=true,evidence="fictional open retreat path",choices={},zones={{guid=a,hex=h2}},harassment_clear=true,map=retreatMap}
+    local wr=LAB.presentCavalryOutcome("Red",rs)
+    for _=1,8 do
+        if wr.ok then break end
+        assert(wr.detail and wr.detail.options and #wr.detail.options>0,wr.reason)
+        local choices={}
+        for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+        local straight=LAB.coords.neighbor(wr.detail.path[#wr.detail.path],"SE",grid)
+        local chosen=wr.detail.options[1].next_hex
+        for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+        choices[#choices+1]=chosen;rs.choices=choices;wr=LAB.presentCavalryOutcome("Red",rs)
+    end
+    confirm("Red",wr)
+    assert(wr.result.path.path[2]==h3 and ad.ruleUnits[b].strength==4)
+    assert(LAB.cavalryChargeStatus(id).stage=="advance")
+    local adv={id=id,context_reviewed=true,evidence="fictional verified no reactions on advance",zones={},charge_zone_clear=true,map=retreatMap}
+    assert(not LAB.presentCavalryAdvance("Red",adv).ok)
+    confirm("Blue",LAB.presentCavalryAdvance("Blue",adv))
+    assert(ad.positions[a]==h2 and ad.ruleUnits[a].state=="disorder" and LAB.cavalryChargeStatus(id).stage=="recall")
+end
+local winId="charge-win-recalled"
+win(winId,false)
+local recall={id=winId,context_reviewed=true,evidence="fictional verified French non-guard",zones={},charge_zone_clear=true,
+    attempt_recall=true,recall_die=2,nationality="法国",recall_group="法国及其盟友（除了萨克森）",guard=false,map=retreatMap}
+local stopped=LAB.presentCavalryRecall("Blue",recall)
+assert(stopped.ok and stopped.result.recalled,stopped.reason)
+confirm("Blue",stopped)
+assert(LAB.cavalryChargeStatus(winId).stage=="regroup")
+assert(LAB.presentCavalryRecall("Blue",recall).duplicate)
+local regroup={id=winId,context_reviewed=true,evidence="fictional verified voluntary regroup",zones={},charge_zone_clear=true,
+    path={h3},map=retreatMap}
+local grouped=LAB.presentCavalryRegroup("Blue",regroup)
+assert(grouped.ok and grouped.result.rules.mp_spent==1)
+confirm("Blue",grouped)
+assert(ad.positions[a]==h3)
+assert(LAB.cavalryChargeStatus(winId).stage=="finish")
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=winId,marker_flipped=true,evidence="fictional physical marker"}))
+assert(LAB.cavalryChargeStatus(winId).stage=="complete")
+-- Failed recall is durable and cannot be rerolled. The first retreat step
+-- enters enemy cavalry influence, thus pursuit stops there, with light bonus.
+local followId="charge-win-pursuit"
+win(followId,true)
+recall.id=followId;recall.recall_die=6;recall.zones={{guid=c,hex=h3}}
+local unsuccessful=LAB.presentCavalryRecall("Blue",recall)
+assert(unsuccessful.ok and not unsuccessful.result.recalled,unsuccessful.reason)
+confirm("Blue",unsuccessful)
+assert(LAB.cavalryChargeStatus(followId).stage=="pursuit")
+recall.recall_die=2
+assert(not LAB.presentCavalryRecall("Blue",recall).ok)
+local chase={id=followId,context_reviewed=true,evidence="fictional checked cavalry zone",zones={{guid=c,hex=h3}},charge_zone_clear=true,map=retreatMap}
+local pursued=LAB.presentCavalryPursuit("Blue",chase)
+assert(pursued.ok and pursued.result.losses==2,pursued.reason)
+assert(ad.positions[a]==h2 and ad.ruleUnits[b].strength==4)
+confirm("Blue",pursued)
+assert(ad.positions[a]==h3 and ad.ruleUnits[b].strength==2)
+assert(LAB.cavalryChargeStatus(followId).stage=="regroup")
+assert(p:undoLast().ok and ad.positions[a]==h2 and ad.ruleUnits[b].strength==4)
+confirm("Blue",pursued)
+regroup.id=followId;regroup.zones=chase.zones;regroup.path={}
+confirm("Blue",LAB.presentCavalryRegroup("Blue",regroup))
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=followId,marker_flipped=true,evidence="fictional physical marker"}))
+assert(LAB.cavalryChargeStatus(followId).stage=="complete")
+print("PASS cavalry win, mandatory advance, actual recall chart, failed recall receipt, light pursuit loss and cavalry ZOI stop, regroup/finish")
 ad,p=install()
 local badId="charge-failed-resist";start(badId)
 req.id=badId;req.dice=11

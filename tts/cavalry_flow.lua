@@ -276,9 +276,15 @@ function M.chargeStatus(api,panel,id)
     if not d then return err end
     local outcome=panel.ruleReceipts[key(id,"outcome")]
     if outcome then
-        local post=outcome.postExpected or outcome.expected
+        local advance=panel.ruleReceipts[key(id,"advance")]
+        local recall=panel.ruleReceipts[key(id,"recall")]
+        local pursuit=panel.ruleReceipts[key(id,"pursuit")]
+        local regroup=panel.ruleReceipts[key(id,"regroup")]
+        local latest=regroup or pursuit or recall or advance or outcome
+        local post=latest.postExpected or latest.expected
         if not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge result snapshot changed") end
-        return {ok=true,stage=outcome.result.code:match("^AD") and "finish" or "advance",result=copy(outcome.result)}
+        local stage=outcome.result.code:match("^AD") and "finish" or (regroup and "finish" or (pursuit or recall and recall.result.recalled) and "regroup" or recall and "pursuit" or advance and "recall" or "advance")
+        return {ok=true,stage=stage,result=copy(latest.result)}
     end
     local moved=panel.ruleReceipts[key(id,"move")]
     if not moved then return {ok=true,stage="charge_movement",stages=copy(d.result.stages)} end
@@ -543,6 +549,196 @@ function M.presentOutcome(api,panel,player,spec)
         effects={units={{guid=guid,strength=after.strength,state=after.state,hex=after.hex}},log="骑兵近战结果 "..spec.id.." "..code}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 19.10-12: ordinary post-melee advance, recall/pursuit and voluntary regroup.
+-- Every move is validated from an actual stored position and confirmed by the
+-- owner side. Unknown terrain, contact/stacking and opportunity reactions
+-- remain pending, never silently waived.
+local function postContext(api,panel,rider,spec)
+    if not list(spec.zones) or spec.charge_zone_clear~=true then return nil,fail("reviewed opportunity context required") end
+    local expected=board(panel)
+    local zones=zoneSources(panel,rider,spec.zones)
+    if not expected or not zones then return nil,fail("charge board or zone snapshot missing") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    if not map then return nil,fail("charge map missing") end
+    return {expected=expected,zones=zones,map=map}
+end
+local function postStep(api,panel,rider,guid,ctx,from,to,voluntary)
+    if not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) then return nil,fail("charge post-move must be adjacent") end
+    for other,u in pairs(ctx.expected) do if other~=guid and u.hex==to then return nil,fail("charge post-move occupied hex requires dedicated resolver",to) end end
+    local cost=api.title_movement.chargeStep(api,ctx.map,rider,from,to)
+    if not cost.ok then return nil,cost end
+    local edge
+    for _,side in ipairs({"E","SE","SW","W","NW","NE"}) do
+        if panel.adapter.coords.neighbor(from,side,panel.adapter.grid)==to then edge=side end
+    end
+    if not edge or api.move.edgeRelation(rider.facing,edge)~="front" then
+        return nil,fail("charge post-move turning requires dedicated resolver")
+    end
+    local check=api.opportunity.check({action="leave",from=from,to=to,zones=ctx.zones,
+        mover={id=guid,side=rider.side,kind="cavalry",state=rider.state,formation=rider.formation}})
+    if check.status~="ok" or check.opportunity_fire or check.opportunity_reactions then
+        return nil,fail("charge post-move opportunity resolution pending",check)
+    end
+    if voluntary then
+        for _,zone in ipairs(ctx.zones) do if zone.hex==from or zone.hex==to then
+            return nil,fail("regroup in enemy influence zone requires dedicated resolver")
+        end end
+    end
+    return {cost=cost.cost,check=check,from=from,to=to}
+end
+function M.presentAdvance(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
+        return fail("reviewed charge advance required")
+    end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong charge player") end
+    local id=key(spec.id,"advance")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=spec.charge_zone_clear}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
+    if not status.ok or status.stage~="advance" or not outcome or not outcome.result.code:match("^DD[1-9]%d*$")
+        or not outcome.result.path or outcome.result.path.path[1]~=d.result.target_hex or target.hex==d.result.target_hex then
+        return fail("ordinary defender flinch advance not pending")
+    end
+    local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
+    local rules=api.cavalry.advance({unit=normalized(d.request.guid,rider),empty_hexes={{hex=d.result.target_hex}}})
+    if rules.status~="ok" or not rules.must_advance or rules.hexes~=1 then return fail("charge advance rule unresolved",rules) end
+    local mover=copy(rider);mover.state=rules.state_after
+    local step,why=postStep(api,panel,mover,d.request.guid,ctx,rider.hex,d.result.target_hex,false)
+    if not step then return why end
+    local result={status="ok",rules=rules,step=step}
+    local receipt={kind="cavalry_charge_advance",request=request,result=result,expected=ctx.expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves={[d.request.guid]={from=rider.hex,to=step.to}}}
+    local action=panel.session.newAction({id=id,step="cavalry_charge_advance",side=rider.side,
+        options={{id="apply",label="占领原目标格并陷入混乱"}},rule_commit=receipt,
+        effects={units={{guid=d.request.guid,hex=step.to,state=rules.state_after}},log="骑兵近战后推进 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- Persist the decision and any recall die before attempting pursuit.
+function M.presentRecall(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or type(spec.attempt_recall)~="boolean" then return fail("reviewed charge recall decision required") end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong charge player") end
+    local id=key(spec.id,"recall")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=spec.charge_zone_clear,
+        attempt_recall=spec.attempt_recall,recall_die=spec.recall_die,nationality=spec.nationality,recall_group=spec.recall_group,guard=spec.guard}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="recall" then return fail("charge recall not pending") end
+    local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
+    local blocked=false
+    for _,zone in ipairs(ctx.zones) do if zone.hex==rider.hex and zone.arm=="cavalry" then blocked=true end end
+    local recalled
+    if spec.attempt_recall then
+        if blocked then return fail("pursuit already blocked by cavalry zone") end
+        local table=api.title_movement.recallTable(api,rider,spec)
+        if not table then return fail("reviewed proofread recall identity or table missing") end
+        recalled=api.cavalry.recall({unit=normalized(d.request.guid,rider),reason="pursuit_option",pursuit=true,
+            dice=spec.recall_die,table=table})
+        if recalled.status~="ok" then return fail("recall rule unresolved",recalled) end
+    elseif spec.recall_die~=nil then return fail("unexpected recall dice") end
+    local result={status="ok",recalled=recalled and recalled.success or false,recall=recalled,blocked=blocked}
+    local receipt={kind="cavalry_charge_recall",request=request,result=result,expected=ctx.expected,position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=id,step="cavalry_charge_recall",side=rider.side,
+        options={{id="apply",label="锁定召回决定及骰点"}},rule_commit=receipt,
+        effects={log="骑兵召回 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.presentPursuit(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
+        return fail("reviewed charge pursuit context required")
+    end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong charge player") end
+    local id=key(spec.id,"pursuit")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=spec.charge_zone_clear}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
+    local recall=panel.ruleReceipts[key(spec.id,"recall")]
+    if not status.ok or status.stage~="pursuit" or not outcome or not recall or recall.result.recalled
+        or rider.hex~=d.result.target_hex then return fail("charge pursuit not pending") end
+    if not equal(spec.zones,recall.request.zones) then return fail("pursuit zone snapshot changed") end
+    local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
+    local function cavalryZone(hex)
+        for _,zone in ipairs(ctx.zones) do if zone.hex==hex and zone.arm=="cavalry" then return true end end
+        return false
+    end
+    local path=outcome.result.path.path
+    if path[1]~=rider.hex or path[#path]~=target.hex then return fail("pursuit retreat path changed") end
+    local rule,steps=nil,{}
+    local current=rider.hex
+    if cavalryZone(current) then
+        rule=api.cavalry.pursuit({unit=normalized(d.request.guid,rider),retreat_kind="dd",dd_hexes=#path-1,blocked_by_zoc=true})
+        if rule.status~="none" then return fail("pursuit block unresolved",rule) end
+    else
+        local max=math.min(3,#path-1)
+        local riderUnit=normalized(d.request.guid,rider)
+        for index=1,max do
+            local to=path[index+1]
+            if to==target.hex then return fail("pursuit contact or target elimination requires dedicated resolver") end
+            local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,false)
+            if not step then return why end
+            steps[#steps+1]=step;current=to
+            if cavalryZone(current) then break end
+        end
+        if #steps==0 then return fail("pursuit path unresolved") end
+        rule=api.cavalry.pursuit({unit=riderUnit,retreat_kind="dd",dd_hexes=#path-1,max_hexes=#steps,target_strength=target.strength})
+        if rule.status~="ok" or rule.hexes~=#steps or rule.losses>=target.strength then return fail("pursuit loss elimination requires dedicated resolver",rule) end
+    end
+    local losses=rule and rule.losses or 0
+    local targetAfter=target.strength
+    if losses>0 then
+        local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=losses,
+            stack={{id=d.request.target,kind=target.arm or target.kind,strength=target.strength,base=target.base,echelon=target.echelon,morale=target.morale}}})
+        if allocated.status~="ok" or allocated.applied~=losses then return fail("pursuit casualty allocation unresolved",allocated) end
+        targetAfter=target.strength-losses
+    end
+    local moves={};if current~=rider.hex then moves[d.request.guid]={from=rider.hex,to=current} end
+    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current}
+    local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="cavalry_charge_pursuit",side=rider.side,
+        options={{id="apply",label="落实追击"}},rule_commit=receipt,
+        effects={units={{guid=d.request.guid,hex=current},{guid=d.request.target,strength=targetAfter}},log="骑兵追击结算 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.presentRegroup(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.path) then return fail("reviewed charge regroup decision required") end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong charge player") end
+    local id=key(spec.id,"regroup")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=spec.charge_zone_clear,path=copy(spec.path)}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="regroup" then return fail("charge regroup not pending") end
+    local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
+    local current,spent,steps=rider.hex,0,{}
+    local seen={[current]=true}
+    for _,to in ipairs(spec.path) do
+        if seen[to] then return fail("regroup may not revisit a hex") end
+        local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,true)
+        if not step then return why end
+        spent=spent+step.cost;current=to;seen[to]=true;steps[#steps+1]=step
+    end
+    local rule=api.cavalry.regroup({unit=normalized(d.request.guid,rider),mp_spent=spent})
+    if rule.status~="ok" or not rule.allowed then return fail("regroup rule unresolved",rule) end
+    local moves={};if current~=rider.hex then moves[d.request.guid]={from=rider.hex,to=current} end
+    local result={status="ok",rules=rule,steps=steps,hex=current,declined=#steps==0}
+    local receipt={kind="cavalry_charge_regroup",request=request,result=result,expected=ctx.expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="cavalry_charge_regroup",side=rider.side,
+        options={{id="apply",label=#steps==0 and "放弃重新集结" or "落实重新集结"}},rule_commit=receipt,
+        effects={units={{guid=d.request.guid,hex=current}},log="骑兵重新集结 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.presentFinish(api,panel,player,spec)

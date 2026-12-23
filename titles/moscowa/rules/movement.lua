@@ -180,4 +180,28 @@ function M.chargeStep(api,map,unit,from,to)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
 end
+-- The source recall chart separates national contingents and guard modifiers.
+-- A single counter has no stacked leader. Require reviewed identity rather
+-- than infer it merely from the owning player's side.
+function M.recallTable(api,rider,spec)
+    if type(rider.nationality)~="string" or rider.nationality=="" or spec.nationality~=rider.nationality or type(spec.guard)~="boolean" then return nil end
+    local group=({["法国"]="法国及其盟友（除了萨克森）",["萨克森"]="萨克森",["俄罗斯"]="俄罗斯",["俄国"]="俄罗斯"})[rider.nationality]
+    if not group or spec.recall_group~=group then return nil end
+    local doc=api.table("moscowa.cavalry_recall")
+    if type(doc)~="table" or doc.status~="proofread" or type(doc.rows)~="table" then return nil end
+    local low,high,modifier
+    for _,row in ipairs(doc.rows) do
+        if row.table=="success_range" and row.nationality==group then
+            if low then return nil end
+            local a,b=tostring(row.range):match("^(%d)%-(%d)$");low,high=tonumber(a),tonumber(b)
+        elseif row.table=="modifier" and row.condition=="如果是近卫骑兵单位^1" then modifier=tonumber(row.modifier) end
+    end
+    if not low or not high or not modifier then return nil end
+    local rows={}
+    for die=1,6 do
+        local effective=math.max(1,die+(spec.guard and modifier or 0))
+        rows[die]={success=effective>=low and effective<=high}
+    end
+    return {id=doc.id,rows=rows}
+end
 return M

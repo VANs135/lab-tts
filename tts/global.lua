@@ -489,6 +489,18 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCavalryOutcome(player,spec)
         return api.cavalryFlow.presentOutcome(api,api.panelRuntime,player,spec)
     end
+    function api.presentCavalryAdvance(player,spec)
+        return api.cavalryFlow.presentAdvance(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryRecall(player,spec)
+        return api.cavalryFlow.presentRecall(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryPursuit(player,spec)
+        return api.cavalryFlow.presentPursuit(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryRegroup(player,spec)
+        return api.cavalryFlow.presentRegroup(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryFinish(player,spec)
         return api.cavalryFlow.presentFinish(api,api.panelRuntime,player,spec)
     end
