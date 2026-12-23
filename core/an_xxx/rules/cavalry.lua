@@ -72,11 +72,12 @@
 --   fire_defense／近战表由调用方在 spec 内显式传入。缺失一律 missing，不推断。
 local M = {}
 
-local SIDES = { attacker = true, defender = true }
 local KINDS = { infantry = true, cavalry = true, artillery = true, caisson = true, general = true }
 local READINESS = { ready = true, fatigued = true, exhausted = true }
 local CAVALRY_CLASSES = { light = true, heavy = true }
 local CHARGES = { cavalry = true, grand = true, reaction = true, opportunity = true }
+-- 19.2.1／19.17.1／19.18.2：区的种类（charge／reaction／opportunity）与宣告种类（CHARGES）不同。
+local ZONE_KINDS = { charge = true, reaction = true, opportunity = true }
 local FORMATIONS = {
     line = true, column = true, cavalry_column = true, march_column = true,
     skirmish = true, square = true, general = true
@@ -175,7 +176,7 @@ local function validateUnit(unit, role, trace)
     if not nonEmpty(unit.id) then
         return result("missing", role .. "_id_missing", trace)
     end
-    if not nonEmpty(unit.side) or not SIDES[unit.side] then
+    if not nonEmpty(unit.side) then
         return result(unit.side == nil and "missing" or "invalid",
             role .. "_side_missing_or_invalid", trace, { side = unit.side })
     end
@@ -275,11 +276,18 @@ function M.zone(spec)
     if type(spec) ~= "table" then
         return result("invalid", "input_must_be_a_table")
     end
-    if not nonEmpty(spec.kind) or not CHARGES[spec.kind] then
+    if not nonEmpty(spec.kind) or not ZONE_KINDS[spec.kind] then
         return result(spec.kind == nil and "missing" or "invalid",
             "zone_kind_missing_or_unknown", { kind = spec.kind })
     end
     local unit = spec.unit
+    -- 19.2.2：非冲锋阵型（如行军纵队）在本条已有专门理由，须先于通用单位校验报出；
+    -- 两者同为 invalid，仅理由不同，故不改变其它入口的既有判定。
+    if spec.kind == "charge" and type(unit) == "table"
+        and unit.formation ~= nil and not CAVALRY_FORMATIONS[unit.formation] then
+        return result("invalid", "charge_requires_line_or_cavalry_column",
+            unitTrace(unit, { zone_kind = spec.kind, rule = spec.rule }), { formation = unit.formation })
+    end
     local problem = validateCavalry(unit, "unit", { zone_kind = spec.kind })
     if problem then return problem end
     local trace = unitTrace(unit, { zone_kind = spec.kind, rule = spec.rule })
@@ -434,16 +442,18 @@ function M.reach(spec)
                             trace, { from = from, to = to, cost = cost })
                     end
                     local total = spent + cost
-                    if total <= mp_limit then
-                        if (not spec.allow_leave_zone) and zone_depth[to] == nil and to ~= spec.origin then
-                            -- 19.2.1：骑兵不得离开其冲锋区（冲锋区边缘仍可冲锋，见此检查之外）。
-                        else
-                            if best[to] == nil or total < best[to] then
-                                best[to] = total
-                                order[#order + 1] = to
-                                frontier[#frontier + 1] = to
-                            end
+                    if (not spec.allow_leave_zone) and zone_depth[to] == nil and to ~= spec.origin then
+                        -- 19.2.1：骑兵不得离开其冲锋区（冲锋区边缘仍可冲锋，见此检查之外）。
+                    elseif total <= mp_limit then
+                        if best[to] == nil or total < best[to] then
+                            best[to] = total
+                            order[#order + 1] = to
+                            frontier[#frontier + 1] = to
                         end
+                    elseif best[to] == nil then
+                        -- 19.2.1：超过 mp_limit 的格不得进入，也不由它继续扩张；
+                        -- 但逐格累计 MP 仍如实记入 mp（该格不进 reachable）。
+                        best[to] = total
                     end
                 end
             end
@@ -707,17 +717,25 @@ function M.readiness(spec)
         melee = melee / 3
     end
     trace.multiplier = multiplier
-    trace.can_charge = unit.readiness ~= "exhausted"
-    -- 19.15.4／19.15.5：疲劳不得冲锋；力竭不得进行任何类型的冲锋。
-    trace.can_reaction_charge = unit.readiness ~= "exhausted"
-    trace.can_opportunity_charge = unit.readiness ~= "exhausted"
-    trace.can_reaction_move = unit.readiness ~= "exhausted"
-    trace.can_pre_charge_retreat = unit.readiness ~= "exhausted"
-    trace.can_form_square = false
+    -- 19.15.4／19.15.5：疲劳不得发起冲锋；力竭不得进行任何类型的冲锋与反应移动。
+    local abilities = {
+        can_charge = unit.readiness == "ready",
+        can_reaction_charge = unit.readiness ~= "exhausted",
+        can_opportunity_charge = unit.readiness ~= "exhausted",
+        can_reaction_move = unit.readiness ~= "exhausted",
+        can_pre_charge_retreat = unit.readiness ~= "exhausted",
+        can_form_square = false
+    }
+    for key, value in pairs(abilities) do trace[key] = value end
     return result("ok", nil, trace, {
         movement = movement, melee = melee, multiplier = multiplier,
         printed_movement = printedMovement, printed_melee = printedMelee,
-        can_charge = unit.readiness ~= "exhausted"
+        can_charge = abilities.can_charge,
+        can_reaction_charge = abilities.can_reaction_charge,
+        can_opportunity_charge = abilities.can_opportunity_charge,
+        can_reaction_move = abilities.can_reaction_move,
+        can_pre_charge_retreat = abilities.can_pre_charge_retreat,
+        can_form_square = abilities.can_form_square
     })
 end
 
@@ -819,6 +837,8 @@ function M.recoverReadiness(spec)
         "reaction_move_over_half", "melee_without_keeping_readiness" }
     for _, name in ipairs(fields) do
         if criteria[name] == nil then
+            -- trace 里也点出缺项，供调用方直接读取。
+            trace.criterion = name
             return result("missing", "recovery_criterion_missing", trace, { criterion = name })
         end
         if type(criteria[name]) ~= "boolean" then
@@ -829,11 +849,6 @@ function M.recoverReadiness(spec)
         and criteria.charged ~= true and criteria.retreat_over_half ~= true
         and criteria.reaction_move_over_half ~= true
         and criteria.melee_without_keeping_readiness ~= true
-    local oneLevel = criteria.mp_half_or_less ~= true
-        and criteria.charged ~= true and criteria.retreat_over_half ~= true
-        and criteria.reaction_move_over_half ~= true
-        and criteria.melee_without_keeping_readiness ~= true
-    local order = { exhausted = "fatigued", fatigued = "ready", ready = "ready" }
     local target, levels = unit.readiness, 0
     if criteria.charged == true or criteria.retreat_over_half == true
         or criteria.reaction_move_over_half == true or criteria.melee_without_keeping_readiness == true then
@@ -842,19 +857,16 @@ function M.recoverReadiness(spec)
             { readiness = unit.readiness, levels = 0 })
     end
     -- 19.15.3.2：完全未移动、未冲锋且未参与近战者恢复全部备战度。
-    -- 19.15.3.1：移动不超过半数者恢复一级。
     if zeroMovement then
-        levels = (#({ ready = 0, fatigued = 1, exhausted = 2 })[unit.readiness] or 0)
+        levels = ({ ready = 0, fatigued = 1, exhausted = 2 })[unit.readiness] or 0
         target = "ready"
         trace.zero_movement = true
-    elseif oneLevel then
-        target = order[unit.readiness]
-        levels = target == unit.readiness and 0 or 1
     else
-        return result("none", "recovery_conditions_not_met", trace,
-            { readiness = unit.readiness, levels = 0 })
+        -- 19.15.3.1：本次移动超过半数者不恢复，保持原备战度（报 ok 且 levels = 0）。
+        target = unit.readiness
+        levels = 0
     end
-    if levels == 0 then
+    if levels == 0 and target == unit.readiness and unit.readiness == "ready" then
         return result("none", "already_ready", trace, { readiness = unit.readiness, levels = 0 })
     end
     return result("ok", nil, trace, { readiness = target, from = unit.readiness, levels = levels })
@@ -1032,8 +1044,10 @@ function M.reactions(spec)
         -- 19.6.1：一旦成功抵抗即视为已抵抗，即使又被其他冲锋单位冲锋。
         trace.already_resisted = true
         offer("resist_roll", true, "19.6", "already_resisted")
-    elseif target.state == "pgd" or target.formation == "march_column" then
-        -- 19.3：已处于 PGD 或行军队列的单位接触时变为 PGD 并溃退，受追击（19.11）影响。
+    elseif target.state == "pgd"
+        or (target.formation == "march_column" and target.kind ~= "infantry") then
+        -- 19.3：已处于 PGD、或（步兵以外的）行军队列的单位接触时变为 PGD 并溃退，受追击（19.11）影响。
+        -- 19.7.2：行军队列步兵改试重整方阵，见下方步兵分支。
         offer("must_rout", true, "19.3", "pgd_or_march_column")
     elseif target.kind == "cavalry" then
         if target.state == "disorder" then
@@ -1046,8 +1060,9 @@ function M.reactions(spec)
             offer("resist_roll", true, "19.3", "cavalry_skirmisher_must_rally_or_rout")
         else
             -- 19.5.1：良好秩序、未力竭、印制移动力高于冲锋骑兵者可冲锋前撤退或抵抗。
-            local movement = spec.target_movement or target.printed_movement
-            local chargerMovement = spec.cavalry_movement or charger.printed_movement
+            -- 两侧印制移动力都必须由调用方显式给出（T21：缺料报缺，不代取单位字段）。
+            local movement = spec.target_movement
+            local chargerMovement = spec.cavalry_movement
             if movement == nil then
                 return result("missing", "target_movement_missing", trace, { unit = target.id })
             end
@@ -1319,16 +1334,19 @@ function M.modifiers(spec)
                 return result("invalid", "shot_entry_requires_code", trace, { index = index })
             end
             local row = rows[shot.code]
-            if row == nil then
-                return result("missing", "modifier_row_missing", trace, { code = shot.code })
-            end
             local amount = shot.amount
-            if amount == nil then amount = row.amount end
+            if amount == nil then
+                -- 只有缺金额时才必须查表；shot 自带 amount（如 19.14.3 长枪加成）无需表行。
+                if row == nil then
+                    return result("missing", "modifier_row_missing", trace, { code = shot.code })
+                end
+                amount = row.amount
+            end
             if amount == nil then
                 return result("missing", "modifier_amount_missing", trace, { code = shot.code })
             end
-            local kind = shot.kind or row.kind or "linear"
-            local problemAdd = add(shot.code, amount, kind, row.rules or shot.rules, shot.note)
+            local kind = shot.kind or (row and row.kind) or "linear"
+            local problemAdd = add(shot.code, amount, kind, (row and row.rules) or shot.rules, shot.note)
             if problemAdd then return problemAdd end
             seen[shot.code] = true
         end
@@ -1668,13 +1686,12 @@ function M.regroup(spec)
     local problem = validateCavalry(unit, "unit", { step = "regroup" })
     if problem then return problem end
     local trace = unitTrace(unit, { rule = "19.12" })
-    if spec.state ~= nil then
-        if unit.state == "pgd" then
-            return result("none", "pgd_cannot_regroup", trace, { allowed = false })
-        end
-        if unit.bounced then
-            return result("none", "bounced_cannot_regroup", trace, { allowed = false })
-        end
+    -- 19.12：溃退（PGD）或弹回者不得重新集结，取决于单位自身状态，不由调用方开关。
+    if unit.state == "pgd" then
+        return result("none", "pgd_cannot_regroup", trace, { allowed = false })
+    end
+    if unit.bounced then
+        return result("none", "bounced_cannot_regroup", trace, { allowed = false })
     end
     local mpLimit = spec.mp_limit
     if mpLimit == nil then mpLimit = 5 end
@@ -1719,9 +1736,12 @@ function M.sequence(spec)
     local unit = charge.unit
     local problem = validateCavalry(unit, "charge_unit", { step = "sequence" })
     if problem then return problem end
-    local trace = unitTrace(unit, { rule = "19.1.1", charge_id = charge.id,
+    -- 19.1.1：冲锋标识由 spec.id 给出（declaration 内如也带 id 则作为回退）。
+    local chargeId = spec.id
+    if chargeId == nil then chargeId = charge.id end
+    local trace = unitTrace(unit, { rule = "19.1.1", charge_id = chargeId,
         charge_kind = charge.kind, declaration = spec.declaration })
-    if not nonEmpty(charge.id) then
+    if not nonEmpty(chargeId) then
         return result("missing", "charge_id_missing", trace)
     end
     local kind = spec.charge_kind or charge.kind or "cavalry"
@@ -1788,7 +1808,7 @@ function M.sequence(spec)
     return result("ok", nil, trace, {
         stages = stages,
         pre_melee = {
-            charge_id = charge.id,
+            charge_id = chargeId,
             unit = unit.id,
             status = "awaiting_melee",
             order = spec.order,
