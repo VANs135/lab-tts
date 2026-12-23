@@ -211,6 +211,20 @@ end
 -- Title rule 5.3.8 identifies the four special cavalry officers.
 -- Match the stable roster key, not an unverified printed name or GUID.
 -- 19.16.2 uses the actual morale-check modifier, never cavalry melee bonus.
+-- 13.1.6/19.16.1: a special officer can use a reviewed clear flat
+-- adjacent hex to maintain the grand charge's command range. Other terrain
+-- or edge types stay pending instead of borrowing the cavalry's MP cost.
+function M.grandChargeOfficerStep(api,map,from,to)
+    if map.exists and not map.exists(to) then return missing("grand_officer_destination_not_verified") end
+    local terrain=map.terrain(to)
+    local edge=map.crossing(from,to)
+    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+        or not edge or edge.known~=true or edge.slope~=0 or edge.river~=0 or edge.stream~=0
+        or edge.bridge~=0 or edge.ferry~=0 then return missing("grand_officer_clear_flat_crossing_not_verified") end
+    local cost=M.movementValue(api.table("moscowa.movement"),"Clear","leader")
+    if type(cost)~="number" or cost<=0 then return missing("grand_officer_movement_cell_missing") end
+    return {ok=true,cost=cost}
+end
 function M.grandChargeLeader(api,unitId)
     local officers={["mos-FR-1906eaf1d65d"]=true,["mos-FR-5ca077f0a9fc"]=true,
         ["mos-FR-bb6482beedde"]=true,["mos-FR-80938762aa71"]=true}

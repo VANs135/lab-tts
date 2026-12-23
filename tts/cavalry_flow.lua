@@ -1688,7 +1688,8 @@ end
 function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
         or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.zones)
-        or spec.general_facing~=nil and type(spec.general_facing)~="table" then return fail("reviewed grand charge step required") end
+        or spec.general_facing~=nil and type(spec.general_facing)~="table"
+        or spec.leader_to~=nil and not token(spec.leader_to) then return fail("reviewed grand charge step required") end
     local d,latest,n=grandLatest(panel,spec.id)
     if not d then return fail("grand charge declaration required") end
     local side=d.result.side
@@ -1696,7 +1697,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local activation=grandActivation(api,spec.command_state,d.request.activation.mu_id,side,d.request.participants,d.request.leader)
     if not equal(activation,d.request.activation) then return fail("grand charge active MU changed") end
     local id=grandKey(spec.id,"step-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),context_reviewed=true,evidence=spec.evidence}
+    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),leader_to=spec.leader_to,context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then return fail("grand charge step not pending",status) end
@@ -1781,9 +1782,30 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         general[guid]=face
     end end
     for guid in pairs(spec.general_facing or {}) do if not general[guid] then return fail("extra grand general facing choice",guid) end end
-    local leaderTo=moving[anchor] and moving[anchor].to or leader.hex
-    if leaderTo~=leader.hex and not sameSideAdjacent(leader.hex,leaderTo) then return fail("grand leader move not adjacent") end
-    if leaderTo~=leader.hex and progress.leader_spent+max>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
+    -- 19.16.1/4.4 and 13.1.6: the special officer need not remain
+    -- stacked with the original rider after that part stops. An explicit
+    -- adjacent officer destination must keep every advancing rider in range.
+    local leaderTo=spec.leader_to or (moving[anchor] and moving[anchor].to or leader.hex)
+    local leaderCost=0
+    if spec.leader_to and not next(moving) then return fail("grand officer redistribution requires advancing riders") end
+    if leaderTo~=leader.hex then
+        if not sameSideAdjacent(leader.hex,leaderTo) then return fail("grand leader move not adjacent") end
+        if spec.leader_to then
+            local entry=api.title_movement.grandChargeOfficerStep(api,map,leader.hex,leaderTo)
+            if not entry.ok then return fail("grand officer crossing not verified",entry) end
+            for guid,u in pairs(expected) do
+                if guid~=d.request.leader then
+                    local final=moving[guid] and moving[guid].to or u.hex
+                    if final==leaderTo and (u.side~=side or not d.result.origins[guid]) then
+                        return fail("grand officer destination has unverified occupant",guid)
+                    end
+                end
+            end
+            leaderCost=entry.cost
+            if type(leaderCost)~="number" or leaderCost<=0 then return fail("proofread grand officer movement cost missing") end
+        else leaderCost=max end
+        if progress.leader_spent+leaderCost>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
+    end
     for guid,m in pairs(moving) do
         if not sameSideAdjacent(m.to,leaderTo) then return fail("grand leader redistribution required before advance",guid) end
         local st=expected[guid]
@@ -1830,10 +1852,10 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     end
     if leaderTo~=leader.hex then
         moves[d.request.leader]={from=leader.hex,to=leaderTo};patches[#patches+1]={guid=d.request.leader,hex=leaderTo}
-        progress.leader_spent=progress.leader_spent+max
+        progress.leader_spent=progress.leader_spent+leaderCost
     end
     progress.steps=progress.steps+1
-    local result={status=grandStage(progress),progress=progress,group_mp=max,contacts=contacts,moves=copy(moves)}
+    local result={status=grandStage(progress),progress=progress,group_mp=max,leader_mp=leaderCost,leader_to=leaderTo,contacts=contacts,moves=copy(moves)}
     local receipt={kind="grand_charge_step",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="grand_charge_step",side=side,options={{id="apply",label="落实大冲锋同步一步"}},
         rule_commit=receipt,effects={units=patches,log="大冲锋推进 "..spec.id.." / "..spec.sequence}})

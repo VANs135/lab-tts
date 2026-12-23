@@ -737,7 +737,7 @@ local function grandFixture(id,slope,barrier)
         for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
         return hex
     end
-    local enemyHex=barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
+    local enemyHex=barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
     local function cv(guid,hex)
         local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
         v.facing={front={"SE","NE"}};return v
@@ -758,7 +758,7 @@ local function grandFixture(id,slope,barrier)
     assert(mu.ok,mu.reason)
     cmd.phase="movement";cmd.phase_index=2
     local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
-    local ground={terrain=function(h)return {terrain=barrier and h==lane(startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
+    local ground={terrain=function(h)return {terrain=barrier and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
         crossing=function(from,to)
             if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
             return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
@@ -793,6 +793,45 @@ local function grandFixture(id,slope,barrier)
     assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).sequence==2)
     assert(LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
     if slope then return end
+    if barrier=="anchor-church" then
+        for i=2,10 do
+            tick.sequence=i
+            if i>=4 and i<10 then
+                tick.leader_to=lane(startB,i-1)
+                if i==4 then
+                    tick.leader_to=lane(startB,i+2)
+                    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                    tick.leader_to=lane(startB,i-1)
+                    tick.map={terrain=ground.terrain,crossing=function(from,to)
+                        if from==ad.positions[l] and to==tick.leader_to then return {known=false} end
+                        return ground.crossing(from,to)
+                    end}
+                    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                    tick.map=ground
+                end
+            else tick.leader_to=nil end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
+            assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[x]==lane(startA,3) and step.result.progress.stopped[x]=="prohibited_terrain")
+                assert(ad.positions[y]==lane(startB,math.min(i,9)))
+                assert(LAB.coords.adjacent(ad.positions[y],ad.positions[l],grid))
+                if i<10 then
+                    assert(ad.positions[l]==lane(startB,i-1) and step.result.leader_mp==LAB.title_movement.movementValue(LAB.table("moscowa.movement"),"Clear","leader"))
+                end
+                if i==4 then
+                    assert(p:undoLast().ok and ad.positions[l]==lane(startA,3) and ad.positions[y]==lane(startB,3))
+                    local again=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(again.ok,again.reason)
+                    assert(labPanelClick("Blue",again.action_id.."|option:apply","labBtn1").writeback.ok)
+                    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+                end
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending" and ad.ruleUnits[y].charge_contact)
+        print("PASS actual grand officer redistribution after original anchor blocked, clear title officer MP, adjacency, undo and reload")
+        return
+    end
     if barrier=="forest" then
         for i=2,6 do
             tick.sequence=i
@@ -875,6 +914,7 @@ grandFixture("grand-clear-full-mp",false)
 grandFixture("grand-maximum-entering-cost",true)
 grandFixture("grand-proofread-church-block",false,true)
 grandFixture("grand-forced-general-formation",false,"forest")
+grandFixture("grand-officer-redistribution",false,"anchor-church")
 print("PASS grand charge enters verified Forest, pays real 7 MP for entire advancing group, forces checked general facing and ends only that part")
 print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
 print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")
