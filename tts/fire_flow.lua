@@ -45,6 +45,12 @@ local function validUnit(st)
         and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and (st.points==nil or st.points==st.strength)
 end
+local function validGun(st)
+    return type(st)=="table" and (st.arm or st.kind)=="artillery" and st.artillery_state=="deployed"
+        and st.state=="good" and not st.multi_hex and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex)
+        and nonempty(st.side) and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
+        and st.points==st.strength and nonempty(st.nationality) and nonempty(st.caliber)
+end
 local function singleBound(panel,guid,st)
     local positions=panel.adapter and panel.adapter.positions
     if type(positions)~="table" or positions[guid]~=st.hex then return false end
@@ -120,7 +126,9 @@ function M.begin(shooting,panel,spec)
     for _,d in ipairs(spec.shooters) do
         if type(d)~="table" or not nonempty(d.guid) then return fail("shooter_guid_missing") end
         local st=panel:unitState(d.guid)
-        if not validUnit(st) or not singleBound(panel,d.guid,st) or not nonempty(d.fire_row) or not nonempty(d.facing)
+        local gun=d.artillery~=nil
+        if gun and type(d.artillery)~="table" then return fail("artillery_declaration_invalid",d.guid) end
+        if (gun and not validGun(st) or not gun and not validUnit(st)) or not singleBound(panel,d.guid,st) or not nonempty(d.fire_row) or not nonempty(d.facing)
             or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"
             or not targetByHex[d.target_hex] or seenShootHex[st.hex] then return fail("shooter_single_infantry_data_missing_or_duplicate",d.guid) end
         if spec.opts and spec.opts.optional and spec.opts.optional.first_fire==true and type(st.first_fire_used)~="boolean" then
@@ -130,7 +138,23 @@ function M.begin(shooting,panel,spec)
         seenShootHex[st.hex]=true
         expected[d.guid]=st
         declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges)}
-        recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind="infantry",
+        if gun then
+            local source=panel:unitState(d.artillery.source_guid)
+            if not source or not singleBound(panel,d.artillery.source_guid,source) or source.side~=st.side
+                or type(source.ammo)~="number" or source.ammo%1~=0 or source.ammo<=0 or type(d.artillery.supply)~="table" then
+                return fail("artillery_ammo_source_missing_or_empty",d.guid)
+            end
+            if (d.artillery.supply.source=="inherent" and d.artillery.source_guid~=d.guid)
+                or (d.artillery.supply.source=="caisson" and ((source.arm or source.kind)~="caisson"
+                or source.nationality~=st.nationality or source.caliber~=st.caliber))
+                or (d.artillery.supply.source~="inherent" and d.artillery.supply.source~="caisson") then
+                return fail("artillery_ammo_source_mismatch",d.guid)
+            end
+            expected[d.artillery.source_guid]=source
+            declared[d.guid].artillery=copy(d.artillery)
+        end
+        recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind=gun and "artillery" or "infantry",
+            artillery_state=gun and st.artillery_state or nil,has_ammo=gun and true or nil,
             formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
             strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used,
             firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
@@ -145,7 +169,7 @@ function M.begin(shooting,panel,spec)
     panel.fireBatch=nextBatch
     return {ok=true,id=spec.id,stage="open"}
 end
-function M.attack(shooting,panel,player,shot)
+function M.attack(shooting,panel,player,shot,artillery)
     local batch=current(panel)
     if not batch or batch.stage~="open" then return fail("no_open_fire_phase") end
     if not shot or not nonempty(shot.id) then return fail("shot_id_required") end
@@ -160,21 +184,49 @@ function M.attack(shooting,panel,player,shot)
     if shot.distance~=nil and shot.distance~=route.steps then return fail("shot_distance_mismatch") end
     local range=shooting.range({ranges=d.ranges,distance=route.steps})
     if range.status~="ok" then return fail("shot_range_missing_or_invalid",range) end
+    local columnShift=shot.column_shift
+    if d.artillery then
+        if range.band~="short" then return fail("artillery_ricochet_flow_required") end
+        local shift=route.steps==1 and 2 or 0
+        if shot.column_shift~=nil and shot.column_shift~=shift then return fail("artillery_column_shift_mismatch") end
+        if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
+        columnShift=shift
+    end
     local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=shot.guid,
         target_hex=d.target_hex,dice=shot.dice,target_kind="infantry",target_band=range.band,
-        event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=shot.column_shift,dice_shift=shot.dice_shift}
+        event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=columnShift,dice_shift=shot.dice_shift}
     local phase,results=replay(shooting,batch)
     if not phase then return results end
     for _,record in ipairs(batch.shots) do
         if record.id==shot.id then
             if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
-            return {ok=true,duplicate=true,result=results[record.id]}
+            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo)}
         end
+    end
+    local ammo
+    if d.artillery then
+        if not artillery then return fail("artillery_module_missing") end
+        local gun=batch.expected[shot.guid]
+        local source=batch.expected[d.artillery.source_guid]
+        local available=source.ammo
+        for _,previous in ipairs(batch.shots) do
+            if previous.request.shooter_unit==shot.guid then return fail("artillery_already_fired_this_phase") end
+            if previous.ammo and previous.ammo.source_guid==d.artillery.source_guid then available=available-previous.ammo.spent end
+        end
+        local plan=artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
+            ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
+            target={hex=d.target_hex,kind="infantry",adjacent=route.steps==1},ranges=d.ranges,
+            fire_kind="offensive",supply=d.artillery.supply,track_remaining=true})
+        if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
+            or plan.plan.band~="short" or plan.plan.column_shift~=columnShift then
+            return fail("artillery_attack_or_ammo_unresolved",plan)
+        end
+        ammo={source_guid=d.artillery.source_guid,spent=plan.plan.ammo_spent}
     end
     local res=shooting.resolveAttack(phase,request)
     if not accepted(res) then return fail("shot_unresolved",res) end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request)}
-    return {ok=true,result=res}
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo}
+    return {ok=true,result=res,ammo=copy(ammo)}
 end
 function M.present(shooting,panel)
     local batch=current(panel)
@@ -209,15 +261,30 @@ function M.present(shooting,panel)
             followups.shifts[#followups.shifts+1]={target_hex=record.request.target_hex,shifts=copy(res.shifts)}
         end
     end
+    local ammoSpent,ammoExhausted={},{}
+    for _,shot in ipairs(batch.shots) do
+        if shot.ammo then
+            local source=shot.ammo.source_guid
+            ammoSpent[source]=(ammoSpent[source] or 0)+shot.ammo.spent
+        end
+    end
+    for source,n in pairs(ammoSpent) do
+        local before=batch.expected[source]
+        if not before or type(before.ammo)~="number" or before.ammo<n then return fail("artillery_ammo_ledger_invalid",source) end
+        patches[source]=patches[source] or {guid=source}
+        patches[source].ammo=before.ammo-n
+        if patches[source].ammo==0 then ammoExhausted[#ammoExhausted+1]=source end
+    end
     local act=panel.session.newAction({id="fire-"..batch.id,step="simultaneous_fire_end",side=batch.finish_side,
-        options={{id="apply",label="落实本环节伤亡与首发记录"}},
+        options={{id="apply",label="落实本环节伤亡、弹药与首发记录"}},
         fire_phase_id=batch.id,fire_followups=followups,
         effects={units=patches,log="同时射击环节 "..batch.id.."：伤亡 "..tostring(final.losses_total)}})
     local shown=panel:present(act)
     if not shown.ok then return shown end
     batch.stage="presented"
-    batch.final={losses=final.losses_total,followups=followups}
-    return {ok=true,stage=batch.stage,losses=final.losses_total,followups=copy(followups),panel=shown}
+    batch.final={losses=final.losses_total,followups=followups,ammo_spent=ammoSpent,ammo_exhausted=ammoExhausted}
+    return {ok=true,stage=batch.stage,losses=final.losses_total,followups=copy(followups),ammo_spent=copy(ammoSpent),
+        ammo_exhausted=copy(ammoExhausted),panel=shown}
 end
 -- Resolve one required single-counter morale event, after simultaneous
 -- casualties have been written. The caller must explicitly review situational
