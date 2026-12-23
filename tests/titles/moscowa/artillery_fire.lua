@@ -24,7 +24,7 @@ end
 local failGuid
 local function install(ammo)
     local ad=LAB.installAdapter({ruleUnits={[a]=gun(a,ha),[b]=gun(b,hb),
-        [w]={id=w,arm="caisson",side="FR",hex=hw,nationality="FR",caliber="12",ammo=ammo},
+        [w]={id=w,arm="caisson",side="FR",hex=hw,nationality="FR",corps="I",caliber="12",ammo=ammo},
         [t1]=target(t1,h1),[t2]=target(t2,h2)},positions={[a]=ha,[b]=hb,[w]=hw,[t1]=h1,[t2]=h2},grid=grid,anchors=anchors,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,p)objects[guid].position=p;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
@@ -135,6 +135,36 @@ assert(ad.ruleUnits[w].ammo_status=="reinforcement_pending" and ad.positions[w]=
 assert(LAB.presentCaissonResupply("Blue",supplyTry).duplicate)
 assert(p:undoLast().ok and ad.ruleUnits[w].ammo_status=="battery_box")
 assert(labPanelClick("Blue",filled.action_id.."|option:apply","labBtn1").writeback.ok)
+-- Verified next reinforcement draw: return only to an empty reviewed
+-- matching corps supply hex, no early supply and no invented map station IDs.
+local hs="009.012"
+local returning={guid=w,resupply_turn_id=supplyTry.turn_id,draw_id="fictional-reinforcement-next",phase="reinforcement",
+    next_draw_verified=true,context_reviewed=true,evidence="fictional player reviewed next draw and matching corps station",
+    station_hex=hs,station_verified=true,station_side="FR",station_corps="II",imperial_guard=false,
+    map={exists=function(h)local x,y=LAB.coords.parseHex(h);return x and LAB.coords.inGrid(x,y,grid)end,
+        terrain=function()return {terrain="Clear",sub=""}end}}
+assert(not LAB.presentCaissonReturn("Blue",returning).ok)
+returning.station_corps="I";returning.station_hex=ha
+assert(not LAB.presentCaissonReturn("Blue",returning).ok)
+returning.station_hex=hs
+assert(not LAB.presentCaissonReturn("Red",returning).ok)
+local restored=LAB.presentCaissonReturn("Blue",returning)
+assert(restored.ok and restored.result.capacity==12,restored.reason)
+failGuid=w
+local returnClick=restored.action_id.."|option:apply"
+local partialReturn=labPanelClick("Blue",returnClick,"labBtn1")
+assert(partialReturn.retry and not partialReturn.writeback.ok)
+assert(ad.positions[w]==nil and ad.ruleUnits[w].ammo==0)
+failGuid=nil
+assert(p:retryWriteback().ok)
+assert(ad.positions[w]==hs and ad.ruleUnits[w].ammo==12 and ad.ruleUnits[w].removed==false)
+assert(LAB.presentCaissonReturn("Blue",returning).duplicate)
+assert(p:undoLast().ok)
+assert(ad.positions[w]==nil and ad.ruleUnits[w].ammo_status=="reinforcement_pending" and ad.ruleUnits[w].ammo==0)
+assert(objects[w].position.x==off.x and objects[w].position.z==off.z)
+assert(labPanelClick("Blue",returnClick,"labBtn1").writeback.ok)
+assert(ad.positions[w]==hs and ad.ruleUnits[w].ammo==12)
+print("PASS confirmed next reinforcement caisson actual station placement, standard capacity, retry/undo and duplicate")
 print("PASS exhausted intact caisson physical battery box, once-per-turn resupply, reinforcement pending, save/undo")
 objects[w].position=world(hw)
 -- Independent fixture: a direct inherent supply, distance two, no mitraille.

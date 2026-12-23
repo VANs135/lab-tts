@@ -1191,7 +1191,13 @@ function M:_buildPlan(entry)
             if not before.guid then before.guid = guid end
             local after = deepcopy(before)
             copyFields(after, patch, UNIT_FIELDS)
-            if patch.hex~=nil and patch.hex~=before.hex then
+            local returning=subject.rule_commit and subject.rule_commit.kind=="ammo_return" and subject.rule_commit.guid==guid
+            if returning then
+                if not self.sharedRuleUnits or before.removed~=true or before.ammo_status~="reinforcement_pending"
+                    or patch.removed~=false or patch.ammo_status~="on_board" or patch.hex~=subject.rule_commit.result.hex
+                    or not self.adapter or self.adapter.positions[guid]~=nil then return nil,"validated caisson return required" end
+                after.hex=patch.hex
+            elseif patch.hex~=nil and patch.hex~=before.hex then
                 local move=subject.rule_commit and subject.rule_commit.position_moves and subject.rule_commit.position_moves[guid]
                 if not self.sharedRuleUnits or not move or move.from~=before.hex or move.to~=patch.hex
                     or not self.adapter or self.adapter.positions[guid]~=before.hex then return nil,"validated rule move required" end
@@ -1221,6 +1227,7 @@ function M:_buildPlan(entry)
                     before = before,
                     after = after,
                     changes = changes,
+                    returnAmmo=returning and deepcopy(subject.rule_commit.offboard_position) or nil,
                     applied = false,
                 }
             end
@@ -1298,7 +1305,18 @@ function M:_runOp(op)
             if not checked.ok then return checked end
         end
         local relocating=op.before.hex~=op.after.hex
-        if relocating then
+        if op.returnAmmo then
+            if not self.adapter or self.adapter.positions[op.guid]~=nil then return fail("caisson return origin changed") end
+            if not op.returnPlaced then
+                local observed=self.adapter:observeAmmoWagonOffboard(op.guid)
+                if not observed.ok or math.abs(observed.point.x-op.returnAmmo.x)>0.1 or math.abs(observed.point.z-op.returnAmmo.z)>0.1 then
+                    return fail("battery box position changed before return")
+                end
+            end
+            local placed=self.adapter:placeRestoredCounter(op.guid,op.after.hex)
+            if not placed.ok then return placed end
+            op.returnPlaced=true
+        elseif relocating then
             if not self.adapter or self.adapter.positions[op.guid]~=op.before.hex then return fail("rule movement origin changed") end
             local placed=self.adapter:placeRestoredCounter(op.guid,op.after.hex)
             if not placed.ok then return placed end
@@ -1309,7 +1327,7 @@ function M:_runOp(op)
         end
         self.units[op.guid] = deepcopy(op.after)
         if eliminating then self.adapter:forgetEliminatedPosition(op.guid) end
-        if relocating then self.adapter:syncPosition(op.guid,op.after.hex) end
+        if relocating or op.returnAmmo then self.adapter:syncPosition(op.guid,op.after.hex) end
         self:_updateRoster(op.guid, op.after)
         op.applied = true
         return { ok = true }
@@ -1551,6 +1569,14 @@ function M:onButtonClick(playerColor, value, buttonId)
                 return fail("fire displacement no longer pending")
             end
         end
+        if subject.rule_commit.kind=="ammo_return" then
+            local record=subject.rule_commit
+            local observed=self.adapter:observeAmmoWagonOffboard(record.guid)
+            if not observed.ok or math.abs(observed.point.x-record.offboard_position.x)>0.1 or math.abs(observed.point.z-record.offboard_position.z)>0.1 then
+                return fail("battery box position changed before confirmation")
+            end
+            for other,hex in pairs(self.adapter.positions) do if hex==record.result.hex then return fail("reinforcement station no longer empty",{guid=other}) end end
+        end
         if subject.rule_commit.kind=="ammo_wagon_retire" then
             local record=subject.rule_commit
             if not self.fireBatch or self.fireBatch.id~=record.fire_batch_id or self.fireBatch.stage~="applied"
@@ -1564,7 +1590,8 @@ function M:onButtonClick(playerColor, value, buttonId)
         end
         for guid,st in pairs(subject.rule_commit.expected or {}) do
             if not equalValue(self.units[guid],st) then return fail("rule snapshot changed",{guid=guid}) end
-            local offboard=subject.rule_commit.kind=="ammo_resupply" and st.removed==true and st.ammo_status=="battery_box"
+            local offboard=st.removed==true and (subject.rule_commit.kind=="ammo_resupply" and st.ammo_status=="battery_box"
+                or subject.rule_commit.kind=="ammo_return" and st.ammo_status=="reinforcement_pending")
             if not self.adapter or not self.adapter.positions or (offboard and self.adapter.positions[guid]~=nil)
                 or (not offboard and self.adapter.positions[guid]~=st.hex) then
                 return fail("rule position changed",{guid=guid})
@@ -1726,9 +1753,14 @@ function M:undoLast()
         if target then
             local changes = current and diffFields(current, target) or diffFields({}, target)
             local restoring=current and current.removed==true and target.removed~=true
-            local relocating=current and current.hex~=target.hex and not restoring
+            local returnRecord=before.action and before.action.rule_commit
+            local undoReturn=returnRecord and returnRecord.kind=="ammo_return" and returnRecord.guid==guid and target.removed==true and current and current.removed~=true
+            local relocating=current and current.hex~=target.hex and not restoring and not undoReturn
             local physicalTarget=target
             local placement={ok=true}
+            if undoReturn then
+                placement=self.adapter and self.adapter:placeAmmoWagonOffboard(guid,returnRecord.offboard_position) or fail("battery box placement unavailable")
+            end
             if relocating then
                 placement=self.adapter and self.adapter:placeRestoredCounter(guid,target.hex) or fail("rule movement adapter missing")
             end
@@ -1745,7 +1777,8 @@ function M:undoLast()
                     failures[#failures + 1] = { op = "unit", guid = guid, reason = res.reason }
                 else
                     self.units[guid] = deepcopy(target)
-                    if restoring or relocating then self.adapter:syncPosition(guid,target.hex,true) end
+                    if undoReturn then self.adapter:forgetEliminatedPosition(guid)
+                    elseif restoring or relocating then self.adapter:syncPosition(guid,target.hex,true) end
                     self:_updateRoster(guid, target)
                 end
             end

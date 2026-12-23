@@ -540,6 +540,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCaissonResupply(player,spec)
         return api.fireFlow.resupplyCaisson(api,api.panelRuntime,player,spec)
     end
+    function api.presentCaissonReturn(player,spec)
+        return api.fireFlow.returnCaisson(api,api.panelRuntime,player,spec)
+    end
     function api.cancelFirePhase()
         return api.fireFlow.cancel(api.panelRuntime)
     end

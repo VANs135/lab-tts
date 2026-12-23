@@ -203,4 +203,6 @@ AS/DS 之外，普通单算子 AR/DR，或原本混乱且结果要求畏缩时�
 
 ## 完整耗尽弹药车退至炮连栏与再补给
 
-真实火力批次扣除最后一发之后，弹药车必须离开棋盘进入炮连栏。拥有方实际放置在已校准棋盘外、确认炮连栏位置后调用 `LAB.presentCaissonRetirement(playerColor,{guid=...,battery_box_verified=true,evidence=...})`。仅由已落实火力消耗所致、非残骸的完整弹药车可移入栏，保留实体、逻辑退场，未确认前不可开启下一火力环节。莫斯科瓦专规6.12/通规18.14.3.2，普通30年规则重整阶段 `LAB.presentCaissonResupply(playerColor,{guid=...,turn_id=...,phase="reorganization",dice=...,edition="30_year",ordinary_resupply=true,context_reviewed=true,evidence=...})`，完整炮连栏弹药车每回合一次独立D6，5/6成功，失败不能重投，成功仍处于栏中等待下次增援签、未返场前不可供弹。实际军团补给站放置与恢复容量、固有弹药再补给及夜间剧本特殊补给仍待核实接入。未实机验证。
+真实火力批次扣除最后一发之后，弹药车必须离开棋盘进入炮连栏。拥有方实际放置在已校准棋盘外、确认炮连栏位置后调用 `LAB.presentCaissonRetirement(playerColor,{guid=...,battery_box_verified=true,evidence=...})`。仅由已落实火力消耗所致、非残骸的完整弹药车可移入栏，保留实体、逻辑退场，未确认前不可开启下一火力环节。莫斯科瓦专规6.12/通规18.14.3.2，普通30年规则重整阶段 `LAB.presentCaissonResupply(playerColor,{guid=...,turn_id=...,phase="reorganization",dice=...,edition="30_year",ordinary_resupply=true,context_reviewed=true,evidence=...})`，完整炮连栏弹药车每回合一次独立D6，5/6成功，失败不能重投，成功仍处于栏中等待下次增援签、未返场前不可供弹。实际返场按下述入口完成；固有弹药再补给及夜间剧本特殊补给仍待核实接入。未实机验证。
+
+`LAB.presentCaissonReturn(playerColor,{guid=...,resupply_turn_id=...,draw_id=...,phase="reinforcement",next_draw_verified=true,station_hex=...,station_verified=true,station_side=...,station_corps=...,imperial_guard=false,context_reviewed=true,evidence=...})` 从成功再补给收据验证下次增援签，军团、阵营及空普通格站点必须经玩家核实；4.17 补给站按道路文字描述，真实地图坐标尚待校读，不自动猜址。按18.14.1 恢复法国帝国近卫军16发、其他12发。实际核对仍位于炮连栏，面板成功放置站点后才恢复占位和弹药，失败重试、撤销回原实际栏位，重复不再补给。尚不支持有占位的站点或特殊补给，未实机验证。
