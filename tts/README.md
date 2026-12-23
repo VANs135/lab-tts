@@ -1,8 +1,8 @@
 # TTS 接入层
 
-桌面交互、面板与保存恢复。对应验收 **T17、T18、T20**（见 [规则与验收用例](../../docs/rules.md)）。
+桌面交互、面板与保存恢复。对应验收 **T17、T18、T19、T20、T21**（见 [规则与验收用例](../../docs/rules.md)）。
 
-本层只负责纯 Lua 会话与面板构造，不实现通用地图/六角格执行器，也不直接读取 TTS 全局对象。由 `global.lua` 装配进 `Global.lua`；通规（`core/`）不依赖本层，本层不引用任何作品名或目录。
+本层是纯 Lua 的会话、坐标与面板构造，不直接读 TTS 全局对象；由 `global.lua` 装配进 `Global.lua`。真实 TTS 回调只在 `adapter.lua` 与 `assembly.lua` 内经注入的 `runtime` 访问物件、界面与广播，其他模块不引用任何作品名或目录。通规 (`core/`) 不依赖本层。
 
 ## 文件
 
@@ -10,7 +10,50 @@
 |---|---|
 | `session.lua` | 动作会话：行动编号／作答方／待恢复步骤、choice／missing／done 结果、重复点击与读档幂等、违规覆盖、不约束门槛 |
 | `panel.lua` | 把 `session` 的结果渲染为 TTS XML 面板；分发模拟回调（option／supply／ack） |
-| `global.lua` | 装配根：会话、面板、机会规则、突击近战与战斗规则模块 |
+| `coords.lua` | 至少三个不共线锚点的图板仿射变换；TTS 世界坐标 → 图板局部（图面像素）→ 格号；路线与跨缝邻格 |
+| `adapter.lua` | 真实 TTS 事件适配：选子、落子、逐格移动状态机、GUID↔实例绑定／重绑、公开日志、onSave／onLoad |
+| `assembly.lua` | 真实面板装配（Issue #30）：`UI.setXml/UI.show`、作答方分色与发牌者校验、算子兵力/阵型/朝向/翻面/弹药与标记增删回写、写回失败重试、onSave／onLoad、最近一次完整行动撤销 |
+| `global.lua` | 装配根与数据入口：`LAB.session`、`LAB.panel`、`LAB.assembly`、`LAB.opportunity`（通规 10／15.6／18.8／18.14／19.7 的纯函数，源码在 `core/an_xxx/rules/opportunity.lua`）、`LAB.coords`、`LAB.adapter`、`LAB.roster`、`LAB.pending`、`LAB.installAdapter`、`LAB.installPanel`、`LAB.onGlobalEvent`、`LAB.shiftRoll`、`LAB.nightCavalry`，以及注入包的数据和标题模块入口 |
+
+## 真实 TTS 事件
+
+- `titles/<作品>/bindings/tts.lua` 只放格网常量（`ox/oy/col/row/radius/half`、图幅范围）与可选锚点；真实图板锚点由 private/ 校准数据在开局 `calibrate()` 或 `installAdapter({ anchors = ... })` 注入。
+- `LAB.installAdapter({ roster = LAB.roster, state = LAB.roster.new(units), runtime = ... })` 创建唯一适配器实例；`runtime` 可注入 `getObject / place / broadcast / encode / decode`，默认走 TTS 的 `getObjectFromGUID`／`broadcastToAll`／物件 `setPosition`。
+- 生成包顶层 `onLoad / onSave / onObjectPickedUp / onObjectDropped / onClick` 统一转发到 `LAB.onGlobalEvent(name, ...)`；若包内已有同名 Global 回调，顶层包装函数保留并继续调用。`onLoad` 在适配器安装前到达时先挂起存档串，`installAdapter` 后补恢复。
+- 事件语义：
+  - 拾起／点击（`onPickUp`／`onClick`）：只更新当前选中单位／堆叠，不创建行动、不宣告、不触发反应。
+  - 落子（`onDrop`）：先世界→图板局部→格号；格边不明确或跨格远投返回 `preview`（路线／候选格），确认后才落格。
+  - 没有已宣告行动时按自由摆放处理：只同步位置索引，不触发机会射击、不进战斗、不调规则步进回调。
+  - 已宣告移动（`declareMove`）时，邻格落子逐步进入状态机；反应可把状态置为 `interrupted` 并保存 `pending`（含已定决定与已掷骰），`resumeMove` 继续。进入普通影响区本身不触发机会射击。
+  - 绑定／重绑：`bind(guid, instanceId)`、`rebind(guid, instanceId, { confirm = true })`；已有绑定冲突时先返回 `requiresConfirmation`，确认后保留兵力与损失。
+  - `onSave` 序列化位置、选中、进行中的行动／等待中的反应与骰点、roster 绑定、公开日志；`onLoad` 恢复动态记录，只报告桌面物件缺失等绑定异常用于校正，不写任何存档、不覆盖用户存档。
+
+## 真实面板装配（Issue #30）
+
+- `LAB.installPanel({ runtime = ..., sideColors = { FR = "Blue", RU = "Red" } })`（或 `LAB.createPanelRuntime`）创建 `LAB.panelRuntime`；自动复用 `LAB.adapterInstance`、`rosterState` 与 `session/panel`。生成包顶层新增 `labPanelClick(player_color, value, id)`，面板按钮 XML 的 `onClick` 已固定指向它。
+- 默认 `runtime` 走 TTS 全局 `UI.setXml / UI.show / UI.hide / UI.getInputValue / broadcastToAll / getObjectFromGUID` 与物件 `setVar / setTable / flip / setRotation`；`facingAngles` 可覆盖默认的朝向角度表（`N/NE/E/SE/S/SW/W/NW` 与 `front/flank/rear`）。测试可注入同名的纯内存 `runtime`。`runtime.applyUnit / addMarker / removeMarker` 返回 `false` 或 `{ok=false, reason=...}` 即视为回写失败。缺项与越界面板会渲染 `labInput` 输入框；真实三参数按钮回调（`player_color, value, id`）通过 `getInputValue("labInput")` 读取补录值或覆盖原因，事件表直接传入的 `answer`／`reason` 优先。
+- 分色作答：`sideColors` 可为 TTS 颜色名（`Blue`/`Red` 等）或 `#RRGGBB`；面板标题与按钮按作答方着色。已配置的 `sideColors` 会从自动调色板中预留，避免另一侧拿到同色。`player_color` 通过 `playerSides` 或 `sideColors` 反查到作答方，映射到另一方时拒绝点击；`strictPlayers = true` 时未映射颜色也拒绝，默认允许单人代双方操作。
+- 行动 `spec.effects`（或 `assembly:present(action, { effects = ... })`）描述结算回写；越界面板只在确认覆盖时执行 `effects`，取消／改动不改局面：
+
+  ```lua
+  effects = {
+      units = {
+          { guid = "...", strength = 10, formation = "square",
+            facing = "SW", flipped = true, ammoDelta = -1 },
+      },
+      markers = {
+          add = { { id = "pgd", guid = "...", target = "..." } },
+          remove = { { id = "old", guid = "...", target = "..." } },
+      },
+      spendAmmo = 1, -- 可选：按行动弹药锁定扣减算子弹药
+      log = "公开日志文本",
+  }
+  ```
+
+  目标也可用 `instance` 或 `unitId` 引用，由 roster/绑定解析为 GUID；`ammo` 表示写入后的绝对值，`ammoDelta`／`ammoSpent` 表示增减，`spendAmmo` 或已通过 `session.spendAmmo` 锁定的弹药会自动从目标弹药扣除。
+- 写回按算子 → 标记顺序执行并逐项记进度：某步失败时 `result` 保持 `done`、决定与骰点不变，`res.writeback.ok=false` 且 `res.retry=true`；调用 `panelRuntime:retryWriteback()` 只补做未成功项，不重掷、不重复已写入项。重复点击同一选项返回 `duplicate`，不会再次回写；改选被拒。待重试写回完成前 `present` 会拒绝新面板（返回 `{ok=false, retry=true}`），避免覆盖未完成的回写。
+- `onSave` 返回包含面板待决/已完成行动、已发生骰点、算子与标记状态、公开日志及待重试写回的 JSON 字符串；挂接 `adapterInstance` 时一并保存适配器快照。`onLoad` 恢复同一决定并重绘面板，不重放写回、不写文件；旧适配器单存档仍转交 `adapter:onLoad`。适配器加载成功但未提供 roster 快照时，会将保存的 `rosterState` 原地写回现有名单表。
+- `panelRuntime:undoLast()` 仅在最近一次写回完整成功后可用：按快照回退算子兵力/阵型/朝向/翻面、标记增删、弹药、待决行动决定与日志；公开骰点保留在日志与行动上，重做同一决定复用原骰点。写回未完成时要求先重试。
 
 ## 约定
 
@@ -25,31 +68,63 @@
 | 接口 | 输入 | 输出 |
 |---|---|---|
 | `session.newAction(spec)` | `id`、`side`、`step`、`options`（`{id,label}` 或字符串）、可选 `missing`、`markers` | 行动记录 |
-| `session.result(action)` | 行动记录 | 结果 `kind/actionId/side/step`；`missing` 带缺项表，`choice` 带选项，`done` 带决定／骰点／弹药 |
+| `session.result(action)` | 行动记录 | `{kind, actionId, side, step, ...}`；`missing` 带缺项表，`choice` 带选项，`done` 带决定／骰点／弹药 |
 | `session.supply(action, key, value)` | 缺项键与玩家补录值 | 只接受清单内的项，补完后转为 `choice` |
 | `session.choose(action, id, side)` | 选项、作答方 | 决定一次；重复点击 `duplicate`，改选 `already decided`，非作答方被拒 |
 | `session.roll` / `session.spendAmmo` | 有序双骰 1–6／弹药数 | 已掷复用、已扣锁定 |
 | `session.loseMarker` / `session.repairMarker` | 标记 id（修复另带 GUID） | `recompute = false`，决定／骰点／弹药原样 |
 | `session.save` / `session.load` / `session.sameDecision` | 行动记录或存档表 | 存读后回到同一决定，编号／作答方／步骤都在 |
-| `session.violation(spec)` | `id`、`side`、`step`、`kind`（`over_mp`／`over_stack`）、`limit`、`requested`、`rule` | 越界记录；差额 `requested − limit`，不改局面 |
+| `session.violation(spec)` | `id`、`side`、`step`、`kind`（`over_mp`／`over_stack`）、`limit`、`requested`、`rule`，`over_mp` 另需 `unit`、`cost`，`over_stack` 另需 `hex`、`entering` | 越界记录；差额 `requested − limit`，不改局面 |
 | `session.violationResult(v)` | 越界记录 | 待答时 `choice`（改动／取消／确认覆盖），答后 `done` |
-| `session.answerViolation(v, choice, side, opts)` | `revise`／`cancel`／`override`、作答方、覆盖必带原因 | 记下作答；无原因或非作答方被拒 |
-| `session.applyViolation(v, state, onContinue)` | 越界记录、局面、可选续算回调 | 取消与改动不改局面；覆盖保留原始花费并记录差额／规则／原因，重复落实不重复扣 |
-| `session.gates()` | — | 不自动处理行动权、视线与胜负 |
-| `session.selectActor(state, unitId)` | 局面、单位 | 玩家可随时换行动单位 |
-| `session.declareLos(state, {from, to, visible})` | 玩家判定的视线 | 只记录玩家决定，不自动计算 |
-| `session.advanceTurn(state)` | 局面 | 到剧本末回合只标记状态，不自动结束 |
-| `session.finishScenario(state, {winner})` | 局面、玩家给出的胜方 | 只记录玩家决定 |
-| `panel.render(result)` | `session` 的任一结果 | XML 面板及按钮 |
-| `panel.dispatch(action, event, session)` | 行动／越界记录、模拟回调 | 分发至相应会话接口并附最新结果 |
+| `session.answerViolation(v, choice, side, opts)` | `revise`／`cancel`／`override`、作答方、`override` 必带 `reason` | 记下作答；无原因或非作答方被拒 |
+| `session.applyViolation(v, state, onContinue)` | 越界记录、局面、可选续算回调 | 取消与改动不改局面且 `continue = false`；覆盖保留原始花费、记录差额／规则／原因，`continue = true` 并调用 `onContinue(record)`；重复落实不重复扣 |
+| `session.gates()` | — | `{action_right=false, los=false, victory=false}` |
+| `session.selectActor(state, unitId)` | 局面、单位 | 玩家可随时换行动单位，`locked = false` |
+| `session.declareLos(state, {from, to, visible})` | 玩家判定的视线 | 只记录，`decided_by = "player"`、`computed = false` |
+| `session.advanceTurn(state)` | 局面 | 到剧本末回合只标记 `at_last_turn`，`ended = false`、`auto_victory = false` |
+| `session.finishScenario(state, {winner})` | 局面、玩家给出的胜方（可空） | 只记录玩家决定，`auto_victory = false` |
+| `panel.render(result, opts?)` | `session` 的任一结果；可选 `color`／`background`／`panelId` | `{xml, buttons, callback, actionId, side, color, panelId}`；带作答方强调色 |
+| `panel.dispatch(action, event, session)` | 行动／越界记录、模拟回调 `{name, value, side, answer?, reason?}` | 交给 `session` 相应接口并附上最新 `result` |
+| `assembly.new(opts)` | `session`、`panel`、`runtime`、可选 `sideColors`、`units`／`markers`、`adapterInstance`、`rosterState` | 真实面板装配实例 |
+| `assembly:present(action/violation, opts?)` | 行动、越界记录；可选 `effects` 覆盖 | 写 XML、显示面板并返回 `{ok, xml, result, color, buttons}` |
+| `assembly:onButtonClick(player_color, value, id)` | TTS 按钮回调参数或事件表 | 鉴权→`panel.dispatch`→回写；返回最新 `result`、`writeback`、`panel` |
+| `assembly:retryWriteback()` | — | 只重试未完成的回写项，保留已定决定与骰点 |
+| `assembly:roll(tens, ones)`／`assembly:spendAmmo(n)` | 双骰／弹药数 | 在动作会话上记录并写入公开日志／弹药锁定 |
+| `assembly:undoLast()` | — | 回退最近一次完整行动（算子／标记／弹药／决定／日志），保留公开骰点 |
+| `assembly:onSave()`／`assembly:onLoad(saved)` | —／存档字符串或表 | 面板与适配器状态序列化／恢复，不覆盖用户存档 |
+| `LAB.installPanel(opts)`／`LAB.createPanelRuntime(opts)` | runtime 与分色配置 | 创建 `LAB.panelRuntime`，接入 `labPanelClick` 与 `onLoad/onSave` |
+| `coords.affine(anchors, grid)` | 至少三个不共线锚点 `{hex, world={x,z}}` 或 `{image, world}` | 图面→世界仿射变换；共线返回 `{ok=false}` |
+| `coords.worldToHex(point, transform, grid)` | 世界坐标、变换、格网常量 | 格号、图板局部像素、`ambiguous` 候选；图外返回失败 |
+| `coords.route(from, to, grid)` | 起止格号 | 连续邻格序列；跨缝共用同一格网 |
+| `adapter.new(opts)` | `coords`、`grid`/`anchors`、`roster`、`state`、`runtime`、可选 `onMoveStep` | 适配器实例 |
+| `adapter:onPickUp / onClick` | 玩家、TTS 物件（或 GUID）、可选世界坐标 | 选中堆叠；`declared=false`，不改位置、不宣告 |
+| `adapter:onDrop` | 玩家、TTS 物件、可选世界坐标 | 自由摆放 `kind=free`；已宣告移动 `kind=move` 或 `kind=preview` |
+| `adapter:declareMove(player, spec)` | `id`、`guid`/`guids`、可选 `to`、`path`、`side` | 宣告移动并进入状态机 |
+| `adapter:confirmDrop / confirmRoute` | 可选 `{hex=候选格}` | 确认预览路线或格边候选，逐格执行并可被反应中断 |
+| `adapter:bind / rebind` | `guid`、`instanceId`、重绑选项 `{confirm=true}` | 绑定结果；歧义重绑先要求确认，确认后保留兵力／损失 |
+| `adapter:onSave / onLoad` | —／存档字符串 | 序列化／恢复动态记录；不写存档 |
+| `LAB.installAdapter(opts)`／`LAB.onGlobalEvent(name, ...)` | roster 状态与 runtime；TTS 回调名 | 真实 Global 事件统一入口 |
+| `LAB.meta` / `LAB.displayName` / `LAB.dataPath` | — | 构建包的作品元信息、显示名与默认数据路径前缀 |
+| `LAB.table(id)` / `LAB.tables` | 表 ID 或 `tables/db/<id>.json` 的文件名主干 | 已解析的表格 JSON（不含本地来源路径） |
+| `LAB.text(path)` / `LAB.json(path)` | 包内路径，或相对 `LAB.dataPath` 的路径 | 原始文本／解析后的 JSON 文档 |
+| `LAB.csv(path)` | 同上 | `{headers, rows, count}`；行是以表头为键的记录 |
+| `LAB.onEvent(name, fn)` / `LAB.onGlobalEvent(name, ...)` | 事件名与处理函数 | 装配层分发入口；生成包顶层回调统一转发到这里并保留旧回调 |
+
+## 打包数据与回调
+
+`tools/build.py` 按作品 `manifest.json` 把选定文本／表数据嵌入 `Global.lua`：`LAB.files` 保留文本、`LAB.documents` 保留解析后的 JSON、`LAB.index` 列出条目；数据可配置在 manifest，图片、PDF、原始存档会在构建时被拒绝。生成的顶层 `onLoad / onSave / onObjectPickedUp / onObjectDropped / onClick / labPanelClick` 包装统一经过 `LAB.onGlobalEvent`，并兼容 `onObjectPickUp / onObjectDrop` 拼写；若包内原有同名回调存在，会继续调用。构建包同时暴露 `LAB.assembly` 供 `LAB.installPanel` 使用。
+
+## 规则模块装配边界
+
+`LAB.assault` 保留通规突击状态机，`LAB.title_assault` 单独提供作品格边等修正工厂；既有 `LAB.assaultCombat`、`LAB.assaultMelee`、`LAB.reform` 保留。通规剧本注册表 `LAB.scenario` 与作品装配 `LAB.title_scenarios` 分离；`LAB.newScenarioAssembly(opts)` 注入通规注册表，不默认使用虚构剧本、不生成真实格边索引。未掌握原始数据时显式报缺。
 
 ## 验收对照
 
-- **T17** 超出移动力或堆叠上限：显示差额与规则；取消、改动不改局面；确认覆盖须有原因，且只作用于本次冲突。
-- **T18** 玩家自行更换行动单位、判定视线、推进到剧本末回合：不设行动权锁、不自动判定胜负。
-- **T20** `choice`、`missing`、`done` 驱动 XML 面板与回调；保存再加载回到同一决定与待恢复步骤；重复点击、重掷、重扣弹只生效一次。
+- **T17** 剩 2 MP 走 3 MP（规则 13.1.1）、堆叠上限 6 将有 7（规则 11.1.4）：面板显示差额与规则；取消、改动不改局面；确认覆盖必须带原因，局面按原始花费／实际单位落实，日志记下差额、规则、原因且只作用于本次冲突，后续反应与结算继续。
+- **T18** 玩家自行更换行动单位、判定视线、推进到剧本末回合：不设行动权锁、不出现 LOS 对话框、不自动判定胜负。
+- **T20** 模拟 `choice`、`missing`、`done` 三类结果驱动 XML 面板与回调：保存再加载回到同一决定与待恢复步骤；重复点击、重掷、重扣弹只生效一次；标记丢失后修复不重算。
 
-测试见 `tests/tts/reactions.lua` 与 `tests/test_tts.py`。本地验证：
+测试见 `tests/tts/reactions.lua`、`tests/tts/adapter.lua`、`tests/tts/assembly.lua`、`tests/tts/global.lua` 与 `tests/test_tts.py`。本地验证：
 
 ```sh
 python -m unittest discover -s tests -p "test_*.py"
