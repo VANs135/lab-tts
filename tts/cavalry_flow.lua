@@ -1079,6 +1079,7 @@ function M.presentPursuit(api,panel,player,spec)
     if path[1]~=rider.hex or path[#path]~=target.hex then return fail("pursuit retreat path changed") end
     local rule,steps=nil,{}
     local contactElimination=false
+    local contactBlocked=false
     local opportunity={consumed={},state=rider.state}
     local current=rider.hex
     if cavalryZone(current) then
@@ -1093,8 +1094,16 @@ function M.presentPursuit(api,panel,player,spec)
             if to==target.hex then
                 local projected=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,
                     max_hexes=#steps+1,target_strength=target.strength})
-                if projected.status~="ok" or projected.hexes~=#steps+1 or projected.losses<target.strength then
-                    return fail("pursuit contact with surviving enemy requires dedicated resolver",projected)
+                if projected.status~="ok" or projected.hexes~=#steps+1 then return fail("terminal pursuit projection unresolved",projected) end
+                if projected.losses<target.strength then
+                    -- 13.1.4 forbids entering a living enemy combat unit;
+                    -- 19.11.3 requires pursuit only to the permitted limit.
+                    -- Do not take a fictional last step or charge its loss.
+                    contactBlocked=true
+                    if not rule then
+                        rule={status="none",hexes=0,losses=0,reason_code="occupied_live_enemy",rule="13.1.4/19.11.3"}
+                    end
+                    break
                 end
                 terminalTarget=d.request.target
             end
@@ -1122,7 +1131,7 @@ function M.presentPursuit(api,panel,player,spec)
             end
             if rule.losses>=target.strength or cavalryZone(current) then break end
         end
-        if #steps==0 or not rule then return fail("pursuit path unresolved") end
+        if (#steps==0 and not contactBlocked) or not rule then return fail("pursuit path unresolved") end
     end
     local losses=rule and rule.losses or 0
     local targetAfter=target.strength
@@ -1137,13 +1146,16 @@ function M.presentPursuit(api,panel,player,spec)
     local eliminated=targetAfter==0
     local targetPatch={guid=d.request.target,strength=targetAfter}
     if eliminated then targetPatch.charge_targeted=false end
-    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil,contact_elimination=contactElimination}
+    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil,contact_elimination=contactElimination,contact_blocked=contactBlocked,
+        stop_reason=contactBlocked and "13.1.4 occupied live enemy; 19.11.3 permitted pursuit limit" or nil}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     if #opportunity.consumed>0 then receipt.consumed_receipts=copy(opportunity.consumed) end
+    local patches={{guid=d.request.guid,hex=current},targetPatch}
+    if contactElimination then patches={targetPatch,patches[1]} end -- atomic writeback: zero the opponent before entering
     local action=panel.session.newAction({id=id,step="cavalry_charge_pursuit",side=rider.side,
-        options={{id="apply",label=eliminated and "落实追击全灭，等待实体移除" or "落实追击"}},rule_commit=receipt,
-        effects={units={{guid=d.request.guid,hex=current},targetPatch},log="骑兵追击结算 "..spec.id}})
+        options={{id="apply",label=eliminated and "落实追击全灭，等待实体移除" or contactBlocked and "按合法上限停止追击" or "落实追击"}},rule_commit=receipt,
+        effects={units=patches,log="骑兵追击结算 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end

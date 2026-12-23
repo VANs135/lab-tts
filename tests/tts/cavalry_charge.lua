@@ -346,7 +346,12 @@ win(liveId,false,4,true)
 confirm("Blue",LAB.presentCavalryRecall("Blue",{id=liveId,context_reviewed=true,evidence="fictional declined recall",zones={},charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
 terminalReq.id=liveId
 local live=LAB.presentCavalryPursuit("Blue",terminalReq)
-assert(not live.ok and ad.positions[a]==h2 and ad.ruleUnits[b].strength==3)
+assert(live.ok and live.result.contact_blocked and live.result.losses==0 and #live.result.steps==0,live.reason)
+confirm("Blue",live)
+assert(ad.positions[a]==h2 and ad.ruleUnits[b].strength==3 and LAB.cavalryChargeStatus(liveId).stage=="regroup")
+confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=liveId,context_reviewed=true,evidence="fictional decline",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=liveId,marker_flipped=true,evidence="fictional marker"}))
+assert(LAB.cavalryChargeStatus(liveId).stage=="complete")
 print("PASS actual terminal-contact elimination, physical counter removal and surviving-enemy contact guard")
 
 -- Ordinary blank bounce: general MP rounding, nonvoluntary
