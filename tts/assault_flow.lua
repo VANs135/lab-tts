@@ -109,16 +109,24 @@ local function declaration(panel,id)
     local applied=panel.ruleReceipts[roundKey(id,"outcome",phaseRound(panel,id))] or panel.ruleReceipts[key(id,"outcome")]
     local surrendered=applied and applied.result.surrender_guid
     local routed=applied and applied.result.rout_guid
+    local groupRouted,groupSurrendered={},{}
+    for _,role in ipairs({"attacker","defender"}) do
+        local result=panel.ruleReceipts[key(id,"group-results-"..role)]
+        if result then
+            for guid in pairs(result.result.routed_guids or {}) do groupRouted[guid]=true end
+            for guid in pairs(result.result.surrender_guids or {}) do groupSurrendered[guid]=true end
+        end
+    end
     local advance=multiAdvanceProgress(panel,id)
     local momentumRemoval=advance and advance.progress and advance.progress.defender_eliminated
     if momentumRemoval then surrendered=d.result.defender end
     local function valid(guid,st,flag)
-        if surrendered==guid or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
+        if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
             local position=st and (bound(panel,guid,st) or (momentumRemoval and guid==d.result.defender and panel.adapter.positions[guid]==st.hex))
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and position)
         end
-        if routed==guid or (applied and applied.result.routed_guids and applied.result.routed_guids[guid]) then
+        if routed==guid or groupRouted[guid] or (applied and applied.result.routed_guids and applied.result.routed_guids[guid]) then
             return st and st.strength>0 and st.points==st.strength and st.state=="pgd" and st.formation=="pgd"
                 and st[flag]==true and bound(panel,guid,st)
         end
@@ -309,13 +317,36 @@ function M.status(api,panel,id)
         local exchange=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
         local melee=panel.ruleReceipts[roundKey(id,"melee",2)]
         local outcome=panel.ruleReceipts[roundKey(id,"outcome",2)]
-        local latest=outcome or melee or exchange or checkA or checkD or grouped
-        local now=positionSnapshot(panel)
-        if not now or not equal(now,latest.postExpected) then return fail("grouped assault board changed") end
+        local attack=panel.ruleReceipts[key(id,"group-results-attacker")]
+        local defend=panel.ruleReceipts[key(id,"group-results-defender")]
+        local latest=defend or attack or outcome or melee or exchange or checkA or checkD or grouped
+        local now=positionSnapshot(panel);local expected=copy(latest.postExpected)
+        local pending={}
+        for _,rec in ipairs({attack or false,defend or false}) do
+            if rec then
+                for guid in pairs(rec.result.surrender_guids or {}) do
+                    local st=panel:unitState(guid)
+                    if not st or st.strength~=0 then return fail("group surrendered strength changed",guid) end
+                    if st.removed then
+                        local removal=panel.ruleReceipts["eliminate-"..guid]
+                        if not removal or removal.kind~="elimination" or not equal(removal.expected[guid],rec.postExpected[guid])
+                            or not equal(removal.postExpected[guid],st) or panel.adapter.positions[guid]~=nil then
+                            return fail("group surrender removal proof missing",guid)
+                        end
+                        expected[guid]=nil
+                    else pending[#pending+1]=guid end
+                end
+            end
+        end
+        if not now or not equal(now,expected) then return fail("grouped assault board changed") end
+        table.sort(pending)
         local stage=not checkD and "resistance" or not checkA and "approach" or not exchange and "fire_exchange" or not melee and "melee"
-            or outcome and "cleanup" or melee.result.all_blank and "apply_results" or "round2_group_results_pending"
+            or outcome and "cleanup" or melee.result.all_blank and "apply_results" or #pending>0 and "surrender_removal"
+            or not attack and "round2_group_results_pending" or not defend and "group_defender_results"
+            or #defend.result.winning_groups>0 and "group_advances_pending" or "cleanup"
         return {ok=true,assault_id=id,round=2,stage=stage,multi_unit=true,multi_group=true,use_fire_fight=false,
-            groups=copy(grouped.result.groups),participants=copy(grouped.result.participants)}
+            groups=copy(grouped.result.groups),participants=copy(grouped.result.participants),
+            guid=pending[1],guids=pending,winning_groups=defend and copy(defend.result.winning_groups) or nil}
     end
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
@@ -1569,6 +1600,130 @@ end
 -- 16.7.1/10.5: different hexes are independent stacks.
 -- A single recorded AD result applies once to each stack; never pool losses.
 -- This slice accepts only good-order attackers, disjoint empty retreat paths.
+-- 16.1.1 5d: both sides' MELEE dice are locked first. Apply attacker
+-- results as a batch; only after actual removals may defender retreat
+-- paths be computed against the now-current board. Distinct hex stacks
+-- each take their own ZOI loss, never one pooled group loss.
+function M.presentGroupResults(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or (spec.role~="attacker" and spec.role~="defender")
+        or spec.context_reviewed~=true or not token(spec.evidence) or spec.harassment_clear~=true
+        or type(spec.choices)~="table" or not list(spec.zones) then return fail("reviewed group retreat choices and role required") end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local side=spec.role=="attacker" and a.side or b.side
+    if panel:resolvePlayerSide(player,{})~=side then return fail("wrong losing-side group result player") end
+    local id=key(spec.id,"group-results-"..spec.role)
+    local request={id=spec.id,role=spec.role,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=true}
+    local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
+    local status=M.status(api,panel,spec.id)
+    local wanted=spec.role=="attacker" and "round2_group_results_pending" or "group_defender_results"
+    if not status.ok or not status.multi_group or status.stage~=wanted then return fail("group result ordering required",status) end
+    local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
+    local expected=positionSnapshot(panel);if not expected then return fail("group result board missing") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local enemies={}
+    for guid,st in pairs(expected) do
+        local arm=st.arm or st.kind
+        if st.side~=side and (arm=="infantry" or arm=="artillery" or arm=="cavalry") then
+            if type(st.strength)~="number" then return fail("enemy strength missing",guid) end
+            if st.strength>0 then enemies[#enemies+1]={id=guid,hex=st.hex,kind=arm} end
+        end
+    end
+    local paths,losers,groups,outcomes,routed,surrendered,seen,winning={},{},{},{},{},{},{},{}
+    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    for _,outcome in ipairs(melee.result.outcomes) do
+        local code=outcome.code
+        local losing=(code=="AS" or code=="AR" or code:match("^AD%d+$")) and "attacker"
+            or (code=="DS" or code=="DR" or code:match("^DD%d+$")) and "defender" or nil
+        if losing==spec.role then
+            if losing=="defender" then winning[#winning+1]=outcome.group.id end
+            for _,entry in ipairs(outcome.group[losing]) do
+                local guid=entry.id;local st=expected[guid]
+                if losers[guid] or not ordinary(st) or st.side~=side or not list(spec.choices[guid]) then return fail("missing independent losing stack choice",guid) end
+                losers[guid]=true
+                local surrender=code=="AS" or code=="DS"
+                local route=code=="AR" or code=="DR" or (not surrender and st.state=="disorder")
+                if surrender then
+                    if #spec.choices[guid]~=0 then return fail("surrender has no retreat path",guid) end
+                    surrendered[guid]=true
+                else
+                    local mover=copy(st);local allowance
+                    if route then
+                        local printed=st.printed_movement or st.printed_mp
+                        if type(printed)~="number" or printed<=0 or (st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp) then return fail("verified printed movement required",guid) end
+                        allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
+                        if allowance.status~="ok" then return fail("group rout allowance missing",guid) end
+                        mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true};routed[guid]=true
+                    end
+                    local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("group retreat influence wrong",guid) end
+                    local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
+                    local spaces=tonumber(code:sub(3))
+                    local p=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=st.hex,mode=route and "rout" or "flinch",
+                        steps=not route and spaces or nil,use_all_mp=route,remaining_mp=allowance and allowance.allowance,
+                        choices=spec.choices[guid],zones=zones,enemies=enemies,through_friendly={},distance=distance})
+                    if p.status~="ok" then return fail(p.reason or "group retreat unresolved",{guid=guid,path=p.path,options=p.options,detail=p}) end
+                    if p.removed or p.retreat_loss>=st.strength or (route and p.remaining_mp~=0) or (not route and p.retreated_hexes~=spaces) then
+                        return fail("group special retreat requires dedicated resolver",guid)
+                    end
+                    for index,choice in ipairs(spec.choices[guid]) do if p.path[index+1]~=choice then return fail("group retreat path mismatch",guid) end end
+                    for index=2,#p.path do
+                        local hex=p.path[index]
+                        if seen[hex] then return fail("simultaneous retreat paths overlap",hex) end
+                        for other,u in pairs(expected) do if other~=guid and u.hex==hex then return fail("group retreat occupied hex",hex) end end
+                        seen[hex]=true
+                        if route then local nearest;for _,enemy in ipairs(enemies) do local n=distance(hex,enemy.hex);if not n then return fail("retreat distance missing") end;nearest=not nearest and n or math.min(nearest,n) end
+                            if not nearest or nearest>=15 then return fail("group special cover route pending",hex) end end
+                    end
+                    paths[guid]={status="ok",verified=p,path=copy(p.path),left=copy(p.departed),through_friendly={},zones=zones,
+                        from=st.hex,to=p.final_hex,mover={id=guid,side=side,kind="infantry",state=mover.state,formation=mover.formation}}
+                end
+                local g=copy(outcome.group);g.id=g.id..":"..guid;g[losing]={combatUnit(guid,st,losing)}
+                if not g[losing][1] then return fail("group combat unit unavailable",guid) end
+                groups[guid]=g;outcomes[#outcomes+1]={code=code,group=g,detail=outcome.detail}
+            end
+        end
+    end
+    for guid in pairs(spec.choices) do if not losers[guid] then return fail("extra group retreat choice",guid) end end
+    local function unsupported()return {status="missing",reason="group special result pending"}end
+    local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
+        plan_retreat=function(_,stack,opts)
+            local guid=#stack==1 and stack[1].id
+            if not guid or not paths[guid] or opts.mode~=(routed[guid] and "rout" or "flinch") then return unsupported() end
+            return copy(paths[guid])
+        end,
+        apply_retreat=function(_,stack,p)
+            local guid=stack[1].id;stack[1].hex=p.to
+            if routed[guid] then stack[1].state="pgd";stack[1].formation="pgd";stack[1].facing={all_around=true} end
+            return {status="ok",moved_to=p.to}
+        end,
+        remove_stack=function(_,stack,reason)
+            if #stack~=1 or not surrendered[stack[1].id] or reason~="surrender" then return unsupported() end
+            stack[1].strength=0;return {status="ok",surrendered=true,physical_removal_pending=true}
+        end,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,resolve_opportunity=unsupported,
+        commander_injury=function()return {status="ok",not_applicable=true}end})
+    local applied=resolver.applyMeleeResults({id=spec.id,round=2,state={}},outcomes)
+    if applied.status~="ok" or #applied.applied~=#outcomes then return fail("group result rule unresolved",applied) end
+    local patches,moves={},{}
+    for guid,g in pairs(groups) do
+        local after=g[spec.role][1];local p=paths[guid];local st=expected[guid]
+        if surrendered[guid] then
+            if after.strength~=0 then return fail("group surrender strength mismatch",guid) end
+            patches[#patches+1]={guid=guid,strength=0,[spec.role=="attacker" and "in_assault" or "assault_target"]=false}
+        else
+            if not p or after.strength~=st.strength-p.verified.retreat_loss or after.hex~=p.to or after.state~=(routed[guid] and "pgd" or "disorder") then
+                return fail("group retreat damage or position mismatch",guid)
+            end
+            local patch={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+            if routed[guid] then patch.facing=after.facing;patch.formation=after.formation;patch.remaining_mp=0 end
+            patches[#patches+1]=patch;moves[guid]={from=st.hex,to=after.hex}
+        end
+    end
+    local result={status="ok",applied=applied,routed_guids=routed,surrender_guids=surrendered,winning_groups=winning,paths=paths}
+    local action=panel.session.newAction({id=id,step="assault_group_results",side=side,options={{id="apply",label="批量落实 "..spec.role.." 各组已锁定近战结果"}},
+        rule_commit={kind="assault_group_results",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves},
+        effects={units=patches,log="各组 "..spec.role.." 近战结果 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 function M.presentMultiRetreat(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed multi-stack retreat required") end
@@ -1991,8 +2146,16 @@ function M.presentCleanup(api,panel,player,spec)
             for _,guid in ipairs(status.participants[role]) do
                 if guid~=d.result.attacker and guid~=d.result.defender then
                     local st=panel:unitState(guid)
-                    if not ordinary(st) or not bound(panel,guid,st) then return fail("group cleanup participant changed",guid) end
-                    expected[guid]=st;patches[#patches+1]={guid=guid,[role=="attacker" and "in_assault" or "assault_target"]=false}
+                    local outcome=panel.ruleReceipts[key(spec.id,"group-results-"..role)]
+                    local surrendered=outcome and outcome.result.surrender_guids[guid]
+                    local routed=outcome and outcome.result.routed_guids[guid]
+                    if surrendered then
+                        if not st or not st.removed or st.strength~=0 then return fail("group cleanup surrender not removed",guid) end
+                    else
+                        if not (ordinary(st) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0))
+                            or not bound(panel,guid,st) then return fail("group cleanup participant changed",guid) end
+                        expected[guid]=st;patches[#patches+1]={guid=guid,[role=="attacker" and "in_assault" or "assault_target"]=false}
+                    end
                 end
             end
         end

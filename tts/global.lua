@@ -472,6 +472,10 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultMultiBlank(player,spec)
         return api.assaultFlow.presentMultiBlank(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultGroupResults(player,spec)
+        return api.assaultFlow.presentGroupResults(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentAssaultMultiRetreat(player,spec)
         return api.assaultFlow.presentMultiRetreat(api,api.panelRuntime,player,spec)
     end
