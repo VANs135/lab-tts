@@ -1561,7 +1561,8 @@ function M.presentEmptyFireExtinguish(api,panel,player,spec)
     if type(command)~="table" or command.phase~="reorganization" or type(command.turn)~="number" or command.turn%1~=0 then
         return fail("actual reorganization turn required")
     end
-    local id="fire-extinguish-"..#spec.marker_id..":"..spec.marker_id..":"..command.turn
+    local markerToken=spec.marker_id:gsub(".",function(c)return string.format("%02x",string.byte(c))end)
+    local id="fire-extinguish-"..markerToken..":"..command.turn
     local request={marker_id=spec.marker_id,side=spec.side,turn=command.turn,die=spec.die,context_reviewed=true,evidence=spec.evidence}
     local prior=panel.ruleReceipts[id]
     local active=panel.current and panel.current.action
