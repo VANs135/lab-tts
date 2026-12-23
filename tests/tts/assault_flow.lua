@@ -289,6 +289,8 @@ assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="disorder")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ds}))
 assert(LAB.assaultStatus(ds).stage=="complete")
 print("PASS AS and DS table results, physical removal gates cleanup and defender surrender advance, undo")
+assert(LAB.formation.movementSurcharge({arm="infantry",formation="pgd"}).status=="invalid")
+assert(LAB.formation.movementSurcharge({arm="infantry",formation="pgd",voluntary=false}).surcharge_per_hex==0)
 -- AR and DR use the actual general-side printed movement x1.5, not
 -- movement remaining from before melee. PGD is a single all-around formation.
 local function routBattle(id,code,printed,loser,player,die)

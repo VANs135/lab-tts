@@ -487,7 +487,7 @@ function M.movementSurcharge(spec)
     local formation = M.normalizeFormation(spec.formation)
     if not formation then return missing("formation_missing") end
     local cells = spec.cells or 1
-    if formation == "pgd" then
+    if formation == "pgd" and spec.voluntary ~= false then
         return invalid("pgd_cannot_voluntarily_move", { rule = "12.12.2" })
     end
     local surcharge, rule = 0, nil
