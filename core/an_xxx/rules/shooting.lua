@@ -1142,6 +1142,28 @@ local function make(deps)
             return result("missing", "shooter_hex_not_in_snapshot",
                 { phase_id = phase_id, hex = spec.shooter_hex, side = spec.shooter_side })
         end
+        -- 15.4.2: a caller may explicitly supply multiple firing hexes for
+        -- one combined attack. Only ordinary infantry sources here; title
+        -- adapters must check adjacency/LOS and geometry before calling.
+        local multi=spec.shooter_sources
+        if multi~=nil then
+            if type(multi)~="table" or #multi<2 or spec.shooter_unit~=nil or type(multi[1])~="table"
+                or multi[1].hex~=spec.shooter_hex then return result("invalid","combined_shooter_sources_required") end
+            local selected,seenHex,seenUnit={},{},{}
+            for key in pairs(multi) do if type(key)~="number" or key%1~=0 or key<1 or key>#multi then
+                return result("invalid","combined_shooter_sources_must_be_list")
+            end end
+            for _,entry in ipairs(multi) do
+                if type(entry)~="table" or not nonEmpty(entry.hex) or not nonEmpty(entry.unit)
+                    or seenHex[entry.hex] or seenUnit[entry.unit] then return result("invalid","combined_source_duplicate_or_invalid") end
+                local at=phase.shooters_by_hex[spec.shooter_side.."@"..entry.hex]
+                local found
+                for _,frozen in ipairs(at or {}) do if frozen.id==entry.unit then found=frozen end end
+                if not found or found.kind~="infantry" then return result("missing","combined_infantry_source_not_in_snapshot") end
+                selected[#selected+1]=found;seenUnit[entry.unit]=true;seenHex[entry.hex]=true
+            end
+            registry=selected
+        end
 
         local used, values, none_fire, missing_fire = {}, {}, {}, {}
         local total = 0
@@ -1207,6 +1229,9 @@ local function make(deps)
                 { phase_id = phase_id, unit = spec.shooter_unit, hex = spec.shooter_hex })
         end
 
+        if multi and #used~=#registry then
+            return result("missing","combined_sources_ineligible",{phase_id=phase_id},{none_fire=none_fire,missing_fire=missing_fire})
+        end
         if #used == 0 then
             return result("none", "no_eligible_shooters", {
                 phase_id = phase_id, target_hex = target.hex
