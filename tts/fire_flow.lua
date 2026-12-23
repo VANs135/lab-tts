@@ -395,7 +395,7 @@ end
 local function fired(record,guid)
     return record.request.shooter_unit==guid or includes(record.guids,guid) or record.guid==guid
 end
-function M.attack(shooting,panel,player,shot,artillery)
+function M.attack(shooting,panel,player,shot,artillery,artilleryChain)
     local batch=current(panel)
     if not batch or batch.stage~="open" then return fail("no_open_fire_phase") end
     if not shot or not nonempty(shot.id) then return fail("shot_id_required") end
@@ -500,7 +500,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     for _,record in ipairs(batch.shots) do
         if record.id==shot.id then
             if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
-            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items),counter_battery=copy(record.counter_battery)}
+            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items),counter_battery=copy(record.counter_battery),counter_battery_chain=copy(record.counter_battery_chain)}
         end
     end
     local ammo,items
@@ -556,15 +556,30 @@ function M.attack(shooting,panel,player,shot,artillery)
     if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
     if d.coordinated and #(res.shooters or {})~=#d.coordinated then return fail("cross_hex_artillery_incomplete_shot") end
     if d.volley and #(res.shooters or {})~=#d.volley then return fail("infantry_volley_incomplete_shot") end
-    local cb
+    local cb,chain
     if batch.targets[d.target_hex].counter_battery then
-        -- The ordinary fire table already rejected ratios below 1:3.
-        -- Check the actual raw dice, never the shifted result.
-        cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
-        if cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
+        -- 18.6.1: actual raw dice, never the shifted ordinary fire result.
+        -- Delegate the verified lone-gun case to the authored #94 chain.
+        -- Normal fire owns its existing ammo reservation/ordinary losses.
+        -- The chain must not duplicate those; complex explosion effects
+        -- remain blocked pending dedicated combined-ledger integration.
+        local target={guid=batch.targets[d.target_hex].guid,kind="artillery"}
+        local counter={dice=shot.dice,table=batch.counterBatteryTable,target=target}
+        if artilleryChain then
+            chain=artilleryChain.settle({event_id=request.event_id,counter_battery=counter})
+            if chain.status~="ok" then return fail("counter_battery_chain_unresolved",chain) end
+            if chain.explosion_triggered or (chain.ammo_spent or 0)~=0 or #(chain.removals or {})>0
+                or chain.steps and chain.steps.losses and chain.steps.losses.components
+                   and (chain.steps.losses.components.counter_battery~=nil or chain.steps.losses.components.explosion~=nil) then
+                return fail("counter_battery_complex_chain_requires_actual_combined_ledger",chain)
+            end
+            cb=chain.steps and chain.steps.counter_battery
+        else cb=artillery.counterBattery(counter) end
+        if not cb or cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
     end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley or d.coordinated) and copy(d.group or d.volley or d.coordinated) or nil,counter_battery=copy(cb)}
-    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley or d.coordinated) and copy(d.group or d.volley or d.coordinated) or nil,counter_battery=copy(cb),
+        counter_battery_chain=copy(chain)}
+    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb),counter_battery_chain=copy(chain)}
 end
 -- A trajectory is one fire attack, calculated independently of ordinary
 -- shooting's per-hex quota, but all losses stay frozen until the common panel.
