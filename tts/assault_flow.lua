@@ -681,7 +681,7 @@ function M.presentResult(api,panel,player,spec)
             end
         end
         local map=spec.map or api.newTitleMap(spec.edge_review)
-        local ctx=api.title_movement.retreatContext(api,map,losing)
+        local ctx=api.title_movement.retreatContext(api,map,losing,{cover_ok=rout})
         if not ctx.ok then return ctx end
         local spaces=tonumber(code:sub(3)) or 0
         local mover=copy(losing)
@@ -696,32 +696,82 @@ function M.presentResult(api,panel,player,spec)
             mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
         end
         local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
-        local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=losing.hex,mode=rout and "rout" or "flinch",
+        local function isCover(hex)
+            local t=map.terrain(hex);local name=type(t)=="table" and t.terrain or t
+            name=tostring(name or ""):lower()
+            return name=="forest" or name=="marsh" or name=="orchard" or name=="cultivated"
+                or name=="village" or name=="church" or name=="town" or name=="building"
+                or name=="woods" or name=="swamp"
+        end
+        local collapse=losing.multi_hex==true or (type(losing.cells)=="table" and #losing.cells>1)
+        local startHex=spec.collapse_hex or losing.hex
+        if collapse and type(losing.cells)=="table" then
+            local member=false
+            for _,h in ipairs(losing.cells) do if h==startHex then member=true end end
+            if not member and startHex~=losing.hex then return fail("multi_hex retreat collapse hex not in formation",startHex) end
+        end
+        local planned
+        if guid and not surrender and (losing.arm or losing.kind)=="artillery"
+            and (losing.artillery_state=="unlimbered" or losing.artillery_state=="deployed" or losing.formation=="unlimbered") then
+            local reason="deployed_artillery_forced_displacement"
+            local patch={guid=guid,strength=0,removed=true}
+            if attackerLost then patch.in_assault=false else patch.assault_target=false end
+            if collapse then patch.cells={startHex};patch.multi_hex=false end
+            local receipt={kind="assault_result",request=request,result={status="ok",code=code,retreat_eliminated=true,
+                retreat_reason=reason,retreat_guid=guid,path=nil},expected=expected,position_snapshot=copy(panel.adapter.positions)}
+            local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
+                options={{id="apply",label="确认放列炮兵被迫位移消灭并等待实体移除"}},rule_commit=receipt,
+                effects={units={patch},log="突击 "..spec.id.." 结果 "..code.."："..reason}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            return {ok=true,action_id=id,result=copy(receipt.result),panel=shown}
+        end
+        planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=startHex,mode=rout and "rout" or "flinch",
             steps=not rout and spaces or nil,use_all_mp=rout,remaining_mp=allowance and allowance.allowance,
-            choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance})
+            choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance,
+            stop_at_distance=rout and 15 or nil,is_cover=rout and isCover or nil,cover_hex=rout and spec.cover_hex or nil})
         if planned.status~="ok" then return fail(planned.reason or "retreat path unresolved",planned) end
         if planned.removed or (not rout and planned.retreated_hexes~=spaces) or planned.retreat_loss>=losing.strength then
-            return fail("retreat removal or eliminated counter requires dedicated resolver",planned)
+            local reason=planned.removed and (planned.off_map and "off_map_elimination" or "no_legal_retreat_elimination")
+                or "retreat_loss_elimination"
+            local patch={guid=guid,strength=0,removed=true}
+            if attackerLost then patch.in_assault=false else patch.assault_target=false end
+            if collapse then patch.cells={startHex};patch.multi_hex=false end
+            local receipt={kind="assault_result",request=request,result={status="ok",code=code,retreat_eliminated=true,
+                retreat_reason=reason,retreat_guid=guid,path=nil},expected=expected,position_snapshot=copy(panel.adapter.positions)}
+            local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
+                options={{id="apply",label="确认撤退消灭并等待实体移除"}},rule_commit=receipt,
+                effects={units={patch},log="突击 "..spec.id.." 结果 "..code.."："..reason}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            return {ok=true,action_id=id,result=copy(receipt.result),panel=shown}
         end
+        local reached15=planned.ended=="distance_15" or planned.ended=="cover_reached"
         if rout then
-            if planned.remaining_mp~=0 or planned.retreated_hexes==0 then return fail("rout incomplete movement budget",planned) end
-            for _,hex in ipairs(planned.path) do
-                local nearest
-                for _,enemy in ipairs(enemies) do
-                    local n=distance(hex,enemy.hex)
-                    if not n then return fail("rout enemy distance missing") end
-                    nearest=not nearest and n or math.min(nearest,n)
+            if planned.retreated_hexes==0 and not reached15 then return fail("rout incomplete movement budget",planned) end
+            if planned.remaining_mp~=0 and not reached15 then return fail("rout incomplete movement budget",planned) end
+            if not reached15 then
+                for _,hex in ipairs(planned.path) do
+                    local nearest
+                    for _,enemy in ipairs(enemies) do
+                        local n=distance(hex,enemy.hex)
+                        if not n then return fail("rout enemy distance missing") end
+                        nearest=not nearest and n or math.min(nearest,n)
+                    end
+                    if not nearest or nearest>=15 then return fail("rout seeking cover unresolved",hex) end
                 end
-                if not nearest or nearest>=15 then return fail("rout seeking cover requires dedicated resolver",hex) end
             end
             planned.allowance=allowance
+            if reached15 then planned.cover_reached=planned.ended=="cover_reached" end
         end
-        for i,choice in ipairs(spec.choices) do if planned.path[i+1]~=choice then return fail("retreat choice does not match verified path",planned) end end
+        for i,choice in ipairs(spec.choices or {}) do
+            if planned.path[i+1]==nil then
+                if not (rout and reached15) then return fail("retreat choice does not match verified path",planned) end
+            elseif planned.path[i+1]~=choice then return fail("retreat choice does not match verified path",planned) end
+        end
         for i=2,#planned.path do
             for other,u in pairs(expected) do if other~=guid and u.hex==planned.path[i] then return fail("retreat occupied hex requires stack resolver",planned.path[i]) end end
         end
         pathPlan={status="ok",verified=planned,path=copy(planned.path),left=copy(planned.departed),through_friendly={},
-            zones=zones,from=losing.hex,to=planned.final_hex,mover={id=guid,side=losing.side,kind="infantry",state=mover.state,formation=mover.formation}}
+            zones=zones,from=losing.hex,to=planned.final_hex,mover={id=guid,side=losing.side,kind="infantry",state=mover.state,formation=mover.formation},collapse=collapse}
     end
     local function unsupported()return {status="missing",reason="other assault result requires dedicated resolver"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
@@ -753,6 +803,7 @@ function M.presentResult(api,panel,player,spec)
         else
             if after.strength~=losing.strength-pathPlan.verified.retreat_loss or after.hex~=pathPlan.to then return fail("retreat damage or position mismatch") end
             patches[1]={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+            if pathPlan.collapse then patches[1].cells={after.hex};patches[1].multi_hex=false end
             if rout then
                 patches[1].formation=after.formation;patches[1].facing=after.facing;patches[1].remaining_mp=0
             end
@@ -797,7 +848,33 @@ function M.presentAdvance(api,panel,player,spec)
         return false
     end
     local function segment(from,to)
-        for guid,st in pairs(expected) do if guid~=d.result.attacker and st.hex==to then return nil,"advance occupied hex" end end
+        local occupants={}
+        for guid,st in pairs(expected) do if guid~=d.result.attacker and st.hex==to then occupants[#occupants+1]=st end end
+        if #occupants>0 then
+            for _,other in ipairs(occupants) do
+                if a.formation~=nil and other.formation~=nil and a.formation~=other.formation then
+                    return nil,"advance destination stack formation mismatch pending"
+                end
+                if a.facing~=nil and other.facing~=nil and not equal(a.facing,other.facing) then
+                    return nil,"advance destination stack facing mismatch pending"
+                end
+            end
+            local title=api.title_movement.context(api,{from=from,to=to},a,{map=map,existing_units=occupants,
+                zones={},enemy_combat_hexes={}})
+            if type(title)~="table" or title.ok==false or not title.stacking then
+                return nil,"advance destination stack context pending"
+            end
+            local terrain=map.terrain(to)
+            local terrainName=type(terrain)=="table" and terrain.terrain or terrain
+            local units={copy(a)}
+            for _,other in ipairs(occupants) do local rec=copy(other);rec.id=rec.id or rec.guid;units[#units+1]=rec end
+            local checkedStack=api.stacking.checkStack({units=units,terrain=terrainName,chart=title.stacking.chart,
+                voluntary=false,hex=to})
+            if checkedStack.status~="ok" then
+                return nil,checkedStack.reason=="over_limit" and "advance destination stack capacity exceeded pending"
+                    or "advance destination stack incompatible pending"
+            end
+        end
         local checked=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=a,from=from,to=to,voluntary=false})
         if checked.status~="ok" then return nil,checked.reason end
         local info=api.move.edgeInfo(ctx.map,from,to)
@@ -825,6 +902,62 @@ function M.presentAdvance(api,panel,player,spec)
     if not surrendered and not defender then return fail("defender combat state missing") end
     local retreatStack=defender and {defender} or {}
     local function unsupported()return {status="missing",reason="special advance or opportunity resolver required"}end
+    local pendingProposal,canceledProposal,consumedReceipts=nil,nil,{}
+    local function proposalKey(segment)
+        if segment.from==a.hex and segment.to==d.result.target_hex then return id.."-proposal" end
+        return id.."-proposal-"..tostring(segment.from).."-"..tostring(segment.to)
+    end
+    local function resolveOpportunity(_,checked,segment,kind)
+        if checked.opportunity_reactions then
+            return {status="missing",reason="advance opportunity reactions require cavalry resolver"}
+        end
+        if not checked.opportunity_fire then return {status="ok"} end
+        local proposalId=proposalKey(segment)
+        local record=panel.ruleReceipts[proposalId]
+        if record then
+            if record.kind~="assault_advance_proposal" or record.guid~=d.result.attacker then
+                return {status="missing",reason="advance opportunity proposal conflict"}
+            end
+            local step={actionId=proposalId,step=1,guid=d.result.attacker,from=segment.from,to=segment.to,side=a.side}
+            local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
+                special={proposal_id=proposalId,record=record}})
+            if not res.ok then return {status="missing",reason="assault advance opportunity resolution pending",detail=res} end
+            if res.resolution and res.resolution.allow_move==false then
+                canceledProposal={proposal_id=proposalId,res=res}
+                return {status="ok",interrupted=true,cancelled=true}
+            end
+            for _,rid in ipairs(res.ids or {}) do consumedReceipts[#consumedReceipts+1]=rid end
+            if api.reactionFlow.consume then api.reactionFlow.consume(panel,res.ids or {}) end
+            return {status="ok",proposal_id=proposalId,evidence=res.resolution and res.resolution.evidence}
+        end
+        if spec.propose_opportunity~=true then
+            return {status="missing",reason="assault advance opportunity resolution pending"}
+        end
+        local board=positionSnapshot(panel)
+        if not board then return {status="missing",reason="complete board occupancy required"} end
+        local side
+        for _,sources in ipairs({checked.fire_sources or {},checked.reaction_sources or {}}) do
+            for _,source in ipairs(sources) do
+                if not token(source.side) or source.side==a.side or (side and source.side~=side) then
+                    return {status="missing",reason="multi-side advance opportunity requires resolver"}
+                end
+                side=source.side
+            end
+        end
+        if not side then return {status="missing",reason="advance opportunity sources missing"} end
+        local pending={status="pending",from=segment.from,to=segment.to,opportunity=checked,reaction_side=side,
+            mover_side=a.side,mover_guid=d.result.attacker,formation=segment.formation,
+            mover_state=segment.mover and segment.mover.state or "disorder",advance_kind=kind,
+            zones=copy(segment.zones or {})}
+        local action=panel.session.newAction({id=proposalId,step="assault_advance_proposal",side=a.side,
+            options={{id="apply",label="确认拟推进至 "..segment.to.."，等待敌方机会反应"}},
+            rule_commit={kind="assault_advance_proposal",guid=d.result.attacker,side=a.side,request=request,
+                result=pending,expected=board,position_snapshot=copy(panel.adapter.positions)},
+            effects={log="拟突击推进 "..segment.to.."，等待敌方反应"}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        pendingProposal={action_id=proposalId,result=pending,panel=shown}
+        return {status="missing",reason="assault advance opportunity proposal created"}
+    end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=unsupported,apply_retreat=unsupported,remove_stack=unsupported,destroy_artillery=unsupported,
         plan_advance=function()
@@ -848,13 +981,22 @@ function M.presentAdvance(api,panel,player,spec)
                 segments[#segments+1]=step;from=to
             end
             return {status="ok",segments=segments}
-        end,resolve_opportunity=unsupported})
+        end,resolve_opportunity=resolveOpportunity})
     local applied=resolver.postAdvance({id=spec.id,round=spec.round,state={}},{{code=outcome.result.code}})
+    if pendingProposal then
+        return {ok=true,action_id=pendingProposal.action_id,result=copy(pendingProposal.result),panel=pendingProposal.panel}
+    end
+    if canceledProposal then
+        api.reactionFlow.consume(panel,canceledProposal.res.ids or {})
+        return fail("assault_advance_cancelled_target_eliminated",canceledProposal.res)
+    end
     if applied.status~="ok" then return fail("post assault advance unresolved",applied) end
+    expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=defender and b.strength-defender.strength or 0,
         momentum_die=spec.momentum_die}
     local receipt={kind="assault_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves={[d.result.attacker]={from=a.hex,to=currentHex}}}
+    if #consumedReceipts>0 then receipt.consumed_receipts=consumedReceipts end
     local patches={{guid=d.result.attacker,hex=currentHex,state="disorder"}}
     if defender then patches[#patches+1]={guid=d.result.defender,strength=defender.strength} end
     local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,

@@ -116,26 +116,33 @@ function M.context(api,step,unit,opts)
 end
 -- Ordinary nonvoluntary infantry path search checks all candidate edges,
 -- without treating missing water/special terrain as a legal zero-cost edge.
-function M.retreatContext(api,map,unit)
+function M.retreatContext(api,map,unit,opts)
+    opts=opts or {}
     local arm=type(unit)=="table" and (unit.arm or unit.kind)
-    if (arm~="infantry" and arm~="cavalry") or not map
+    if (arm~="infantry" and arm~="cavalry" and arm~="artillery") or not map
         or type(map.neighbour)~="function" or type(map.exists)~="function"
         or type(map.crossing)~="function" or type(map.terrain)~="function" then
         return missing("retreat_map_or_unit_missing")
     end
     local doc=api.table("moscowa.movement")
     local costs={}
-    for terrain in pairs(open) do
-        local n=M.movementValue(doc,terrain,arm)
-        if type(n)~="number" then return missing("retreat_movement_cell_missing") end
-        costs[terrain]=n
+    for terrain in pairs(terrainRows) do
+        if terrain~="road" and terrain~="path" and terrain~="Water" then
+            local n=M.movementValue(doc,terrain,arm)
+            if type(n)=="number" then costs[terrain]=n end
+        end
     end
+    for terrain in pairs(open) do
+        if type(costs[terrain])~="number" then return missing("retreat_movement_cell_missing") end
+    end
+    local coverOk=opts.cover_ok==true
     local wrapped={sides=map.sides,neighbour=map.neighbour,exists=map.exists,terrain=map.terrain}
     function wrapped.crossing(a,b)
         local edge=map.crossing(a,b)
         local to=map.terrain(b)
         local terrain=type(to)=="table" and to.terrain or to
-        if not edge or not edge.known or not open[terrain] or (type(to)=="table" and to.sub~=nil and to.sub~="")
+        local allowed=open[terrain] or (coverOk and type(costs[terrain])=="number")
+        if not edge or not edge.known or not allowed or (not coverOk and type(to)=="table" and to.sub~=nil and to.sub~="")
             or edge.river~=0 or edge.stream~=0 or edge.bridge~=0 or edge.ferry~=0
             or type(edge.slope)~="number" or (edge.slope>0 and edge.uphill==edge.downhill) then
             return {known=false,reason="retreat_edge_or_special_terrain_unverified"}
@@ -220,5 +227,46 @@ function M.caissonReturnRule(unit,spec,map)
     if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then return nil end
     if spec.imperial_guard and unit.nationality~="FR" and unit.nationality~="法国" then return nil end
     return {rule="4.17 / 6.12 / 18.14.1 / 18.14.3.2",capacity=spec.imperial_guard and 16 or 12}
+end
+function M.displacementStackChart(api,terrainName,units)
+    local doc=api.table("moscowa.stacking")
+    local key=(terrainName=="Clear" or terrainName=="Brush" or terrainName=="Orchard"
+        or terrainName=="Cultivated" or terrainName=="Village") and "平地、耕地、城镇、果园、灌木"
+        or ((terrainName=="Forest" or terrainName=="Marsh") and "森林、沼泽" or nil)
+    if not key or type(doc)~="table" or doc.status~="proofread" then return nil end
+    local function cellText(prefix)
+        for _,r in ipairs(doc.rows or {}) do
+            if type(r.unit_type)=="string" and r.unit_type:sub(1,#prefix)==prefix then
+                return r.cells and r.cells[key]
+            end
+        end
+        return nil
+    end
+    local infText,cavText,artText=cellText("步兵"),cellText("骑兵"),cellText("炮兵")
+    local infMax=infText and tonumber(infText:match("或(%d+)点纵队")) or nil
+    local skiMax=infText and tonumber(infText:match("或(%d+)点散兵")) or nil
+    local cavMax=cavText and tonumber(cavText:match("或(%d+)点纵队")) or nil
+    local cavSkiMax=cavText and tonumber(cavText:match("或(%d+)点散兵")) or nil
+    local artMax=artText and tonumber(artText:match("^(%d+)点牵引炮兵")) or nil
+    if not infMax or not skiMax or not cavMax or not cavSkiMax or not artMax then return nil end
+    local hasInfantry,hasCavalry,hasArtillery=false,false,false
+    for _,u in ipairs(units) do
+        local arm=u.arm or u.kind
+        if arm=="infantry" then hasInfantry=true
+        elseif arm=="cavalry" then hasCavalry=true
+        elseif arm=="artillery" then hasArtillery=true end
+    end
+    if hasCavalry then
+        return {terrains={[terrainName]={max_points=cavMax,max_battalions=1}}}
+    elseif hasInfantry then
+        local allSkirmish=true
+        for _,u in ipairs(units) do
+            if (u.arm or u.kind)=="infantry" and u.formation~="skirmish" then allSkirmish=false end
+        end
+        return {terrains={[terrainName]={max_points=allSkirmish and skiMax or infMax,max_battalions=1}}}
+    elseif hasArtillery then
+        return {terrains={[terrainName]={max_points=artMax}}}
+    end
+    return {terrains={[terrainName]={max_points=math.max(infMax,cavMax),max_battalions=1}}}
 end
 return M
