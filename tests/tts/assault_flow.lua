@@ -443,16 +443,17 @@ local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
 local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
+local function setupMulti(ma,weak)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
+if weak then x.printed_melee=2;z.printed_melee=2;y.printed_melee=16 end
 local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
 ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin},
     ruleUnits={[ux]=x,[uy]=y,[uz]=z},moveContext=context,validateObjects=false,
     runtime={getObject=function(guid)return multiObjects[guid]end,place=function(guid,w)multiObjects[guid].position=w;return true end}})
 p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
     show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
-local ma="actual-multi-round"
 confirm("Blue",LAB.presentAssaultDeclaration("Blue",{id=ma,attacker=ux,defender=uy,context_reviewed=true,evidence="fictional real frontal group"}))
 assert(ad:declareMove("Blue",{id="multi-approach",guid=ux,side="FR",to=firstContact}).ok)
 multiObjects[ux].position=world(firstContact)
@@ -494,7 +495,10 @@ local combined=secondEx.result.exchange.results[1].resolution
 assert(#combined.shooters==2 and combined.firepower==32)
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
-local multiSaved=onSave()
+return multiObjects,secondGroup,onSave()
+end
+local ma="actual-multi-round"
+local multiObjects,secondGroup,multiSaved=setupMulti(ma,false)
 local secondBlank
 for t=1,6 do for o=1,6 do
     local dice=t*10+o
@@ -556,6 +560,73 @@ confirm("Blue",routed)
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ma}))
 assert(LAB.assaultStatus(ma).stage=="complete" and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uy].assault_target)
 print("PASS multi-round actual AD, independent paths and 10.5 losses, both placements, duplicate/undo and cleanup")
+-- Re-run a deliberately low-odds fictional fight with the real matrix.
+-- Both attack stacks' PGD routes consume their own full general-side 6 MP.
+local function attackerLoss(code)
+    local id="multi-loss-"..code
+    local objects,group=setupMulti(id,true)
+    local die
+    for t=1,6 do for o=1,6 do
+        local n=t*10+o
+        local result=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=n,dice_modifier=LAB.assaultStatus(id).melee_modifier,defense_shifts=0})
+        if result.code==code then die=n end
+    end end
+    assert(die,"actual low odds cell "..code)
+    confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional actual low odds",commander_dice_modifier=0}))
+    local request={id=id,context_reviewed=true,evidence="fictional verified separate routes or surrender",harassment_clear=true,map=retreatMap,
+        choices={[ux]={},[uz]={}},zones=code=="AS" and {} or {{unit={id=uy},side="RU",arm="infantry",hex=firstContact},
+            {unit={id=uy},side="RU",arm="infantry",hex=reserveContact}}}
+    assert(not LAB.presentAssaultMultiRetreat("Red",request).ok)
+    local answer=LAB.presentAssaultMultiRetreat("Blue",request)
+    for _=1,22 do
+        if answer.ok then break end
+        assert(answer.detail and answer.detail.guid and answer.detail.options and #answer.detail.options>0,answer.reason)
+        local guid=answer.detail.guid
+        local choices={}
+        for i=2,#answer.detail.path do choices[#choices+1]=answer.detail.path[i] end
+        local preferred=LAB.coords.neighbor(answer.detail.path[#answer.detail.path],guid==ux and "NW" or "W",grid)
+        local chosen=answer.detail.options[1].next_hex
+        for _,option in ipairs(answer.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+        choices[#choices+1]=chosen;request.choices[guid]=choices
+        answer=LAB.presentAssaultMultiRetreat("Blue",request)
+    end
+    assert(answer.ok,answer.reason)
+    local beforeX,beforeZ=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength
+    confirm("Blue",answer)
+    assert(LAB.presentAssaultMultiRetreat("Blue",request).duplicate)
+    if code=="AR" then
+        assert(answer.result.paths[ux].allowance.allowance==6 and answer.result.paths[uz].allowance.allowance==6)
+        assert(answer.result.paths[ux].total_cost==6 and answer.result.paths[uz].total_cost==6)
+        assert(ad.ruleUnits[ux].strength==beforeX-1 and ad.ruleUnits[uz].strength==beforeZ-1)
+        for _,guid in ipairs({ux,uz}) do
+            assert(ad.ruleUnits[guid].state=="pgd" and ad.ruleUnits[guid].formation=="pgd" and ad.ruleUnits[guid].facing.all_around)
+            assert(ad.positions[guid]==answer.result.paths[guid].final_hex)
+        end
+        assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==reserveContact)
+        confirm("Blue",answer)
+    else
+        local status=LAB.assaultStatus(id);assert(status.ok and status.stage=="surrender_removal" and #status.guids==2)
+        assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        for _,guid in ipairs({ux,uz}) do
+            assert(ad.ruleUnits[guid].strength==0 and ad.positions[guid] and not ad.ruleUnits[guid].in_assault)
+            assert(not LAB.presentElimination("Blue",guid).ok)
+            objects[guid].position={x=-100000,z=-100000,y=1}
+            assert(not LAB.presentElimination("Red",guid).ok)
+            confirm("Blue",LAB.presentElimination("Blue",guid))
+            assert(ad.ruleUnits[guid].removed and ad.positions[guid]==nil)
+        end
+        assert(p:undoLast().ok and ad.positions[uz]==reserveContact and LAB.assaultStatus(id).stage=="surrender_removal")
+        objects[uz].position={x=-100000,z=-100000,y=1}
+        confirm("Blue",LAB.presentElimination("Blue",uz))
+    end
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[uy].assault_target and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
+end
+attackerLoss("AR")
+attackerLoss("AS")
+print("PASS multi-round AR/AS both independent PGD paths or both actual surrender removals and cleanup")
+
 
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
