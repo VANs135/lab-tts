@@ -31,7 +31,7 @@ local function install(attackerMelee,reserveFacing,attackerStrength)
     local reserve=unit(e,"RU",he)
     if reserveFacing then reserve.facing=reserveFacing end
     if attackerMelee then first.printed_melee=attackerMelee end
-    if attackerStrength then first.points=attackerStrength;first.strength=attackerStrength;first.base=attackerStrength end
+    if attackerStrength then first.points=attackerStrength;first.strength=attackerStrength;first.base=attackerStrength;first.morale=11 end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=ha,[b]=hb,[e]=he},
         ruleUnits={[a]=first,[b]=unit(b,"RU",hb),[e]=reserve},moveContext=context,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)if guid==failPlace then return false end objects[guid].position=w;return true end}})
