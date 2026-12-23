@@ -1708,7 +1708,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local anchor=d.request.leader_stack
     local leader=expected[d.request.leader]
     local moving,contacts,patches,moves,targets={}, {},{}, {},{}
-    local blockedBy,bypassUsed={},{}
+    local blockedBy,bypassUsed,squareBlocked={},{},{}
     local function sameSideAdjacent(x,y)return x==y or panel.adapter.coords.adjacent(x,y,panel.adapter.grid) end
     for _,guid in ipairs(d.request.participants) do if progress.active[guid] then
         local st=expected[guid]
@@ -1733,8 +1733,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 blockedBy[guid]=friend
             elseif enemy then
                 local target=expected[enemy]
-                if target.formation=="square" then return fail("grand charge square overrun or blocked melee must resolve",enemy) end
-                if (target.arm or target.kind)~="infantry" or target.state~="good" or target.formation~="line" and target.formation~="column" then
+                if (target.arm or target.kind)~="infantry" or target.state~="good" or target.formation~="line" and target.formation~="column" and target.formation~="square" then
                     return fail("grand charge special target contact pending",enemy)
                 end
                 local eligible=false
@@ -1746,7 +1745,32 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     local same=false;for _,g in pairs(progress.contacts) do if g.target==enemy then same=true end end
                     if not same then return fail("grand charge target already committed elsewhere",enemy) end
                 end
-                contacts[guid]={target=enemy,from=st.hex,target_hex=to}
+                if target.formation=="square" then
+                    -- 19.16.6.1: do not equate every square with contact.
+                    -- Prove the hex behind is actually blocked before using
+                    -- the same original-front bypass check as a stopped part.
+                    local behind=panel.adapter.coords.neighbor(to,d.request.direction,panel.adapter.grid)
+                    local reason,blocker
+                    if not behind then reason="board_edge"
+                    elseif map.exists and not map.exists(behind) then return fail("grand square rear hex not verified",behind)
+                    else
+                        for other,u in pairs(expected) do
+                            if other~=enemy and u.hex==behind and grandCombatant(u) then
+                                reason="combat_unit_behind";blocker=other;break
+                            end
+                        end
+                        if not reason then
+                            local exit=api.title_movement.grandChargeEntry(api,map,st,to,behind)
+                            if not exit.ok then return fail("grand square rear crossing unresolved",exit) end
+                            if exit.blocked then reason="prohibited_rear_terrain"
+                            elseif exit.general_formation then reason="generic_rear_terrain" end
+                        end
+                    end
+                    if not reason then return fail("grand square mandatory overrun opportunity fire pending",enemy) end
+                    blockedBy[guid]=enemy
+                    squareBlocked[guid]={target=enemy,from=st.hex,target_hex=to,rear_hex=behind,
+                        square_blocked=true,block_reason=reason,rear_combatant=blocker,rule="19.16.6.1"}
+                else contacts[guid]={target=enemy,from=st.hex,target_hex=to} end
             else
                 local cost=api.title_movement.grandChargeEntry(api,map,st,st.hex,to)
                 if not cost.ok then return fail("grand charge terrain/edge unresolved; do not treat as a legal stop",cost) end
@@ -1763,8 +1787,8 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     -- direction. No facing change, unrelated friendly stack or jumping.
     for _,guid in ipairs(d.request.participants) do if blockedBy[guid] then
         local blocker=blockedBy[guid]
-        if not d.result.origins[blocker] then return fail("grand charge blocked by unrelated friendly unit",blocker) end
-        if progress.active[blocker] and not contacts[blocker] then
+        if not squareBlocked[guid] and not d.result.origins[blocker] then return fail("grand charge blocked by unrelated friendly unit",blocker) end
+        if not squareBlocked[guid] and progress.active[blocker] and not contacts[blocker] then
             return fail("grand charge advancing friendly lane requires separate simultaneous occupancy resolver",blocker)
         end
         local st=expected[guid]
@@ -1798,6 +1822,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         elseif next(options) then
             return fail("choose verified grand charge bypass direction",options)
         elseif uncertain then return fail("grand bypass alternate edge or terrain unverified",guid)
+        elseif squareBlocked[guid] then contacts[guid]=squareBlocked[guid]
         else
             progress.active[guid]=nil;progress.stopped[guid]="no_legal_bypass"
             progress.blocked=progress.blocked or {};progress.blocked[guid]={hex=expected[blocker].hex,blocked_by=blocker}
