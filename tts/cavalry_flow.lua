@@ -1687,7 +1687,8 @@ function M.grandChargeStatus(api,panel,id)
 end
 function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
-        or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.zones) then return fail("reviewed grand charge step required") end
+        or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.zones)
+        or spec.general_facing~=nil and type(spec.general_facing)~="table" then return fail("reviewed grand charge step required") end
     local d,latest,n=grandLatest(panel,spec.id)
     if not d then return fail("grand charge declaration required") end
     local side=d.result.side
@@ -1695,7 +1696,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local activation=grandActivation(api,spec.command_state,d.request.activation.mu_id,side,d.request.participants,d.request.leader)
     if not equal(activation,d.request.activation) then return fail("grand charge active MU changed") end
     local id=grandKey(spec.id,"step-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),context_reviewed=true,evidence=spec.evidence}
+    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then return fail("grand charge step not pending",status) end
@@ -1748,7 +1749,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     progress.active[guid]=nil;progress.stopped[guid]="prohibited_terrain"
                     progress.blocked=progress.blocked or {};progress.blocked[guid]={hex=to,terrain=cost.terrain,entry=cost.entry}
                 elseif cost.cost>progress.remaining[guid] then progress.active[guid]=nil;progress.stopped[guid]="insufficient_mp"
-                else moving[guid]={from=st.hex,to=to,cost=cost.cost} end
+                else moving[guid]={from=st.hex,to=to,cost=cost.cost,general=cost.general_formation==true,terrain=cost.terrain} end
             end
         end
     end end
@@ -1763,6 +1764,23 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         end end
         if not dropped then break end
     until false
+    local general={}
+    local dirs={"E","SE","SW","W","NW","NE"}
+    for guid,m in pairs(moving) do if m.general then
+        local edge=(spec.general_facing or {})[guid];local face
+        if token(edge) and api.move.edgeRelation(expected[guid].facing,edge)=="front" then
+            for i,dir in ipairs(dirs) do if dir==edge then
+                local rear=dirs[(i+2)%6+1]
+                local fronts={};for _,q in ipairs(dirs) do if q~=rear then fronts[#fronts+1]=q end end
+                face={edge=edge,front=fronts,rear={rear}}
+            end end
+        end
+        if not face or api.formation.checkFacing({formation="general",facing=face}).status~="ok" then
+            return fail("choose actual general formation facing within original front",guid)
+        end
+        general[guid]=face
+    end end
+    for guid in pairs(spec.general_facing or {}) do if not general[guid] then return fail("extra grand general facing choice",guid) end end
     local leaderTo=moving[anchor] and moving[anchor].to or leader.hex
     if leaderTo~=leader.hex and not sameSideAdjacent(leader.hex,leaderTo) then return fail("grand leader move not adjacent") end
     if leaderTo~=leader.hex and progress.leader_spent+max>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
@@ -1800,8 +1818,14 @@ function M.presentGrandChargeStep(api,panel,player,spec)
             if not targets[c.target] then patches[#patches+1]={guid=c.target,charge_targeted=true};targets[c.target]=true end
         elseif m then
             progress.remaining[guid]=progress.remaining[guid]-max
-            moves[guid]={from=m.from,to=m.to};patches[#patches+1]={guid=guid,hex=m.to}
-            if progress.remaining[guid]==0 then progress.active[guid]=nil;progress.stopped[guid]="mp_used" end
+            moves[guid]={from=m.from,to=m.to}
+            local patch={guid=guid,hex=m.to}
+            if m.general then
+                patch.formation="general";patch.facing=general[guid]
+                progress.active[guid]=nil;progress.stopped[guid]="generic_formation"
+                progress.general_entries=progress.general_entries or {};progress.general_entries[guid]={hex=m.to,terrain=m.terrain,cost=m.cost}
+            elseif progress.remaining[guid]==0 then progress.active[guid]=nil;progress.stopped[guid]="mp_used" end
+            patches[#patches+1]=patch
         end
     end
     if leaderTo~=leader.hex then

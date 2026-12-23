@@ -197,6 +197,13 @@ function M.grandChargeEntry(api,map,unit,from,to)
             and edge.road==0 and edge.path==0 and edge.river==0 and edge.stream==0 and edge.bridge==0 and edge.ferry==0 then
             local value,raw=M.movementValue(api.table("moscowa.movement"),terrain.terrain,"cavalry")
             if value=="NP" then return {ok=true,blocked=true,reason="verified_no_entry",terrain=terrain.terrain,entry=raw} end
+            -- Title forest/marsh clauses require general formation.
+            -- Only known flat, roadless entry for this cut; the printed
+            -- movement cost is charged before involuntary charge-end.
+            if (terrain.terrain=="Forest" or terrain.terrain=="Marsh") and edge.slope==0
+                and type(value)=="number" and value>0 and value%1==0 then
+                return {ok=true,cost=value,general_formation=true,terrain=terrain.terrain,entry=raw,rule="19.2.4"}
+            end
         end
     end
     return M.chargeStep(api,map,unit,from,to)
