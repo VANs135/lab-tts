@@ -187,6 +187,25 @@ function M.chargeStep(api,map,unit,from,to)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
 end
+-- Title rule 5.3.8 identifies the four special cavalry officers.
+-- Match the stable roster key, not an unverified printed name or GUID.
+-- 19.16.2 uses the actual morale-check modifier, never cavalry melee bonus.
+function M.grandChargeLeader(api,unitId)
+    local officers={["mos-FR-1906eaf1d65d"]=true,["mos-FR-5ca077f0a9fc"]=true,
+        ["mos-FR-bb6482beedde"]=true,["mos-FR-80938762aa71"]=true}
+    if not officers[unitId] then return missing("grand_charge_special_leader_not_listed") end
+    local units=api.csv("units/units.csv")
+    if not units or type(units.rows)~="table" then return missing("grand_charge_leader_roster_missing") end
+    local found
+    for _,row in ipairs(units.rows) do if row.unitId==unitId then
+        if found then return missing("grand_charge_leader_roster_duplicate") end
+        found=row
+    end end
+    local mp=found and tonumber(found.mp);local morale=found and tonumber(found.moraleCheckMod)
+    if not found or found.kind~="将领" or not mp or mp<=0 or not morale then return missing("grand_charge_leader_values_missing") end
+    return {ok=true,unitId=unitId,side=found.side,printed_movement=mp,morale_check_modifier=morale,
+        cavalry_melee_modifier=0,rule="5.3.8/19.16.2"}
+end
 -- The source recall chart separates national contingents and guard modifiers.
 -- A single counter has no stacked leader. Require reviewed identity rather
 -- than infer it merely from the owning player's side.
