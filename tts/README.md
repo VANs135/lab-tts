@@ -188,3 +188,7 @@ lua tests/run.lua
 ## 骑兵获胜后的普通推进、召回、追击和集结
 
 普通 DD# 守方完成畏缩后，攻方调用 `LAB.presentCavalryAdvance(playerColor,{id=...,context_reviewed=true,evidence=...,zones={{guid=敌GUID,hex=影响格}},charge_zone_clear=true,edge_review=...})`；依据作者 19.10 核心，实际进入腾空目标格、先陷入混乱，保持兵力，只有实体放置成功才进入召回。随后 `LAB.presentCavalryRecall` 提交同样核实的事件与影响区上下文、`attempt_recall=true/false`；选择召回时提供 `recall_die=1..6,nationality=实际单位国籍,recall_group=校读表对应国籍行,guard=true/false`，现仅明确法国/俄国/萨克森单算子且无将领，依据校读表与近卫修正，确认后骰点不能重投。成功直达集结；失败或未召回需 `LAB.presentCavalryPursuit`，按已存撤退路径、最多三格、实际空普通格同正面路径，遇敌骑兵影响格即停，轻骑兵额外一点损失；不存在追击路线或触发机会、追至目标尚占据格、消灭目标、需改向等明确挂起而不制造位移。起始即在骑兵影响区则不追击。 `LAB.presentCavalryRegroup` 提交核实上下文及 `path={...}`，最多 5 MP，允许空路径明确放弃；只核实实际空普通格、同正面、无影响区/机会反应，未处理转向或特殊移动。这之后按原备战度逻辑与翻转标记面板结束，未实机测试。
+
+## 普通步兵突击投降
+
+AS/DS 普通单算子近战结果由失利方 `LAB.presentAssaultResult` 确认，核心判投降后兵力写零、投降方突击标志清除，状态 `surrender_removal`。必须由拥有方实际将棋子移出已校准地图、调用 `LAB.presentElimination` 验证并确认后，才继续攻方投降清理或防方投降推进。原实体保留、可撤销，不以零兵力记录假装已移除。防方投降后的占领与冲力表零推进分支已连接；若需任意方向冲力、实际新地形等仍显式挂起。未实机验证。

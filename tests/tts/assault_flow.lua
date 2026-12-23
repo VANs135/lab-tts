@@ -26,9 +26,11 @@ local function context()
         stacking={existing_units={},chart={terrains={clear={max_points=6}}}}}
 end
 local failPlace
-local function install()
+local function install(attackerMelee)
+    local first=unit(a,"FR",ha)
+    if attackerMelee then first.printed_melee=attackerMelee end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=ha,[b]=hb,[e]=he},
-        ruleUnits={[a]=unit(a,"FR",ha),[b]=unit(b,"RU",hb),[e]=unit(e,"RU",he)},moveContext=context,validateObjects=false,
+        ruleUnits={[a]=first,[b]=unit(b,"RU",hb),[e]=unit(e,"RU",he)},moveContext=context,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)if guid==failPlace then return false end objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
         applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
@@ -244,6 +246,49 @@ confirm("Blue",moving)
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
 assert(LAB.assaultStatus(win).stage=="complete")
 print("PASS ordinary defender DD flinch, actual assault advance and 1-hex momentum damage, no MP cost, undo and cleanup")
+-- Actual AS/DS outcomes use zero-strength removal receipts, not an
+-- invented disappearance. The opponent cannot confirm the removal.
+local off={x=-100000,z=-100000,y=1}
+local function surrenderBattle(id,printed,code,loser,loserPlayer,die)
+    objects[a].position=world(ha);objects[b].position=world(hb)
+    ad,p=install(printed);begin(id)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+    local res=request(id,"resistance",66);res.resistance_die=3
+    confirm("Red",LAB.presentAssaultCheck("Red",res))
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=oneLoss}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=oneLoss}))
+    confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional clear",additional_dice_shift=0,map=exchangeSpec.map}))
+    local result=LAB.presentAssaultMelee("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0})
+    assert(result.ok and result.result.code==code,result.reason or result.result.code)
+    confirm("Blue",result)
+    local spec={id=id,context_reviewed=true,evidence="fictional surrender"}
+    confirm(loserPlayer,LAB.presentAssaultResult(loserPlayer,spec))
+    assert(ad.ruleUnits[loser].strength==0 and ad.positions[loser])
+    assert(LAB.assaultStatus(id).stage=="surrender_removal")
+    assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+    assert(not LAB.presentElimination(loserPlayer,loser).ok)
+    objects[loser].position=off
+    confirm(loserPlayer,LAB.presentElimination(loserPlayer,loser))
+    assert(ad.positions[loser]==nil and ad.ruleUnits[loser].removed)
+    assert(p:undoLast().ok and ad.positions[loser] and not ad.ruleUnits[loser].removed)
+    assert(LAB.assaultStatus(id).stage=="surrender_removal")
+    objects[loser].position=off
+    confirm(loserPlayer,LAB.presentElimination(loserPlayer,loser))
+end
+local as="assault-attacker-surrender"
+surrenderBattle(as,2,"AS",a,"Blue",11)
+assert(LAB.assaultStatus(as).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=as}))
+assert(LAB.assaultStatus(as).stage=="complete")
+local ds="assault-defender-surrender"
+surrenderBattle(ds,80,"DS",b,"Red",66)
+assert(LAB.assaultStatus(ds).stage=="post_advance")
+confirm("Blue",LAB.presentAssaultAdvance("Blue",{id=ds,context_reviewed=true,evidence="fictional clear after surrender",zones={},
+    charge_zone_clear=true,momentum_die=4,map=retreatMap}))
+assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="disorder")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ds}))
+assert(LAB.assaultStatus(ds).stage=="complete")
+print("PASS AS and DS table results, physical removal gates cleanup and defender surrender advance, undo")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
