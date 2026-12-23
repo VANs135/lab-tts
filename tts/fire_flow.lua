@@ -170,19 +170,27 @@ function M.begin(shooting,panel,spec)
         local st=panel:unitState(d.guid)
         local gun=d.artillery~=nil
         if gun and type(d.artillery)~="table" then return fail("artillery_declaration_invalid",d.guid) end
-        if (gun and not validGun(st) or not gun and not validUnit(st)) or not singleBound(panel,d.guid,st) or not nonempty(d.fire_row) or not nonempty(d.facing)
+        local group=d.stack or {d.guid}
+        if (gun and not validGun(st) or not gun and not validUnit(st)) or type(group)~="table" or not includes(group,d.guid)
+            or not groupBound(panel,group,st.hex) or not nonempty(d.fire_row) or not nonempty(d.facing)
             or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"
-            or not targetByHex[d.target_hex] or seenShootHex[st.hex] then return fail("shooter_single_infantry_data_missing_or_duplicate",d.guid) end
+            or not targetByHex[d.target_hex] or declared[d.guid] then return fail("shooter_data_missing_or_duplicate",d.guid) end
+        if d.stack and (not gun or #group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
+            return fail("short_artillery_stack_context_required")
+        end
+        if seenShootHex[st.hex] and (not d.stack or not equal(seenShootHex[st.hex],group)) then return fail("shooter_stack_conflict",d.guid) end
         if spec.opts and spec.opts.optional and spec.opts.optional.first_fire==true and type(st.first_fire_used)~="boolean" then
             return fail("first_fire_history_missing",d.guid)
         end
         if targetByHex[d.target_hex].side==st.side then return fail("declared_target_same_side") end
-        seenShootHex[st.hex]=true
+        seenShootHex[st.hex]=copy(group)
         expected[d.guid]=st
-        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges)}
+        if d.stack then bindingGroups[d.guid]=copy(group) end
+        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),group=d.stack and copy(group) or nil}
         if gun then
             local source=panel:unitState(d.artillery.source_guid)
-            if not source or not singleBound(panel,d.artillery.source_guid,source) or source.side~=st.side
+            local supplyGroup=d.artillery.source_guid==d.guid and group or {d.artillery.source_guid}
+            if not source or not groupBound(panel,supplyGroup,source.hex) or source.side~=st.side
                 or type(source.ammo)~="number" or source.ammo%1~=0 or source.ammo<=0 or type(d.artillery.supply)~="table" then
                 return fail("artillery_ammo_source_missing_or_empty",d.guid)
             end
@@ -210,16 +218,26 @@ function M.begin(shooting,panel,spec)
             end
         end
         if not d.ricochet then
-            if normalTargets[d.target_hex] and #targetByHex[d.target_hex].guids>1 then
+            local firingGroup=d.stack and group[1] or d.guid
+            if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup and #targetByHex[d.target_hex].guids>1 then
                 return fail("multiple_attacks_on_stack_require_ordered_followups",d.target_hex)
             end
-            normalTargets[d.target_hex]=true
+            normalTargets[d.target_hex]=firingGroup
         end
         recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind=gun and "artillery" or "infantry",
             artillery_state=gun and st.artillery_state or nil,has_ammo=gun and true or nil,
             formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
             strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used,
             firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
+    end
+    for guid,d in pairs(declared) do
+        if d.group then
+            for _,id in ipairs(d.group) do
+                local member=declared[id]
+                if not member or not member.artillery or not equal(member.group,d.group) or member.hex~=d.hex or member.target_hex~=d.target_hex
+                    or not equal(member.ranges,d.ranges) then return fail("artillery_stack_declaration_incomplete",guid) end
+            end
+        end
     end
     for hex in pairs(trajectoryTargets) do if normalTargets[hex] then return fail("ricochet_and_regular_target_overlap",hex) end end
     local valid,packed=pcall(pack,recipe)
@@ -233,6 +251,12 @@ function M.begin(shooting,panel,spec)
     panel.fireBatch=nextBatch
     return {ok=true,id=spec.id,stage="open"}
 end
+local function ammoItems(record)
+    return record.ammo_items or (record.ammo and {record.ammo} or {})
+end
+local function fired(record,guid)
+    return record.request.shooter_unit==guid or includes(record.guids,guid) or record.guid==guid
+end
 function M.attack(shooting,panel,player,shot,artillery)
     local batch=current(panel)
     if not batch or batch.stage~="open" then return fail("no_open_fire_phase") end
@@ -240,6 +264,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     local d=batch.declared[shot.guid]
     if not d or d.target_hex~=shot.target_hex then return fail("shot_not_declared_in_snapshot") end
     if d.ricochet then return fail("use_ricochet_attack_for_trajectory") end
+    if d.group and shot.guid~=d.group[1] then return fail("artillery_stack_shot_requires_top_guid") end
     for _,r in ipairs(batch.ricochetShots or {}) do if r.id==shot.id then return fail("shot_id_conflicting_request") end end
     if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
     local stable,guid=unchanged(panel,batch)
@@ -258,7 +283,7 @@ function M.attack(shooting,panel,player,shot,artillery)
         if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
         columnShift=shift
     end
-    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=shot.guid,
+    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and shot.guid or nil,
         target_hex=d.target_hex,dice=shot.dice,target_kind="infantry",target_band=range.band,
         event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=columnShift,dice_shift=shot.dice_shift}
     local phase,results=replay(shooting,batch)
@@ -266,37 +291,42 @@ function M.attack(shooting,panel,player,shot,artillery)
     for _,record in ipairs(batch.shots) do
         if record.id==shot.id then
             if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
-            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo)}
+            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items)}
         end
     end
-    local ammo
+    local ammo,items
     if d.artillery then
         if not artillery then return fail("artillery_module_missing") end
-        local gun=batch.expected[shot.guid]
-        local source=batch.expected[d.artillery.source_guid]
-        local available=source.ammo
-        for _,previous in ipairs(batch.shots) do
-            if previous.request.shooter_unit==shot.guid then return fail("artillery_already_fired_this_phase") end
-            if previous.ammo and previous.ammo.source_guid==d.artillery.source_guid then available=available-previous.ammo.spent end
+        items={}
+        for _,guid in ipairs(d.group or {shot.guid}) do
+            local declaration=batch.declared[guid]
+            local gun=batch.expected[guid]
+            local source=batch.expected[declaration.artillery.source_guid]
+            local available=source.ammo
+            for _,previous in ipairs(batch.shots) do
+                if fired(previous,guid) then return fail("artillery_already_fired_this_phase") end
+                for _,entry in ipairs(ammoItems(previous)) do if entry.source_guid==declaration.artillery.source_guid then available=available-entry.spent end end
+            end
+            for _,previous in ipairs(batch.ricochetShots or {}) do
+                if previous.guid==guid then return fail("artillery_already_fired_this_phase") end
+                if previous.ammo.source_guid==declaration.artillery.source_guid then available=available-previous.ammo.spent end
+            end
+            for _,entry in ipairs(items) do if entry.source_guid==declaration.artillery.source_guid then available=available-entry.spent end end
+            local plan=artillery.planAttack({gun={unit=guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
+                ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
+                target={hex=d.target_hex,kind="infantry",adjacent=route.steps==1},ranges=declaration.ranges,
+                fire_kind="offensive",supply=declaration.artillery.supply,track_remaining=true})
+            if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
+                or plan.plan.band~="short" or plan.plan.column_shift~=columnShift then return fail("artillery_attack_or_ammo_unresolved",plan) end
+            items[#items+1]={source_guid=declaration.artillery.source_guid,spent=plan.plan.ammo_spent}
         end
-        for _,previous in ipairs(batch.ricochetShots or {}) do
-            if previous.guid==shot.guid then return fail("artillery_already_fired_this_phase") end
-            if previous.ammo.source_guid==d.artillery.source_guid then available=available-previous.ammo.spent end
-        end
-        local plan=artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
-            ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
-            target={hex=d.target_hex,kind="infantry",adjacent=route.steps==1},ranges=d.ranges,
-            fire_kind="offensive",supply=d.artillery.supply,track_remaining=true})
-        if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
-            or plan.plan.band~="short" or plan.plan.column_shift~=columnShift then
-            return fail("artillery_attack_or_ammo_unresolved",plan)
-        end
-        ammo={source_guid=d.artillery.source_guid,spent=plan.plan.ammo_spent}
+        if not d.group then ammo=items[1];items=nil end
     end
     local res=shooting.resolveAttack(phase,request)
     if not accepted(res) then return fail("shot_unresolved",res) end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo}
-    return {ok=true,result=res,ammo=copy(ammo)}
+    if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=d.group and copy(d.group) or nil}
+    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items)}
 end
 -- A trajectory is one fire attack, calculated independently of ordinary
 -- shooting's per-hex quota, but all losses stay frozen until the common panel.
@@ -320,8 +350,8 @@ function M.ricochet(api,panel,player,shot)
         if record.ammo.source_guid==d.artillery.source_guid then available=available-record.ammo.spent end
     end
     for _,record in ipairs(batch.shots) do
-        if record.id==shot.id or record.request.shooter_unit==shot.guid then return fail("artillery_shot_conflict") end
-        if record.ammo and record.ammo.source_guid==d.artillery.source_guid then available=available-record.ammo.spent end
+        if record.id==shot.id or fired(record,shot.guid) then return fail("artillery_shot_conflict") end
+        for _,entry in ipairs(ammoItems(record)) do if entry.source_guid==d.artillery.source_guid then available=available-entry.spent end end
     end
     local gun=batch.expected[shot.guid]
     local plan=api.artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
@@ -433,9 +463,9 @@ function M.present(shooting,panel)
         local source=shot.ammo.source_guid;ammoSpent[source]=(ammoSpent[source] or 0)+shot.ammo.spent
     end
     for _,shot in ipairs(batch.shots) do
-        if shot.ammo then
-            local source=shot.ammo.source_guid
-            ammoSpent[source]=(ammoSpent[source] or 0)+shot.ammo.spent
+        for _,entry in ipairs(ammoItems(shot)) do
+            local source=entry.source_guid
+            ammoSpent[source]=(ammoSpent[source] or 0)+entry.spent
         end
     end
     for source,n in pairs(ammoSpent) do
