@@ -112,7 +112,8 @@ function M.begin(shooting,panel,spec)
         declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges)}
         recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind="infantry",
             formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
-            strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used}
+            strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used,
+            firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
     end
     local valid,packed=pcall(pack,recipe)
     if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
