@@ -143,26 +143,31 @@ function M.begin(shooting,panel,spec)
         if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
         local st=panel:unitState(t.guid)
         local guids=t.stack or {t.guid}
-        if not validUnit(st) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
+        if (not validUnit(st) and not (t.mixed==true and validGun(st))) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
             or not nonempty(t.terrain) or not nonempty(t.facing) or targetByHex[st.hex] then
             return fail("target_infantry_state_missing_or_duplicate",t.guid) end
         if t.stack and (#guids<2 or t.stack_order_reviewed~=true or not nonempty(t.stack_evidence)) then
             return fail("target_stack_order_required",t.guid) end
         local stack,total={},0
+        local infantryCount,gunCount=0,0
         for _,guid in ipairs(guids) do
             local u=panel:unitState(guid)
-            if expected[guid] or not validUnit(u) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+            local gun=u and (u.arm or u.kind)=="artillery"
+            if expected[guid] or (not validUnit(u) and not (t.mixed==true and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
                 or type(u.base)~="number" or not nonempty(u.echelon) or type(u.morale)~="number" then
                 return fail("target_stack_member_invalid",guid) end
-            if #guids>1 and (u.state~="good" or u.echelon~="battalion" or not nonempty(u.nationality)
+            if #guids>1 and (u.state~="good" or (gun and u.echelon~="battery" or not gun and u.echelon~="battalion") or not nonempty(u.nationality)
                 or not nonempty(u.corps) or type(u.old_guard)~="boolean") then return fail("target_stack_morale_data_missing",guid) end
             expected[guid]=u
             if #guids>1 then bindingGroups[guid]=copy(guids) end
-            stack[#stack+1]={id=guid,kind="infantry",strength=u.strength,base=u.base,echelon=u.echelon,morale=u.morale}
+            stack[#stack+1]={id=guid,kind=gun and "artillery" or "infantry",artillery_state=gun and u.artillery_state or nil,
+                strength=u.strength,base=u.base,echelon=u.echelon,morale=u.morale}
+            if gun then gunCount=gunCount+1 else infantryCount=infantryCount+1 end
             total=total+u.strength
         end
-        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence}
-        recipe.targets[#recipe.targets+1]={hex=st.hex,kind="infantry",formation=st.formation,
+        if t.mixed and (gunCount~=1 or infantryCount~=1) then return fail("mixed_target_stack_invalid") end
+        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence,mixed=t.mixed==true}
+        recipe.targets[#recipe.targets+1]={hex=st.hex,kind="infantry",personnel=t.mixed and {"infantry","artillery"} or nil,formation=st.formation,
             terrain=t.terrain,facing=t.facing,strength=total,unit_id=t.guid,stack=stack}
     end
     for _,d in ipairs(spec.shooters) do
@@ -183,6 +188,7 @@ function M.begin(shooting,panel,spec)
             return fail("first_fire_history_missing",d.guid)
         end
         if targetByHex[d.target_hex].side==st.side then return fail("declared_target_same_side") end
+        if gun and targetByHex[d.target_hex].mixed then return fail("counter_battery_requires_dedicated_resolver") end
         seenShootHex[st.hex]=copy(group)
         expected[d.guid]=st
         if d.stack then bindingGroups[d.guid]=copy(group) end
@@ -544,7 +550,7 @@ function M.presentMorale(morale,panel,player,request,stacking)
         if batch.eliminations and batch.eliminations[guid] then
             if not st or st.strength~=0 or not st.removed or panel.adapter.positions[guid] then return fail("elimination_snapshot_changed",guid) end
         else
-            if not validUnit(st) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
+            if (not validUnit(st) and not validGun(st)) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
             guids[#guids+1]=guid;expected[guid]=st
             stack[#stack+1]={id=guid,morale=st.morale,state=st.state}
             local unit=copy(st);unit.id=guid;units[#units+1]=unit
@@ -638,6 +644,7 @@ function M.displace(api,panel,player,spec)
     if not settled or not includes(settled.result.displace,spec.guid) then return fail("mixed_morale_displacement_not_pending") end
     local u=panel:unitState(spec.guid)
     if not u or panel:resolvePlayerSide(player,{})~=u.side then return fail("wrong_or_unmapped_displacement_player") end
+    if (u.arm or u.kind)~="infantry" then return fail("artillery_displacement_requires_dedicated_resolver") end
     local index,rank
     for n,check in ipairs(batch.final.followups.morale) do if check.event_id==spec.event_id then index=n end end
     for n,guid in ipairs(settled.guids or {}) do if guid==spec.guid then rank=n end end
@@ -666,7 +673,7 @@ function M.displace(api,panel,player,spec)
     for _,guid in ipairs(settled.guids) do
         if not done[guid] then
             local st=panel:unitState(guid)
-            if not equal(st,batch.postExpected[guid]) or not validUnit(st) or st.hex~=origin then
+            if not equal(st,batch.postExpected[guid]) or (not validUnit(st) and not validGun(st)) or st.hex~=origin then
                 return fail("displacement_stack_snapshot_changed",guid)
             end
             local rec=copy(st);rec.id=guid;remaining[#remaining+1]=rec;guids[#guids+1]=guid

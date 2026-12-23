@@ -69,13 +69,21 @@ function M.defense(doc)
     local line=find(doc,function(r)return r.group=="步兵" and r.formation=="横队"end)
     local col=find(doc,function(r)return r.group=="步兵" and r.formation=="纵队"end)
     if not line or not col then return fail("proofread_fire_defense_missing")end
+    local mixed=find(doc,function(r)return r.group=="炮兵" and r.formation=="伴随步兵"end)
     local rows={["infantry|line"]={cells={}},["infantry|column"]={cells={}}}
+    if mixed then rows["infantry+artillery|line"]={cells={}};rows["infantry+artillery|column"]={cells={}} end
     for code,label in pairs(terrainCols)do
         local l,c=tonumber(line.cells[label]),tonumber(col.cells[label])
         if not l or not c or l<1 or c<1 then return fail("ordinary_fire_defense_missing",code)end
         for _,facing in ipairs({"front","flank","rear"})do
             rows["infantry|line"].cells[code.."|"..facing]={defense=(facing=="flank" and code~="Village") and c or l}
             rows["infantry|column"].cells[code.."|"..facing]={defense=c}
+            if mixed then
+                local n=tonumber(mixed.cells[label])
+                if not n or n<1 then return fail("ordinary_mixed_fire_defense_missing",code) end
+                rows["infantry+artillery|line"].cells[code.."|"..facing]={defense=n}
+                rows["infantry+artillery|column"].cells[code.."|"..facing]={defense=n}
+            end
         end
     end
     return {ok=true,id=doc.id,version=doc.status,rows=rows}
@@ -132,7 +140,7 @@ function M.recipe(api,panel,spec)
         if not defense.rows["infantry|"..st.formation]then return fail("title_formation_defense_missing",t.guid)end
         if type(st.strength)~="number"then return fail("target_strength_missing",t.guid)end
         local total=st.strength
-        local ordered=nil
+        local ordered,mixed=nil,false
         if t.stack~=nil then
             if type(t.stack)~="table" or #t.stack<2 or t.stack[1]~=t.guid
                 or t.stack_order_reviewed~=true or type(t.stack_evidence)~="string" or t.stack_evidence==""
@@ -146,23 +154,32 @@ function M.recipe(api,panel,spec)
             if not proof(chart) or not max or not api.stacking then return fail("proofread_stack_limit_missing") end
             local seen,units={},{}
             total=0
+            local infantryCount,gunCount=0,0
             for _,guid in ipairs(t.stack) do
                 local u=panel:unitState(guid)
-                if seen[guid] or not u or (u.arm or u.kind)~="infantry" or u.hex~=st.hex or u.side~=st.side
+                local arm=u and (u.arm or u.kind)
+                if seen[guid] or not u or (arm~="infantry" and arm~="artillery") or u.hex~=st.hex or u.side~=st.side
                     or u.state~="good" or u.formation~=st.formation or u.facing~=st.facing
-                    or u.in_assault~=false or u.assault_target~=false or u.echelon~="battalion"
+                    or u.in_assault~=false or u.assault_target~=false
+                    or (arm=="infantry" and u.echelon~="battalion")
+                    or (arm=="artillery" and (u.echelon~="battery" or u.artillery_state~="deployed"))
                     or type(u.strength)~="number" or u.strength<=0 or u.points~=u.strength
                     or type(u.nationality)~="string" or u.nationality=="" or type(u.corps)~="string" or u.corps==""
                     or type(u.old_guard)~="boolean" then return fail("stack_member_data_missing_or_incompatible",guid) end
+                if arm=="infantry" then infantryCount=infantryCount+1 else gunCount=gunCount+1 end
                 seen[guid]=true;total=total+u.strength
                 local rec=copy(u);rec.id=guid;units[#units+1]=rec
+            end
+            mixed=gunCount>0
+            if mixed and (infantryCount~=1 or gunCount~=1 or not defense.rows["infantry+artillery|"..st.formation]) then
+                return fail("ordinary_two_counter_mixed_target_required",t.guid)
             end
             local checked=api.stacking.checkStack({units=units,terrain=terrain.terrain,chart={terrains={[terrain.terrain]={max_points=max}}}})
             if checked.status~="ok" then return fail("ordinary_stack_not_legal",checked) end
             ordered=copy(t.stack)
         end
         maxTarget=math.max(maxTarget,total)
-        out.targets[#out.targets+1]={guid=t.guid,terrain=terrain.terrain,facing=t.facing,stack=ordered,
+        out.targets[#out.targets+1]={guid=t.guid,terrain=terrain.terrain,facing=t.facing,stack=ordered,mixed=mixed,
             stack_order_reviewed=t.stack_order_reviewed,stack_evidence=t.stack_evidence}
     end
     local values={id="moscowa.fire_effect",version="proofread",rows={}}
