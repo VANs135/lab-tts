@@ -282,6 +282,7 @@ print("PASS actual ordinary assault attacker eliminated by simultaneous fire, ph
 -- Fire, not melee, emptied the defender's hex. Initial physical
 -- entry and each free-direction momentum step retain the good state,
 -- cost no MP and cannot be skipped by a fake DS or premature cleanup.
+do
 ad,p=install(nil,nil,nil,1)
 local vacancy="ordinary-defender-fire-vacancy"
 begin(vacancy)
@@ -315,6 +316,7 @@ confirm("Blue",vstep)
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=vacancy}))
 assert(LAB.assaultStatus(vacancy).stage=="complete" and not ad.ruleUnits[a].in_assault and ad.ruleUnits[b].removed)
 print("PASS actual ordinary fire defender vacancy, mandatory entry without disorder and separately locked free momentum, no fake melee")
+end
 -- Actual AS/DS outcomes use zero-strength removal receipts, not an
 -- invented disappearance. The opponent cannot confirm the removal.
 local off={x=-100000,z=-100000,y=1}
