@@ -114,4 +114,40 @@ function M.context(api,step,unit,opts)
         stacking={existing_units=opts.existing_units,chart={terrains={[terrain]=limit}}},
         approval=opts.approval,resolution=opts.resolution}
 end
+-- Ordinary nonvoluntary infantry path search checks all candidate edges,
+-- without treating missing water/special terrain as a legal zero-cost edge.
+function M.retreatContext(api,map,unit)
+    if type(unit)~="table" or (unit.arm or unit.kind)~="infantry" or not map
+        or type(map.neighbour)~="function" or type(map.exists)~="function"
+        or type(map.crossing)~="function" or type(map.terrain)~="function" then
+        return missing("retreat_map_or_unit_missing")
+    end
+    local doc=api.table("moscowa.movement")
+    local costs={}
+    for terrain in pairs(open) do
+        local n=M.movementValue(doc,terrain,"infantry")
+        if type(n)~="number" then return missing("retreat_movement_cell_missing") end
+        costs[terrain]=n
+    end
+    local wrapped={sides=map.sides,neighbour=map.neighbour,exists=map.exists,terrain=map.terrain}
+    function wrapped.crossing(a,b)
+        local edge=map.crossing(a,b)
+        local to=map.terrain(b)
+        local terrain=type(to)=="table" and to.terrain or to
+        if not edge or not edge.known or not open[terrain] or (type(to)=="table" and to.sub~=nil and to.sub~="")
+            or edge.river~=0 or edge.stream~=0 or edge.bridge~=0 or edge.ferry~=0
+            or type(edge.slope)~="number" or (edge.slope>0 and edge.uphill==edge.downhill) then
+            return {known=false,reason="retreat_edge_or_special_terrain_unverified"}
+        end
+        return edge
+    end
+    local function edgeCost(_,info)
+        if (info.slope or 0)==0 then return 0 end
+        local prefix=info.slope==2 and "陡坡" or "斜坡"
+        local color=info.slope==2 and "黑色" or "棕色"
+        local label=prefix..(info.uphill and "上行" or "下行").."格子边（"..color.."）^6"
+        return M.cell(doc,label,"infantry",true)
+    end
+    return {ok=true,map=wrapped,chart={costs={infantry=costs},edge_costs=edgeCost}}
+end
 return M

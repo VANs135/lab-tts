@@ -441,6 +441,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultMelee(player,spec)
         return api.assaultFlow.presentMelee(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultResult(player,spec)
+        return api.assaultFlow.presentResult(api,api.panelRuntime,player,spec)
+    end
+    function api.presentAssaultCleanup(player,spec)
+        return api.assaultFlow.presentCleanup(api,api.panelRuntime,player,spec)
+    end
 
     function api.presentLeaveZoneMorale(player,spec)
         return api.reactionFlow.presentMorale(api.morale,api.panelRuntime,player,spec)

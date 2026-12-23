@@ -572,7 +572,7 @@ end
 
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target" }) do
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "hex" }) do
         if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
@@ -1191,6 +1191,12 @@ function M:_buildPlan(entry)
             if not before.guid then before.guid = guid end
             local after = deepcopy(before)
             copyFields(after, patch, UNIT_FIELDS)
+            if patch.hex~=nil and patch.hex~=before.hex then
+                local move=subject.rule_commit and subject.rule_commit.position_moves and subject.rule_commit.position_moves[guid]
+                if not self.sharedRuleUnits or not move or move.from~=before.hex or move.to~=patch.hex
+                    or not self.adapter or self.adapter.positions[guid]~=before.hex then return nil,"validated rule move required" end
+                after.hex=patch.hex
+            end
             if self.sharedRuleUnits and patch.strength~=nil then
                 if type(patch.strength)~="number" or patch.strength<0 then return nil,"invalid unit strength" end
                 after.points=patch.strength
@@ -1288,12 +1294,19 @@ function M:_runOp(op)
             local checked=self.adapter:checkElimination(op.guid)
             if not checked.ok then return checked end
         end
+        local relocating=op.before.hex~=op.after.hex
+        if relocating then
+            if not self.adapter or self.adapter.positions[op.guid]~=op.before.hex then return fail("rule movement origin changed") end
+            local placed=self.adapter:placeRestoredCounter(op.guid,op.after.hex)
+            if not placed.ok then return placed end
+        end
         local res = self:_applyUnit(op.guid, op.after, op.before, op.changes)
         if not res.ok then
             return res
         end
         self.units[op.guid] = deepcopy(op.after)
         if eliminating then self.adapter:forgetEliminatedPosition(op.guid) end
+        if relocating then self.adapter:syncPosition(op.guid,op.after.hex) end
         self:_updateRoster(op.guid, op.after)
         op.applied = true
         return { ok = true }
@@ -1490,6 +1503,8 @@ function M:onButtonClick(playerColor, value, buttonId)
     end
     if kind=="action" and subject.rule_commit and not subject.decision then
         if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        if subject.rule_commit.position_snapshot and (not self.adapter or
+            not equalValue(self.adapter.positions,subject.rule_commit.position_snapshot)) then return fail("rule map occupancy changed") end
         if subject.rule_commit.move_step then
             local step=subject.rule_commit.move_step
             local move=self.adapter and self.adapter.action
@@ -1663,8 +1678,12 @@ function M:undoLast()
         if target then
             local changes = current and diffFields(current, target) or diffFields({}, target)
             local restoring=current and current.removed==true and target.removed~=true
+            local relocating=current and current.hex~=target.hex and not restoring
             local physicalTarget=target
             local placement={ok=true}
+            if relocating then
+                placement=self.adapter and self.adapter:placeRestoredCounter(guid,target.hex) or fail("rule movement adapter missing")
+            end
             if restoring then
                 changes.removed=false
                 physicalTarget=deepcopy(target);physicalTarget.removed=false
@@ -1678,7 +1697,7 @@ function M:undoLast()
                     failures[#failures + 1] = { op = "unit", guid = guid, reason = res.reason }
                 else
                     self.units[guid] = deepcopy(target)
-                    if restoring then self.adapter:syncPosition(guid,target.hex,true) end
+                    if restoring or relocating then self.adapter:syncPosition(guid,target.hex,true) end
                     self:_updateRoster(guid, target)
                 end
             end
