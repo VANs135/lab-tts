@@ -459,6 +459,7 @@ local extraContact=LAB.coords.neighbor(targetHex,extraDir,grid)
 local extraOrigin=LAB.coords.neighbor(extraContact,extraDir,grid)
 if more then
     positions[extra]=extraOrigin;units[extra]=unit(extra,"FR",extraOrigin);units[extra].facing=more=="three" and "NE" or "SW"
+    if weak=="strong" then units[extra].printed_melee=40 elseif weak then units[extra].printed_melee=2 end
     multiObjects[extra]={position=world(extraOrigin)}
 end
 ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,
@@ -607,9 +608,11 @@ assert(LAB.assaultStatus(ma).stage=="complete" and not ad.ruleUnits[uz].in_assau
 print("PASS multi-round actual AD, independent paths and 10.5 losses, both placements, duplicate/undo and cleanup")
 -- Re-run a deliberately low-odds fictional fight with the real matrix.
 -- Both attack stacks' PGD routes consume their own full general-side 6 MP.
-local function attackerLoss(code)
-    local id="multi-loss-"..code
-    local objects,group=setupMulti(id,true)
+local function attackerLoss(code,three)
+    local id="multi-loss-"..code..(three and "-three" or "")
+    local objects,group=setupMulti(id,true,three and "three" or nil)
+    local ids={ux,uz};local extra="multi-extra-reserve"
+    if three then ids[#ids+1]=extra end
     local die
     for t=1,6 do for o=1,6 do
         local n=t*10+o
@@ -621,15 +624,19 @@ local function attackerLoss(code)
     local request={id=id,context_reviewed=true,evidence="fictional verified separate routes or surrender",harassment_clear=true,map=retreatMap,
         choices={[ux]={},[uz]={}},zones=code=="AS" and {} or {{unit={id=uy},side="RU",arm="infantry",hex=firstContact},
             {unit={id=uy},side="RU",arm="infantry",hex=reserveContact}}}
+    if three then
+        request.choices[extra]={}
+        if code~="AS" then request.zones[#request.zones+1]={unit={id=uy},side="RU",arm="infantry",hex=ad.positions[extra]} end
+    end
     assert(not LAB.presentAssaultMultiRetreat("Red",request).ok)
     local answer=LAB.presentAssaultMultiRetreat("Blue",request)
-    for _=1,22 do
+    for _=1,34 do
         if answer.ok then break end
         assert(answer.detail and answer.detail.guid and answer.detail.options and #answer.detail.options>0,answer.reason)
         local guid=answer.detail.guid
         local choices={}
         for i=2,#answer.detail.path do choices[#choices+1]=answer.detail.path[i] end
-        local preferred=LAB.coords.neighbor(answer.detail.path[#answer.detail.path],guid==ux and "NW" or "W",grid)
+        local preferred=LAB.coords.neighbor(answer.detail.path[#answer.detail.path],guid==ux and "NW" or guid==uz and "W" or "SW",grid)
         local chosen=answer.detail.options[1].next_hex
         for _,option in ipairs(answer.detail.options) do if option.next_hex==preferred then chosen=preferred end end
         choices[#choices+1]=chosen;request.choices[guid]=choices
@@ -637,22 +644,24 @@ local function attackerLoss(code)
     end
     assert(answer.ok,answer.reason)
     local beforeX,beforeZ=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength
+    local beforeExtra=three and ad.ruleUnits[extra].strength
     confirm("Blue",answer)
     assert(LAB.presentAssaultMultiRetreat("Blue",request).duplicate)
     if code=="AR" then
         assert(answer.result.paths[ux].allowance.allowance==6 and answer.result.paths[uz].allowance.allowance==6)
         assert(answer.result.paths[ux].total_cost==6 and answer.result.paths[uz].total_cost==6)
         assert(ad.ruleUnits[ux].strength==beforeX-1 and ad.ruleUnits[uz].strength==beforeZ-1)
-        for _,guid in ipairs({ux,uz}) do
+        if three then assert(answer.result.paths[extra].total_cost==6 and ad.ruleUnits[extra].strength==beforeExtra-1) end
+        for _,guid in ipairs(ids) do
             assert(ad.ruleUnits[guid].state=="pgd" and ad.ruleUnits[guid].formation=="pgd" and ad.ruleUnits[guid].facing.all_around)
             assert(ad.positions[guid]==answer.result.paths[guid].final_hex)
         end
         assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==reserveContact)
         confirm("Blue",answer)
     else
-        local status=LAB.assaultStatus(id);assert(status.ok and status.stage=="surrender_removal" and #status.guids==2)
+        local status=LAB.assaultStatus(id);assert(status.ok and status.stage=="surrender_removal" and #status.guids==#ids)
         assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
-        for _,guid in ipairs({ux,uz}) do
+        for _,guid in ipairs(ids) do
             assert(ad.ruleUnits[guid].strength==0 and ad.positions[guid] and not ad.ruleUnits[guid].in_assault)
             assert(not LAB.presentElimination("Blue",guid).ok)
             objects[guid].position={x=-100000,z=-100000,y=1}
@@ -660,9 +669,10 @@ local function attackerLoss(code)
             confirm("Blue",LAB.presentElimination("Blue",guid))
             assert(ad.ruleUnits[guid].removed and ad.positions[guid]==nil)
         end
-        assert(p:undoLast().ok and ad.positions[uz]==reserveContact and LAB.assaultStatus(id).stage=="surrender_removal")
-        objects[uz].position={x=-100000,z=-100000,y=1}
-        confirm("Blue",LAB.presentElimination("Blue",uz))
+        local last=ids[#ids]
+        assert(p:undoLast().ok and ad.positions[last] and LAB.assaultStatus(id).stage=="surrender_removal")
+        objects[last].position={x=-100000,z=-100000,y=1}
+        confirm("Blue",LAB.presentElimination("Blue",last))
     end
     assert(LAB.assaultStatus(id).stage=="cleanup")
     confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
@@ -670,13 +680,16 @@ local function attackerLoss(code)
 end
 attackerLoss("AR")
 attackerLoss("AS")
+attackerLoss("AR",true)
+attackerLoss("AS",true)
 print("PASS multi-round AR/AS both independent PGD paths or both actual surrender removals and cleanup")
 -- Separate high-odds fictional setup, genuine table cells for ordinary
 -- defender DD/DR/DS. Neither winning attacker can vanish from the group
 -- when the target retreats; shared advance remains a strict pending gate.
-local function defenderLoss(code)
-    local id="multi-defender-"..code
-    local objects,group=setupMulti(id,"strong")
+local function defenderLoss(code,three)
+    local id="multi-defender-"..code..(three and "-three" or "")
+    local objects,group=setupMulti(id,"strong",three and "three" or nil)
+    local extra="multi-extra-reserve"
     local die
     for t=1,6 do for o=1,6 do
         local n=t*10+o
@@ -687,6 +700,7 @@ local function defenderLoss(code)
     confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional actual defender result",commander_dice_modifier=0}))
     local req={id=id,round=2,context_reviewed=true,evidence="fictional verified defender path",harassment_clear=true,map=retreatMap,
         choices={},zones=code=="DS" and {} or {{unit={id=ux},side="FR",arm="infantry",hex=targetHex},{unit={id=uz},side="FR",arm="infantry",hex=targetHex}}}
+    if three and code~="DS" then req.zones[#req.zones+1]={unit={id=extra},side="FR",arm="infantry",hex=targetHex} end
     assert(not LAB.presentAssaultResult("Blue",req).ok)
     local result=LAB.presentAssaultResult("Red",req)
     for _=1,12 do
@@ -701,7 +715,7 @@ local function defenderLoss(code)
     end
     assert(result.ok,result.reason)
     local before=ad.ruleUnits[uy].strength
-    assert(#result.result.participants.attacker==2)
+    assert(#result.result.participants.attacker==(three and 3 or 2))
     confirm("Red",result)
     assert(ad.positions[ux]==firstContact and ad.positions[uz]==reserveContact and ad.ruleUnits[ux].in_assault and ad.ruleUnits[uz].in_assault)
     assert(LAB.presentAssaultResult("Red",req).duplicate)
@@ -723,13 +737,16 @@ local function defenderLoss(code)
         confirm("Red",result)
     end
     local status=LAB.assaultStatus(id)
-    assert(status.ok and status.stage=="multi_advance_pending" and #status.participants.attacker==2,status.reason)
+    assert(status.ok and status.stage=="multi_advance_pending" and #status.participants.attacker==(three and 3 or 2),status.reason)
     assert(not LAB.presentAssaultAdvance("Blue",{id=id,round=2,context_reviewed=true,evidence="fictional attempt to bypass group",zones={},charge_zone_clear=true,momentum_die=1,map=retreatMap}).ok)
     assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
 end
 defenderLoss("DD2")
 defenderLoss("DR")
 defenderLoss("DS")
+defenderLoss("DD2",true)
+defenderLoss("DR",true)
+defenderLoss("DS",true)
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
 assert(mg and #mg.attacker==2 and #mg.defender==1)

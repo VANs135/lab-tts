@@ -190,7 +190,7 @@ function M.status(api,panel,id)
     local d,a,b,err=declaration(panel,id)
     if not d then return err end
     local round=phaseRound(panel,id)
-    -- A confirmed two-stack attacker flinch has broken the frontal contact
+    -- A confirmed multi-stack attacker flinch has broken the frontal contact
     -- geometry. Replay its frozen participants instead of rebuilding contact.
     local multiRetreat=panel.ruleReceipts[roundKey(id,"outcome",2)]
     if multiRetreat and multiRetreat.kind=="assault_multi_retreat" then
@@ -242,7 +242,7 @@ function M.status(api,panel,id)
             if not ordinary(st) or st.in_assault~=true or st.side~=a.side or not bound(panel,guid,st) then return fail("multi-defender attacker changed",guid) end
         end
         if surrender and not removed then return {ok=true,assault_id=id,round=2,stage="surrender_removal",guid=surrender,multi_unit=true,participants=copy(participants)} end
-        -- Both attacking stacks must advance under 16.9. We have not
+        -- All attacking stacks must advance under 16.9. We have not
         -- resolved common-hex capacity, formation/order, or reactions yet.
         -- Never fall back to the single-counter advance or cleanup.
         return {ok=true,assault_id=id,round=2,stage="multi_advance_pending",multi_unit=true,participants=copy(participants),target_hex=d.result.target_hex}
@@ -997,7 +997,7 @@ function M.presentAdvance(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
--- 16.2.7.2/16.1.1 round two, narrow two-attacker frontal group.
+-- 16.2.7.2/16.1.1 round two, ordinary mutually frontal group.
 -- Each stack checks independently, each source's actual fire value is
 -- frozen, and combined offensive fire receives one die, not two.
 local function multiContext(api,panel,player,spec,stage,role)
@@ -1210,12 +1210,12 @@ function M.presentMultiBlank(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
--- 16.7.1/10.5: two different hexes are two independent stacks.
+-- 16.7.1/10.5: different hexes are independent stacks.
 -- A single recorded AD result applies once to each stack; never pool losses.
 -- This slice accepts only good-order attackers, disjoint empty retreat paths.
 function M.presentMultiRetreat(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
-        or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed two-stack retreat required") end
+        or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed multi-stack retreat required") end
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     local side=a.side
     if panel:resolvePlayerSide(player,{})~=side then return fail("wrong multi-round retreat player") end
@@ -1228,7 +1228,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
     local code=melee and melee.result.code
     local spaces=type(code)=="string" and tonumber(code:match("^AD([1-9]%d*)$"))
     local surrender=code=="AS"
-    if not spaces and code~="AR" and not surrender then return fail("ordinary two-stack attacker loss required",code) end
+    if not spaces and code~="AR" and not surrender then return fail("ordinary multi-stack attacker loss required",code) end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     for guid in pairs(spec.choices) do
         local found=false;for _,wanted in ipairs(plan.attacker) do if wanted==guid then found=true end end
