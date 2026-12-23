@@ -222,7 +222,9 @@ return function(dice, night, policy, tts, bundle)
     end
     api.titleBindings = tts and tts.bindings or {}
     api.adapterInstance = nil
+    api.panelRuntime = nil
     api.pendingLoad = nil
+    api.pendingPanelLoad = nil
 
     local eventAliases = {
         onObjectPickUp = "onObjectPickedUp",
@@ -240,17 +242,64 @@ return function(dice, night, policy, tts, bundle)
     function api.onGlobalEvent(name, ...)
         local key = canonicalEvent(name)
         local instance = api.adapterInstance
-        if not instance and key == "onLoad" then
+        local panel = api.panelRuntime
+        local handler = api.handlers[key]
+
+        if key == "labPanelClick" then
+            local panelResult = panel and panel:onButtonClick(...) or nil
+            local handlerResult = type(handler) == "function" and handler(...) or nil
+            if panelResult ~= nil then
+                return panelResult
+            end
+            if handlerResult ~= nil then
+                return handlerResult
+            end
+            return instance and instance:dispatch(key, ...) or nil
+        end
+
+        if key == "onLoad" then
             local saved = ...
             if saved ~= nil and saved ~= "" then
-                api.pendingLoad = saved
+                if not instance then
+                    api.pendingLoad = saved
+                end
+                if not panel then
+                    api.pendingPanelLoad = saved
+                end
             end
+            local handlerResult = type(handler) == "function" and handler(...) or nil
+            local panelResult = nil
+            if panel and saved ~= nil and saved ~= "" then
+                panelResult = panel:onLoad(saved)
+                if panelResult and (panelResult.restored or panelResult.adapterOnly) then
+                    if handlerResult ~= nil then
+                        return handlerResult
+                    end
+                    return panelResult
+                end
+            end
+            if instance then
+                local dispatched = instance:dispatch(key, ...)
+                if handlerResult == nil then
+                    handlerResult = dispatched
+                end
+                return handlerResult
+            end
+            if handlerResult ~= nil then
+                return handlerResult
+            end
+            return panelResult
         end
+
         local result = nil
-        local handler = api.handlers[key]
         if type(handler) == "function" then
             result = handler(...)
         end
+
+        if key == "onSave" and result == nil and panel then
+            result = panel:onSave()
+        end
+
         if instance then
             local dispatched = instance:dispatch(key, ...)
             if result == nil then
@@ -293,6 +342,42 @@ return function(dice, night, policy, tts, bundle)
 
     function api.installAdapter(opts)
         return api.createAdapter(opts)
+    end
+
+    -- 新增真实 TTS 面板装配（Issue #30）：注入 session/panel/runtime，
+    -- 并自动复用当前 adapterInstance 与 rosterState。
+    function api.createPanelRuntime(opts)
+        opts = opts or {}
+        assert(type(api.assembly) == "table" and type(api.assembly.new) == "function",
+            "panel assembly module not bundled")
+        local merged = {}
+        for k, v in pairs(opts) do
+            merged[k] = v
+        end
+        merged.session = merged.session or api.session
+        merged.panel = merged.panel or api.panel
+        if merged.adapterInstance == nil then
+            merged.adapterInstance = api.adapterInstance
+        end
+        if merged.roster == nil then
+            merged.roster = api.roster
+        end
+        if merged.rosterState == nil and api.adapterInstance then
+            merged.rosterState = api.adapterInstance.rosterState
+        end
+        local runtime = api.assembly.new(merged)
+        api.panelRuntime = runtime
+        if api.pendingPanelLoad ~= nil then
+            local saved = api.pendingPanelLoad
+            api.pendingPanelLoad = nil
+            local ok, loaded = pcall(runtime.onLoad, runtime, saved)
+            runtime.bootLoad = ok and loaded or { ok = false, reason = tostring(loaded) }
+        end
+        return runtime
+    end
+
+    function api.installPanel(opts)
+        return api.createPanelRuntime(opts)
     end
 
     return api

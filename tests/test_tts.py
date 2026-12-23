@@ -29,6 +29,22 @@ class TtsLayerTest(unittest.TestCase):
         for forbidden in ("steam", "autosave", "writefile", "savefile", "filesystem", "removefile"):
             self.assertNotIn(forbidden, lowered)
 
+    def test_assembly_only_touches_tts_through_runtime(self):
+        text = (TTS / "assembly.lua").read_text(encoding="utf-8")
+        for needle in (
+            "opts.runtime",
+            "runtime.setXml",
+            "runtime.show",
+            "runtime.hide",
+            "runtime.applyUnit",
+            "runtime.addMarker",
+            "runtime.removeMarker",
+        ):
+            self.assertIn(needle, text)
+        lowered = text.lower()
+        for forbidden in ("steam", "autosave", "writefile", "savefile", "filesystem", "removefile"):
+            self.assertNotIn(forbidden, lowered)
+
     def test_bundle_exposes_tts_modules(self):
         lua = build("moscowa")
         for needle in (
@@ -36,6 +52,8 @@ class TtsLayerTest(unittest.TestCase):
             "local panel = ",
             "local coords = ",
             "local adapter = ",
+            "local assembly = ",
+            "LAB.assembly = assembly",
             "local bindings = ",
             "local opportunity = ",
             "local fire = ",
@@ -54,6 +72,8 @@ class TtsLayerTest(unittest.TestCase):
             "function onObjectPickedUp(player_color, object)",
             "function onObjectDropped(player_color, object)",
             "function onClick(player_color, object, pointer)",
+            "function labPanelClick(player_color, value, id)",
+            'LAB.onGlobalEvent("labPanelClick"',
             'LAB.onGlobalEvent("onLoad"',
             'LAB.onGlobalEvent("onSave"',
             'LAB.onGlobalEvent("onObjectPickedUp"',

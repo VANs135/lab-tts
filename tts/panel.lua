@@ -29,21 +29,36 @@ local function describeViolation(v)
         v.difference, v.limit, v.requested, tostring(v.rule))
 end
 
-local function textLine(id, body)
+local function textLine(id, body, color)
+    local colorValue = color
+    if colorValue == nil or colorValue == "" then
+        colorValue = "#F0E6D0"
+    end
+    local colorAttr = string.format(' color="%s"', escape(colorValue))
     return string.format(
-        '<Text id="%s" fontSize="14" alignment="MiddleLeft" color="#F0E6D0" resizeTextForBestFit="true">%s</Text>',
-        id, escape(body))
+        '<Text id="%s" fontSize="14" alignment="MiddleLeft"%s resizeTextForBestFit="true">%s</Text>',
+        id, colorAttr, escape(body))
 end
 
-local function buttonXml(index, value, label)
+local function buttonXml(index, value, label, color)
+    local colorAttr = ""
+    if color then colorAttr = string.format(' color="%s"', escape(color)) end
     return string.format(
-        '<Button id="labBtn%d" onClick="%s" value="%s" width="180" height="40" fontSize="14">%s</Button>',
-        index, M.CALLBACK, escape(value), escape(label))
+        '<Button id="labBtn%d" onClick="%s" value="%s" width="180" height="40" fontSize="14"%s>%s</Button>',
+        index, M.CALLBACK, escape(value), colorAttr, escape(label))
 end
 
 -- result: {kind="choice"|"missing"|"done", actionId, side, step, ...}
-function M.render(result)
+-- opts: {color=强调色（作答方分色）, background=面板底色, panelId=面板 id}
+function M.render(result, opts)
     assert(type(result) == "table", "result required")
+    opts = type(opts) == "table" and opts or {}
+    local accent = opts.color or opts.sideColor
+    if not accent and type(opts.colors) == "table" then
+        accent = opts.colors[result.side]
+    end
+    local panelId = opts.panelId or "labPanel"
+    local background = opts.background or "#1E1E1E"
     local actionId = result.actionId or ""
     local title = string.format("行动 %s · 步骤 %s · 作答方 %s",
         tostring(actionId), tostring(result.step), tostring(result.side))
@@ -90,13 +105,18 @@ function M.render(result)
     end
 
     local xml = {
-        '<Panel id="labPanel" active="true" rectAlignment="LowerLeft" width="420" height="220" color="#1E1E1E">',
+        string.format('<Panel id="%s" active="true" rectAlignment="LowerLeft" width="420" height="220" color="%s">',
+            escape(panelId), escape(background)),
         '<VerticalLayout childForceExpandWidth="true" spacing="8" padding="10">',
-        textLine("labTitle", title),
+        textLine("labTitle", title, accent),
         textLine("labBody", body),
     }
+    if result.kind == "missing" or (result.kind == "choice" and result.violation) then
+        xml[#xml + 1] = '<InputField id="labInput" width="380" height="32" fontSize="14" />'
+    end
     for i, button in ipairs(buttons) do
-        xml[#xml + 1] = buttonXml(i, actionId .. "|" .. button.kind .. ":" .. button.value, button.label)
+        xml[#xml + 1] = buttonXml(i, actionId .. "|" .. button.kind .. ":" .. button.value,
+            button.label, accent)
     end
     xml[#xml + 1] = '</VerticalLayout>'
     xml[#xml + 1] = '</Panel>'
@@ -106,6 +126,9 @@ function M.render(result)
         buttons = buttons,
         callback = M.CALLBACK,
         actionId = actionId,
+        side = result.side,
+        color = accent,
+        panelId = panelId,
     }
 end
 

@@ -2,7 +2,7 @@
 
 桌面交互、面板与保存恢复。对应验收 **T17、T18、T19、T20、T21**（见 [规则与验收用例](../../docs/rules.md)）。
 
-本层是纯 Lua 的会话、坐标与面板构造，不直接读 TTS 全局对象；由 `global.lua` 装配进 `Global.lua`。真实 TTS 回调只在 `adapter.lua` 内经注入的 `runtime` 访问物件与广播，其他模块不引用任何作品名或目录。通规 (`core/`) 不依赖本层。
+本层是纯 Lua 的会话、坐标与面板构造，不直接读 TTS 全局对象；由 `global.lua` 装配进 `Global.lua`。真实 TTS 回调只在 `adapter.lua` 与 `assembly.lua` 内经注入的 `runtime` 访问物件、界面与广播，其他模块不引用任何作品名或目录。通规 (`core/`) 不依赖本层。
 
 ## 文件
 
@@ -12,7 +12,8 @@
 | `panel.lua` | 把 `session` 的结果渲染为 TTS XML 面板；分发模拟回调（option／supply／ack） |
 | `coords.lua` | 至少三个不共线锚点的图板仿射变换；TTS 世界坐标 → 图板局部（图面像素）→ 格号；路线与跨缝邻格 |
 | `adapter.lua` | 真实 TTS 事件适配：选子、落子、逐格移动状态机、GUID↔实例绑定／重绑、公开日志、onSave／onLoad |
-| `global.lua` | 装配根与数据入口：`LAB.session`、`LAB.panel`、`LAB.opportunity`（通规 10／15.6／18.8／18.14／19.7 的纯函数，源码在 `core/an_xxx/rules/opportunity.lua`）、`LAB.coords`、`LAB.adapter`、`LAB.roster`、`LAB.pending`、`LAB.installAdapter`、`LAB.onGlobalEvent`、`LAB.shiftRoll`、`LAB.nightCavalry`，以及注入包的数据和标题模块入口 |
+| `assembly.lua` | 真实面板装配（Issue #30）：`UI.setXml/UI.show`、作答方分色与发牌者校验、算子兵力/阵型/朝向/翻面/弹药与标记增删回写、写回失败重试、onSave／onLoad、最近一次完整行动撤销 |
+| `global.lua` | 装配根与数据入口：`LAB.session`、`LAB.panel`、`LAB.assembly`、`LAB.opportunity`（通规 10／15.6／18.8／18.14／19.7 的纯函数，源码在 `core/an_xxx/rules/opportunity.lua`）、`LAB.coords`、`LAB.adapter`、`LAB.roster`、`LAB.pending`、`LAB.installAdapter`、`LAB.installPanel`、`LAB.onGlobalEvent`、`LAB.shiftRoll`、`LAB.nightCavalry`，以及注入包的数据和标题模块入口 |
 
 ## 真实 TTS 事件
 
@@ -26,6 +27,33 @@
   - 已宣告移动（`declareMove`）时，邻格落子逐步进入状态机；反应可把状态置为 `interrupted` 并保存 `pending`（含已定决定与已掷骰），`resumeMove` 继续。进入普通影响区本身不触发机会射击。
   - 绑定／重绑：`bind(guid, instanceId)`、`rebind(guid, instanceId, { confirm = true })`；已有绑定冲突时先返回 `requiresConfirmation`，确认后保留兵力与损失。
   - `onSave` 序列化位置、选中、进行中的行动／等待中的反应与骰点、roster 绑定、公开日志；`onLoad` 恢复动态记录，只报告桌面物件缺失等绑定异常用于校正，不写任何存档、不覆盖用户存档。
+
+## 真实面板装配（Issue #30）
+
+- `LAB.installPanel({ runtime = ..., sideColors = { FR = "Blue", RU = "Red" } })`（或 `LAB.createPanelRuntime`）创建 `LAB.panelRuntime`；自动复用 `LAB.adapterInstance`、`rosterState` 与 `session/panel`。生成包顶层新增 `labPanelClick(player_color, value, id)`，面板按钮 XML 的 `onClick` 已固定指向它。
+- 默认 `runtime` 走 TTS 全局 `UI.setXml / UI.show / UI.hide / UI.getInputValue / broadcastToAll / getObjectFromGUID` 与物件 `setVar / setTable / flip / setRotation`；`facingAngles` 可覆盖默认的朝向角度表（`N/NE/E/SE/S/SW/W/NW` 与 `front/flank/rear`）。测试可注入同名的纯内存 `runtime`。`runtime.applyUnit / addMarker / removeMarker` 返回 `false` 或 `{ok=false, reason=...}` 即视为回写失败。缺项与越界面板会渲染 `labInput` 输入框；真实三参数按钮回调（`player_color, value, id`）通过 `getInputValue("labInput")` 读取补录值或覆盖原因，事件表直接传入的 `answer`／`reason` 优先。
+- 分色作答：`sideColors` 可为 TTS 颜色名（`Blue`/`Red` 等）或 `#RRGGBB`；面板标题与按钮按作答方着色。已配置的 `sideColors` 会从自动调色板中预留，避免另一侧拿到同色。`player_color` 通过 `playerSides` 或 `sideColors` 反查到作答方，映射到另一方时拒绝点击；`strictPlayers = true` 时未映射颜色也拒绝，默认允许单人代双方操作。
+- 行动 `spec.effects`（或 `assembly:present(action, { effects = ... })`）描述结算回写；越界面板只在确认覆盖时执行 `effects`，取消／改动不改局面：
+
+  ```lua
+  effects = {
+      units = {
+          { guid = "...", strength = 10, formation = "square",
+            facing = "SW", flipped = true, ammoDelta = -1 },
+      },
+      markers = {
+          add = { { id = "pgd", guid = "...", target = "..." } },
+          remove = { { id = "old", guid = "...", target = "..." } },
+      },
+      spendAmmo = 1, -- 可选：按行动弹药锁定扣减算子弹药
+      log = "公开日志文本",
+  }
+  ```
+
+  目标也可用 `instance` 或 `unitId` 引用，由 roster/绑定解析为 GUID；`ammo` 表示写入后的绝对值，`ammoDelta`／`ammoSpent` 表示增减，`spendAmmo` 或已通过 `session.spendAmmo` 锁定的弹药会自动从目标弹药扣除。
+- 写回按算子 → 标记顺序执行并逐项记进度：某步失败时 `result` 保持 `done`、决定与骰点不变，`res.writeback.ok=false` 且 `res.retry=true`；调用 `panelRuntime:retryWriteback()` 只补做未成功项，不重掷、不重复已写入项。重复点击同一选项返回 `duplicate`，不会再次回写；改选被拒。待重试写回完成前 `present` 会拒绝新面板（返回 `{ok=false, retry=true}`），避免覆盖未完成的回写。
+- `onSave` 返回包含面板待决/已完成行动、已发生骰点、算子与标记状态、公开日志及待重试写回的 JSON 字符串；挂接 `adapterInstance` 时一并保存适配器快照。`onLoad` 恢复同一决定并重绘面板，不重放写回、不写文件；旧适配器单存档仍转交 `adapter:onLoad`。适配器加载成功但未提供 roster 快照时，会将保存的 `rosterState` 原地写回现有名单表。
+- `panelRuntime:undoLast()` 仅在最近一次写回完整成功后可用：按快照回退算子兵力/阵型/朝向/翻面、标记增删、弹药、待决行动决定与日志；公开骰点保留在日志与行动上，重做同一决定复用原骰点。写回未完成时要求先重试。
 
 ## 约定
 
@@ -55,8 +83,16 @@
 | `session.declareLos(state, {from, to, visible})` | 玩家判定的视线 | 只记录，`decided_by = "player"`、`computed = false` |
 | `session.advanceTurn(state)` | 局面 | 到剧本末回合只标记 `at_last_turn`，`ended = false`、`auto_victory = false` |
 | `session.finishScenario(state, {winner})` | 局面、玩家给出的胜方（可空） | 只记录玩家决定，`auto_victory = false` |
-| `panel.render(result)` | `session` 的任一结果 | `{xml, buttons, callback, actionId}` |
+| `panel.render(result, opts?)` | `session` 的任一结果；可选 `color`／`background`／`panelId` | `{xml, buttons, callback, actionId, side, color, panelId}`；带作答方强调色 |
 | `panel.dispatch(action, event, session)` | 行动／越界记录、模拟回调 `{name, value, side, answer?, reason?}` | 交给 `session` 相应接口并附上最新 `result` |
+| `assembly.new(opts)` | `session`、`panel`、`runtime`、可选 `sideColors`、`units`／`markers`、`adapterInstance`、`rosterState` | 真实面板装配实例 |
+| `assembly:present(action/violation, opts?)` | 行动、越界记录；可选 `effects` 覆盖 | 写 XML、显示面板并返回 `{ok, xml, result, color, buttons}` |
+| `assembly:onButtonClick(player_color, value, id)` | TTS 按钮回调参数或事件表 | 鉴权→`panel.dispatch`→回写；返回最新 `result`、`writeback`、`panel` |
+| `assembly:retryWriteback()` | — | 只重试未完成的回写项，保留已定决定与骰点 |
+| `assembly:roll(tens, ones)`／`assembly:spendAmmo(n)` | 双骰／弹药数 | 在动作会话上记录并写入公开日志／弹药锁定 |
+| `assembly:undoLast()` | — | 回退最近一次完整行动（算子／标记／弹药／决定／日志），保留公开骰点 |
+| `assembly:onSave()`／`assembly:onLoad(saved)` | —／存档字符串或表 | 面板与适配器状态序列化／恢复，不覆盖用户存档 |
+| `LAB.installPanel(opts)`／`LAB.createPanelRuntime(opts)` | runtime 与分色配置 | 创建 `LAB.panelRuntime`，接入 `labPanelClick` 与 `onLoad/onSave` |
 | `coords.affine(anchors, grid)` | 至少三个不共线锚点 `{hex, world={x,z}}` 或 `{image, world}` | 图面→世界仿射变换；共线返回 `{ok=false}` |
 | `coords.worldToHex(point, transform, grid)` | 世界坐标、变换、格网常量 | 格号、图板局部像素、`ambiguous` 候选；图外返回失败 |
 | `coords.route(from, to, grid)` | 起止格号 | 连续邻格序列；跨缝共用同一格网 |
@@ -76,7 +112,7 @@
 
 ## 打包数据与回调
 
-`tools/build.py` 按作品 `manifest.json` 把选定文本／表数据嵌入 `Global.lua`：`LAB.files` 保留文本、`LAB.documents` 保留解析后的 JSON、`LAB.index` 列出条目；数据可配置在 manifest，图片、PDF、原始存档会在构建时被拒绝。生成的顶层 `onLoad / onSave / onObjectPickedUp / onObjectDropped / onClick` 包装统一经过 `LAB.onGlobalEvent`，并兼容 `onObjectPickUp / onObjectDrop` 拼写；若包内原有同名回调存在，会继续调用。
+`tools/build.py` 按作品 `manifest.json` 把选定文本／表数据嵌入 `Global.lua`：`LAB.files` 保留文本、`LAB.documents` 保留解析后的 JSON、`LAB.index` 列出条目；数据可配置在 manifest，图片、PDF、原始存档会在构建时被拒绝。生成的顶层 `onLoad / onSave / onObjectPickedUp / onObjectDropped / onClick / labPanelClick` 包装统一经过 `LAB.onGlobalEvent`，并兼容 `onObjectPickUp / onObjectDrop` 拼写；若包内原有同名回调存在，会继续调用。构建包同时暴露 `LAB.assembly` 供 `LAB.installPanel` 使用。
 
 ## 验收对照
 
@@ -84,7 +120,7 @@
 - **T18** 玩家自行更换行动单位、判定视线、推进到剧本末回合：不设行动权锁、不出现 LOS 对话框、不自动判定胜负。
 - **T20** 模拟 `choice`、`missing`、`done` 三类结果驱动 XML 面板与回调：保存再加载回到同一决定与待恢复步骤；重复点击、重掷、重扣弹只生效一次；标记丢失后修复不重算。
 
-测试见 `tests/tts/reactions.lua`、`tests/tts/adapter.lua`、`tests/tts/global.lua` 与 `tests/test_tts.py`。本地验证：
+测试见 `tests/tts/reactions.lua`、`tests/tts/adapter.lua`、`tests/tts/assembly.lua`、`tests/tts/global.lua` 与 `tests/test_tts.py`。本地验证：
 
 ```sh
 python -m unittest discover -s tests -p "test_*.py"

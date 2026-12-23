@@ -352,6 +352,20 @@ def _callback_blocks():
             "    return result",
             "end",
         ]))
+    blocks.append("\n".join([
+        "local labPrev_labPanelClick = labPanelClick",
+        "function labPanelClick(player_color, value, id)",
+        "    local result = nil",
+        "    if LAB and LAB.onGlobalEvent then",
+        "        result = LAB.onGlobalEvent(\"labPanelClick\", player_color, value, id)",
+        "    end",
+        "    if type(labPrev_labPanelClick) == \"function\" then",
+        "        local previous = labPrev_labPanelClick(player_color, value, id)",
+        "        if result == nil then return previous end",
+        "    end",
+        "    return result",
+        "end",
+    ]))
     return blocks
 
 
@@ -404,6 +418,7 @@ def build(title):
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local coords = " + module(ROOT / "tts/coords.lua"),
         "local adapter = " + module(ROOT / "tts/adapter.lua"),
+        "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
     for name, path in modules.items():
         lines.append("local %s = %s" % (name, module(path)))
@@ -438,6 +453,8 @@ def build(title):
     for name in sorted(modules):
         tts_fields.append(name + " = " + name)
     lines.append("LAB = compose(dice, night, policy, { " + ", ".join(tts_fields) + " }, bundle)")
+    lines.append("LAB.assembly = assembly")
+    lines.append("if LAB.modules then LAB.modules.assembly = assembly end")
     lines.extend(_callback_blocks())
     lines.append("")
     return "\n".join(lines)

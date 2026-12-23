@@ -89,4 +89,63 @@ assert(#restored == 1 and restored[1] == '{"version":1}')
 assert(instance.bootLoad.ok and instance.bootLoad.restored)
 assert(LAB2.pendingLoad == nil)
 
-print("PASS: T21/#28 LAB data entry -- text/json/csv, title-relative path, cache, table id collision, module aliases, event dispatch and adapter install")
+-- #30 面板运行时接入：onLoad 先挂起，installPanel 补恢复，labPanelClick 统一分发。
+local session = dofile("tts/session.lua")
+local panel = dofile("tts/panel.lua")
+local assembly = dofile("tts/assembly.lua")
+local function fakePanelRuntime(tag, calls)
+    return {
+        setXml = function(xml) calls[tag].xml = xml; return { ok = true } end,
+        show = function(id) calls[tag].shown = id; return { ok = true } end,
+        hide = function(id) calls[tag].hidden = id; return { ok = true } end,
+        broadcast = function(text) calls[tag].broadcast = text end,
+        applyUnit = function(guid, afterState)
+            calls[tag].units[#calls[tag].units + 1] = { guid = guid, after = afterState }
+            return { ok = true }
+        end,
+        addMarker = function() return { ok = true } end,
+        removeMarker = function() return { ok = true } end,
+    }
+end
+local calls = { p1 = { units = {} }, p2 = { units = {} } }
+local LAB3 = compose(dice, night, policy, {
+    session = session, panel = panel, assembly = assembly,
+}, bundle)
+LAB3.assembly = assembly
+local runtime1 = fakePanelRuntime("p1", calls)
+local pr1 = LAB3.installPanel({
+    runtime = runtime1,
+    sideColors = { FR = "Blue", RU = "Red" },
+    units = { ["g-global"] = { strength = 8, ammo = 2 } },
+})
+local gAction = session.newAction({
+    id = "g30", step = "react", side = "FR",
+    options = { { id = "yes", label = "是" } },
+    effects = { units = { { guid = "g-global", strength = 6, ammoDelta = -1 } } },
+})
+assert(pr1:present(gAction).ok)
+local gSaved = pr1:onSave()
+assert(type(gSaved) == "string" and gSaved:find("lab-panel-runtime", 1, true))
+
+LAB3.panelRuntime = nil
+assert(LAB3.onGlobalEvent("onLoad", gSaved) == nil)
+assert(LAB3.pendingPanelLoad == gSaved)
+local runtime2 = fakePanelRuntime("p2", calls)
+local pr2 = LAB3.installPanel({
+    runtime = runtime2,
+    sideColors = { FR = "Blue", RU = "Red" },
+    units = { ["g-global"] = { strength = 8, ammo = 2 } },
+})
+assert(pr2 == LAB3.panelRuntime)
+assert(pr2.bootLoad and pr2.bootLoad.ok and pr2.bootLoad.restored)
+assert(pr2.result.kind == "choice" and pr2.current.action.id == "g30")
+assert(calls.p2.shown == "labPanel")
+assert(LAB3.onGlobalEvent("labPanelClick", "Red", "g30|option:yes", "labBtn1").ok == false)
+local gClick = LAB3.onGlobalEvent("labPanelClick", "Blue", "g30|option:yes", "labBtn1")
+assert(gClick.ok and gClick.result.kind == "done")
+assert(#calls.p2.units == 1 and calls.p2.units[1].after.strength == 6)
+assert(calls.p2.units[1].after.ammo == 1)
+local savedAgain = LAB3.onGlobalEvent("onSave")
+assert(type(savedAgain) == "string" and savedAgain:find("lab-panel-runtime", 1, true))
+
+print("PASS: T21/#28 LAB data entry -- text/json/csv, title-relative path, cache, table id collision, module aliases, event dispatch, adapter install and panel runtime")
