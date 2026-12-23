@@ -326,14 +326,14 @@ print("PASS cavalry blank bounce actual 5 MP loss, locked morale, passed finish 
 local function surrenderBattle(code)
     local id="charge-surrender-"..code
     objects[a].position=world(h0);objects[b].position=world(h2)
-    ad,p=install(false,code=="AS" and 10 or 200)
+    ad,p=install(false,code=="AS" and 6 or 200)
     start(id)
-    confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=code=="AS" and 6 or 3,
+    confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=3,
         context_reviewed=true,evidence="fictional resistance",modifiers={}}))
     local noLoss
     for t=1,6 do for n=1,6 do
         local die=t*10+n
-        local r=LAB.fire.resolve({firepower=code=="AS" and 24 or 12,defense=8,dice=die,table=combat})
+        local r=LAB.fire.resolve({firepower=12,defense=8,dice=die,table=combat})
         if r.effects and r.effects.losses==0 then noLoss=die end
     end end
     assert(noLoss)
