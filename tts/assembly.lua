@@ -385,7 +385,7 @@ local function defaultRuntime(opts)
 
     local function setFields(obj, state)
         local wrote = false
-        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp" }
+        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped" }
         if type(obj.setVar) == "function" then
             for _, key in ipairs(keys) do
                 if state[key] ~= nil then
@@ -572,7 +572,7 @@ end
 
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used" }) do
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped" }) do
         if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
@@ -647,6 +647,7 @@ function M.new(opts)
     self.pendingWriteback = nil
     self.fireBatch = nil
     self.fireHistory = {}
+    self.ruleReceipts = {}
     self.current = nil
     self.result = nil
     self.lastPanel = nil
@@ -1063,6 +1064,12 @@ function M:present(subject, opts)
     if self.fireBatch and self.fireBatch.pendingMorale then
         return fail("fire morale decision pending")
     end
+    local active=self.current and self.current.action
+    if active and active.rule_commit and not active.decision then return fail("rule decision pending") end
+    if subject.rule_commit then
+        if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        if self.current and self.result and self.result.kind~="done" then return fail("other panel decision pending") end
+    end
     local isViolation = subject.kind == "over_mp" or subject.kind == "over_stack"
     local action = subject
     if isViolation then
@@ -1125,7 +1132,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped" }
 
 function M:_effectsForSettle()
     if not self.current then
@@ -1364,6 +1371,9 @@ function M:_runWriteback(entry)
     entry.ok = true
     entry.complete = true
     entry.error = nil
+    if entry.action and entry.action.rule_commit then
+        self.ruleReceipts[entry.action.id]=deepcopy(entry.action.rule_commit)
+    end
     if entry.action and entry.action.fire_phase_id and self.fireBatch
         and self.fireBatch.id==entry.action.fire_phase_id then
         self.fireBatch.stage="applied"
@@ -1460,6 +1470,15 @@ function M:onButtonClick(playerColor, value, buttonId)
         end
         for other,hex in pairs(self.adapter.positions) do
             if other~=record.guid and hex==record.expected.hex then return fail("fire morale stack changed") end
+        end
+    end
+    if kind=="action" and subject.rule_commit and not subject.decision then
+        if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        for guid,st in pairs(subject.rule_commit.expected or {}) do
+            if not equalValue(self.units[guid],st) then return fail("rule snapshot changed",{guid=guid}) end
+            if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then
+                return fail("rule position changed",{guid=guid})
+            end
         end
     end
     local rawValue = tostring(event.value or "")
@@ -1577,6 +1596,8 @@ function M:undoLast()
     if before.action and before.action.fire_morale and (not self.fireBatch or self.fireBatch.id~=before.action.fire_morale_batch) then
         return fail("fire morale history changed; cannot undo earlier phase")
     end
+    local active=self.current and self.current.action
+    if active and active.rule_commit and not active.decision then return fail("finish pending rule decision before undo") end
     local failures = {}
     -- A panel undo must not silently undo a newer move (whose physical
     -- position and movement log it does not own). An interrupted undo may
@@ -1670,7 +1691,7 @@ function M:undoLast()
         self.current = {
             kind = "action",
             action = deepcopy(before.action),
-            effects = (before.action.fire_phase_id or before.action.fire_morale) and deepcopy(before.action.effects)
+            effects = (before.action.fire_phase_id or before.action.fire_morale or before.action.rule_commit) and deepcopy(before.action.effects)
                 or (self.current and self.current.effects or nil),
             effectsFunc = self.current and self.current.effectsFunc or nil,
         }
@@ -1687,6 +1708,7 @@ function M:undoLast()
     end
     self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
     table.remove(self.undoStack)
+    if before.action and before.action.rule_commit then self.ruleReceipts[before.action.id]=nil end
     if before.action and before.action.fire_phase_id and self.fireBatch then
         self.fireBatch.stage="presented"
         self.fireBatch.postExpected=nil
@@ -1752,6 +1774,7 @@ function M:snapshot()
         pendingWriteback = sanitize(self.pendingWriteback),
         fireBatch = sanitize(self.fireBatch),
         fireHistory = sanitize(self.fireHistory),
+        ruleReceipts = sanitize(self.ruleReceipts),
         rosterState = self.rosterState and sanitize(deepcopy(self.rosterState)) or nil,
         adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
         panel = self.lastPanel and {
@@ -1853,6 +1876,7 @@ function M:onLoad(saved)
     self.pendingWriteback = deepcopy(data.pendingWriteback)
     self.fireBatch = deepcopy(data.fireBatch)
     self.fireHistory = deepcopy(data.fireHistory or {})
+    self.ruleReceipts = deepcopy(data.ruleReceipts or {})
     local adapterLoaded = false
     if self.adapter and type(self.adapter.onLoad) == "function" and data.adapter then
         local adapterRes = self.adapter:onLoad(deepcopy(data.adapter))
