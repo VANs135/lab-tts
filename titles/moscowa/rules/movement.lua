@@ -187,6 +187,46 @@ function M.chargeStep(api,map,unit,from,to)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
 end
+-- 19.2.5 / 19.16.4.4: a proofread NP cell, with a confirmed
+-- absence of the road/path passage exceptions, stops that part.
+-- Unknown terrain or crossing is not a legal stop and must stay pending.
+function M.grandChargeEntry(api,map,unit,from,to)
+    if map and type(map.terrain)=="function" and type(map.crossing)=="function" then
+        local terrain=map.terrain(to);local edge=map.crossing(from,to)
+        if type(terrain)=="table" and (terrain.sub==nil or terrain.sub=="") and edge and edge.known
+            and edge.road==0 and edge.path==0 and edge.river==0 and edge.stream==0 and edge.bridge==0 and edge.ferry==0 then
+            local value,raw=M.movementValue(api.table("moscowa.movement"),terrain.terrain,"cavalry")
+            if value=="NP" then return {ok=true,blocked=true,reason="verified_no_entry",terrain=terrain.terrain,entry=raw} end
+            -- Title forest/marsh clauses require general formation.
+            -- Only known flat, roadless entry for this cut; the printed
+            -- movement cost is charged before involuntary charge-end.
+            if (terrain.terrain=="Forest" or terrain.terrain=="Marsh") and edge.slope==0
+                and type(value)=="number" and value>0 and value%1==0 then
+                return {ok=true,cost=value,general_formation=true,terrain=terrain.terrain,entry=raw,rule="19.2.4"}
+            end
+        end
+    end
+    return M.chargeStep(api,map,unit,from,to)
+end
+-- Title rule 5.3.8 identifies the four special cavalry officers.
+-- Match the stable roster key, not an unverified printed name or GUID.
+-- 19.16.2 uses the actual morale-check modifier, never cavalry melee bonus.
+function M.grandChargeLeader(api,unitId)
+    local officers={["mos-FR-1906eaf1d65d"]=true,["mos-FR-5ca077f0a9fc"]=true,
+        ["mos-FR-bb6482beedde"]=true,["mos-FR-80938762aa71"]=true}
+    if not officers[unitId] then return missing("grand_charge_special_leader_not_listed") end
+    local units=api.csv("units/units.csv")
+    if not units or type(units.rows)~="table" then return missing("grand_charge_leader_roster_missing") end
+    local found
+    for _,row in ipairs(units.rows) do if row.unitId==unitId then
+        if found then return missing("grand_charge_leader_roster_duplicate") end
+        found=row
+    end end
+    local mp=found and tonumber(found.mp);local morale=found and tonumber(found.moraleCheckMod)
+    if not found or found.kind~="将领" or not mp or mp<=0 or not morale then return missing("grand_charge_leader_values_missing") end
+    return {ok=true,unitId=unitId,side=found.side,printed_movement=mp,morale_check_modifier=morale,
+        cavalry_melee_modifier=0,rule="5.3.8/19.16.2"}
+end
 -- The source recall chart separates national contingents and guard modifiers.
 -- A single counter has no stacked leader. Require reviewed identity rather
 -- than infer it merely from the owning player's side.

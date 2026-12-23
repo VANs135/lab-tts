@@ -385,6 +385,13 @@ return function(dice, night, policy, tts, bundle)
 
     -- 新增真实 TTS 面板装配（Issue #30）：注入 session/panel/runtime，
     -- 并自动复用当前 adapterInstance 与 rosterState。
+    -- 18.5.1 将领事实（title 层数据）：面板用它核对炮兵将领的炮兵加成值。
+    api.leaderFacts = api.title_leader_facts
+    function api.setLeaderFacts(facts)
+        assert(type(facts) == "table", "leader facts table required")
+        api.leaderFacts = facts
+    end
+
     function api.createPanelRuntime(opts)
         opts = opts or {}
         assert(type(api.assembly) == "table" and type(api.assembly.new) == "function",
@@ -392,6 +399,9 @@ return function(dice, night, policy, tts, bundle)
         local merged = {}
         for k, v in pairs(opts) do
             merged[k] = v
+        end
+        if merged.leaderFacts == nil then
+            merged.leaderFacts = api.leaderFacts
         end
         merged.session = merged.session or api.session
         merged.panel = merged.panel or api.panel
@@ -505,6 +515,24 @@ return function(dice, night, policy, tts, bundle)
         return api.eliminationFlow.present(api.panelRuntime,player,guid)
     end
 
+    function api.presentGrandCavalryCharge(player,spec)
+        return api.cavalryFlow.declareGrandCharge(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeStep(player,spec)
+        return api.cavalryFlow.presentGrandChargeStep(api,api.panelRuntime,player,spec)
+    end
+    function api.grandCavalryChargeStatus(chargeId)
+        return api.cavalryFlow.grandChargeStatus(api,api.panelRuntime,chargeId)
+    end
+    function api.presentEmptyFireExtinguish(player,spec)
+        return api.fireFlow.presentEmptyFireExtinguish(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerEmptyResult(player,spec)
+        return api.fireFlow.presentHowitzerEmptyResult(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerPlan(player,spec)
+        return api.fireFlow.presentHowitzerPlan(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryCharge(player,spec)
         return api.cavalryFlow.declareCharge(api,api.panelRuntime,player,spec)
     end
@@ -567,7 +595,7 @@ return function(dice, night, policy, tts, bundle)
         return api.fireFlow.begin(api.shooting,api.panelRuntime,spec)
     end
     function api.resolveFireAttack(player,shot)
-        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery)
+        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery,api.artilleryChain)
     end
     function api.resolveRicochetAttack(player,shot)
         return api.fireFlow.ricochet(api,api.panelRuntime,player,shot)

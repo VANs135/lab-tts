@@ -336,7 +336,7 @@ function M.recipe(api,panel,spec)
             local die=tens*10+ones
             cells[tostring(die)]=(die==65 or die==66) and {kind="result",code="18.6.1",effects={gun_destroyed=true}} or {kind="blank"}
         end end
-        out.inject.counter_battery={id="18.6.1",version="translated_rule",cells=cells}
+        out.inject.counter_battery={id="18.6.1",version="translated_rule",status="proofread",scope="single_deployed_gun_only",cells=cells}
     end
     return {ok=true,spec=out}
 end
@@ -400,6 +400,34 @@ local function supply(api,panel,guid,gun,decl)
         has_ammo=true,fire_kind="offensive",supply=checked,track_remaining=true})
     if ammo.status~="ok" then return fail("artillery_supply_unresolved",ammo) end
     return {ok=true,source_guid=sourceGuid,supply=checked}
+end
+-- Optional howitzer detachments are three actual deployed batteries.
+-- Long printed fire applies even at medium range; existing supply proof
+-- is checked but the detachment does not spend the battery's ammunition.
+-- 18.15.5: only town/village can ignite. The title's map code
+-- Village includes this category; unknown subterrain requires review.
+function M.howitzerFlammable(api,t)
+    local title=api.title_terrain
+    if type(t)~="table" or (t.sub~=nil and t.sub~="") or not title or not title.hexes or not title.hexes[t.terrain]
+        or title.hexes[t.terrain].column_policy=="undetermined" then return nil end
+    return t.terrain=="Village"
+end
+function M.howitzerParticipant(api,panel,d)
+    local st=panel:unitState(d.guid)
+    if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false
+        or st.assault_target~=false or (st.formation~="line" and st.formation~="column") or st.removed
+        or type(st.nationality)~="string" or type(st.caliber)~="string" or type(st.printed_fire_long)~="number"
+        or type(st.printed_melee)~="number" then return fail("howitzer_detachment_deployed_gun_required",d.guid) end
+    local range=ranges(api.table("anxxx.artillery_fire_range"),st)
+    if not range then return fail("proofread_artillery_range_or_max_missing",d.guid) end
+    local route=panel.adapter.coords.route(st.hex,d.target_hex,panel.adapter.grid)
+    local band=route.ok and api.artillery.band({ranges=range,distance=route.steps})
+    if not band or band.status~="ok" or (band.band~="medium" and band.band~="long") then return fail("howitzer_detachment_target_band_invalid",d.guid) end
+    local ammo=supply(api,panel,d.guid,st,d.supply);if not ammo.ok then return ammo end
+    local derived=api.casualty.derive({id=d.guid,kind="artillery",base=st.base,strength=st.strength,fire=st.printed_fire_long,melee=st.printed_melee})
+    if derived.status~="ok" or type(derived.fire)~="number" or derived.fire<=0 then return fail("howitzer_detachment_long_fire_missing",derived) end
+    return {ok=true,guid=d.guid,hex=st.hex,range=range,distance=route.steps,band=band.band,long_fire=derived.fire,
+        source_guid=ammo.source_guid,supply=ammo.supply}
 end
 function M.artilleryParticipant(api,panel,d)
     local st=panel:unitState(d.guid)
@@ -501,9 +529,11 @@ function M.recipeWithArtillery(api,panel,spec)
     local prepared=M.recipe(api,panel,ordinary)
     if not prepared.ok then return prepared end
     local out=prepared.spec
+    -- 18.5 复核信息随阶段传下去：TTS 层据此要求异格合射的复核证据。
+    out.coordination=spec.coordination
     local targets={}
     for _,target in ipairs(out.targets) do local st=panel:unitState(target.guid);targets[st.hex]=target.guid end
-    local usedTargets,gunByGuid,allByGuid,infantryPrepared={},{},{},{}
+    local usedTargets,gunByGuid,allByGuid,infantryPrepared,ricochetHexes={},{},{},{},{}
     for _,shooter in ipairs(infantry) do
         if allByGuid[shooter.guid] then return fail("duplicate_shooter_declaration",shooter.guid) end
         allByGuid[shooter.guid]=shooter
@@ -518,7 +548,18 @@ function M.recipeWithArtillery(api,panel,spec)
     end
     for _,d in ipairs(guns) do
         local group=d.stack
-        local leader=type(group)=="table" and group[1] or d.guid
+        -- 18.5 第 1–3 项：异格合射由 d.coordinated 声明，列表首元素为锚点；
+        -- 资格（目标与所有射手相邻／将领协调）由 TTS 层按地图邻接与实际将领事实复核。
+        local coordinated=type(d.coordinated)=="table" and d.coordinated or nil
+        if coordinated~=nil then
+            local st=panel:unitState(d.guid)
+            local member=false
+            for _,id in ipairs(coordinated) do if id==d.guid then member=true end end
+            if #coordinated<2 or type(group)=="table" or d.ricochet or not st or not member then
+                return fail("cross_hex_artillery_declaration_invalid",d.guid)
+            end
+        end
+        local leader=coordinated and coordinated[1] or type(group)=="table" and group[1] or d.guid
         if not targets[d.target_hex] or (usedTargets[d.target_hex] and usedTargets[d.target_hex]~=leader) then
             return fail("combined_artillery_fire_requires_18_5_resolver",d.guid)
         end
@@ -575,8 +616,15 @@ function M.recipeWithArtillery(api,panel,spec)
         if rec.ricochet then
             for _,entry in ipairs(rec.ricochet.trajectory) do
                 if entry.target_guid then
-                    if usedTargets[entry.hex] then return fail("intersecting ricochet paths require combined ledger",entry.hex) end
-                    usedTargets[entry.hex]=true
+                    local seen=ricochetHexes[entry.hex]
+                    -- 18.9.8：不同弹道可以在同一格交汇，该格会被各自攻击一次；
+                    -- 同一条弹道内重复登记同一格仍属错误。
+                    if seen and seen[d.guid] then
+                        return fail("intersecting ricochet paths require combined ledger",entry.hex)
+                    end
+                    seen=seen or {}
+                    seen[d.guid]=true
+                    ricochetHexes[entry.hex]=seen
                 end
             end
         else usedTargets[d.target_hex]=leader end

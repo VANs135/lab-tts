@@ -724,3 +724,157 @@ assert(failed.ok and not failed.result.resistance.passed)
 assert(labPanelClick("Red",failed.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[b].state=="disorder" and LAB.cavalryChargeStatus(badId).stage=="defensive_fire")
 print("PASS cavalry author module declaration, real forward grid path and cost, no bypass, defender choice/resist, persistence and explicit next stage")
+
+-- 19.16 genuine multi-counter grand charge using an actual drawn command
+-- chit, title roster officer, fixed facing and simultaneous entity steps.
+local function grandFixture(id,slope,barrier)
+    local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
+    local startA="012.012"
+    local startB=LAB.coords.neighbor(startA,"E",grid)
+    local dir="SE"
+    local function lane(start,n)
+        local hex=start
+        for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
+        return hex
+    end
+    local enemyHex=barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
+    local function cv(guid,hex)
+        local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
+        v.facing={front={"SE","NE"}};return v
+    end
+    local ux,uy=cv(x,startA),cv(y,startB)
+    local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+    local ue=target();ue.id=e;ue.hex=enemyHex;ue.facing={front={"E","NE"},rear={"W","SW"}}
+    local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
+    local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
+    local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
+        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+    local mu=LAB.command.createMU(cmd,{id="grand-mu",side="FR",leader={id=l,kind="leader"},
+        members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+    assert(mu.ok,mu.reason)
+    cmd.phase="movement";cmd.phase_index=2
+    local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
+    local ground={terrain=function(h)return {terrain=barrier and h==lane(startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
+        crossing=function(from,to)
+            if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
+            return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+        end}
+    local req={id=id,mu_id="grand-mu",leader=l,leader_stack=x,direction=dir,participants={x,y},keep_readiness={[x]=false,[y]=false},
+        command_state=cmd,context_reviewed=true,evidence="fictional actual mapped officer and drawn activation",map=ground}
+    assert(not LAB.presentGrandCavalryCharge("Red",req).ok)
+    cmd.current_chit=nil;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.current_chit=mu.chit.id
+    req.participants={x,"unknown-rider"};assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);req.participants={x,y}
+    req.direction="W";assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);req.direction=dir
+    cmd.units_moved[x]=true;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.units_moved[x]=nil
+    local d=LAB.presentGrandCavalryCharge("Blue",req)
+    assert(d.ok and d.result.zone_mp==12 and d.result.leader.morale_check_modifier==14 and d.result.leader.cavalry_melee_modifier==0,d.reason)
+    assert(#d.result.potential_targets==1 and d.result.potential_targets[1].target==e)
+    assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.ruleUnits[x].charge_active and ad.ruleUnits[y].charge_active and not ad.ruleUnits[e].charge_targeted)
+    assert(not ad:declareMove("Blue",{id="grand-not-normal",guid=x,side="FR"}).ok)
+    assert(LAB.presentGrandCavalryCharge("Blue",req).duplicate)
+    local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional exact fixed direction verified step",map=ground}
+    assert(not LAB.presentGrandCavalryChargeStep("Red",tick).ok)
+    tick.sequence=2;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok);tick.sequence=1
+    local first=LAB.presentGrandCavalryChargeStep("Blue",tick)
+    assert(first.ok,first.reason)
+    assert(first.result.group_mp>=1 and first.result.progress.remaining[x]==12-first.result.group_mp
+        and first.result.progress.remaining[y]==12-first.result.group_mp)
+    if slope then assert(first.result.group_mp>1,"cost of the more expensive actual entered hex must apply to both") end
+    assert(labPanelClick("Blue",first.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[x]==lane(startA,1) and ad.positions[y]==lane(startB,1) and ad.positions[l]==ad.positions[x])
+    assert(p:undoLast().ok and ad.positions[x]==startA and ad.positions[y]==startB and ad.positions[l]==startA)
+    local again=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(again.ok,again.reason)
+    assert(labPanelClick("Blue",again.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).sequence==2)
+    assert(LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+    if slope then return end
+    if barrier=="forest" then
+        for i=2,6 do
+            tick.sequence=i
+            if i==4 then
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                tick.general_facing={[y]="W"}
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==lane(startB,3))
+                tick.general_facing={[y]="SE"}
+            end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[y]==lane(startB,4) and ad.ruleUnits[y].formation=="general"
+                    and ad.ruleUnits[y].facing.edge=="SE" and step.result.progress.stopped[y]=="generic_formation")
+                assert(step.result.progress.general_entries[y].cost==7 and not ad.ruleUnits[y].charge_contact)
+                if i==4 then assert(step.result.group_mp==7 and step.result.progress.remaining[x]==2 and step.result.progress.remaining[y]==2) end
+            end
+            tick.general_facing=nil
+            if i<6 then assert(ad.positions[x]==lane(startA,i)) else
+                assert(ad.positions[x]==lane(startA,5) and ad.ruleUnits[x].charge_contact)
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        return
+    end
+    if barrier then
+        for i=2,10 do
+            tick.sequence=i
+            if i==4 then
+                tick.map={terrain=ground.terrain,crossing=function(from,to)
+                    local edge=ground.crossing(from,to)
+                    if to==lane(startB,4) then edge.road=nil end
+                    return edge
+                end}
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==lane(startB,3))
+                tick.map=ground
+            end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[y]==lane(startB,3) and step.result.progress.stopped[y]=="prohibited_terrain"
+                    and step.result.progress.blocked[y].terrain=="Church" and not ad.ruleUnits[y].charge_contact)
+            end
+            if i<10 then assert(ad.positions[x]==lane(startA,i) and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+            else assert(ad.positions[x]==lane(startA,9) and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted) end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        return
+    end
+    for i=2,12 do
+        tick.sequence=i
+        if i==2 then
+            tick.map={terrain=ground.terrain,crossing=ground.crossing,exists=function(h)return h~=lane(startA,2)end}
+            assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[x]==lane(startA,1))
+            tick.map=ground
+        elseif i==8 then
+            tick.map={terrain=ground.terrain,crossing=function(from,to)
+                if from==lane(startB,7) and to==enemyHex then return {known=false} end
+                return ground.crossing(from,to)
+            end}
+            assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted and ad.positions[y]==lane(startB,7))
+            tick.map=ground
+        end
+        local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
+        assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
+        assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+        if i<=7 then assert(ad.positions[y]==lane(startB,i))
+        else
+            assert(ad.positions[y]==lane(startB,7) and ad.ruleUnits[y].charge_contact and ad.ruleUnits[e].charge_targeted)
+            if i<12 then assert(LAB.grandCavalryChargeStatus(id).stage=="grand_movement") end
+        end
+        assert(ad.positions[x]==lane(startA,i) and ad.positions[l]==ad.positions[x])
+    end
+    local status=LAB.grandCavalryChargeStatus(id)
+    assert(status.ok and status.stage=="grand_melee_pending" and status.result.progress.remaining[x]==0
+        and status.result.progress.contacts[y].target==e and status.result.progress.stopped[x]=="mp_used")
+    tick.sequence=13;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+end
+grandFixture("grand-clear-full-mp",false)
+grandFixture("grand-maximum-entering-cost",true)
+grandFixture("grand-proofread-church-block",false,true)
+grandFixture("grand-forced-general-formation",false,"forest")
+print("PASS grand charge enters verified Forest, pays real 7 MP for entire advancing group, forces checked general facing and ends only that part")
+print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
+print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")

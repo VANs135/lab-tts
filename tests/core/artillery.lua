@@ -553,6 +553,179 @@ local noResult = artillery.ricochet({ has_ammo = true, distance_start = 1, traje
 check("回调不返回结果也进 unresolved", noResult.status == "incomplete"
     and noResult.unresolved[1].reason == "recompute_returned_no_result")
 
+-- [9b] 18.5 第 1–3 项：异格合射资格（缺省不判异格，行为与旧版一致）-----------------
+
+-- 合成邻接：h1—h2—h3 一字排开；t1 与 h1、h2 相邻而与 h3 不相邻；t2 只与 h3 相邻；t3 与谁都不相邻。
+local ADJ = {
+    h1 = { h2 = true, t1 = true },
+    h2 = { h1 = true, h3 = true, t1 = true },
+    h3 = { h2 = true, t2 = true },
+    t1 = { h1 = true, h2 = true },
+    t2 = { h3 = true },
+    t3 = {},
+}
+local function adjacent(a, b)
+    return type(ADJ[a]) == "table" and ADJ[a][b] == true
+end
+
+local cross2 = artillery.combine({
+    target = { hex = "t1" }, ranges = RANGES, adjacent = adjacent,
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }) }
+})
+expect(cross2, "ok", nil, "18.5 第 1 项：目标与所有射手相邻 → 两格可合并")
+check("异格合射标记与合计", cross2.cross_hex == true and cross2.combined == true
+    and cross2.firepower_total == 21 and cross2.coordinated_by == "adjacent_target")
+check("按射击格分组", type(cross2.hex_groups) == "table" and cross2.hex_groups["h1"][1] == "g1"
+    and cross2.hex_groups["h2"][1] == "g2")
+check("第 1 项无需将领，故不标记将领加成", cross2.general_bonus_initial_only == false
+    and cross2.general_bonus_excludes_ricochet == false)
+
+local crossDenied = artillery.combine({
+    target = { hex = "t3" }, ranges = RANGES, adjacent = adjacent,
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }) }
+})
+expect(crossDenied, "invalid", "cross_hex_combination_not_allowed", "18.5：无资格即不得合并成一次攻击")
+nilNotZero(crossDenied.firepower_total, "不得给出跨格合计")
+check("拒绝时回报各格与相邻事实", crossDenied.clause == "18.5"
+    and #crossDenied.adjacent_to == 2 and crossDenied.adjacent_to[1].adjacent == false)
+
+local crossGeneral = artillery.combine({
+    target = { hex = "t3" }, ranges = RANGES, adjacent = adjacent,
+    commanders = { { unit = "nap", hex = "h2", artillery_bonus = true } },
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }) }
+})
+expect(crossGeneral, "ok", nil, "18.5 第 2 项：相邻两堆叠 + 炮兵加成将领")
+check("将领协调的来源与所在格", crossGeneral.coordinated_by == "artillery_general"
+    and crossGeneral.general_hex == "h2")
+check("18.5.1 将领加成只修正最初目标、不修正后续跳弹", crossGeneral.general_bonus_initial_only == true
+    and crossGeneral.general_bonus_excludes_ricochet == true)
+
+-- 第 2 项的两个堆叠必须彼此相邻：h1 与 h3 不相邻，故即使有将领也不得合并。
+local crossFar = artillery.combine({
+    target = { hex = "t3" }, ranges = RANGES, adjacent = adjacent,
+    commanders = { { unit = "nap", hex = "h1", artillery_bonus = true } },
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h3" }) }
+})
+expect(crossFar, "invalid", "cross_hex_combination_not_allowed", "18.5 第 2 项要求两个堆叠相邻")
+
+local crossThreeNoGeneral = artillery.combine({
+    target = { hex = "t3" }, ranges = RANGES, adjacent = adjacent,
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }),
+             gunTable("g3", { distance = 4, printed_fire = 6, hex = "h3" }) }
+})
+expect(crossThreeNoGeneral, "invalid", "cross_hex_combination_not_allowed", "18.5 第 3 项：三格无中央特殊将领不合并")
+
+local crossThree = artillery.combine({
+    target = { hex = "t3" }, ranges = RANGES, adjacent = adjacent,
+    commanders = { { unit = "davout", hex = "h2", artillery_bonus = true, special_artillery = true } },
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }),
+             gunTable("g3", { distance = 4, printed_fire = 6, hex = "h3" }) }
+})
+expect(crossThree, "ok", nil, "18.5 第 3 项：中央堆叠有特殊能力炮兵将领 → 三个炮兵堆叠并入同一次攻击")
+check("三格合计与来源", crossThree.firepower_total == 27
+    and crossThree.coordinated_by == "special_artillery_general" and crossThree.general_hex == "h2"
+    and #crossThree.hex_groups["h1"] + #crossThree.hex_groups["h2"] + #crossThree.hex_groups["h3"] == 3)
+
+-- 中央将领必须在**中央**：把特殊将领放在 h1（只与 h2 相邻、与 h3 不相邻）不算中央。
+local crossNotCentral = artillery.combine({
+    target = { hex = "t3" }, ranges = RANGES, adjacent = adjacent,
+    commanders = { { unit = "davout", hex = "h1", special_artillery = true } },
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }),
+             gunTable("g3", { distance = 4, printed_fire = 6, hex = "h3" }) }
+})
+expect(crossNotCentral, "invalid", "cross_hex_combination_not_allowed", "18.5 第 3 项要求将领在中央堆叠")
+
+expect(artillery.combine({
+    target = { hex = "t1" }, ranges = RANGES,
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9, hex = "h2" }) }
+}), "missing", "hex_adjacency_not_injected", "异格合射缺邻接注入 → 报缺，不猜相邻")
+expect(artillery.combine({
+    target = { hex = "t1" }, ranges = RANGES, adjacent = adjacent,
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12, hex = "h1" }),
+             gunTable("g2", { distance = 4, printed_fire = 9 }) }
+}), "missing", "gun_hex_missing", "部分炮连缺射击格 → 报缺，不按同格放行")
+
+-- 同格（不给 hex）保持旧行为：不判异格资格，也不要求 adjacent。
+local sameHexLegacy = artillery.combine({
+    target = { hex = "t1" }, ranges = RANGES,
+    guns = { gunTable("g1", { distance = 4, printed_fire = 12 }),
+             gunTable("g2", { distance = 4, printed_fire = 9 }) }
+})
+expect(sameHexLegacy, "ok", nil, "同格合射不受异格资格影响")
+check("同格不标 cross_hex", sameHexLegacy.cross_hex == false and sameHexLegacy.hex_groups == nil)
+
+-- [9c] 18.9.5／18.9.6：格脊双格各一次攻击、火力减半、仍只扣一弹 ---------------------
+
+local ridgeLog = {}
+local ridgeShot = artillery.ricochet({
+    has_ammo = true, distance_start = 3, ranges = RANGES,
+    trajectory = {
+        { hex = "r1", ridge_targets = {
+            { hex = "r1", target = { firepower = 12, defense = 6, dice = 33 } },
+            { hex = "r2", target = { firepower = 12, defense = 6, dice = 33 } } } },
+        { hex = "r3" },
+    },
+    recompute = function(entry, index, ctx)
+        ridgeLog[#ridgeLog + 1] = { hex = entry.hex, half = ctx.half_firepower, ridge = ctx.ridge,
+            peer = ctx.ridge_peer, ammo_spent = ctx.ammo_spent, clause = ctx.clause }
+        return { status = "ok", losses = 0 }
+    end
+})
+expect(ridgeShot, "ok", nil, "18.9.5 格脊两格各结算一次")
+check("共用格脊的两格都下单，弹道继续到后续格", #ridgeShot.targets == 3
+    and ridgeShot.targets[1].hex == "r1" and ridgeShot.targets[2].hex == "r2"
+    and ridgeShot.targets[3].hex == "r3")
+check("两格都按 ½ 火力并要求标记", ridgeLog[1].half == true and ridgeLog[2].half == true
+    and ridgeShot.targets[1].half_firepower == true and ridgeShot.targets[2].half_firepower == true)
+check("两格互为 ridge_peer 且登记格脊对", ridgeLog[1].peer == "r2" and ridgeLog[2].peer == "r1"
+    and ridgeShot.targets[1].ridge_hexes[2] == "r2" and ridgeShot.targets[1].ridge_index == 1)
+check("18.9.6 一条弹道只扣一次弹（格脊两格合计仍为 1）", ridgeShot.ammo_deducted == 1
+    and ridgeShot.ammo_spent == 1 and ridgeShot.single_charge == true
+    and ridgeShot.targets[1].ammo_spent == 1 and ridgeShot.targets[2].ammo_spent == 0)
+check("格脊格标 18.9.5 条号", ridgeLog[1].clause == "18.9.5")
+
+expect(artillery.ricochet({ has_ammo = true, distance_start = 1,
+    trajectory = { { hex = "r1", ridge_targets = { { hex = "r1" } } } },
+    recompute = function() return { status = "ok" } end }),
+    "invalid", "ridge_targets_must_hold_two_hexes", "格脊必须恰好两格")
+expect(artillery.ricochet({ has_ammo = true, distance_start = 1,
+    trajectory = { { hex = "r1", ridge_targets = { { hex = "r1" }, { hex = "r1" } } } },
+    recompute = function() return { status = "ok" } end }),
+    "invalid", "ridge_targets_must_be_two_distinct_hexes", "格脊两格不得同号")
+expect(artillery.ricochet({ has_ammo = true, distance_start = 1,
+    trajectory = { { hex = "r1", ridge_targets = { { hex = "r1" }, {} } } },
+    recompute = function() return { status = "ok" } end }),
+    "missing", "ridge_target_hex_missing", "格脊格缺格号")
+
+-- 半火力在默认回调里落到同一张表的同一列比较上（不另造表、不取整）。
+local halfTable = synthetic({ id = "synth-half-fire", version = 1,
+    columns = { { id = "c1", numerator = 1, denominator = 4 }, { id = "c2", numerator = 1, denominator = 2 },
+                { id = "c3", numerator = 1, denominator = 1 } },
+    rows = { [33] = { c1 = { kind = "result", code = "SYNTH-H1", effects = { losses = 1 } },
+                      c2 = { kind = "result", code = "SYNTH-H2", effects = { losses = 2 } },
+                      c3 = { kind = "result", code = "SYNTH-H3", effects = { losses = 3 } } } } },
+    "18.9.5 半火力")
+local fullShot = artillery.ricochetRecompute({ hex = "r1",
+    target = { firepower = 12, defense = 10, dice = 33, table = halfTable } }, 1, { band = "short" })
+expect(fullShot, "ok", nil, "未减半的火力走原列")
+check("12:10 落在 c3", fullShot.result_code == "SYNTH-H3" and fullShot.firepower_used == 12
+    and fullShot.half_firepower == nil)
+local halfShot = artillery.ricochetRecompute({ hex = "r1",
+    target = { firepower = 12, defense = 10, dice = 33, table = halfTable } }, 1,
+    { band = "short", half_firepower = true, ridge_hexes = { "r1", "r2" }, ridge_peer = "r2" })
+expect(halfShot, "ok", nil, "18.9.5 格脊格按 ½ 火力结算")
+check("½ 后 6:10 落在 c2，且保留印刷值与实算值", halfShot.result_code == "SYNTH-H2"
+    and halfShot.firepower_used == 6 and halfShot.printed_firepower == 12
+    and halfShot.half_firepower == true and halfShot.losses == 2 and halfShot.ridge_peer == "r2")
+
 -- [10] 18.11／18.12 毁炮（单骰）与刺塞火炮行式表 -----------------------------------
 
 local destroyTable = synthetic(destroyCellsTable(), "18.11 毁炮")
