@@ -385,7 +385,7 @@ local function defaultRuntime(opts)
 
     local function setFields(obj, state)
         local wrote = false
-        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted" }
+        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status" }
         if type(obj.setVar) == "function" then
             for _, key in ipairs(keys) do
                 if state[key] ~= nil then
@@ -572,7 +572,7 @@ end
 
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "hex" }) do
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status", "hex" }) do
         if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
@@ -1132,7 +1132,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status" }
 
 function M:_effectsForSettle()
     if not self.current then
@@ -1291,7 +1291,10 @@ function M:_runOp(op)
         local eliminating=op.after.removed==true and op.before.removed~=true
         if eliminating then
             if not self.adapter or not self.adapter.checkElimination then return fail("elimination adapter required") end
-            local checked=self.adapter:checkElimination(op.guid)
+            local checked
+            if op.after.ammo_status=="battery_box" then
+                checked=self.adapter:checkAmmoWagonRetirement(op.guid)
+            else checked=self.adapter:checkElimination(op.guid) end
             if not checked.ok then return checked end
         end
         local relocating=op.before.hex~=op.after.hex
@@ -1397,6 +1400,11 @@ function M:_runWriteback(entry)
         local durable=self.ruleReceipts[entry.action.id]
         durable.postExpected={}
         for guid in pairs(record.expected or {}) do durable.postExpected[guid]=deepcopy(self.units[guid]) end
+        if record.kind=="ammo_wagon_retire" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.ammoRetired=self.fireBatch.ammoRetired or {}
+            self.fireBatch.ammoRetired[record.guid]=true
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
         if record.kind=="fire_displacement" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
             self.fireBatch.displacements=self.fireBatch.displacements or {}
             self.fireBatch.displacements[record.event_id]=self.fireBatch.displacements[record.event_id] or {}
@@ -1415,6 +1423,7 @@ function M:_runWriteback(entry)
         self.fireBatch.postExpected={}
         self.fireBatch.moraleSettled={}
         self.fireBatch.displacements={}
+        self.fireBatch.ammoRetired={}
         for guid in pairs(self.fireBatch.expected) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
     end
     if entry.action and entry.action.fire_morale and self.fireBatch
@@ -1542,13 +1551,22 @@ function M:onButtonClick(playerColor, value, buttonId)
                 return fail("fire displacement no longer pending")
             end
         end
+        if subject.rule_commit.kind=="ammo_wagon_retire" then
+            local record=subject.rule_commit
+            if not self.fireBatch or self.fireBatch.id~=record.fire_batch_id or self.fireBatch.stage~="applied"
+                or (self.fireBatch.ammoRetired and self.fireBatch.ammoRetired[record.guid]) then return fail("caisson retirement no longer pending") end
+            local checked=self.adapter:checkAmmoWagonRetirement(record.guid)
+            if not checked.ok then return checked end
+        end
         if subject.rule_commit.kind=="elimination" then
             local checked=self.adapter:checkElimination(subject.rule_commit.guid)
             if not checked.ok then return checked end
         end
         for guid,st in pairs(subject.rule_commit.expected or {}) do
             if not equalValue(self.units[guid],st) then return fail("rule snapshot changed",{guid=guid}) end
-            if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then
+            local offboard=subject.rule_commit.kind=="ammo_resupply" and st.removed==true and st.ammo_status=="battery_box"
+            if not self.adapter or not self.adapter.positions or (offboard and self.adapter.positions[guid]~=nil)
+                or (not offboard and self.adapter.positions[guid]~=st.hex) then
                 return fail("rule position changed",{guid=guid})
             end
         end
@@ -1668,7 +1686,7 @@ function M:undoLast()
     if before.action and before.action.fire_morale and (not self.fireBatch or self.fireBatch.id~=before.action.fire_morale_batch) then
         return fail("fire morale history changed; cannot undo earlier phase")
     end
-    if before.action and before.action.rule_commit and before.action.rule_commit.kind=="fire_displacement"
+    if before.action and before.action.rule_commit and (before.action.rule_commit.kind=="fire_displacement" or before.action.rule_commit.kind=="ammo_wagon_retire")
         and (not self.fireBatch or self.fireBatch.id~=before.action.rule_commit.fire_batch_id) then
         return fail("fire displacement history changed; cannot undo earlier phase")
     end
@@ -1809,6 +1827,10 @@ function M:undoLast()
     if before.action and before.action.rule_commit then
         local record=before.action.rule_commit
         self.ruleReceipts[before.action.id]=nil
+        if record.kind=="ammo_wagon_retire" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.ammoRetired[record.guid]=nil
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
         if record.kind=="fire_displacement" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
             self.fireBatch.displacements[record.event_id][record.guid]=nil
             self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
@@ -1824,6 +1846,7 @@ function M:undoLast()
         self.fireBatch.moraleSettled=nil
         self.fireBatch.eliminations=nil
         self.fireBatch.displacements=nil
+        self.fireBatch.ammoRetired=nil
     end
     if before.action and before.action.fire_morale and self.fireBatch then
         local record=before.action.fire_morale
