@@ -184,3 +184,7 @@ lua tests/run.lua
 ## 普通突击成功后推进及冲力
 
 普通 DD# 防方完成实际畏缩后，`LAB.presentAssaultAdvance(playerColor,{id=...,context_reviewed=true,evidence=...,zones={...},charge_zone_clear=true,momentum_die=...,edge_review=...})` 验证原目标格已腾空及原撤退记录，攻方必进初始格并变混乱，不扣 MP。若初始格不在已核敌方影响区内，按已校读 16.9.3 冲力表掷一骰；沿原撤退路径的空普通格前进，每格由核心向防方分配一点损失，进入影响区即停；已在影响区内不掷骰。当前仅实际同正面路径、无需改向、未接触仍存活防方、无机会反应、无新堆叠冲突；变向、追至防方当前格或消灭、特殊地形及机会反应等明确阻断，未实机测试。确认实际实体放置成功后才允许清理突击旗标。
+
+## 骑兵获胜后的普通推进、召回、追击和集结
+
+普通 DD# 守方完成畏缩后，攻方调用 `LAB.presentCavalryAdvance(playerColor,{id=...,context_reviewed=true,evidence=...,zones={{guid=敌GUID,hex=影响格}},charge_zone_clear=true,edge_review=...})`；依据作者 19.10 核心，实际进入腾空目标格、先陷入混乱，保持兵力，只有实体放置成功才进入召回。随后 `LAB.presentCavalryRecall` 提交同样核实的事件与影响区上下文、`attempt_recall=true/false`；选择召回时提供 `recall_die=1..6,nationality=实际单位国籍,recall_group=校读表对应国籍行,guard=true/false`，现仅明确法国/俄国/萨克森单算子且无将领，依据校读表与近卫修正，确认后骰点不能重投。成功直达集结；失败或未召回需 `LAB.presentCavalryPursuit`，按已存撤退路径、最多三格、实际空普通格同正面路径，遇敌骑兵影响格即停，轻骑兵额外一点损失；不存在追击路线或触发机会、追至目标尚占据格、消灭目标、需改向等明确挂起而不制造位移。起始即在骑兵影响区则不追击。 `LAB.presentCavalryRegroup` 提交核实上下文及 `path={...}`，最多 5 MP，允许空路径明确放弃；只核实实际空普通格、同正面、无影响区/机会反应，未处理转向或特殊移动。这之后按原备战度逻辑与翻转标记面板结束，未实机测试。
