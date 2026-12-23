@@ -179,36 +179,57 @@ function M.presentFire(api,panel,player,spec)
     local target=window.mover
     if (target.arm or target.kind)~="infantry" or target.state~="good" then return fail("ordinary infantry opportunity target required") end
     for other,hex in pairs(panel.adapter.positions) do if other~=step.guid and hex==target.hex then return fail("stacked target requires stack resolver") end end
-    local selected,shooters,facing={}, {}, nil
+    local selected,shooters,guns,facing={}, {}, {}, nil
     for _,entry in ipairs(spec.shooters) do
         if type(entry)~="table" or not token(entry.guid) or selected[entry.guid] or entry.guid==step.guid then return fail("invalid selected opportunity shooter") end
         local st=window.expected[entry.guid]
-        if not st or (st.arm or st.kind)~="infantry" or st.state~="good"
+        local arm=st and (st.arm or st.kind)
+        if not st or (arm~="infantry" and arm~="artillery") or st.state~="good"
             or not panel.adapter.coords.adjacent(st.hex,target.hex,panel.adapter.grid) then
-            return fail("eligible adjacent ordinary infantry shooter required")
+            return fail("eligible adjacent ordinary infantry or artillery shooter required")
         end
         for other,hex in pairs(panel.adapter.positions) do if other~=entry.guid and hex==st.hex then return fail("stacked shooter requires stack resolver") end end
         if entry.target_facing~="front" and entry.target_facing~="flank" and entry.target_facing~="rear" then return fail("declared target facing missing") end
         if facing and type(facing)=="string" and facing~=entry.target_facing then return fail("different relative facings require separate rule handling") end
         facing=entry.target_facing
         selected[entry.guid]=true
-        shooters[#shooters+1]={guid=entry.guid}
+        if arm=="artillery" then
+            guns[#guns+1]={guid=entry.guid,target_hex=step.from,supply=copy(entry.supply)}
+        else
+            shooters[#shooters+1]={guid=entry.guid}
+        end
     end
     for guid in pairs(window.expected) do if guid~=step.guid and not selected[guid] and not spec.decline_others then return fail("explicitly choose or decline remaining sources") end end
     local prepared=api.title_fire_tables.recipe(api,panel,{id=id(step,"opportunity"),finish_side=window.defender,
         map=spec.map,shooters=shooters,targets={{guid=step.guid,facing=facing}}})
     if not prepared.ok then return prepared end
     local recipe=prepared.spec
+    local supplyProofs={}
+    for _,gun in ipairs(guns) do
+        local computed=api.title_fire_tables.artilleryParticipant(api,panel,gun)
+        if not computed.ok then return computed end
+        local data=computed.shooter
+        local source=panel:unitState(data.artillery.source_guid)
+        if not source or source.ammo<=0 then return fail("opportunity artillery supply missing") end
+        window.expected[data.artillery.source_guid]=source
+        supplyProofs[gun.guid]=copy(data.artillery)
+        recipe.shooters[#recipe.shooters+1]=data
+        recipe.inject.fire_value.rows[gun.guid]=computed.row
+    end
     local attackers={}
     for _,shooter in ipairs(recipe.shooters) do
         local st=window.expected[shooter.guid]
-        local v=api.shooting.fireValue(recipe.inject.fire_value,{kind="infantry",formation=st.formation,formation_state=st.state,
+        local arm=st.arm or st.kind
+        local v=api.shooting.fireValue(recipe.inject.fire_value,{kind=arm,formation=st.formation,
             row_key=shooter.fire_row,firing_points=shooter.firing_points,strength=st.strength,printed_fire=shooter.printed_fire,
-            state=st.state,in_assault=st.in_assault,first_fire_used=st.first_fire_used})
+            state=st.state,in_assault=st.in_assault,first_fire_used=st.first_fire_used,
+            artillery_state=arm=="artillery" and st.artillery_state or nil,has_ammo=arm=="artillery" and true or nil})
         if v.status~="ok" then return fail("opportunity fire value missing") end
-        attackers[#attackers+1]={unit=shooter.guid,kind="infantry",base_firepower=v.value}
+        attackers[#attackers+1]={unit=shooter.guid,kind=arm,base_firepower=v.value,
+            artillery_state=arm=="artillery" and st.artillery_state or nil,has_ammo=arm=="artillery" and true or nil}
     end
-    local power=api.opportunity.opportunityFire({attackers=attackers,adjacent=true})
+    -- 18.14: the supply is verified but opportunity fire never deducts a shell.
+    local power=api.artillery.opportunityFire({attackers=attackers,adjacent=true})
     if power.status~="ok" then return fail("opportunity fire power unresolved") end
     local def=api.shooting.fireDefense(recipe.inject.fire_defense,{personnel={"infantry"},formation=target.formation,
         terrain=recipe.targets[1].terrain,facing=facing})
@@ -227,6 +248,7 @@ function M.presentFire(api,panel,player,spec)
     local patches={{guid=step.guid,strength=after}}
     for guid in pairs(selected) do patches[#patches+1]={guid=guid,first_fire_used=true} end
     local result={status="fired",power=power,defense=def.defense,terrain=recipe.targets[1].terrain,facing=facing,shot=shot,allocation=allocated,
+        supply_proofs=supplyProofs,
         remaining=after,morale_required=allocated.morale.required==true}
     local receipt=record(step,plan,"opportunity_shot",window.expected,request,result)
     local action=panel.session.newAction({id=id(step,"opportunity"),step="opportunity_fire",side=window.defender,
