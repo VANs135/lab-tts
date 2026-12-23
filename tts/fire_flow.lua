@@ -57,6 +57,21 @@ local function unchanged(panel,batch)
     end
     return true
 end
+-- A batch cannot disappear into history while required rule consequences remain.
+-- Empty shift records are emitted by the shooting core for ordinary losses.
+local function outstanding(batch)
+    local follow=batch.final and batch.final.followups
+    if not follow then return true end
+    for _,check in ipairs(follow.morale or {}) do
+        if check.required and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
+            return true
+        end
+    end
+    for _,entry in ipairs(follow.shifts or {}) do
+        if entry.shifts and next(entry.shifts) then return true end
+    end
+    return false
+end
 local function accepted(res)
     return (res.status=="result" or res.status=="no_loss" or res.status=="blank")
         and #(res.missing_fire or {})==0
@@ -82,6 +97,7 @@ function M.begin(shooting,panel,spec)
     panel.fireHistory=panel.fireHistory or {}
     if panel.fireHistory[spec.id] or (batch and batch.id==spec.id) then return fail("fire_phase_id_already_used") end
     if batch and batch.stage~="applied" and batch.stage~="cancelled" then return fail("fire_phase_already_open") end
+    if batch and batch.stage=="applied" and outstanding(batch) then return fail("fire_followups_pending") end
     local recipe={phase_id=spec.id,shooters={},targets={},opts=spec.opts,inject={}}
     for _,key in ipairs({"fire_table","fire_value","fire_defense","density"}) do recipe.inject[key]=spec.inject[key] end
     local expected,declared,targetByHex,seenShootHex={},{},{},{}
@@ -198,6 +214,100 @@ function M.present(shooting,panel)
     batch.stage="presented"
     batch.final={losses=final.losses_total,followups=followups}
     return {ok=true,stage=batch.stage,losses=final.losses_total,followups=copy(followups),panel=shown}
+end
+-- Resolve one required single-counter morale event, after simultaneous
+-- casualties have been written. The caller must explicitly review situational
+-- modifiers (army morale, leaders, scenario effects etc.); absence is not zero.
+-- Casualty reasons are already registered by the core and cannot be reapplied.
+function M.presentMorale(morale,panel,player,request)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" then return fail("fire_losses_not_applied") end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if type(request)~="table" or not nonempty(request.event_id)
+        or request.context_reviewed~=true or not nonempty(request.evidence)
+        or type(request.modifiers)~="table" then return fail("morale_context_required") end
+    local selected,selectedIndex
+    for index,check in ipairs(batch.final.followups.morale or {}) do
+        if check.event_id==request.event_id then
+            if selected then return fail("duplicate_morale_event_id") end
+            selected,selectedIndex=check,index
+        end
+    end
+    if not selected or not selected.required or #selected.check_units~=1 then
+        return fail("required_single_counter_morale_event_missing")
+    end
+    local guid=selected.check_units[1]
+    local st=panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_or_unmapped_morale_player") end
+    for key in pairs(request.modifiers) do
+        if type(key)~="number" or key%1~=0 or key<1 or key>#request.modifiers then
+            return fail("morale_modifiers_must_be_a_list")
+        end
+    end
+    for index=1,#request.modifiers do
+        if request.modifiers[index]==nil then return fail("morale_modifiers_must_be_a_list") end
+    end
+    local normalized={event_id=request.event_id,dice=request.dice,context_reviewed=true,
+        evidence=request.evidence,modifiers=copy(request.modifiers)}
+    local previous=batch.moraleSettled and batch.moraleSettled[request.event_id]
+    if previous then
+        if not equal(previous.request,normalized) then return fail("morale_event_conflicting_request") end
+        return {ok=true,duplicate=true,result=copy(previous.result)}
+    end
+    if batch.pendingMorale then
+        if not equal(batch.pendingMorale.request,normalized) then return fail("fire_morale_panel_pending") end
+        return {ok=true,duplicate=true,result=copy(batch.pendingMorale.result)}
+    end
+    if panel.current and panel.result and panel.result.kind~="done" then return fail("other_panel_choice_pending") end
+    if not batch.postExpected or not equal(st,batch.postExpected[guid]) or not singleBound(panel,guid,st) then
+        return fail("post_fire_snapshot_changed",guid)
+    end
+    if not validUnit(st) or not nonempty(st.state) then return fail("surviving_unit_state_required",guid) end
+    -- Other, non-empty result shifts for this counter need a separate rules
+    -- resolver. Never guess the order of a shift relative to a morale event.
+    for _,entry in ipairs(batch.final.followups.shifts or {}) do
+        if entry.target_hex==st.hex and entry.shifts and next(entry.shifts) then return fail("fire_result_shift_pending",guid) end
+    end
+    for _,check in ipairs(batch.final.followups.morale or {}) do
+        if check==selected then break end
+        if check.required and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
+            for _,id in ipairs(check.check_units) do
+                if id==guid then return fail("earlier_morale_event_pending",check.event_id) end
+            end
+        end
+    end
+    local event=copy(selected.event)
+    if type(event)~="table" or type(event.reasons)~="table" then return fail("morale_event_missing") end
+    local known={}
+    for _,reason in ipairs((event.reasons[guid] or {}).list or {}) do known[reason.source]=true end
+    -- 12.11.4/12.12.4 state modifiers are known from shared state.
+    local stateMod=({disorder=-3,pgd=-6})[st.state]
+    if stateMod then
+        local add=morale.addReason(event,{unit=guid,source="current_morale_state",value=stateMod})
+        if not add.ok then return fail("morale_state_modifier_invalid",add) end
+    end
+    known.current_morale_state=true
+    for _,reason in ipairs(normalized.modifiers) do
+        if type(reason)~="table" or not nonempty(reason.source) or known[reason.source] then
+            return fail("morale_modifier_invalid_or_duplicate")
+        end
+        known[reason.source]=true
+        local add=morale.addReason(event,{unit=guid,source=reason.source,value=reason.value})
+        if not add.ok then return fail("morale_modifier_invalid",add) end
+    end
+    local result=morale.resolve(event,{dice=request.dice,stack={{id=guid,morale=st.morale,state=st.state}}})
+    if result.status~="ok" then return fail("morale_unresolved",result) end
+    local outcome=result.results[1]
+    local patch={guid=guid,state=outcome.next_state or st.state}
+    local record={event_id=request.event_id,guid=guid,request=normalized,result=result,expected=st}
+    local act=panel.session.newAction({id="fire-morale-"..batch.id.."-"..tostring(selectedIndex),step="fire_morale",side=st.side,options={{id="apply",label="落实射击后士气检定"}},
+        fire_morale_batch=batch.id,fire_morale=record,
+        effects={units={patch},log="射击后士气 "..request.event_id.." 骰点 "..tostring(request.dice).." "..outcome.outcome}})
+    local oldCurrent,oldResult=panel.current,panel.result
+    local shown=panel:present(act)
+    if not shown.ok then panel.current, panel.result=oldCurrent,oldResult; return shown end
+    batch.pendingMorale=copy(record)
+    return {ok=true,result=copy(result),panel=shown}
 end
 function M.cancel(panel)
     local batch=current(panel)
