@@ -447,7 +447,10 @@ local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
-if variant=="legal" then
+if variant=="join" then
+    x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
+    z.facing={edge="E",front={"NE","E","SE"}}
+elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
 end
@@ -524,9 +527,17 @@ if more then
     assert(not LAB.presentAssaultReserveCommit("Blue",first).ok)
     assert(not LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional premature defender"}).ok)
 end
-confirm("Blue",LAB.presentAssaultReserveCommit("Blue",{id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
-    charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap,more=more and true or nil}))
-assert(ad.positions[uz]==reserveContact)
+local reserveReq={id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
+    charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap,more=more and true or nil}
+if variant=="join" then
+    reserveReq.path={reserveContact,firstContact}
+    assert(not LAB.presentAssaultReserveCommit("Blue",reserveReq).ok)
+    reserveReq.stack_order_reviewed=true;reserveReq.stack_evidence="fictional original top, incoming bottom"
+    local join=LAB.presentAssaultReserveCommit("Blue",reserveReq)
+    assert(join.ok and join.result.committed[1].joined_order[1]==ux and join.result.committed[1].joined_order[2]==uz,join.reason)
+    confirm("Blue",join)
+    assert(ad.positions[uz]==firstContact and ad.positions[ux]==firstContact and ad.ruleUnits[uz].facing==ad.ruleUnits[ux].facing)
+else confirm("Blue",LAB.presentAssaultReserveCommit("Blue",reserveReq));assert(ad.positions[uz]==reserveContact) end
 if more then
     assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker")
     local done=LAB.presentAssaultReserveDecline("Blue",{id=ma,role="attacker",decline=true,context_reviewed=true,evidence="fictional no more attacker reserves"})
@@ -542,6 +553,7 @@ if variant=="groups" then
     return multiObjects
 else confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"})) end
 local ms=LAB.assaultStatus(ma)
+if variant=="join" then assert(ms.ok and ms.stage=="round2_multi_unit_pending",ms.reason);return multiObjects end
 if more=="pass" then
     assert(ms.ok and ms.stage=="round2_multi_unit_pending" and ms.committed_reserves==2,ms.reason)
     assert(not LAB.presentAssaultCheck("Red",{id=ma,round=2,step="resistance",dice=66}).ok)
@@ -981,6 +993,42 @@ confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=groupedId}))
 assert(LAB.assaultStatus(groupedId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[w].assault_target and not ad.ruleUnits[uy].assault_target)
 print("PASS 16.1.1 5d locked actual AD1 and DD1, attacker batch before defender batch, separate movement/damage, save/undo, winning group advance and cleanup")
 print("PASS disjoint legal groups, independent checks and four simultaneous fire attacks, separate melee and all-blank cleanup; nonblank batch explicitly pending")
+local joinId="column-reserve-joins-bottom"
+setupMulti(joinId,false,nil,"join")
+local joinedPlan={id=joinId,context_reviewed=true,evidence="fictional top to bottom",groups={{id="joined",attacker={ux,uz},defender={uy}}}}
+confirm("Blue",LAB.presentAssaultGroupPlan("Blue",joinedPlan))
+assert(onLoad(onSave()).ok and LAB.assaultStatus(joinId).stage=="resistance")
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=joinId,step="resistance",context_reviewed=true,evidence="fictional defender top",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+local joinedCheck={id=joinId,step="approach",context_reviewed=true,evidence="fictional only top checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}
+assert(not LAB.presentAssaultMultiCheck("Blue",joinedCheck).ok)
+joinedCheck.rolls[uz]=nil
+local checked=LAB.presentAssaultMultiCheck("Blue",joinedCheck)
+assert(checked.ok and #checked.result.checked.passed==2 and checked.result.by_guid[uz].top==ux,checked.reason);confirm("Blue",checked)
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=joinId,role="attacker",context_reviewed=true,evidence="fictional only column top shoots",
+    rolls={joined={fire=true,target_guid=uy,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=joinId,role="defender",context_reviewed=true,evidence="fictional column stack density",
+    rolls={joined={fire=true,target_guid=ux,dice=11}}}))
+local joinedFire=LAB.presentAssaultMultiExchange("Blue",{id=joinId,context_reviewed=true,evidence="fictional full column target",map=retreatMap})
+assert(joinedFire.ok,joinedFire.reason)
+assert(#joinedFire.result.exchange.results[1].resolution.shooters==1 and joinedFire.result.exchange.results[1].resolution.firepower==16)
+assert(#joinedFire.result.exchange.melee_groups[1].attacker==2)
+confirm("Blue",joinedFire)
+local joinedDice
+for t=1,6 do for o=1,6 do
+    local dice=t*10+o
+    local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},joinedFire.result.exchange.melee_groups[1],{
+        dice=dice,dice_modifier=joinedFire.result.exchange.group_modifiers.joined,defense_shifts=0})
+    if cell.code=="blank" then joinedDice=dice end
+end end
+assert(joinedDice)
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=joinId,context_reviewed=true,evidence="fictional whole stack combined melee",
+    rolls={joined={dice=joinedDice,commander_dice_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=joinId,context_reviewed=true,evidence="fictional joined blank"}))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=joinId}))
+assert(LAB.assaultStatus(joinId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and ad.positions[ux]==ad.positions[uz])
+print("PASS actual column reserve joins bottom, one top morale and fire, combined melee, full stack cleanup")
 
 
 
