@@ -173,7 +173,9 @@ lua tests/run.lua
 
 ## 普通直线中/远程跳弹
 
-`LAB.beginTitleFirePhase` 炮兵射手可声明 `ricochet={direction="SE",context_reviewed=true,los=true,evidence=...}`，普通直线初始目标须在第3格，前置格与格边明确已核；按实际地图邻格逐格延伸至射程上限或专规终止地形，原专规模块处理斜坡阴影与阻断。登记所有实际受影响的普通单格步兵（包括友军），每一格调用 `LAB.resolveRicochetAttack(playerColor,{id=...,guid=炮GUID,dice_by_hex={["格"]=骰点}})`；阴影/空格/终止后的格不掷骰，按校读射程和炮连当前兵力重算中/远程火力。整条弹道只预留一点弹药，可与不重叠的普通火力同一快照结算；结束面板才落实全体伤亡、弹药并生成士气待办。当前不覆盖初始上坡例外、格脊半火力、初始目标非第3格、交汇弹道或特殊目标/堆叠；元数据未核的格边与水库地形明确阻断，不当成可通行。未实机验证。
+`LAB.beginTitleFirePhase` 炮兵射手可声明 `ricochet={direction="SE",context_reviewed=true,los=true,evidence=...}`，普通直线初始目标须在弹道第3格（18.9.1）；前置格与格边明确已核。按实际地图邻格逐格延伸至射程上限或专规终止地形，原专规模块处理斜坡阴影与阻断。登记所有实际受影响的普通单格步兵（包括友军），每一格调用 `LAB.resolveRicochetAttack(playerColor,{id=...,guid=炮GUID,dice_by_hex={["格"]=骰点}})`；阴影/空格/终止后的格不掷骰，按校读射程和炮连当前兵力重算中/远程火力。整条弹道只预留一点弹药（只写在弹道第一格，18.9.6），可与不重叠的普通火力同一快照结算；结束面板才落实全体伤亡、弹药并生成士气待办。
+
+18.9.4 的初始上坡例外由 `ricochet.initial_target_index`（缺省 1）指出初始目标在弹道里的位置：该格为上坡时不终止弹道，返回 `stop_waived_by="18.9.4"` 留痕。18.9.5 的格脊半火力由调用方在弹道条目声明 `ricochet.trajectory[i].ridge={hex=共用格脊的另一格,target_guid=该格单位}`，两格须互不相同且各要一颗骰；核心对两格各做一次火力攻击并各按 ½ 火力选列（`half_firepower`／`firepower_used` 可查），弹药仍只在第一格计一点。地图侧的格脊字段目前只有剧本覆盖 `kind="ridge"`，数值边表没有 `ridge`，故 `ridge_verified` 只有地图 `crossing` 确实给出 `ridge==true` 时才为真，否则记 `ridge_source="caller_declared"`，不按几何反推。18.9.8 的交汇弹道允许不同炮连的弹道登记同一格（同一炮连的同一弹道重复登记仍拒绝），该格按弹道条数各挨一次打，见 `tests/titles/moscowa/ricochet_crossing.lua`。当前不覆盖特殊目标与堆叠目标；元数据未核的格边与水库地形明确阻断，不当成可通行。未实机验证。
 
 ## 普通同阵型步兵受击堆叠
 
@@ -213,7 +215,11 @@ AS/DS 之外，普通单算子 AR/DR，或原本混乱且结果要求畏缩时�
 
 ## 同格纯炮兵普通短程合射
 
-根据18.5，同格纯放列良好炮兵、平地、同朝向同一短程目标及相同射程表时，可在 `LAB.beginTitleFirePhase` 的每个炮连声明相同完整 `stack={顶层GUID,下层GUID,...},stack_order_reviewed=true,stack_evidence=...`，校读堆叠表最多3点放列兵力，并核实每个炮连实际独立补给路径。只用顶层GUID调用 `LAB.resolveFireAttack`，核心按同格实际炮兵冻结火力值合并一次攻击，抵近 +2 列仅一次，每炮连预留一发；炮弹总数不足时整次不射而非超支或部分提交，同时面板才扣共同弹药车/固有弹药、落实伤亡和首发，可存读撤销。混合兵种同格、中远程合并跳弹、异格邻接及将领协同合射仍未接入。本普通短程切片无实机验证。
+根据18.5，同格纯放列良好炮兵、平地、同朝向同一短程目标及相同射程表时，可在 `LAB.beginTitleFirePhase` 的每个炮连声明相同完整 `stack={顶层GUID,下层GUID,...},stack_order_reviewed=true,stack_evidence=...`，校读堆叠表最多3点放列兵力，并核实每个炮连实际独立补给路径。只用顶层GUID调用 `LAB.resolveFireAttack`，核心按同格实际炮兵冻结火力值合并一次攻击，抵近 +2 列仅一次，每炮连预留一发；炮弹总数不足时整次不射而非超支或部分提交，同时面板才扣共同弹药车/固有弹药、落实伤亡和首发，可存读撤销。混合兵种同格与中远程合并跳弹仍未接入。本普通短程切片无实机验证。
+
+## 异格邻接与将领协同炮兵合射
+
+18.5 首段之后的三项例外在 TTS 层由 `d.coordinated={锚点炮GUID,其余炮GUID,...}` 声明（首元素为锚点，各炮连在自己的声明里写同一份列表；与 `d.stack`／`d.volley`／`d.ricochet` 互斥）。第二阶段校验要求成员全为炮兵、同侧同目标、射程表一致、**射击格互不相同**，并须给出整阶段的复核证据 `spec.coordination={reviewed=true,evidence=...}`；资格本身在开火时按地图邻接与实际将领事实复核（`generals={{guid,hex,artillery_bonus|special_artillery}}`），不成立即 `cross_hex_artillery_coordination_unqualified`，不合并、不扣弹。合格时两格（或第3项的中央将领三格）并成一次攻击、一次骰：每门炮按自己到目标格的距离取射程段，18.8 只要其中任何一门对相邻格射击整次右移两列，每门炮各自预留一发（共源者按各自份额累减），只有实际应用面板时才扣。`generals` 只用于判资格；18.5.1 的将领加成修正本身未接入本切片（`dice_shift` 非 0 直接拒绝，不当成 0 放行），核心返回的 `general_bonus_initial_only` 供后续接入时排除跳弹加成。只用锚点GUID调用 `LAB.resolveFireAttack`，用其它成员GUID提交报 `cross_hex_combined_shot_requires_anchor_guid`。见 `tests/titles/moscowa/artillery_cross_hex.lua`。未实机验证。
 
 ## 同格炮兵与横队步兵相邻合射
 

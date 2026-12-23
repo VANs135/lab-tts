@@ -438,6 +438,8 @@ function M.combine(spec)
                 else
                     local entry = { unit = gun.unit, printed_fire = gun.printed_fire, distance = gun.distance }
                     if gun.caliber ~= nil then entry.caliber = gun.caliber end
+                    -- 18.5：给射击格才能判「异格合射」资格；缺省即按同格处理（旧行为不变）。
+                    if gun.hex ~= nil then entry.hex = gun.hex end
                     if gun.printed_fire == nil then
                         -- 缺印刷火力值就不能合计，显式报缺；不当作 0 火力。
                         missing_fields[#missing_fields + 1] = { unit = gun.unit, field = "printed_fire" }
@@ -486,17 +488,112 @@ function M.combine(spec)
             }
         end
     end
+    -- 18.5 第 1–3 项：异格炮连能否并入同一次攻击。
+    -- 同格合射的「同目标、同弹道路径」由调用方按 18.5 首段保证；核心只判异格资格。
+    local cross_hex, hex_groups, hex_order, coordinated_by, general_hex = false, {}, {}, nil, nil
+    local hex_units, no_hex_units = 0, {}
+    for _, entry in ipairs(eligible) do
+        if entry.hex == nil then
+            no_hex_units[#no_hex_units + 1] = entry.unit
+        else
+            hex_units = hex_units + 1
+        end
+    end
+    if hex_units > 0 and #no_hex_units > 0 then
+        -- 一部分给了射击格、一部分没给：资格无从判定，显式报缺而不猜同格。
+        return result("missing", "gun_hex_missing", trace, { units = no_hex_units, clause = "18.5" })
+    end
+    local commanders = type(spec.commanders) == "table" and spec.commanders or {}
+    local general_hex, general_bonus = nil, false
+    if hex_units > 0 then
+        for _, entry in ipairs(eligible) do
+            if hex_groups[entry.hex] == nil then
+                hex_groups[entry.hex] = {}
+                hex_order[#hex_order + 1] = entry.hex
+            end
+            local group = hex_groups[entry.hex]
+            group[#group + 1] = entry.unit
+        end
+        -- 18.5.1：将领的炮兵加成只修正最初目标那一掷，与合射因何获准无关；
+        -- 只要射击格里确实有这么一位将领，就把它标出来，供跳弹阶段排除加成。
+        for _, commander in ipairs(commanders) do
+            if type(commander) == "table" and hex_groups[commander.hex] ~= nil
+                and (commander.artillery_bonus == true or commander.special_artillery == true) then
+                general_hex, general_bonus = commander.hex, true
+                break
+            end
+        end
+    end
+    if hex_units > 0 and #hex_order > 1 then
+        cross_hex = true
+        local adjacency = type(spec.adjacent) == "function" and spec.adjacent or nil
+        if adjacency == nil then
+            -- 邻接必须由调用方按地图注入；核心不推坐标、不猜相邻。
+            return result("missing", "hex_adjacency_not_injected", trace, {
+                hexes = hex_order, hex_groups = hex_groups, clause = "18.5"
+            })
+        end
+        local all_adjacent, adjacent_to = true, {}
+        for _, hex in ipairs(hex_order) do
+            local adjacent = adjacency(hex, spec.target.hex) == true
+            adjacent_to[#adjacent_to + 1] = { hex = hex, adjacent = adjacent }
+            if not adjacent then all_adjacent = false end
+        end
+        if all_adjacent then
+            -- 18.5 第 1 项：目标与所有射击单位相邻。
+            coordinated_by = "adjacent_target"
+        end
+        if coordinated_by == nil and #hex_order == 2 and adjacency(hex_order[1], hex_order[2]) == true then
+            -- 18.5 第 2 项：两个相邻且含炮兵的堆叠，其一有炮兵加成将领。
+            for _, commander in ipairs(commanders) do
+                if type(commander) == "table" and commander.artillery_bonus == true
+                    and (commander.hex == hex_order[1] or commander.hex == hex_order[2]) then
+                    coordinated_by, general_hex = "artillery_general", commander.hex
+                    break
+                end
+            end
+        end
+        if coordinated_by == nil and #hex_order == 3 then
+            -- 18.5 第 3 项：中央堆叠有特殊能力炮兵将领时，三格可并入同一次攻击。
+            for _, commander in ipairs(commanders) do
+                if type(commander) == "table" and commander.special_artillery == true
+                    and hex_groups[commander.hex] ~= nil then
+                    local others = {}
+                    for _, hex in ipairs(hex_order) do
+                        if hex ~= commander.hex then others[#others + 1] = hex end
+                    end
+                    if #others == 2 and adjacency(commander.hex, others[1]) == true
+                        and adjacency(commander.hex, others[2]) == true then
+                        coordinated_by, general_hex = "special_artillery_general", commander.hex
+                        break
+                    end
+                end
+            end
+        end
+        if coordinated_by == nil then
+            -- 18.5：无上述资格者不得合并为一次攻击，且不给出跨格合计。
+            return result("invalid", "cross_hex_combination_not_allowed", trace, {
+                hexes = hex_order, hex_groups = hex_groups, adjacent_to = adjacent_to, clause = "18.5"
+            })
+        end
+    end
     if #missing_fields > 0 then
         -- 数据不全时不给出合计，避免把未知火力当 0。
         return result("missing", "gun_fields_missing", trace, {
             eligible = eligible, excluded = excluded, missing_fields = missing_fields,
-            same_hex = same_hex, bands = bands, uniform_band = uniform_band
+            same_hex = same_hex, bands = bands, uniform_band = uniform_band,
+            cross_hex = cross_hex, hex_groups = cross_hex and hex_groups or nil
         })
     end
     return result("ok", nil, trace, {
         eligible = eligible, excluded = excluded, missing_fields = missing_fields,
         combined = #eligible > 1, firepower_total = firepower_known and firepower_total or nil,
         bands = bands, uniform_band = uniform_band, same_hex = same_hex,
+        cross_hex = cross_hex, hex_groups = cross_hex and hex_groups or nil,
+        coordinated_by = coordinated_by, general_hex = general_hex,
+        -- 18.5.1：将领的炮兵加成只修正最初目标那一掷；后续跳弹（18.9）不再加。
+        general_bonus_initial_only = general_bonus,
+        general_bonus_excludes_ricochet = general_bonus,
         rule = "18.3-18.5"
     })
 end
@@ -874,28 +971,84 @@ function M.ricochet(spec)
             skipped[#skipped + 1] = { hex = hex_entry.hex, index = index, reason = "trajectory_stopped" }
         else
             local distance = spec.distance_start + index - 1
-            local ctx = {
-                index = index, hex = hex_entry.hex, distance = distance,
-                ammo_spent = index == 1 and 1 or 0, single_charge = true, clause = "18.9"
-            }
+            local band_ctx
             if type(spec.ranges) == "table" and type(shooting) == "table" and type(shooting.range) == "function" then
                 local band = shooting.range({ ranges = spec.ranges, distance = distance })
-                ctx.distance = distance
-                if band.status == "ok" then ctx.band = band.band else
-                    ctx.band_status, ctx.band_reason = band.status, band.reason
-                end
+                band_ctx = { status = band.status, band = band.status == "ok" and band.band or nil,
+                    reason = band.reason }
             end
-            local out = spec.recompute(hex_entry, index, ctx)
-            if type(out) ~= "table" then
-                unresolved[#unresolved + 1] = { hex = hex_entry.hex, index = index, reason = "recompute_returned_no_result" }
-            elseif out.status == "missing" or out.status == "incomplete" or out.status == "invalid" then
-                unresolved[#unresolved + 1] = {
-                    hex = hex_entry.hex, index = index, status = out.status, reason = out.reason
-                }
+            local ridge_targets = hex_entry.ridge_targets
+            if ridge_targets ~= nil then
+                -- 18.9.5：弹道路径与格脊重合时，对共用该格脊的两个格子各做一次火力攻击，
+                -- 火力值减半（½）施加于这两个格子。两格各自的单位／表数据由调用方按格给出，
+                -- 核心只负责把同一条弹道的两次攻击都按 ½ 火力下达，且仍只扣一次弹（18.9.6）。
+                if type(ridge_targets) ~= "table" or #ridge_targets ~= 2 then
+                    return result("invalid", "ridge_targets_must_hold_two_hexes", trace, { index = index })
+                end
+                local ridge_hexes = {}
+                for ridge_index = 1, 2 do
+                    local sub = ridge_targets[ridge_index]
+                    if type(sub) ~= "table" or not nonEmpty(sub.hex) then
+                        return result("missing", "ridge_target_hex_missing", trace,
+                            { index = index, ridge_index = ridge_index })
+                    end
+                    ridge_hexes[ridge_index] = sub.hex
+                end
+                if ridge_hexes[1] == ridge_hexes[2] then
+                    return result("invalid", "ridge_targets_must_be_two_distinct_hexes", trace, { index = index })
+                end
+                for ridge_index = 1, 2 do
+                    local sub = ridge_targets[ridge_index]
+                    local ctx = {
+                        index = index, hex = sub.hex, distance = distance,
+                        -- 18.9.6：同一条弹道只扣一次弹，格脊的两格同属这一次射击，故只有第一格记 1。
+                        ammo_spent = (index == 1 and ridge_index == 1) and 1 or 0,
+                        single_charge = true, clause = "18.9.5",
+                        ridge = true, ridge_index = ridge_index, ridge_hexes = ridge_hexes,
+                        ridge_peer = ridge_hexes[ridge_index == 1 and 2 or 1], half_firepower = true
+                    }
+                    if band_ctx then
+                        if band_ctx.band ~= nil then ctx.band = band_ctx.band else
+                            ctx.band_status, ctx.band_reason = band_ctx.status, band_ctx.reason
+                        end
+                    end
+                    local out = spec.recompute(sub, index, ctx)
+                    if type(out) ~= "table" then
+                        unresolved[#unresolved + 1] = { hex = sub.hex, index = index,
+                            ridge_index = ridge_index, reason = "recompute_returned_no_result" }
+                    elseif out.status == "missing" or out.status == "incomplete" or out.status == "invalid" then
+                        unresolved[#unresolved + 1] = { hex = sub.hex, index = index,
+                            ridge_index = ridge_index, status = out.status, reason = out.reason }
+                    else
+                        out.index, out.hex, out.distance = index, sub.hex, distance
+                        out.ammo_spent = ctx.ammo_spent
+                        out.ridge, out.ridge_index, out.ridge_hexes = true, ridge_index, ridge_hexes
+                        out.half_firepower = true
+                        results[#results + 1] = out
+                    end
+                end
             else
-                out.index, out.hex, out.distance = index, hex_entry.hex, distance
-                out.ammo_spent = ctx.ammo_spent
-                results[#results + 1] = out
+                local ctx = {
+                    index = index, hex = hex_entry.hex, distance = distance,
+                    ammo_spent = index == 1 and 1 or 0, single_charge = true, clause = "18.9"
+                }
+                if band_ctx then
+                    if band_ctx.band ~= nil then ctx.band = band_ctx.band else
+                        ctx.band_status, ctx.band_reason = band_ctx.status, band_ctx.reason
+                    end
+                end
+                local out = spec.recompute(hex_entry, index, ctx)
+                if type(out) ~= "table" then
+                    unresolved[#unresolved + 1] = { hex = hex_entry.hex, index = index, reason = "recompute_returned_no_result" }
+                elseif out.status == "missing" or out.status == "incomplete" or out.status == "invalid" then
+                    unresolved[#unresolved + 1] = {
+                        hex = hex_entry.hex, index = index, status = out.status, reason = out.reason
+                    }
+                else
+                    out.index, out.hex, out.distance = index, hex_entry.hex, distance
+                    out.ammo_spent = ctx.ammo_spent
+                    results[#results + 1] = out
+                end
             end
             if hex_entry.stops_ricochet == true then stopped = true end
         end
@@ -943,13 +1096,25 @@ function M.ricochetRecompute(hex_entry, index, ctx)
     if type(target.defense) ~= "number" then return result("missing", "defense_missing", trace) end
     if target.dice == nil then return result("missing", "dice_missing", trace) end
     if type(target.table) ~= "table" then return result("missing", "table_missing", trace) end
+    -- 18.9.5：格脊格的火力值减半。engine/fire.lua 的选列按比例比较，允许非整数火力，
+    -- 故此处不取整，直接把 ½ 值交给同一张表，避免在半值上另造一张表或另行舍入。
+    local firepower = target.firepower
+    local half_firepower = type(ctx) == "table" and ctx.half_firepower == true
+    if half_firepower then firepower = firepower / 2 end
     local out = fire.resolve({
-        firepower = target.firepower, defense = target.defense,
+        firepower = firepower, defense = target.defense,
         column_shift = target.column_shift or 0, dice = target.dice,
         dice_shift = target.dice_shift or 0, table = target.table
     })
     local fields = { fire_status = out.status, result_code = out.result_code, effects = out.effects,
-        losses = 0, band = ctx_band, fire_trace = out.trace, clause = "18.9" }
+        losses = 0, band = ctx_band, fire_trace = out.trace, clause = half_firepower and "18.9.5" or "18.9",
+        firepower_used = firepower, printed_firepower = target.firepower }
+    if half_firepower then
+        fields.half_firepower = true
+        fields.ridge = true
+        fields.ridge_hexes = type(ctx) == "table" and ctx.ridge_hexes or nil
+        fields.ridge_peer = type(ctx) == "table" and ctx.ridge_peer or nil
+    end
     if out.status == "result" then
         if type(out.effects) ~= "table" or out.effects.losses == nil then
             return result("missing", "effects_losses_missing", trace, fields)

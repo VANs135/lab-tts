@@ -202,6 +202,12 @@ function M.begin(shooting,panel,spec)
         if d.stack and (#group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
             return fail("short_artillery_stack_context_required")
         end
+        -- 18.5 第 1–3 项：异格炮兵合射由 d.coordinated 声明（首元素为锚点炮连），
+        -- 与同格堆叠（d.stack）、步兵齐射（d.volley）互斥。
+        if d.coordinated and (not gun or type(d.coordinated)~="table" or #d.coordinated<2
+            or not includes(d.coordinated,d.guid) or d.stack or d.volley or d.ricochet) then
+            return fail("cross_hex_artillery_declaration_invalid",d.guid)
+        end
         if seenShootHex[st.hex] and (not d.stack or not equal(seenShootHex[st.hex],group)) then return fail("shooter_stack_conflict",d.guid) end
         if spec.opts and spec.opts.optional and spec.opts.optional.first_fire==true and type(st.first_fire_used)~="boolean" then
             return fail("first_fire_history_missing",d.guid)
@@ -214,7 +220,10 @@ function M.begin(shooting,panel,spec)
         seenShootHex[st.hex]=copy(group)
         expected[d.guid]=st
         if d.stack then bindingGroups[d.guid]=copy(group) end
-        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),group=d.stack and copy(group) or nil,volley=d.volley and copy(d.volley) or nil,volley_evidence=d.volley_evidence}
+        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),
+            printed_fire=d.printed_fire,caliber=d.caliber or st.caliber,
+            group=d.stack and copy(group) or nil,volley=d.volley and copy(d.volley) or nil,volley_evidence=d.volley_evidence,
+            coordinated=d.coordinated and copy(d.coordinated) or nil}
         if gun then
             local source=panel:unitState(d.artillery.source_guid)
             local supplyGroup=d.artillery.source_guid==d.guid and group or {d.artillery.source_guid}
@@ -236,17 +245,33 @@ function M.begin(shooting,panel,spec)
                 hasTrajectory=true
                 declared[d.guid].ricochet=copy(d.ricochet)
                 for _,entry in ipairs(d.ricochet.trajectory) do
-                    if entry.target_guid then
-                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid or #targetByHex[entry.hex].guids>1 or targetByHex[entry.hex].counter_battery then
-                            return fail("ricochet_intersection_or_target_invalid",entry.hex)
+                    local covered={}
+                    if entry.target_guid then covered[#covered+1]={hex=entry.hex,target_guid=entry.target_guid} end
+                    -- 18.9.5 格脊：一个弹道点覆盖共用格脊的两格，两格都要有目标数据。
+                    if entry.ridge~=nil then
+                        if type(entry.ridge)~="table" or not nonempty(entry.ridge.hex) or entry.ridge.hex==entry.hex
+                            or not nonempty(entry.ridge.target_guid) then
+                            return fail("ricochet_ridge_declaration_invalid",entry.hex)
                         end
-                        trajectoryTargets[entry.hex]=true
+                        if not entry.target_guid then return fail("ricochet_ridge_declaration_invalid",entry.hex) end
+                        covered[#covered+1]={hex=entry.ridge.hex,target_guid=entry.ridge.target_guid,ridge=true}
+                    end
+                    for _,spot in ipairs(covered) do
+                        local prior=trajectoryTargets[spot.hex]
+                        -- 18.9.8：不同弹道可以在同一格交汇（该格会被攻击多次，这是唯一允许的多次打击）；
+                        -- 同一条弹道内不得重复登记同一格，也不得指向同格的不同单位。
+                        if (prior and (prior.target_guid~=spot.target_guid or prior.guid==d.guid))
+                            or not targetByHex[spot.hex] or targetByHex[spot.hex].guid~=spot.target_guid
+                            or #targetByHex[spot.hex].guids>1 or targetByHex[spot.hex].counter_battery then
+                            return fail("ricochet_intersection_or_target_invalid",spot.hex)
+                        end
+                        trajectoryTargets[spot.hex]={target_guid=spot.target_guid,guid=d.guid}
                     end
                 end
             end
         end
         if not d.ricochet then
-            local firingGroup=d.volley and d.volley[1] or d.stack and group[1] or d.guid
+            local firingGroup=d.volley and d.volley[1] or d.coordinated and d.coordinated[1] or d.stack and group[1] or d.guid
             if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup then
                 return fail("one_target_requires_combined_attack",d.target_hex)
             end
@@ -281,12 +306,37 @@ function M.begin(shooting,panel,spec)
                 end
             end
         end
+        if d.coordinated then
+            -- 18.5：异格合射必须是纯粹的炮兵协同，同一格内的多炮仍走 d.stack。
+            local anchor=declared[d.coordinated[1]]
+            local seenMemberHex={}
+            if not anchor or not anchor.artillery or anchor.target_hex~=d.target_hex then
+                return fail("cross_hex_artillery_coordination_incomplete",guid)
+            end
+            for _,id in ipairs(d.coordinated) do
+                local member=declared[id]
+                if not member or not member.artillery or member.group or member.volley or member.ricochet
+                    or member.side~=d.side or member.target_hex~=d.target_hex
+                    or not equal(member.coordinated,d.coordinated) or not equal(member.ranges,anchor.ranges)
+                    or seenMemberHex[member.hex] then
+                    return fail("cross_hex_artillery_coordination_incomplete",guid)
+                end
+                seenMemberHex[member.hex]=true
+            end
+            if not seenMemberHex[d.hex] then return fail("cross_hex_artillery_coordination_incomplete",guid) end
+            -- 资格本身（相邻／将领）在开火时按地图与算子事实判定；这里先要求复核证据。
+            if type(spec.coordination)~="table" or spec.coordination.reviewed~=true
+                or not nonempty(spec.coordination.evidence) then
+                return fail("cross_hex_artillery_coordination_evidence_required",guid)
+            end
+        end
     end
     for hex in pairs(trajectoryTargets) do if normalTargets[hex] then return fail("ricochet_and_regular_target_overlap",hex) end end
     local valid,packed=pcall(pack,recipe)
     if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
     local nextBatch={id=spec.id,finish_side=spec.finish_side,stage="open",recipe=packed,
         expected=expected,declared=declared,targets=targetByHex,bindingGroups=bindingGroups,shots={},ricochetShots={},
+        coordination=spec.coordination and copy(spec.coordination) or nil,
         positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil,
         counterBatteryTable=copy(spec.inject.counter_battery)}
     local phase,err=replay(shooting,nextBatch)
@@ -309,6 +359,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     if not d or d.target_hex~=shot.target_hex then return fail("shot_not_declared_in_snapshot") end
     if d.ricochet then return fail("use_ricochet_attack_for_trajectory") end
     if d.group and shot.guid~=d.group[1] then return fail("artillery_stack_shot_requires_top_guid") end
+    if d.coordinated and shot.guid~=d.coordinated[1] then return fail("cross_hex_combined_shot_requires_anchor_guid") end
     if d.volley and shot.guid~=d.volley[1] then return fail("infantry_volley_requires_anchor_guid") end
     for _,r in ipairs(batch.ricochetShots or {}) do if r.id==shot.id then return fail("shot_id_conflicting_request") end end
     if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
@@ -321,7 +372,29 @@ function M.attack(shooting,panel,player,shot,artillery)
     local range=shooting.range({ranges=d.ranges,distance=route.steps})
     if range.status~="ok" then return fail("shot_range_missing_or_invalid",range) end
     local columnShift=shot.column_shift
-    if d.artillery then
+    local coordinatedRoutes
+    if d.coordinated then
+        -- 18.5／18.9.7：异格合射仍是一次攻击；每炮按自己到目标格的距离取射程段。
+        coordinatedRoutes={}
+        for _,guid in ipairs(d.coordinated) do
+            local member=batch.declared[guid]
+            local memberRoute=ad and ad.coords and ad.coords.route and ad.coords.route(member.hex,d.target_hex,ad.grid)
+            if not memberRoute or not memberRoute.ok or type(memberRoute.steps)~="number" then
+                return fail("shot_distance_missing",guid)
+            end
+            local memberRange=shooting.range({ranges=member.ranges,distance=memberRoute.steps})
+            if memberRange.status~="ok" then return fail("shot_range_missing_or_invalid",memberRange) end
+            if memberRange.band~="short" then return fail("artillery_ricochet_flow_required",guid) end
+            coordinatedRoutes[#coordinatedRoutes+1]={guid=guid,hex=member.hex,steps=memberRoute.steps}
+        end
+        -- 18.8：攻击中有炮兵对相邻格射击即整次攻击右移两列。
+        local anyAdjacent=false
+        for _,item in ipairs(coordinatedRoutes) do if item.steps==1 then anyAdjacent=true end end
+        local shift=anyAdjacent and 2 or 0
+        if shot.column_shift~=nil and shot.column_shift~=shift then return fail("artillery_column_shift_mismatch") end
+        if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
+        columnShift=shift
+    elseif d.artillery then
         if range.band~="short" then return fail("artillery_ricochet_flow_required") end
         local shift=route.steps==1 and 2 or 0
         if shot.column_shift~=nil and shot.column_shift~=shift then return fail("artillery_column_shift_mismatch") end
@@ -332,8 +405,11 @@ function M.attack(shooting,panel,player,shot,artillery)
     if d.volley then
         sources={}
         for _,guid in ipairs(d.volley) do sources[#sources+1]={hex=batch.declared[guid].hex,unit=guid} end
+    elseif d.coordinated then
+        sources={}
+        for _,item in ipairs(coordinatedRoutes or {}) do sources[#sources+1]={hex=item.hex,unit=item.guid} end
     end
-    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and not d.volley and shot.guid or nil,shooter_sources=sources,
+    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and not d.volley and not d.coordinated and shot.guid or nil,shooter_sources=sources,
         target_hex=d.target_hex,dice=shot.dice,target_kind=d.artillery and "artillery" or "infantry",target_band=range.band,
         event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=columnShift,dice_shift=shot.dice_shift}
     local phase,results=replay(shooting,batch)
@@ -347,8 +423,26 @@ function M.attack(shooting,panel,player,shot,artillery)
     local ammo,items
     if d.artillery then
         if not artillery then return fail("artillery_module_missing") end
+        if d.coordinated then
+            -- 18.5 第 1–3 项：按地图邻接与已复核的将领事实核资格，不合格即不得合并成一次攻击。
+            local guns={}
+            for _,item in ipairs(coordinatedRoutes) do
+                local st=batch.expected[item.guid]
+                local decl=batch.declared[item.guid]
+                -- 印刷火力按各自到目标格的距离段，取开火快照里登记的那一段（18.5）。
+                guns[#guns+1]={unit=item.guid,kind="artillery",state=st.artillery_state,has_ammo=true,
+                    distance=item.steps,printed_fire=decl and decl.printed_fire or st.printed_fire,
+                    caliber=decl and decl.caliber or st.caliber,hex=item.hex}
+            end
+            local combined=artillery.combine({target={hex=d.target_hex},ranges=d.ranges,guns=guns,
+                commanders=type(batch.coordination)=="table" and batch.coordination.generals or nil,
+                adjacent=function(a,b) return ad.coords.adjacent(a,b,ad.grid)==true end})
+            if combined.status~="ok" or #(combined.eligible or {})~=#coordinatedRoutes then
+                return fail("cross_hex_artillery_coordination_unqualified",combined)
+            end
+        end
         items={}
-        for _,guid in ipairs(d.group or {shot.guid}) do
+        for _,guid in ipairs(d.group or d.coordinated or {shot.guid}) do
             local declaration=batch.declared[guid]
             local gun=batch.expected[guid]
             if declaration.artillery then
@@ -372,11 +466,12 @@ function M.attack(shooting,panel,player,shot,artillery)
             items[#items+1]={source_guid=declaration.artillery.source_guid,spent=plan.plan.ammo_spent}
             end
         end
-        if not d.group then ammo=items[1];items=nil end
+        if not d.group and not d.coordinated then ammo=items[1];items=nil end
     end
     local res=shooting.resolveAttack(phase,request)
     if not accepted(res) then return fail("shot_unresolved",res) end
     if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
+    if d.coordinated and #(res.shooters or {})~=#d.coordinated then return fail("cross_hex_artillery_incomplete_shot") end
     if d.volley and #(res.shooters or {})~=#d.volley then return fail("infantry_volley_incomplete_shot") end
     local cb
     if batch.targets[d.target_hex].counter_battery then
@@ -385,7 +480,7 @@ function M.attack(shooting,panel,player,shot,artillery)
         cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
         if cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
     end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley) and copy(d.group or d.volley) or nil,counter_battery=copy(cb)}
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley or d.coordinated) and copy(d.group or d.volley or d.coordinated) or nil,counter_battery=copy(cb)}
     return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
 end
 -- A trajectory is one fire attack, calculated independently of ordinary
@@ -422,14 +517,35 @@ function M.ricochet(api,panel,player,shot)
     local targets={}
     for _,target in ipairs(recipe.targets) do targets[target.hex]=target end
     local diceUsed={}
-    for _,entry in ipairs(d.ricochet.trajectory) do
-        if entry.target_guid and not entry.shadow then
-            if shot.dice_by_hex[entry.hex]==nil then return fail("ricochet_target_dice_missing",entry.hex) end
-            diceUsed[entry.hex]=true
+    -- 18.9.5 格脊：一个弹道点覆盖共用格脊的两格，两格各自要一颗骰（各做一次火力攻击）。
+    local trajectory={}
+    for _,source in ipairs(d.ricochet.trajectory) do
+        local entry=copy(source)
+        if entry.ridge~=nil then
+            local spots={{hex=entry.hex,target_guid=entry.target_guid},
+                {hex=entry.ridge.hex,target_guid=entry.ridge.target_guid}}
+            entry.ridge_targets={}
+            for ridge_index,spot in ipairs(spots) do
+                local sub={}
+                for key,value in pairs(entry) do sub[key]=value end
+                sub.hex,sub.target_guid,sub.ridge,sub.ridge_targets=spot.hex,spot.target_guid,nil,nil
+                entry.ridge_targets[ridge_index]=sub
+            end
+        end
+        trajectory[#trajectory+1]=entry
+    end
+    for _,entry in ipairs(trajectory) do
+        local points={entry}
+        if entry.ridge_targets then points=entry.ridge_targets end
+        for _,point in ipairs(points) do
+            if point.target_guid and not point.shadow then
+                if shot.dice_by_hex[point.hex]==nil then return fail("ricochet_target_dice_missing",point.hex) end
+                diceUsed[point.hex]=true
+            end
         end
     end
     for h in pairs(shot.dice_by_hex) do if not diceUsed[h] then return fail("unexpected_ricochet_dice",h) end end
-    local rolled=api.artillery.ricochet({trajectory=copy(d.ricochet.trajectory),distance_start=d.ricochet.distance_start,
+    local rolled=api.artillery.ricochet({trajectory=trajectory,distance_start=d.ricochet.distance_start,
         ranges=d.ranges,guns={{unit=shot.guid,state=gun.artillery_state,has_ammo=true}},has_ammo=true,
         recompute=function(entry,index,ctx)
             if entry.shadow then return {status="ok",shadow_hex=true,no_effect=true,losses=0,rule="title_shadow"} end
@@ -445,20 +561,28 @@ function M.ricochet(api,panel,player,shot)
             entry.target={firepower=d.ricochet.values[ctx.band],defense=defense.defense,dice=shot.dice_by_hex[entry.hex],
                 table=recipe.inject.fire_table,dice_shift=density.modifier,stack=copy(target.stack)}
             entry.attack={event=batch.id.."|"..shot.id.."|"..entry.target_guid,kind="artillery",band=ctx.band}
-            return api.artillery.ricochetRecompute(entry,index,ctx)
+            -- 18.9.5 的 ½ 火力由核心按 ctx.half_firepower 施加（ricochetRecompute 内），
+            -- 这里只把本格的单位身份带回来，供伤亡台账按格核对。
+            local out=api.artillery.ricochetRecompute(entry,index,ctx)
+            out.ridge_target_guid=entry.target_guid
+            return out
         end})
     if rolled.status~="ok" or rolled.ammo_deducted~=1 then return fail("ricochet_trajectory_unresolved",rolled) end
     local losses,ledger,followups=0,{},{}
     for _,target in ipairs(rolled.targets) do
         if target.casualty and #(target.casualty.losses or {})>0 then
             local entry=d.ricochet.trajectory[target.index]
+            -- 18.9.5：格脊的一次弹道点在两格各留一次战果，身份按各格自己的单位取。
+            local targetGuid=target.ridge and target.ridge_target_guid or (entry and entry.target_guid)
             for _,loss in ipairs(target.casualty.losses) do
-                if not entry or loss.id~=entry.target_guid or ledger[loss.id]~=nil then return fail("ricochet_loss_ledger_invalid",loss.id) end
+                if not targetGuid or loss.id~=targetGuid or ledger[loss.id]~=nil then
+                    return fail("ricochet_loss_ledger_invalid",loss.id)
+                end
                 ledger[loss.id]=loss.strength_after;losses=losses+loss.taken
             end
             local m=target.casualty.morale
             if m and m.required then
-                local eventId=batch.id.."|"..shot.id.."|"..entry.target_guid
+                local eventId=batch.id.."|"..shot.id.."|"..targetGuid
                 local event=api.morale.newEvent({id=eventId,cause="fire_combat"})
                 for _,reason in ipairs(m.reasons or {}) do if not api.morale.addReason(event,reason).ok then return fail("ricochet_morale_reason_invalid") end end
                 followups[#followups+1]={event_id=eventId,check_units=copy(m.check_units),trigger_units=copy(m.trigger_units),required=true,event=event}
@@ -483,6 +607,7 @@ function M.present(shooting,panel)
     if final.status~="ok" or #(final.missing or {})>0 or #(final.unallocated or {})>0
         or final.losses_total~=final.losses_queued then return fail("fire_phase_unallocated_or_missing",final) end
     local patches={}
+    local ordinaryStrength={}
     for hex,ledger in pairs(final.strength_ledger or {}) do
         local t=batch.targets[hex]
         for id,n in pairs(ledger) do
@@ -490,6 +615,7 @@ function M.present(shooting,panel)
                 return fail("fire_ledger_not_bound_to_snapshot",id)
             end
             patches[id]={guid=id,strength=n}
+            ordinaryStrength[id]=n
         end
     end
     local followups={morale=copy(final.morale or {}),shifts=copy(final.pending_shifts or {})}
@@ -519,16 +645,21 @@ function M.present(shooting,panel)
             explosions[#explosions+1]={guid=guid,natural_dice=cb.dice,additional_losses=remaining}
         end
     end
-    local ricochetSeen={}
+    -- 18.9.8：不同弹道可在同一格交汇，同一单位一阶段内可能被多条弹道各打一次。
+    -- 每条弹道的台账是「该弹道自己的快照 → 余量」，故按差值累计扣减，最后一次写成结算值。
+    local ricochetTaken={}
     for _,shot in ipairs(batch.ricochetShots or {}) do
         totalLosses=totalLosses+shot.losses
         for guid,n in pairs(shot.ledger) do
-            if ricochetSeen[guid] or not batch.expected[guid] or n<0 or n>batch.expected[guid].strength
-                or (patches[guid] and patches[guid].strength~=nil and patches[guid].strength~=batch.expected[guid].strength) then
+            local before=batch.expected[guid]
+            if not before or type(n)~="number" or n<0 or n>before.strength or ordinaryStrength[guid]~=nil then
                 return fail("ricochet_combined_ledger_invalid",guid)
             end
-            ricochetSeen[guid]=true
-            patches[guid]=patches[guid] or {guid=guid};patches[guid].strength=n
+            local taken=before.strength-n
+            ricochetTaken[guid]=(ricochetTaken[guid] or 0)+taken
+            if ricochetTaken[guid]>before.strength then return fail("ricochet_combined_ledger_invalid",guid) end
+            patches[guid]=patches[guid] or {guid=guid}
+            patches[guid].strength=before.strength-ricochetTaken[guid]
         end
         patches[shot.guid]=patches[shot.guid] or {guid=shot.guid};patches[shot.guid].first_fire_used=true
         for _,event in ipairs(shot.followups) do followups.morale[#followups.morale+1]=copy(event) end

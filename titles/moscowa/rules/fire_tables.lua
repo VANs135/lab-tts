@@ -491,9 +491,11 @@ function M.recipeWithArtillery(api,panel,spec)
     local prepared=M.recipe(api,panel,ordinary)
     if not prepared.ok then return prepared end
     local out=prepared.spec
+    -- 18.5 复核信息随阶段传下去：TTS 层据此要求异格合射的复核证据。
+    out.coordination=spec.coordination
     local targets={}
     for _,target in ipairs(out.targets) do local st=panel:unitState(target.guid);targets[st.hex]=target.guid end
-    local usedTargets,gunByGuid,allByGuid,infantryPrepared={},{},{},{}
+    local usedTargets,gunByGuid,allByGuid,infantryPrepared,ricochetHexes={},{},{},{},{}
     for _,shooter in ipairs(infantry) do
         if allByGuid[shooter.guid] then return fail("duplicate_shooter_declaration",shooter.guid) end
         allByGuid[shooter.guid]=shooter
@@ -508,7 +510,18 @@ function M.recipeWithArtillery(api,panel,spec)
     end
     for _,d in ipairs(guns) do
         local group=d.stack
-        local leader=type(group)=="table" and group[1] or d.guid
+        -- 18.5 第 1–3 项：异格合射由 d.coordinated 声明，列表首元素为锚点；
+        -- 资格（目标与所有射手相邻／将领协调）由 TTS 层按地图邻接与实际将领事实复核。
+        local coordinated=type(d.coordinated)=="table" and d.coordinated or nil
+        if coordinated~=nil then
+            local st=panel:unitState(d.guid)
+            local member=false
+            for _,id in ipairs(coordinated) do if id==d.guid then member=true end end
+            if #coordinated<2 or type(group)=="table" or d.ricochet or not st or not member then
+                return fail("cross_hex_artillery_declaration_invalid",d.guid)
+            end
+        end
+        local leader=coordinated and coordinated[1] or type(group)=="table" and group[1] or d.guid
         if not targets[d.target_hex] or (usedTargets[d.target_hex] and usedTargets[d.target_hex]~=leader) then
             return fail("combined_artillery_fire_requires_18_5_resolver",d.guid)
         end
@@ -565,8 +578,15 @@ function M.recipeWithArtillery(api,panel,spec)
         if rec.ricochet then
             for _,entry in ipairs(rec.ricochet.trajectory) do
                 if entry.target_guid then
-                    if usedTargets[entry.hex] then return fail("intersecting ricochet paths require combined ledger",entry.hex) end
-                    usedTargets[entry.hex]=true
+                    local seen=ricochetHexes[entry.hex]
+                    -- 18.9.8：不同弹道可以在同一格交汇，该格会被各自攻击一次；
+                    -- 同一条弹道内重复登记同一格仍属错误。
+                    if seen and seen[d.guid] then
+                        return fail("intersecting ricochet paths require combined ledger",entry.hex)
+                    end
+                    seen=seen or {}
+                    seen[d.guid]=true
+                    ricochetHexes[entry.hex]=seen
                 end
             end
         else usedTargets[d.target_hex]=leader end
