@@ -98,6 +98,10 @@ class TtsLayerTest(unittest.TestCase):
             '    if LAB and LAB.onGlobalEvent then result = LAB.onGlobalEvent("onSave") end\n'
             '    local previous = nil\n'
             '    if type(labPrev_onSave) == "function" then previous = labPrev_onSave() end\n'
+            '    -- Preserve exact bytes, including empty strings and delimiters, without assuming host JSON.\n'
+            '    if type(result) == "string" and type(previous) == "string" then\n'
+            '        return "LAB-GLOBAL-SAVE:1:" .. #result .. ":" .. #previous .. ":" .. result .. previous\n'
+            '    end\n'
             '    if result ~= nil then return result end\n'
             '    return previous\n'
             'end',
