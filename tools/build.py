@@ -70,6 +70,7 @@ def build(title):
         "local assaultReserves = " + module(core / "rules/assault_reserves.lua"),
         "local assaultResults = " + module(core / "rules/assault_results.lua"),
         "local assaultMeleeTable = " + module(ROOT / "tables/db/anxxx.assault_melee.lua"),
+        "local scenario = " + module(core / "engine/scenario.lua"),
         "local artillery = " + module(core / "rules/artillery.lua")
         + "({ fire = fire, shooting = shooting, casualty = casualty, morale = morale,"
         " opportunity = opportunity })",
