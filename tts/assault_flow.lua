@@ -145,8 +145,9 @@ function M.status(api,panel,id)
     local round=phaseRound(panel,id)
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
-    local latest=advance or applied or melee or exchange or (round==2 and (approach or resistance) or (resistance or approach))
-        or panel.ruleReceipts[key(id,"reserves-defender")] or panel.ruleReceipts[key(id,"reserves-attacker")] or receipt("outcome",1)
+    local reserveLatest=panel.ruleReceipts[key(id,"reserves-defender")] or panel.ruleReceipts[key(id,"reserves-attacker")]
+    local latest=(round==1 and reserveLatest) or advance or applied or melee or exchange or (round==2 and (approach or resistance) or (resistance or approach))
+        or reserveLatest or receipt("outcome",1)
     local surrender=applied and applied.result.surrender_guid
     local removed
     if surrender then
@@ -230,7 +231,13 @@ function M.presentReserveDecline(api,panel,player,spec)
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve decision order required",status) end
     local result={status="ok",committed={},declined=true}
-    local receipt={kind="assault_reserve_decline",request=request,result=result,expected={[d.result.attacker]=a,[d.result.defender]=b}}
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex then return fail("reserve decision board snapshot missing",guid) end
+        expected[guid]=st
+    end
+    local receipt={kind="assault_reserve_decline",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="assault_reserve_decline",side=st.side,
         options={{id="apply",label="确认本方不投入预备队"}},rule_commit=receipt,effects={log="突击 "..spec.id.." 放弃预备队 "..spec.role}})
     local shown=panel:present(action);if not shown.ok then return shown end
