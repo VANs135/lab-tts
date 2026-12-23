@@ -445,7 +445,7 @@ return function(dice, night, policy, tts, bundle)
     end
 
     function api.beginTitleFirePhase(spec)
-        local prepared=api.title_fire_tables.recipe(api,api.panelRuntime,spec)
+        local prepared=api.title_fire_tables.recipeWithArtillery(api,api.panelRuntime,spec)
         if not prepared.ok then return prepared end
         return api.beginFirePhase(prepared.spec)
     end
@@ -453,7 +453,7 @@ return function(dice, night, policy, tts, bundle)
         return api.fireFlow.begin(api.shooting,api.panelRuntime,spec)
     end
     function api.resolveFireAttack(player,shot)
-        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot)
+        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery)
     end
     function api.presentFirePhase()
         return api.fireFlow.present(api.shooting,api.panelRuntime)
