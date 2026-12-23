@@ -17,10 +17,11 @@ package and have been proofread against those cards (2026-12-22); status is
 "proofread". The JSON/SQLite outputs in this directory are committed text
 data; raw scans/images are not.
 """
-import hashlib
 import json
 import os
 import sqlite3
+
+from review_overrides import apply_reviews
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DB_DIR = os.path.join(HERE, "db")
@@ -1160,6 +1161,7 @@ def build_fire_lua_table():
     }
 
 
+apply_reviews(TABLES, HERE)
 FIRE_LUA = build_fire_lua_table()
 
 # ---------------------------------------------------------------------------
@@ -1171,10 +1173,6 @@ for t in TABLES:
     if t["id"] in ids:
         raise SystemExit(f"duplicate table id: {t['id']}")
     ids.add(t["id"])
-    raw_path = os.path.join(HERE, t["source"]["raw"])
-    if os.path.exists(raw_path):
-        with open(raw_path, "rb") as fh:
-            t["source"]["sha256"] = hashlib.sha256(fh.read()).hexdigest().upper()
     with open(os.path.join(DB_DIR, t["id"] + ".json"), "w", encoding="utf-8") as fh:
         json.dump(t, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
@@ -1184,9 +1182,13 @@ for t in TABLES:
         "source": t["source"], "row_count": len(t["rows"]),
         "file": f"db/{t['id']}.json",
     })
+    if "review" in t:
+        index[-1]["review"] = t["review"]
 
+statuses = {t["status"] for t in TABLES}
+index_status = next(iter(statuses)) if len(statuses) == 1 else "partially_proofread"
 with open(os.path.join(HERE, "index.json"), "w", encoding="utf-8") as fh:
-    json.dump({"schema": "tables-db-v1", "status": STATUS, "tables": index}, fh, ensure_ascii=False, indent=2)
+    json.dump({"schema": "tables-db-v1", "status": index_status, "tables": index}, fh, ensure_ascii=False, indent=2)
     fh.write("\n")
 
 with open(os.path.join(DB_DIR, "anxxx.fire_combat.lua_table.json"), "w", encoding="utf-8") as fh:

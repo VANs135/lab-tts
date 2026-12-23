@@ -1,6 +1,6 @@
 {
   "schema": "tables-db-v1",
-  "status": "proofread",
+  "status": "partially_proofread",
   "tables": [
     {
       "id": "moscowa.fire_effect",

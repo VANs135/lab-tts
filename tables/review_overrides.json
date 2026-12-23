@@ -1,0 +1,190 @@
+{
+  "schema": "table-review-overrides-v2",
+  "sources": {
+    "moscowa.fire_effect": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.fire_defense": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.movement": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.square_formation": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.stacking": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.depot_locations": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.command_span": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.cavalry_recall": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.artillery_limber": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.roll_to_close_mods": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.roll_to_stand_mods": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.melee_mods": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "moscowa.cavalry_skirmish_harass": {
+      "raw": "raw/d_BC9F34.pdf",
+      "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+    },
+    "anxxx.fire_combat": {
+      "raw": "raw/MK-143_战斗结算表A.png",
+      "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+    },
+    "anxxx.fire_value_mods": {
+      "raw": "raw/MK-143_战斗结算表A.png",
+      "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+    },
+    "anxxx.fire_value": {
+      "raw": "raw/MK-143_战斗结算表A.png",
+      "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+    },
+    "anxxx.fire_defense_mods": {
+      "raw": "raw/MK-143_战斗结算表A.png",
+      "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+    },
+    "anxxx.fire_roll_mods": {
+      "raw": "raw/MK-143_战斗结算表A.png",
+      "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+    },
+    "anxxx.morale_mods": {
+      "raw": "raw/MK-144_战斗结算表B.png",
+      "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+    },
+    "anxxx.stacking_violation": {
+      "raw": "raw/MK-144_战斗结算表B.png",
+      "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+    },
+    "anxxx.artillery_fire_range": {
+      "raw": "raw/MK-144_战斗结算表B.png",
+      "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+    },
+    "anxxx.artillery_ammo": {
+      "raw": "raw/MK-144_战斗结算表B.png",
+      "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+    },
+    "anxxx.formation_change_cost": {
+      "raw": "raw/MK-144_战斗结算表B.png",
+      "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+    },
+    "anxxx.howitzer_drift": {
+      "raw": "raw/MK-144_战斗结算表B.png",
+      "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+    },
+    "anxxx.cavalry_charge_zone": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.cavalry_reaction_mods": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.cavalry_skirmish_reform": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.reformed_square": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.spike_guns": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.movement_cost_mods": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.leader_casualty": {
+      "raw": "raw/MK-145_战斗结算表C.png",
+      "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+    },
+    "anxxx.cavalry_melee_mods": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+    },
+    "anxxx.assault_melee_mods": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+    },
+    "anxxx.melee_defense_column_shifts": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+    },
+    "anxxx.assault_melee_results": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+    },
+    "anxxx.infantry_artillery_melee_mods": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+    },
+    "anxxx.assault_advance": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+    },
+    "moscowa.random_events_french": {
+      "raw": "raw/MK-147_近战火力表.png",
+      "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
+    },
+    "moscowa.random_events_russian": {
+      "raw": "raw/MK-147_近战火力表.png",
+      "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
+    },
+    "moscowa.morale_track_french": {
+      "raw": "raw/x_4896CCD0.png",
+      "sha256": "B0D148BDB1542A199DBD0761C342083A4F85225E393E11FFFFE88D896B36E087"
+    },
+    "moscowa.morale_track_russian": {
+      "raw": "raw/x_2C808327.png",
+      "sha256": "BB8A843BF1DA762B0A69D2F3556EE884E95C1C748C4C650047570B342175B689"
+    },
+    "anxxx.roll_to_close_en": {
+      "raw": "raw/MK-148_指挥跨度卡俄.png",
+      "sha256": "B18CA171D575C4E1A626571F7CA28C764243050E3B0A439A94B943372476AA5E"
+    },
+    "anxxx.roll_to_stand_vs_assault_en": {
+      "raw": "raw/MK-148_指挥跨度卡俄.png",
+      "sha256": "B18CA171D575C4E1A626571F7CA28C764243050E3B0A439A94B943372476AA5E"
+    },
+    "anxxx.assault_odds_morale_check": {
+      "raw": "raw/MK-148_指挥跨度卡俄.png",
+      "sha256": "B18CA171D575C4E1A626571F7CA28C764243050E3B0A439A94B943372476AA5E"
+    },
+    "anxxx.roll_to_stand_vs_cavalry_charge_en": {
+      "raw": "raw/MK-139_地形效果表.png",
+      "sha256": "F6A5E5F1940C5111E992F15C2770CFE07B1E89CF7F5498A4345BA8465C8FEFCA"
+    },
+    "anxxx.assault_melee_matrix": {
+      "raw": "raw/MK-146_战斗结算表D.png",
+      "sha256": null
+    }
+  },
+  "tables": {}
+}

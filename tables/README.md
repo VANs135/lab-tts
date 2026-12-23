@@ -7,7 +7,9 @@
 ```text
 tables/
   README.md
-  build_tables_db.py      唯一构建/转录脚本（原始扫描件在本机 private/，不入库）
+  build_tables_db.py      生成入口与已核对基线（原始扫描件不入库）
+  review_overrides.py     校读记录验证与应用
+  review_overrides.json   按表保存来源摘要、后续人工校读记录
   index.json              46 张表的索引 + 来源与 sha256
   tables.sqlite           通用 SQLite 镜像（tables / rows 两张表）
   db/<table_id>.json      每张表一个文件
@@ -17,6 +19,14 @@ tables/
 ## 状态口径
 
 除新增的突击近战矩阵外，其余 45 张表的 `status` 均为 `proofread`；突击近战矩阵单独标记为 `transcribed_needs_proofread`，不把待复核数据冒充已校读。数值按原卡逐项核对，空白单元格不填 0，未知不推断；修正以原表卡为准。源图只在本机 `private/tables/raw/`，不随库提交。
+
+## 后续校读与重新生成
+
+当前 45 张已校读结果保留在生成脚本的基线中，不从旧转录分支覆盖。未来修正只写入 `review_overrides.json` 的 `tables`（按表 ID），不要只修改生成产物。每条记录包含 `status`（`proofread`、`partially_proofread` 或 `transcribed_needs_proofread`）、已确认的 `source_sha256`、原表页/卡与校读范围 `evidence`、`changes`。修正条目形如 `{"path": ["rows", 0, "modifier"], "before": "旧值", "after": "核对值"}`（结构示意，非真实表值），列表下标从 0 开始；仅可修改 rows、columns、notes、footnotes，校读无误时 changes 可为空。原值、ID 或来源不匹配时在写出前中止。
+
+`sources` 按表而非文件名登记原始文件引用及摘要，缺证据为 null；没有独立核实的突击近战矩阵不可继承同名卡的摘要。无需原件即可保留已有摘要；若已登记原件在 tables/raw/ 存在，校验 SHA-256 后才生成。证据图只在本机，不提交私人路径。
+
+运行 `python3 tables/build_tables_db.py` 生成 JSON、索引、SQLite 与射击展开。JSON/索引保留校读证据和来源摘要，SQLite 保持原有列结构、镜像表值及状态；索引整体标为 partially_proofread 直至所有表核完。提交持久记录及生成产物，并运行 Python 回归。合成修正测试不代表真实原卡已核对。
 
 已入库的 46 张表：
 - 莫斯科瓦辅助表卡 13 张（射击效果、射击防御、移动、方阵结成、堆叠、补给站、指挥半径、骑兵召回、炮兵牵引、接近/抵抗/近战修正、骑兵散兵骚扰）；
