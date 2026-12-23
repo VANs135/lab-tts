@@ -1159,7 +1159,12 @@ local function make(deps)
                 local at=phase.shooters_by_hex[spec.shooter_side.."@"..entry.hex]
                 local found
                 for _,frozen in ipairs(at or {}) do if frozen.id==entry.unit then found=frozen end end
-                if not found or found.kind~="infantry" then return result("missing","combined_infantry_source_not_in_snapshot") end
+                -- 15.4.2：多射击格的合并攻击由调用方（专规／TTS）先核资格；核心只认快照里
+                -- 存在的射击者。炮兵同样可以作为来源，用于 18.5 第 1–3 项的跨格合射。
+                if not found or (found.kind ~= "infantry" and found.kind ~= "artillery") then
+                    return result("missing", "combined_source_not_in_snapshot",
+                        { phase_id = phase_id, unit = entry.unit, hex = entry.hex })
+                end
                 selected[#selected+1]=found;seenUnit[entry.unit]=true;seenHex[entry.hex]=true
             end
             registry=selected
