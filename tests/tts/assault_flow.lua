@@ -1449,3 +1449,94 @@ end
 churchBattle("special-church-DD1",false)
 churchBattle("special-church-DS",true)
 print("PASS verified Church auto resistance, actual capped six-point melee, no-flinch DD and DS occupation without momentum")
+
+-- 16.2.7.2, 16.5.4, 16.6.2: reserve physically enters a second
+-- frontal hex, both attackers contribute to one special-building odds
+-- calculation. Six participating points are shared, not six per counter.
+local function churchGroup(id,strong)
+    local x,y,z="group-church-attacker","group-church-defender","group-church-reserve"
+    local u=unit(x,"FR",firstContact);u.facing={edge="SE",front={"E","SE","SW"}};u.printed_fire=1;u.printed_melee=16
+    local v=unit(y,"RU",targetHex);v.points=8;v.strength=8;v.base=8;v.printed_melee=16;v.printed_fire=1;v.formation="general"
+    v.facing={edge="W",front={"SW","W","NW","NE","SE"},rear={"E"}}
+    local w=unit(z,"FR",reserveOrigin);w.facing={edge="E",front={"NE","E","SE"}};w.printed_fire=1;w.printed_melee=strong and 80 or 16
+    local o={[x]={position=world(firstContact)},[y]={position=world(targetHex)},[z]={position=world(reserveOrigin)}}
+    local churchMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+        terrain=function(h)return {terrain=h==targetHex and "Church" or "Clear",sub=""}end}
+    ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[x]=firstContact,[y]=targetHex,[z]=reserveOrigin},ruleUnits={[x]=u,[y]=v,[z]=w},validateObjects=false,
+        runtime={getObject=function(guid)return o[guid]end,place=function(guid,pt)o[guid].position=pt;return true end}})
+    p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
+        show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    confirm("Blue",LAB.presentAssaultDeclaration("Blue",{id=id,attacker=x,defender=y,context_reviewed=true,evidence="fictional church",special_building_reviewed=true,map=churchMap}))
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+    confirm("Red",LAB.presentAssaultCheck("Red",request(id,"resistance",11)))
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=11}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=11}))
+    local first=LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional first fire",additional_dice_shift=0,map=churchMap});confirm("Blue",first)
+    local blank
+    for a1=1,6 do for b1=1,6 do local d1=a1*10+b1
+        local c=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},first.result.exchange.melee_groups[1],{dice=d1,dice_modifier=LAB.assaultStatus(id).melee_modifier,defense_shifts=0})
+        if c.code=="blank" then blank=d1 end
+    end end
+    assert(blank,"first Church blank")
+    confirm("Blue",LAB.presentAssaultMelee("Blue",{id=id,context_reviewed=true,evidence="fictional first blank",dice=blank,commander_dice_modifier=0}))
+    confirm("Blue",LAB.presentAssaultResult("Blue",{id=id,context_reviewed=true,evidence="fictional first blank"}))
+    confirm("Blue",LAB.presentAssaultReserveCommit("Blue",{id=id,guid=z,role="attacker",dice=66,context_reviewed=true,evidence="fictional reserve",
+        charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=churchMap}))
+    confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=id,role="defender",decline=true,context_reviewed=true,evidence="fictional defender declines"}))
+    assert(ad.positions[z]==reserveContact and LAB.assaultStatus(id).stage=="round2_multi_unit_pending")
+    local order=strong and {z,x} or {x,z}
+    confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional player allocates six participating points in group order",
+        groups={{id="church",attacker=order,defender={y}}}}))
+    local resist=LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional special automatic resistance",
+        rolls={[y]={dice=11,general_morale_modifier=0}}})
+    assert(resist.ok and resist.result.by_guid[y].automatic_resist and not resist.result.by_guid[y].passed,resist.reason);confirm("Red",resist)
+    assert(ad.ruleUnits[y].state=="good")
+    confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional two attack checks",
+        rolls={[x]={dice=66,general_morale_modifier=0},[z]={dice=66,general_morale_modifier=0}}}))
+    confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional attack fire",
+        rolls={church={fire=true,target_guid=y,dice=11}}}))
+    confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional building fire",
+        rolls={church={fire=true,target_guid=x,dice=11}}}))
+    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional special building exchange",map=churchMap})
+    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    local g=ex.result.exchange.melee_groups[1]
+    assert(g.special_building and #g.attacker==2 and g.attacker[1].strength+g.attacker[2].strength==6 and g.defender[1].strength==6)
+    assert(ad.ruleUnits[x].strength+ad.ruleUnits[z].strength>6 and ad.ruleUnits[y].strength>6)
+    assert(g.attacker[1].actual_strength==ad.ruleUnits[order[1]].strength and g.attacker[2].actual_strength==ad.ruleUnits[order[2]].strength)
+    local die,wanted
+    wanted=strong and "DS" or "DD1"
+    for a1=1,6 do for b1=1,6 do local d1=a1*10+b1
+        local c=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},g,{dice=d1,dice_modifier=ex.result.exchange.group_modifiers.church,defense_shifts=0})
+        if c.code==wanted then die=d1 end
+    end end
+    assert(die,"actual grouped Church cell "..wanted)
+    confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional single combined odds",rolls={church={dice=die,commander_dice_modifier=0}}}))
+    confirm("Blue",LAB.presentAssaultGroupResults("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional attack results",
+        choices={},zones={},harassment_clear=true,map=churchMap}))
+    local result=LAB.presentAssaultGroupResults("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional building results",
+        choices={[y]={}},zones={},harassment_clear=true,map=churchMap})
+    assert(result.ok,result.reason);confirm("Red",result)
+    if strong then
+        assert(ad.ruleUnits[y].strength==0 and LAB.assaultStatus(id).stage=="surrender_removal")
+        o[y].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",y))
+        local adv={id=id,group_id="church",sequence=0,order={x,z},context_reviewed=true,evidence="fictional building initial advance only",zones={},charge_zone_clear=true,map=churchMap}
+        confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",adv))
+        adv.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",adv))
+        adv.sequence=2;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",adv))
+        assert(ad.positions[x]==targetHex and ad.positions[z]==targetHex)
+        adv.sequence=3;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",adv))
+        assert(ad.positions[z]==reserveContact and ad.positions[x]==targetHex)
+        adv.sequence=4;adv.momentum_die=6;assert(not LAB.presentAssaultMultiAdvance("Blue",adv).ok)
+        adv.momentum_die=nil;local stop=LAB.presentAssaultMultiAdvance("Blue",adv)
+        assert(stop.ok and stop.result.progress.no_momentum_reason=="16.9.3.4",stop.reason);confirm("Blue",stop)
+    else
+        assert(result.result.special_building_no_flinch[y] and #result.result.winning_groups==0)
+        assert(ad.positions[y]==targetHex and ad.ruleUnits[y].state=="disorder" and ad.positions[x]==firstContact and ad.positions[z]==reserveContact)
+    end
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[x].in_assault and not ad.ruleUnits[z].in_assault)
+end
+churchGroup("group-church-DD1",false)
+churchGroup("group-church-DS",true)
+print("PASS special-building second round two separate attacker stacks, six shared melee points, DD no flinch, DS initial entry without momentum")
