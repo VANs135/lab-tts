@@ -345,11 +345,18 @@ function M.recipeWithArtillery(api,panel,spec)
     local out=prepared.spec
     local targets={}
     for _,target in ipairs(out.targets) do local st=panel:unitState(target.guid);targets[st.hex]=target.guid end
-    local usedTargets,gunByGuid={},{}
-    for _,shooter in ipairs(infantry) do usedTargets[shooter.target_hex]=true end
+    local usedTargets,gunByGuid,allByGuid,infantryPrepared={},{},{},{}
+    for _,shooter in ipairs(infantry) do
+        if allByGuid[shooter.guid] then return fail("duplicate_shooter_declaration",shooter.guid) end
+        allByGuid[shooter.guid]=shooter
+        local leader=type(shooter.stack)=="table" and shooter.stack[1] or true
+        if usedTargets[shooter.target_hex] and usedTargets[shooter.target_hex]~=leader then return fail("unresolved_mixed_artillery_target") end
+        usedTargets[shooter.target_hex]=leader
+    end
+    for _,shooter in ipairs(out.shooters) do infantryPrepared[shooter.guid]=shooter end
     for _,d in ipairs(guns) do
-        if gunByGuid[d.guid] then return fail("duplicate_artillery_declaration",d.guid) end
-        gunByGuid[d.guid]=d
+        if allByGuid[d.guid] then return fail("duplicate_artillery_declaration",d.guid) end
+        gunByGuid[d.guid]=d;allByGuid[d.guid]=d
     end
     for _,d in ipairs(guns) do
         local group=d.stack
@@ -365,17 +372,23 @@ function M.recipeWithArtillery(api,panel,spec)
             local terrain=map and map.terrain(st.hex)
             if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then return fail("artillery_stack_ordinary_terrain_required") end
             local chart=api.table("moscowa.stacking")
-            local row=find(chart,function(r)return r.unit_type=="炮兵^4"end)
+            local mixed=not gunByGuid[group[#group]]
+            if mixed and (#group~=2 or group[1]~=d.guid or not infantryPrepared[group[2]]
+                or not panel.adapter.coords.adjacent(st.hex,d.target_hex,panel.adapter.grid)) then
+                return fail("adjacent_mixed_stack_top_gun_required")
+            end
+            local row=find(chart,function(r)return r.unit_type==(mixed and "步兵" or "炮兵^4")end)
             local cell=row and row.cells and row.cells["平地、耕地、城镇、果园、灌木"]
-            local max=type(cell)=="string" and tonumber(cell:match("或(%d+)点架设炮兵"))
+            local max=type(cell)=="string" and tonumber(cell:match(mixed and "或(%d+)点纵队" or "或(%d+)点架设炮兵"))
             if not proof(chart) or not max or not api.stacking then return fail("proofread_artillery_stack_capacity_missing") end
             local seen,units={},{}
             for _,guid in ipairs(group) do
-                local u=panel:unitState(guid);local decl=gunByGuid[guid]
+                local u=panel:unitState(guid);local decl=allByGuid[guid]
                 if seen[guid] or not u or not decl or type(decl.stack)~="table" or #decl.stack~=#group
                     or decl.stack_order_reviewed~=true or decl.stack_evidence~=d.stack_evidence
                     or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
-                    or u.artillery_state~="deployed" or u.state~="good" or decl.target_hex~=d.target_hex
+                    or (gunByGuid[guid] and u.artillery_state~="deployed") or (not mixed and not gunByGuid[guid])
+                    or u.state~="good" or decl.target_hex~=d.target_hex
                     or decl.facing~=d.facing or decl.direction~=d.direction or decl.ricochet then return fail("artillery_stack_declaration_mismatch",guid) end
                 for n,id in ipairs(group) do if decl.stack[n]~=id then return fail("artillery_stack_order_conflict",guid) end end
                 seen[guid]=true;local rec=copy(u);rec.id=guid;units[#units+1]=rec
@@ -383,6 +396,15 @@ function M.recipeWithArtillery(api,panel,spec)
             if not seen[d.guid] then return fail("artillery_stack_missing_member",d.guid) end
             local checked=api.stacking.checkStack({units=units,terrain=terrain.terrain,chart={terrains={[terrain.terrain]={max_points=max}}}})
             if checked.status~="ok" then return fail("illegal_artillery_stack",checked) end
+            if mixed then
+                local inf=infantryPrepared[group[2]]
+                local doc=api.table("anxxx.fire_value")
+                local caprow=find(doc,function(row)return row.formation=="步兵横队(12.6.5)"end)
+                local cap=caprow and type(caprow.value)=="string" and tonumber(caprow.value:match("^至多(%d+)点"))
+                if not cap or cap<=st.strength then return fail("mixed_stack_infantry_firing_points_missing") end
+                inf.firing_points=math.min(inf.firing_points,cap-st.strength)
+                if inf.firing_points<=0 then return fail("mixed_stack_no_infantry_firing_points") end
+            end
         end
         local preparedGun
         if d.ricochet then
