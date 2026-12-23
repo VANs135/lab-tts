@@ -101,6 +101,7 @@ function M.declare(api,panel,player,spec)
     if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
+local multiAdvanceProgress
 local function declaration(panel,id)
     local d=panel.ruleReceipts[key(id,"declare")]
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
@@ -108,14 +109,18 @@ local function declaration(panel,id)
     local applied=panel.ruleReceipts[roundKey(id,"outcome",phaseRound(panel,id))] or panel.ruleReceipts[key(id,"outcome")]
     local surrendered=applied and applied.result.surrender_guid
     local routed=applied and applied.result.rout_guid
+    local advance=multiAdvanceProgress(panel,id)
+    local momentumRemoval=advance and advance.progress and advance.progress.defender_eliminated
+    if momentumRemoval then surrendered=d.result.defender end
     local function valid(guid,st,flag)
+        if surrendered==guid or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
+            local position=st and (bound(panel,guid,st) or (momentumRemoval and guid==d.result.defender and panel.adapter.positions[guid]==st.hex))
+            return st and st.strength==0 and st.points==0 and st[flag]==false
+                and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and position)
+        end
         if routed==guid or (applied and applied.result.routed_guids and applied.result.routed_guids[guid]) then
             return st and st.strength>0 and st.points==st.strength and st.state=="pgd" and st.formation=="pgd"
                 and st[flag]==true and bound(panel,guid,st)
-        end
-        if surrendered==guid or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
-            return st and st.strength==0 and st.points==0 and st[flag]==false
-                and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and bound(panel,guid,st))
         end
         local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
         local positioned=st and (staged and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st))
@@ -189,7 +194,7 @@ end
 -- are separately committed physical moves. A pending reaction may be resolved
 -- only against its original proposal, never by editing the earlier outcome.
 local positionSnapshot
-local function multiAdvanceProgress(panel,id)
+multiAdvanceProgress=function(panel,id)
     local plan=panel.ruleReceipts[key(id,"multi-advance-plan")]
     if not plan then return nil end
     local latest=plan
@@ -250,7 +255,21 @@ function M.status(api,panel,id)
             local pending=panel.ruleReceipts[nextId]
             if not pending then
                 local now=positionSnapshot(panel)
-                if not now or not equal(now,staged.latest.postExpected) then return fail("multi-advance board changed") end
+                local expected=copy(staged.latest.postExpected)
+                if progress.defender_eliminated and b.removed then
+                    local removal=panel.ruleReceipts["eliminate-"..d.result.defender]
+                    -- If the last progress receipt was recorded after removal,
+                    -- its board is already free of the defender.
+                    if expected[d.result.defender] then
+                        if not removal or removal.kind~="elimination" or not equal(removal.expected[d.result.defender],expected[d.result.defender])
+                            or not equal(removal.postExpected[d.result.defender],b) then return fail("momentum elimination receipt missing") end
+                        expected[d.result.defender]=nil
+                    elseif not removal or not equal(removal.postExpected[d.result.defender],b) then return fail("momentum elimination receipt changed") end
+                end
+                if not now or not equal(now,expected) then return fail("multi-advance board changed") end
+                if progress.defender_eliminated and not b.removed then
+                    return {ok=true,assault_id=id,round=2,stage="surrender_removal",guid=d.result.defender,multi_unit=true,participants=copy(participants)}
+                end
             elseif pending.used or pending.kind~="assault_advance_proposal" then return fail("multi-advance proposal invalid") end
             for _,guid in ipairs(participants.attacker) do
                 local st=panel:unitState(guid)
@@ -1531,7 +1550,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong multi-advance player") end
     local id=key(spec.id,spec.sequence==0 and "multi-advance-plan" or "multi-advance-step-"..spec.sequence)
     local request={id=spec.id,sequence=spec.sequence,context_reviewed=true,evidence=spec.evidence,order=copy(spec.order),
-        zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path)}
+        zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path),momentum_facing=copy(spec.momentum_facing)}
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.stage~="multi_advance_pending" or not status.multi_unit then return fail("multi-advance not pending",status) end
@@ -1546,7 +1565,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local patches,moves,consumed={},{},{}
     local label
     if not staged then
-        if spec.sequence~=0 or #spec.order~=#participants.attacker or spec.momentum_die~=nil or spec.momentum_path~=nil then return fail("first confirm entry order only") end
+        if spec.sequence~=0 or #spec.order~=#participants.attacker or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("first confirm entry order only") end
         local seen={};origins={}
         for _,guid in ipairs(spec.order) do
             local found=false;for _,wanted in ipairs(participants.attacker) do if wanted==guid then found=true end end
@@ -1566,9 +1585,14 @@ function M.presentMultiAdvance(api,panel,player,spec)
         if spec.sequence~=staged.next_sequence or not equal(spec.order,staged.plan.request.order)
             or not equal(spec.zones,staged.plan.request.zones) then return fail("multi-advance order, zones or sequence changed") end
         progress=staged.progress;origins=staged.plan.result.origins
-        local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("invalid multi-advance influence sources") end
+        local effectiveZones={}
+        for _,z in ipairs(spec.zones) do
+            local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
+            if not (b.removed and source==d.result.defender) then effectiveZones[#effectiveZones+1]=z end
+        end
+        local zones=zonesFor(panel,a,effectiveZones);if not zones then return fail("invalid multi-advance influence sources") end
         local function influence(hex)
-            for _,z in ipairs(zones) do if z.hex==hex then return true end end
+            for _,z in ipairs(zones) do if z.hex==hex and not (progress.defender_eliminated and z.unit.id==d.result.defender) then return true end end
             return false
         end
         local function unitsAt(hex,excluding)
@@ -1591,24 +1615,55 @@ function M.presentMultiAdvance(api,panel,player,spec)
             if checked.status=="violation" then return false,checked.reason end
             return nil,checked.reason
         end
-        local function move(guids,from,to,kind)
+        local function move(guids,from,to,kind,turn)
             if not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) then return fail("multi-advance step not adjacent") end
             local first=expected[guids[1]]
             local ctx=api.title_movement.retreatContext(api,map,first);if not ctx.ok then return ctx end
+            local facingPatch
+            local dirs={"E","SE","SW","W","NW","NE"}
+            local function canonicalFacing(st,edge)
+                if type(turn)~="table" then return nil end
+                local faces={}
+                if st.formation=="column" then
+                    if not token(turn.edge) then return nil end
+                    for index,dir in ipairs(dirs) do if dir==turn.edge then
+                        faces={edge=dir,front={dirs[(index+4)%6+1],dir,dirs[index%6+1]},
+                            flank={dirs[(index+3)%6+1],dirs[(index+1)%6+1]},rear={dirs[(index+2)%6+1]}}
+                    end end
+                elseif st.formation=="line" and list(turn.edges) and #turn.edges==2 then
+                    for index,dir in ipairs(dirs) do
+                        local second=dirs[index%6+1]
+                        if (turn.edges[1]==dir and turn.edges[2]==second) or (turn.edges[2]==dir and turn.edges[1]==second) then
+                            faces={edges={dir,second},front={dir,second},flank={dirs[(index+4)%6+1],dirs[(index+1)%6+1]},
+                                rear={dirs[(index+2)%6+1],dirs[(index+3)%6+1]}}
+                        end
+                    end
+                end
+                if api.formation.checkFacing({formation=st.formation,facing=faces}).status~="ok"
+                    or api.move.edgeRelation(faces,edge)~="front" then return nil end
+                return faces
+            end
             for _,guid in ipairs(guids) do
                 local st=expected[guid]
                 if not ordinary(st) or st.state~="disorder" or st.hex~=from then return fail("multi-advance mover changed",guid) end
-                local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=st,from=from,to=to,voluntary=false})
                 local edge=api.move.edgeInfo(ctx.map,from,to)
-                if cost.status~="ok" or not edge or (kind~="displacement" and api.move.edgeRelation(st.facing,edge.side)~="front") then
-                    return fail("multi-advance edge or facing pending",guid)
-                end
+                if not edge then return fail("multi-advance edge unverified",guid) end
+                local mover=copy(st)
+                if kind~="displacement" and api.move.edgeRelation(st.facing,edge.side)~="front" then
+                    if kind~="momentum" then return fail("initial advance requires verified original front",guid) end
+                    local face=canonicalFacing(st,edge.side)
+                    if not face or (facingPatch and not equal(facingPatch,face)) then return fail("momentum needs player-selected legal facing",guid) end
+                    facingPatch=face;mover.facing=face
+                elseif turn~=nil then return fail("unnecessary momentum facing change",guid) end
+                local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=mover,from=from,to=to,voluntary=false})
+                if cost.status~="ok" then return fail("multi-advance edge or facing pending",guid) end
             end
             local proposal=id.."-proposal"
             local record=panel.ruleReceipts[proposal]
             local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
             local op=api.opportunity.check({action="leave",from=from,to=to,zones=zones,mover=mover})
             if op.status~="ok" or op.opportunity_reactions then return fail("multi-advance cavalry reaction pending",op) end
+            if facingPatch and op.opportunity_fire then return fail("momentum turn with opportunity fire needs separate facing resolver",op) end
             if record then
                 if not equal(record.request,request) or record.guid~=guids[1] or record.result.from~=from or record.result.to~=to then
                     return fail("multi-advance opportunity proposal conflict")
@@ -1640,13 +1695,13 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 return {ok=true,action_id=proposal,result=pending,panel=shown}
             end
             for _,guid in ipairs(guids) do
-                patches[#patches+1]={guid=guid,hex=to,state="disorder"}
+                patches[#patches+1]={guid=guid,hex=to,state="disorder",facing=facingPatch and copy(facingPatch) or nil}
                 moves[guid]={from=from,to=to}
             end
             return nil
         end
         if progress.entered<#spec.order then
-            if spec.momentum_die~=nil or spec.momentum_path~=nil then return fail("complete initial entries before momentum") end
+            if spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("complete initial entries before momentum") end
             local guid=spec.order[progress.entered+1]
             local stop=move({guid},origins[guid],target,"entry");if stop then return stop end
             progress.entered=progress.entered+1
@@ -1662,7 +1717,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local legal,why=verifyStack(units,progress.current)
             if legal==nil then return fail("retained stack not verified",why) end
             if not legal then
-                if #retained<2 or progress.momentum_steps>0 or spec.momentum_die~=nil or spec.momentum_path~=nil then return fail("stack capacity requires prior displacement",why) end
+                if #retained<2 or progress.momentum_steps>0 or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("stack capacity requires prior displacement",why) end
                 local guid=retained[#retained]
                 if #unitsAt(origins[guid])>0 then return fail("displacement origin occupied; dedicated resolver pending",guid) end
                 local stop=move({guid},target,origins[guid],"displacement");if stop then return stop end
@@ -1684,33 +1739,64 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     end
                     if spaces==nil then return fail("momentum table cell missing") end
                     progress.momentum_die=die;progress.momentum_spaces=spaces
+                    if b.removed and spaces>0 and spec.momentum_path~=nil then
+                        if not list(spec.momentum_path) or #spec.momentum_path~=spaces then return fail("free-direction path must supply every remaining step") end
+                        progress.free_path=copy(spec.momentum_path);progress.free_start=0
+                    elseif spec.momentum_path~=nil then return fail("free direction only after all defenders removed") end
                     if spaces==0 then progress.complete=true end
                     label="锁定共同堆叠突击冲力骰"
                 elseif spec.momentum_die~=nil and spec.momentum_die~=progress.momentum_die then return fail("momentum die already locked")
                 elseif progress.momentum_steps>=progress.momentum_spaces then progress.complete=true;label="突击冲力完成"
                 else
-                    local retreat=outcome.result.path
-                    local nextHex=retreat and retreat.path[progress.momentum_steps+2]
-                    if not nextHex then return fail("free-direction momentum requires dedicated resolver") end
-                    if nextHex==b.hex or b.strength<=1 then return fail("momentum contact/elimination requires dedicated resolver") end
-                    local occupants=unitsAt(nextHex)
-                    if #occupants>0 then
-                        local combined=copy(units);for _,st in ipairs(occupants) do combined[#combined+1]=st end
-                        local can,reason=verifyStack(combined,nextHex)
-                        if can==nil then return fail("momentum destination unresolved",reason) end
-                        if can then return fail("momentum joining existing stack requires dedicated resolver") end
-                        progress.complete=true;label="冲力在堆叠违规前停止"
+                    local free=b.removed==true
+                    if free and not progress.free_path then
+                        local remain=progress.momentum_spaces-progress.momentum_steps
+                        if not list(spec.momentum_path) or #spec.momentum_path~=remain then return fail("choose complete free-direction path after defender removal") end
+                        progress.free_path=copy(spec.momentum_path);progress.free_start=progress.momentum_steps
+                        label="锁定全灭后自由方向冲力路径"
                     else
-                        local stop=move(retained,progress.current,nextHex,"momentum");if stop then return stop end
-                        local current=expected[d.result.defender]
-                        if not current or current.strength<=1 then return fail("momentum target strength changed") end
-                        local alloc=api.casualty.allocate({event=id,cause="involuntary_move",losses=1,
-                            stack={{id=d.result.defender,kind="infantry",strength=current.strength,base=current.base,echelon=current.echelon,morale=current.morale}}})
-                        if alloc.status~="ok" or alloc.applied~=1 then return fail("momentum casualty allocation unresolved",alloc) end
-                        patches[#patches+1]={guid=d.result.defender,strength=current.strength-1}
-                        progress.momentum_steps=progress.momentum_steps+1;progress.current=nextHex
-                        if progress.momentum_steps>=progress.momentum_spaces or influence(nextHex) then progress.complete=true end
-                        label="落实共同堆叠冲力及单次守方损失"
+                        if spec.momentum_path~=nil and (not free or not equal(spec.momentum_path,progress.free_path)) then return fail("momentum path already locked") end
+                        local retreat=outcome.result.path
+                        local nextHex=free and progress.free_path[progress.momentum_steps-progress.free_start+1]
+                            or retreat and retreat.path[progress.momentum_steps+2]
+                        if not nextHex then return fail("momentum path missing") end
+                        local terminal=not free and nextHex==b.hex
+                        local occupants=unitsAt(nextHex)
+                        local stopReason
+                        if terminal and b.strength>1 then stopReason="13.1.4 活敌占格"
+                        elseif terminal and #occupants~=1 then return fail("terminal momentum occupied by additional counters")
+                        elseif not terminal and #occupants>0 then
+                            for _,st in ipairs(occupants) do if st.side~=a.side then stopReason="13.1.4 活敌占格" end end
+                            if not stopReason then
+                                local combined=copy(units);for _,st in ipairs(occupants) do combined[#combined+1]=st end
+                                local can,reason=verifyStack(combined,nextHex)
+                                if can==nil then return fail("momentum destination unresolved",reason) end
+                                if not can then stopReason=reason end
+                            end
+                        end
+                        if stopReason then
+                            progress.complete=true;progress.stop_reason=stopReason;label="冲力到达合法上限"
+                        else
+                            local visited=progress.visited or {[target]=true}
+                            if visited[nextHex] then return fail("momentum path may not revisit a hex") end
+                            local stop=move(retained,progress.current,nextHex,"momentum",spec.momentum_facing);if stop then return stop end
+                            if not free then
+                                local current=expected[d.result.defender]
+                                if not current or current.strength<=0 then return fail("momentum target strength changed") end
+                                local alloc=api.casualty.allocate({event=id,cause="involuntary_move",losses=1,
+                                    stack={{id=d.result.defender,kind="infantry",strength=current.strength,base=current.base,echelon=current.echelon,morale=current.morale}}})
+                                if alloc.status~="ok" or alloc.applied~=1 then return fail("momentum casualty allocation unresolved",alloc) end
+                                local patch={guid=d.result.defender,strength=current.strength-1}
+                                if patch.strength==0 then
+                                    patch.assault_target=false;progress.defender_eliminated=true
+                                    table.insert(patches,1,patch) -- zero the defender before physically occupying a terminal hex
+                                else patches[#patches+1]=patch end
+                            end
+                            progress.momentum_steps=progress.momentum_steps+1;progress.current=nextHex
+                            visited[nextHex]=true;progress.visited=visited
+                            if progress.momentum_steps>=progress.momentum_spaces or influence(nextHex) then progress.complete=true end
+                            label=free and "落实全灭后自由方向冲力" or "落实共同堆叠冲力及单次守方损失"
+                        end
                     end
                 end
             end
