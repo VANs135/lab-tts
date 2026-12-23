@@ -494,6 +494,7 @@ local combined=secondEx.result.exchange.results[1].resolution
 assert(#combined.shooters==2 and combined.firepower==32)
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
+local multiSaved=onSave()
 local secondBlank
 for t=1,6 do for o=1,6 do
     local dice=t*10+o
@@ -509,12 +510,10 @@ assert(LAB.assaultStatus(ma).stage=="cleanup")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ma}))
 assert(LAB.assaultStatus(ma).stage=="complete" and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uy].assault_target)
 print("PASS actual attacker reserve and full second round two frontal attackers vs one defender, combined 32 fire, odds not fire-fight, blank cleanup")
--- Undo the second-round closeout to replay a different fictional table cell
+-- Reload the pre-melee fictional checkpoint to exercise a different table cell
 -- as a separate test. Two losing stacks leave different ZOI hexes; each
 -- must take its own 10.5 loss and neither may be omitted or jointly pooled.
-assert(p:undoLast().ok and LAB.assaultStatus(ma).stage=="cleanup")
-assert(p:undoLast().ok and LAB.assaultStatus(ma).stage=="apply_results")
-assert(p:undoLast().ok and LAB.assaultStatus(ma).stage=="melee")
+assert(onLoad(multiSaved).ok and LAB.assaultStatus(ma).stage=="melee")
 local adDie
 for t=1,6 do for o=1,6 do
     local dice=t*10+o
