@@ -537,17 +537,63 @@ function M.presentCasualtyMorale(morale,panel,player,spec)
     if not shown.ok then return shown end
     return {ok=true,result=copy(result),action_id=action.id,panel=shown}
 end
+-- 19.17／19.18／19.19：反应窗口按反应方各出一份决定收据 <proposal>-decided。
+-- 任一反应冲锋或机会冲锋都会中断原动作（19.17.3／19.18.3），反应移动与放弃不中断。
+local REACTION_CANCELS={reaction_charge=true,opportunity_charge=true}
+local function reactionDecisions(panel,op,ids)
+    local proposals=op.reaction_proposals
+    if type(proposals)~="table" or #proposals==0 then return nil,"reaction proposals missing" end
+    local cancel
+    for _,pid in ipairs(proposals) do
+        if not token(pid) then return nil,"reaction proposal id missing" end
+        local rec=panel.ruleReceipts[pid.."-decided"]
+        if not rec then return nil,"cavalry reaction not decided" end
+        if rec.kind~="cavalry_reaction_decision" then return nil,"cavalry reaction receipt kind invalid" end
+        if rec.proposal_id~=pid then return nil,"cavalry reaction proposal mismatch" end
+        if not token(rec.decision) then return nil,"cavalry reaction decision missing" end
+        local moved=rec.postExpected or rec.expected
+        if type(moved)~="table" then return nil,"cavalry reaction board missing" end
+        for guid,state in pairs(moved) do
+            local cur=panel:unitState(guid)
+            if cur and type(state.hex)=="string" and cur.hex~=state.hex then
+                return nil,"cavalry reaction board changed"
+            end
+        end
+        ids[#ids+1]=pid.."-decided"
+        if REACTION_CANCELS[rec.decision] then
+            cancel=cancel or {decision=rec.decision,proposal=pid,rider=rec.result and rec.result.rider}
+        end
+    end
+    return {ids=ids,cancel=cancel}
+end
 function M.receipt(panel,step,plan)
     if not token(step.actionId) then return fail("invalid movement ID") end
     if plan.special then
         local record=plan.special.record
         local proposalId=plan.special.proposal_id
-        if not equal(record.position_snapshot,panel.adapter.positions) then
+        local op=plan.opportunity
+        if op.opportunity_reactions then
+            -- 反应会移动第三方单位，位置一致性交由各 <proposal>-decided 的棋盘快照校验；此处只要求被移动单位仍在原格。
+            local start=record.expected and record.expected[step.guid]
+            local cur=panel:unitState(step.guid)
+            if not start or not cur or start.hex~=cur.hex then
+                return fail("special movement proposal position changed")
+            end
+        elseif not equal(record.position_snapshot,panel.adapter.positions) then
             return fail("special movement proposal position changed")
         end
-        local op=plan.opportunity
         local ids={proposalId}
-        if op.opportunity_reactions then return fail("cavalry reaction pending") end
+        if op.opportunity_reactions then
+            local decided,why=reactionDecisions(panel,op,ids)
+            if not decided then return fail(why) end
+            local resolution={actionId=step.actionId,step=step.step,from=step.from,to=step.to,
+                completed=decided.cancel==nil,allow_move=decided.cancel==nil,evidence=table.concat(ids,",")}
+            if decided.cancel then
+                resolution.cancelled=decided.cancel.decision
+                resolution.reaction_rider=decided.cancel.rider
+            end
+            return {ok=true,ids=ids,resolution=resolution}
+        end
         if op.opportunity_fire then
             local opId=id(step,"opportunity")
             local rec=panel.ruleReceipts[opId]
@@ -620,7 +666,17 @@ function M.receipt(panel,step,plan)
         elseif not currentMatch(panel,morale) then return fail("leave-zone morale snapshot changed") end
         ids[#ids+1]=moraleId
     end
-    if plan.opportunity.opportunity_reactions then return fail("cavalry reaction pending") end
+    if plan.opportunity.opportunity_reactions then
+        local decided,why=reactionDecisions(panel,plan.opportunity,ids)
+        if not decided then return fail(why) end
+        local resolution={actionId=step.actionId,step=step.step,from=step.from,to=step.to,
+            completed=decided.cancel==nil,allow_move=decided.cancel==nil,evidence=table.concat(ids,",")}
+        if decided.cancel then
+            resolution.cancelled=decided.cancel.decision
+            resolution.reaction_rider=decided.cancel.rider
+        end
+        return {ok=true,ids=ids,resolution=resolution}
+    end
     if plan.opportunity.opportunity_fire then
         if not sameRule(op,step,plan) then return fail("defending opportunity decision pending") end
         if op.kind=="opportunity_shot" then

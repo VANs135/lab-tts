@@ -1005,7 +1005,54 @@ end
 local function opportunityResolver(api,panel,spec,rider,guid,ctx,request,proposalId,kind,state)
     local function resolve(checked,from,to)
         if checked.opportunity_reactions then
-            return fail("cavalry post-move opportunity reactions require dedicated resolver")
+            -- 19.17／19.18／19.19：每个反应方各出一份决定收据 <proposal>-<side>-decided。
+            local pids,seen={},{}
+            for _,source in ipairs(checked.reaction_sources or {}) do
+                if not token(source.side) or source.side==rider.side then
+                    return fail("charge reaction source side invalid",source)
+                end
+                if not seen[source.side] then
+                    seen[source.side]=true
+                    pids[#pids+1]=proposalId.."-"..source.side
+                end
+            end
+            if #pids==0 then return fail("charge opportunity sources missing") end
+            local record=panel.ruleReceipts[proposalId]
+            if record then
+                if record.kind~=kind or record.guid~=guid or not record.result
+                    or record.result.from~=from or record.result.to~=to then
+                    return fail("charge opportunity proposal conflict")
+                end
+                local step={actionId=proposalId,step=1,guid=guid,from=from,to=to,side=rider.side}
+                local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,
+                    morale_checks={},special={proposal_id=proposalId,record=record}})
+                if not res.ok then return fail("charge post-move reaction resolution pending",res) end
+                if res.resolution and res.resolution.allow_move==false then
+                    state.canceled={proposal_id=proposalId,res=res}
+                    return fail("charge post-move cancelled by reaction charge",res)
+                end
+                for _,rid in ipairs(res.ids or {}) do state.consumed[#state.consumed+1]=rid end
+                if api.reactionFlow.consume then api.reactionFlow.consume(panel,res.ids or {}) end
+                return nil
+            end
+            if spec.propose_opportunity~=true then return fail("charge post-move reaction proposal pending") end
+            if type(ctx.expected)~="table" then return fail("complete charge board snapshot required") end
+            local opportunity=copy(checked)
+            opportunity.reaction_proposals=pids
+            local pending={status="pending",from=from,to=to,opportunity=opportunity,reaction=true,
+                mover_side=rider.side,mover_guid=guid,formation=rider.formation,
+                mover_state=rider.state or state.state,reaction_proposals=pids}
+            local action=panel.session.newAction({id=proposalId,step=kind,side=rider.side,
+                options={{id="reaction_charge",label="反应冲锋（19.17）"},
+                    {id="opportunity_charge",label="机会冲锋（19.18）"},
+                    {id="reaction_move",label="反应移动（19.19）"},
+                    {id="decline",label="放弃反应"}},
+                rule_commit={kind=kind,guid=guid,side=rider.side,request=copy(request),result=pending,
+                    expected=copy(ctx.expected),position_snapshot=copy(panel.adapter.positions)},
+                effects={log="拟骑兵移动 "..guid.." → "..to.."，等待敌方反应决定"}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            state.created={ok=true,action_id=proposalId,result=pending,panel=shown}
+            return fail("charge reaction proposal created")
         end
         if not checked.opportunity_fire then return nil end
         local record=panel.ruleReceipts[proposalId]
@@ -1321,5 +1368,190 @@ function M.presentFinish(api,panel,player,spec)
     local shown=panel:present(action)
     if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 19.17／19.18／19.19：反应方对「拟移动」提案作出的四种决定之一。
+-- 反应冲锋与机会冲锋必须先过士气检定（19.17.2／19.18.3）：未通过只是原地不动，不会混乱。
+local REACTION_DECISIONS={decline=true,reaction_charge=true,opportunity_charge=true,reaction_move=true}
+local NEXT_READINESS={ready="fatigued",fatigued="exhausted"}
+
+local function reactionLedger(panel,proposalId)
+    local attempts,taken={},false
+    for _,rec in pairs(panel.ruleReceipts or {}) do
+        if rec.kind=="cavalry_reaction_decision" and type(rec.proposal_id)=="string"
+            and rec.proposal_id:sub(1,#proposalId+1)==proposalId.."-" and type(rec.guid)=="string" then
+            attempts[rec.proposal_id.."|"..rec.guid]=true
+            if rec.decision=="reaction_charge" or rec.decision=="opportunity_charge" then taken=true end
+        end
+    end
+    return attempts,taken
+end
+
+local function movedBoard(expected,moves)
+    local out={}
+    for guid,state in pairs(expected) do
+        local item=copy(state)
+        if moves[guid] then item.hex=moves[guid].to end
+        out[guid]=item
+    end
+    return out
+end
+
+function M.presentReactionDecision(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.proposal) or not token(spec.guid)
+        or not token(spec.decision) or not REACTION_DECISIONS[spec.decision]
+        or spec.context_reviewed~=true or not token(spec.evidence) then
+        return fail("reviewed cavalry reaction decision required")
+    end
+    local proposal=panel.ruleReceipts[spec.proposal]
+    if not proposal or type(proposal.result)~="table" or type(proposal.result.opportunity)~="table"
+        or proposal.result.opportunity.opportunity_reactions~=true then return fail("cavalry reaction proposal required") end
+    local opportunity=proposal.result.opportunity
+    local rider=panel:unitState(spec.guid)
+    if not rider or (rider.arm or rider.kind)~="cavalry" then return fail("reaction rider must be cavalry") end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong reaction player") end
+    local pid=spec.proposal.."-"..rider.side
+    local listed=false
+    for _,candidate in ipairs(opportunity.reaction_proposals or {}) do if candidate==pid then listed=true end end
+    if not listed then return fail("reaction proposal for this side missing") end
+    local decisionId=pid.."-decided"
+    local request={proposal=pid,guid=spec.guid,decision=spec.decision,dice=spec.dice,context_reviewed=true,evidence=spec.evidence}
+    local current=panel.current and panel.current.action
+    local prior=panel.ruleReceipts[decisionId] or (current and current.id==decisionId and current.rule_commit)
+    if prior and type(prior.request)=="table" and not equal(prior.request,request) then
+        -- 同一提案同一反应方只能有一次决定，改主意不得覆盖既有决定。
+        return fail("reaction already decided")
+    end
+    local duplicate=existing(panel,decisionId,request,player,rider.side)
+    if duplicate then return duplicate end
+    if panel.ruleReceipts[decisionId] then return fail("reaction already decided") end
+    local moverGuid=proposal.result.mover_guid
+    local mover=moverGuid and panel:unitState(moverGuid)
+    if not mover or not token(proposal.result.mover_side) or mover.side~=proposal.result.mover_side
+        or mover.hex~=proposal.result.from then return fail("reaction mover changed") end
+    local expected=board(panel)
+    if not expected or not expected[spec.guid] or expected[spec.guid].hex~=rider.hex then
+        return fail("complete reaction occupancy required")
+    end
+    if spec.decision~="decline" and spec.depth==nil then return fail("reaction trigger depth required") end
+    local attempts,taken=reactionLedger(panel,spec.proposal)
+    local decision=spec.decision
+    local trigger={kind=spec.trigger_kind or (decision=="reaction_charge" and "charge_move" or "leave_attempt"),
+        mover={id=moverGuid,kind=mover.arm or mover.kind,side=mover.side,hex=mover.hex},
+        zone={hex=mover.hex,depth=spec.depth},voluntary=spec.voluntary,adjacent_intent=spec.adjacent_intent}
+    local function place(guid,from,to,steps)
+        if not token(to) then return nil,"reaction destination required" end
+        local route=panel.adapter.coords.route(from,to,panel.adapter.grid)
+        if not route.ok then return nil,"reaction destination unreachable" end
+        if steps and route.steps~=steps then return nil,"reaction destination wrong distance" end
+        for other,state in pairs(expected) do
+            if other~=guid and state.hex==to then return nil,"reaction destination occupied" end
+        end
+        return to
+    end
+    local function moraleFor(cause)
+        if spec.dice==nil then return nil,"reaction morale dice required" end
+        if not list(spec.modifiers) then return nil,"reviewed reaction morale modifiers required" end
+        local event=api.morale.newEvent({id=decisionId,cause=cause})
+        local known={}
+        for _,mod in ipairs(spec.modifiers) do
+            if type(mod)~="table" or not token(mod.source) or known[mod.source] then
+                return nil,"invalid or repeated reaction morale modifier"
+            end
+            known[mod.source]=true
+            if not api.morale.addReason(event,{unit=spec.guid,source=mod.source,value=mod.value}).ok then
+                return nil,"invalid reaction morale modifier"
+            end
+        end
+        local morale=api.morale.resolve(event,{dice=spec.dice,stack={{id=spec.guid,morale=rider.morale,state=rider.state}}})
+        if morale.status~="ok" then return nil,"reaction morale unresolved",morale end
+        return morale
+    end
+    local unit=normalized(spec.guid,rider)
+    local core,morale,moves,patches,label={},nil,{},{},nil
+    if decision=="decline" then
+        if spec.dice~=nil then return fail("declared decline must not roll") end
+        core={status="ok",decision="decline"}
+        label="放弃反应"
+    elseif decision=="reaction_charge" then
+        local checked=api.cavalry.reactionCharge({rider=unit,trigger=trigger,contact=spec.contact,
+            participant=spec.participant,attempt_key=decisionId,attempts=attempts,
+            target_reaction_taken=taken,meeting=spec.meeting})
+        if checked.status~="ok" then return fail("reaction charge not qualified",checked) end
+        local rolled,problem,detail=moraleFor("reaction_charge")
+        if not rolled then return fail(problem,detail) end
+        morale=rolled
+        if rolled.results[1].outcome~="pass" then
+            -- 19.17.2：士气检定未通过只是原地不动，不会混乱。
+            decision="decline"
+            core={status="ok",decision="decline",reason="morale_failed",charge=checked}
+            label="反应冲锋士气未通过，原地不动"
+        else
+            local positions=spec.positions or {}
+            local riderHex,why=place(spec.guid,rider.hex,positions.rider,checked.rider_moves)
+            if not riderHex then return fail(why) end
+            local chargerHex,why2=place(moverGuid,mover.hex,positions.charger,checked.charger_moves)
+            if not chargerHex then return fail(why2) end
+            local next=checked.readiness_loss==1 and NEXT_READINESS[rider.readiness] or rider.readiness
+            if checked.readiness_loss==1 and not next then return fail("reaction readiness loss unresolved") end
+            core=checked
+            moves[spec.guid]={from=rider.hex,to=riderHex}
+            moves[moverGuid]={from=mover.hex,to=chargerHex}
+            patches={{guid=spec.guid,hex=riderHex,readiness=next,charge_active=true,charge_contact=true,charge_flipped=true},
+                {guid=moverGuid,hex=chargerHex,charge_contact=true}}
+            label="反应冲锋（19.17）"
+        end
+    elseif decision=="opportunity_charge" then
+        local checked=api.cavalry.opportunityCharge({rider=unit,trigger=trigger,rider_charging=spec.rider_charging,
+            target_square_attempt=spec.target_square_attempt,target_reform_attempt=spec.target_reform_attempt,
+            target_retreating=spec.target_retreating,reaction_move_chosen=false,
+            attempt_key=decisionId,attempts=attempts,target_reaction_taken=taken,move=spec.move})
+        if checked.status~="ok" then return fail("opportunity charge not qualified",checked) end
+        local rolled,problem,detail=moraleFor("opportunity_charge")
+        if not rolled then return fail(problem,detail) end
+        morale=rolled
+        if rolled.results[1].outcome~="pass" then
+            -- 19.18.3：士气检定未通过只是原地不动，不会混乱。
+            decision="decline"
+            core={status="ok",decision="decline",reason="morale_failed",charge=checked}
+            label="机会冲锋士气未通过，原地不动"
+        else
+            local next=checked.readiness_loss==1 and NEXT_READINESS[rider.readiness] or rider.readiness
+            if checked.readiness_loss==1 and not next then return fail("reaction readiness loss unresolved") end
+            core=checked
+            local riderHex=rider.hex
+            if checked.move_hexes==1 then
+                local placed,why=place(spec.guid,rider.hex,(spec.positions or {}).rider,1)
+                if not placed then return fail(why) end
+                riderHex=placed
+                moves[spec.guid]={from=rider.hex,to=placed}
+            end
+            patches={{guid=spec.guid,hex=riderHex,readiness=next,charge_active=true,charge_contact=true,charge_flipped=true},
+                {guid=moverGuid,charge_targeted=true}}
+            label="机会冲锋（19.18）"
+        end
+    else
+        local checked=api.cavalry.reactionMove({rider=unit,trigger=trigger,
+            enemy_cavalry_zoc=spec.enemy_cavalry_zoc,opportunity_charge_chosen=false,move=spec.move})
+        if checked.status~="ok" then return fail("reaction move not qualified",checked) end
+        local placed,why=place(spec.guid,rider.hex,(spec.positions or {}).rider)
+        if not placed then return fail(why) end
+        core=checked
+        moves[spec.guid]={from=rider.hex,to=placed}
+        patches={{guid=spec.guid,hex=placed,readiness=checked.ends_readiness}}
+        label="反应移动（19.19）"
+    end
+    local result={decision=decision,requested=spec.decision,core=core,morale=morale,
+        positions=spec.positions and copy(spec.positions) or nil,locks={mp_locked=core.target_mp_locked==true,
+        movement_stops=core.target_movement_stops==true}}
+    local receipt={kind="cavalry_reaction_decision",proposal_id=pid,guid=spec.guid,decision=decision,
+        request=request,result=result,expected=copy(expected),moves=moves,position_moves=moves,
+        postExpected=movedBoard(expected,moves),
+        position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=decisionId,step="cavalry_reaction_decision",side=rider.side,
+        options={{id="apply",label="落实反应决定："..label}},rule_commit=receipt,
+        effects={units=patches,log="骑兵反应 "..spec.guid.." "..label}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=decisionId,result=copy(result),panel=shown}
 end
 return M
