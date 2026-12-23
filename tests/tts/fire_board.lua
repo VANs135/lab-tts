@@ -114,23 +114,21 @@ assert(okSpec.ok, "plain designation converts")
 assert(#okSpec.spec.shooters == 1 and okSpec.spec.shooters[1].target_hex == "h2", "shooter keeps target hex")
 assert(#okSpec.spec.targets == 1 and okSpec.spec.targets[1].guid == "u-h2", "target resolved to unit guid")
 
--- 15.5.1：相邻敌军存在且该相邻格确实可射时，不能挑远处目标
+-- 15.5.1："若有可能"由玩家判定。玩家判定相邻格可射时不能挑远处目标
 local blocked = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
-    ctx({ adjacentEnemy = function() return true end, isLegalTarget = function() return true end }))
-assert(not blocked.ok and blocked.reason == "adjacent_target_required", "shootable adjacent enemy forces adjacent target")
+    ctx({ adjacentShootable = function() return true end }))
+assert(not blocked.ok and blocked.reason == "adjacent_target_required", "player-judged adjacent target forces adjacent")
 assert(board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }),
-    ctx({ adjacentEnemy = function() return true end, isLegalTarget = function() return true end })).ok,
-    "adjacent target still allowed")
+    ctx({ adjacentShootable = function() return true end })).ok, "adjacent target still allowed")
 
--- "若有可能"：相邻格不可射（射程/弧/LOS 不满足）时不强制相邻
-local noForce = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
-    ctx({ adjacentEnemy = function() return true end, isLegalTarget = function() return false end }))
-assert(noForce.ok, "unshootable adjacent enemy does not force adjacent target")
+-- 玩家判定相邻格打不到（射程/弧/LOS 不满足）时不强制相邻
+assert(board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
+    ctx({ adjacentShootable = function() return false end })).ok,
+    "player says adjacent hex is unshootable, distant target allowed")
 
--- 缺"相邻格是否可射"的判定时不强制，宁可少管也不误禁
-local unspecified = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
-    ctx({ adjacentEnemy = function() return true end }))
-assert(unspecified.ok, "missing legality check does not block the designation")
+-- 没有玩家判断时不干预（判定权在玩家）
+assert(board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }), ctx({})).ok,
+    "no player judgement does not block the designation")
 
 -- 15.4.1：射击环节一格只能被有意选一次，且跨方也约束
 local twice = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } }, RU = { { "r1", "h2" } } }), ctx({

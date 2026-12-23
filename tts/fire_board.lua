@@ -73,7 +73,7 @@ end
 
 -- 把面板快照转成 beginTitleFirePhase 的玩家层声明，并在此处落三条硬校验：
 --   15.4.1 射击环节一格只能被有意选为目标一次（炮兵签不适用）；
---   15.5.1 射程内有相邻敌格时必须打相邻格（炮兵签无此规定）；
+--   15.5.1 射程内有相邻敌格时必须打相邻格（炮兵签无此规定）；"是否有可能"由玩家判定
 --   18.5   同一格内的炮兵必须打同一目标。
 -- ctx: {id, finish_side, mode, resolveTarget(hex)->{guid,stack,...},
 --       resolveShooter(guid)->{hex}, adjacent(a,b), adjacentEnemy(hex),
@@ -112,12 +112,12 @@ function M.toPhaseSpec(payload, ctx)
                 return fail("same_hex_single_attack_required", { hex = shooter.hex })
             end
             sameHexTarget[shooter.hex] = shot.target
-            -- 15.5.1 例外：条文是"若有可能，所有单位都必须射击相邻单位"。因此只有
-            -- 相邻格确实构成合法目标（射程／射击弧／LOS 由调用方判定）时才强制相邻；
-            -- 缺该项判定时不强制，避免把"打不到的相邻敌军"当成禁止理由。
-            if mode ~= "chit" and ctx.adjacentEnemy and ctx.adjacentEnemy(shooter.hex, side) then
-                local adjacentIsShootable = ctx.isLegalTarget and ctx.isLegalTarget(shooter.hex, side, shot.target) == true
-                if adjacentIsShootable and not (ctx.adjacent and ctx.adjacent(shooter.hex, shot.target)) then
+            -- 15.5.1 例外："若有可能，所有单位都必须射击相邻单位"。相邻格能不能打
+            -- 要过射程、射击弧、LOS，这条判定归玩家（通规本就把 LOS 与目标选择交给
+            -- 玩家，shooting.lua 也写明不替玩家判）。所以这里只认玩家/调用方的判断：
+            -- ctx.adjacentShootable(hex, side) 为真才强制打相邻；没给判断就不干预。
+            if mode ~= "chit" and ctx.adjacentShootable and ctx.adjacentShootable(shooter.hex, side) then
+                if not (ctx.adjacent and ctx.adjacent(shooter.hex, shot.target)) then
                     return fail("adjacent_target_required", { shooter = shot.shooter })
                 end
             end
