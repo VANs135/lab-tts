@@ -465,6 +465,18 @@ return function(dice, night, policy, tts, bundle)
         return api.eliminationFlow.present(api.panelRuntime,player,guid)
     end
 
+    function api.presentCavalryCharge(player,spec)
+        return api.cavalryFlow.declareCharge(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryChargeMove(player,spec)
+        return api.cavalryFlow.presentChargeMove(api,api.panelRuntime,player,spec)
+    end
+    function api.cavalryChargeStatus(chargeId)
+        return api.cavalryFlow.chargeStatus(api,api.panelRuntime,chargeId)
+    end
+    function api.presentCavalryResist(player,spec)
+        return api.cavalryFlow.presentResist(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryComplete(player,spec)
         return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
     end

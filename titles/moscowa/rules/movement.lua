@@ -4,7 +4,7 @@ local terrainRows = {Clear="平地",Brush="灌木",Forest="森林、沼泽^3",Ma
     Orchard="果园、耕地、城镇",Cultivated="果园、耕地、城镇",Village="果园、耕地、城镇",
     Church="教堂、水车^3,4",Water="莫斯科河、水库、大坝",
     road="道路^5",path="小路^5"}
-local columns={infantry="步兵",artillery="炮兵",leader="将领",general="将领",
+local columns={infantry="步兵",cavalry="骑兵",artillery="炮兵",leader="将领",general="将领",
     skirmish_infantry="散兵状态、步兵连"}
 local open={Clear=true,Brush=true,Orchard=true,Cultivated=true,Village=true}
 local function missing(reason) return {ok=false,kind="missing",reason=reason} end
@@ -149,5 +149,34 @@ function M.retreatContext(api,map,unit)
         return M.cell(doc,label,"infantry",true)
     end
     return {ok=true,map=wrapped,chart={costs={infantry=costs},edge_costs=edgeCost}}
+end
+-- Ordinary single-counter charge: verified clear terrain and edge only.
+-- The cavalry core accepts integral MP; special terrain stays unresolved.
+function M.chargeStep(api,map,unit,from,to)
+    if not map or type(map.terrain)~="function" or type(map.crossing)~="function"
+        or not unit or (unit.arm or unit.kind)~="cavalry" or unit.formation~="line" then
+        return missing("ordinary_cavalry_charge_map_or_unit_missing")
+    end
+    local terrain=map.terrain(to)
+    if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
+        return missing("charge_special_terrain_requires_rule")
+    end
+    local edge=map.crossing(from,to)
+    if not edge or not edge.known or edge.river~=0 or edge.stream~=0 or edge.bridge~=0 or edge.ferry~=0
+        or type(edge.slope)~="number" or edge.slope<0 or edge.slope>2 then return missing("charge_edge_unverified") end
+    local doc=api.table("moscowa.movement")
+    local base=M.movementValue(doc,"Clear","cavalry")
+    if type(base)~="number" then return missing("charge_movement_cell_missing") end
+    local extra=0
+    if edge.slope>0 then
+        if edge.uphill==edge.downhill then return missing("charge_slope_direction_missing") end
+        local prefix=edge.slope==2 and "陡坡" or "斜坡"
+        local color=edge.slope==2 and "黑色" or "棕色"
+        extra=M.cell(doc,prefix..(edge.uphill and "上行" or "下行").."格子边（"..color.."）^6","cavalry",true)
+        if type(extra)~="number" then return missing("charge_slope_cost_missing") end
+    end
+    local cost=base+extra
+    if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
+    return {ok=true,cost=cost}
 end
 return M
