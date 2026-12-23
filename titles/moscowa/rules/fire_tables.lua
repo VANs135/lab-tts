@@ -70,7 +70,9 @@ function M.defense(doc)
     local col=find(doc,function(r)return r.group=="步兵" and r.formation=="纵队"end)
     if not line or not col then return fail("proofread_fire_defense_missing")end
     local mixed=find(doc,function(r)return r.group=="炮兵" and r.formation=="伴随步兵"end)
+    local gun=find(doc,function(r)return r.group=="炮兵" and r.formation=="架设状态"end)
     local rows={["infantry|line"]={cells={}},["infantry|column"]={cells={}}}
+    if gun then rows["artillery|line"]={cells={}};rows["artillery|column"]={cells={}} end
     if mixed then rows["infantry+artillery|line"]={cells={}};rows["infantry+artillery|column"]={cells={}} end
     for code,label in pairs(terrainCols)do
         local l,c=tonumber(line.cells[label]),tonumber(col.cells[label])
@@ -78,6 +80,12 @@ function M.defense(doc)
         for _,facing in ipairs({"front","flank","rear"})do
             rows["infantry|line"].cells[code.."|"..facing]={defense=(facing=="flank" and code~="Village") and c or l}
             rows["infantry|column"].cells[code.."|"..facing]={defense=c}
+            if gun then
+                local n=tonumber(gun.cells[label])
+                if not n or n<1 then return fail("ordinary_artillery_fire_defense_missing",code) end
+                rows["artillery|line"].cells[code.."|"..facing]={defense=n}
+                rows["artillery|column"].cells[code.."|"..facing]={defense=n}
+            end
             if mixed then
                 local n=tonumber(mixed.cells[label])
                 if not n or n<1 then return fail("ordinary_mixed_fire_defense_missing",code) end
@@ -130,6 +138,7 @@ function M.recipe(api,panel,spec)
     if not defense.ok then return defense end
     local out={id=spec.id,finish_side=spec.finish_side,opts=spec.opts,shooters={},targets={}}
     local maxTarget=0
+    local counterBattery=false
     for _,t in ipairs(spec.targets)do
         local st=panel:unitState(t.guid)
         if not st or st.state~="good"or not formations[st.formation]or st.in_assault~=false or st.assault_target~=false then
@@ -141,6 +150,14 @@ function M.recipe(api,panel,spec)
         if type(st.strength)~="number"then return fail("target_strength_missing",t.guid)end
         local total=st.strength
         local ordered,mixed=nil,false
+        local gun=(st.arm or st.kind)=="artillery" and t.stack==nil
+        if gun then
+            if st.artillery_state~="deployed" or st.echelon~="battery" or terrain.terrain~="Clear" or not defense.rows["artillery|"..st.formation]
+                or t.counter_battery_reviewed~=true or type(t.counter_battery_evidence)~="string" or t.counter_battery_evidence=="" then
+                return fail("reviewed_single_deployed_artillery_target_required",t.guid)
+            end
+            counterBattery=true
+        end
         if t.stack~=nil then
             if type(t.stack)~="table" or #t.stack<2 or t.stack[1]~=t.guid
                 or t.stack_order_reviewed~=true or type(t.stack_evidence)~="string" or t.stack_evidence==""
@@ -179,8 +196,8 @@ function M.recipe(api,panel,spec)
             ordered=copy(t.stack)
         end
         maxTarget=math.max(maxTarget,total)
-        out.targets[#out.targets+1]={guid=t.guid,terrain=terrain.terrain,facing=t.facing,stack=ordered,mixed=mixed,
-            stack_order_reviewed=t.stack_order_reviewed,stack_evidence=t.stack_evidence}
+        out.targets[#out.targets+1]={guid=t.guid,terrain=terrain.terrain,facing=t.facing,stack=ordered,mixed=mixed,counter_battery=gun,
+            counter_battery_evidence=t.counter_battery_evidence,stack_order_reviewed=t.stack_order_reviewed,stack_evidence=t.stack_evidence}
     end
     local values={id="moscowa.fire_effect",version="proofread",rows={}}
     for _,d in ipairs(spec.shooters)do
@@ -197,6 +214,16 @@ function M.recipe(api,panel,spec)
     local density=M.density(api.table("anxxx.fire_roll_mods"),maxTarget)
     if not density.ok then return density end
     out.inject={fire_table=combat,fire_defense=defense,fire_value=values,density=density}
+    if counterBattery then
+        -- 18.6.1 gives the exact natural dice for a gun, not a caisson.
+        -- No scenario data or unproofread numerical table is invented.
+        local cells={}
+        for tens=1,6 do for ones=1,6 do
+            local die=tens*10+ones
+            cells[tostring(die)]=(die==65 or die==66) and {kind="result",code="18.6.1",effects={gun_destroyed=true}} or {kind="blank"}
+        end end
+        out.inject.counter_battery={id="18.6.1",version="translated_rule",cells=cells}
+    end
     return {ok=true,spec=out}
 end
 -- 18.7/18.14: the proofread chart defines bands and wagon radii; gun

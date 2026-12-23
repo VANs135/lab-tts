@@ -85,6 +85,7 @@ local function outstanding(batch)
     local follow=batch.final and batch.final.followups
     if not follow then return true end
     local eliminated=batch.eliminations or {}
+    for _,guid in ipairs(batch.final.elimination_required or {}) do if not eliminated[guid] then return true end end
     for _,guid in ipairs(batch.final.ammo_exhausted or {}) do
         local st=batch.expected[guid]
         if st and (st.arm or st.kind)=="caisson" and not (batch.ammoRetired and batch.ammoRetired[guid]) then return true end
@@ -143,7 +144,7 @@ function M.begin(shooting,panel,spec)
         if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
         local st=panel:unitState(t.guid)
         local guids=t.stack or {t.guid}
-        if (not validUnit(st) and not (t.mixed==true and validGun(st))) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
+        if (not validUnit(st) and not ((t.mixed==true or t.counter_battery==true) and validGun(st))) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
             or not nonempty(t.terrain) or not nonempty(t.facing) or targetByHex[st.hex] then
             return fail("target_infantry_state_missing_or_duplicate",t.guid) end
         if t.stack and (#guids<2 or t.stack_order_reviewed~=true or not nonempty(t.stack_evidence)) then
@@ -153,7 +154,7 @@ function M.begin(shooting,panel,spec)
         for _,guid in ipairs(guids) do
             local u=panel:unitState(guid)
             local gun=u and (u.arm or u.kind)=="artillery"
-            if expected[guid] or (not validUnit(u) and not (t.mixed==true and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+            if expected[guid] or (not validUnit(u) and not ((t.mixed==true or t.counter_battery==true) and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
                 or type(u.base)~="number" or not nonempty(u.echelon) or type(u.morale)~="number" then
                 return fail("target_stack_member_invalid",guid) end
             if #guids>1 and (u.state~="good" or (gun and u.echelon~="battery" or not gun and u.echelon~="battalion") or not nonempty(u.nationality)
@@ -166,8 +167,12 @@ function M.begin(shooting,panel,spec)
             total=total+u.strength
         end
         if t.mixed and (gunCount~=1 or infantryCount~=1) then return fail("mixed_target_stack_invalid") end
-        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence,mixed=t.mixed==true}
-        recipe.targets[#recipe.targets+1]={hex=st.hex,kind="infantry",personnel=t.mixed and {"infantry","artillery"} or nil,formation=st.formation,
+        if t.counter_battery and (#guids~=1 or gunCount~=1 or not nonempty(t.counter_battery_evidence)
+            or type(spec.inject.counter_battery)~="table") then return fail("counter_battery_target_unverified") end
+        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence,mixed=t.mixed==true,
+            counter_battery=t.counter_battery==true,counter_battery_evidence=t.counter_battery_evidence}
+        recipe.targets[#recipe.targets+1]={hex=st.hex,kind=t.counter_battery and "artillery" or "infantry",
+            personnel=t.mixed and {"infantry","artillery"} or nil,formation=st.formation,
             terrain=t.terrain,facing=t.facing,strength=total,unit_id=t.guid,stack=stack}
     end
     for _,d in ipairs(spec.shooters) do
@@ -189,6 +194,9 @@ function M.begin(shooting,panel,spec)
         end
         if targetByHex[d.target_hex].side==st.side then return fail("declared_target_same_side") end
         if gun and targetByHex[d.target_hex].mixed then return fail("counter_battery_requires_dedicated_resolver") end
+        if targetByHex[d.target_hex].counter_battery and (not gun or d.stack or d.ricochet) then
+            return fail("ordinary_single_gun_counter_battery_required")
+        end
         seenShootHex[st.hex]=copy(group)
         expected[d.guid]=st
         if d.stack then bindingGroups[d.guid]=copy(group) end
@@ -215,7 +223,7 @@ function M.begin(shooting,panel,spec)
                 declared[d.guid].ricochet=copy(d.ricochet)
                 for _,entry in ipairs(d.ricochet.trajectory) do
                     if entry.target_guid then
-                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid or #targetByHex[entry.hex].guids>1 then
+                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid or #targetByHex[entry.hex].guids>1 or targetByHex[entry.hex].counter_battery then
                             return fail("ricochet_intersection_or_target_invalid",entry.hex)
                         end
                         trajectoryTargets[entry.hex]=true
@@ -225,7 +233,8 @@ function M.begin(shooting,panel,spec)
         end
         if not d.ricochet then
             local firingGroup=d.stack and group[1] or d.guid
-            if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup and #targetByHex[d.target_hex].guids>1 then
+            if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup
+                and (#targetByHex[d.target_hex].guids>1 or targetByHex[d.target_hex].counter_battery) then
                 return fail("multiple_attacks_on_stack_require_ordered_followups",d.target_hex)
             end
             normalTargets[d.target_hex]=firingGroup
@@ -255,7 +264,8 @@ function M.begin(shooting,panel,spec)
     if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
     local nextBatch={id=spec.id,finish_side=spec.finish_side,stage="open",recipe=packed,
         expected=expected,declared=declared,targets=targetByHex,bindingGroups=bindingGroups,shots={},ricochetShots={},
-        positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil}
+        positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil,
+        counterBatteryTable=copy(spec.inject.counter_battery)}
     local phase,err=replay(shooting,nextBatch)
     if not phase then return err end
     if batch then panel.fireHistory[batch.id]=copy(batch) end
@@ -295,14 +305,14 @@ function M.attack(shooting,panel,player,shot,artillery)
         columnShift=shift
     end
     local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and shot.guid or nil,
-        target_hex=d.target_hex,dice=shot.dice,target_kind="infantry",target_band=range.band,
+        target_hex=d.target_hex,dice=shot.dice,target_kind=d.artillery and "artillery" or "infantry",target_band=range.band,
         event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=columnShift,dice_shift=shot.dice_shift}
     local phase,results=replay(shooting,batch)
     if not phase then return results end
     for _,record in ipairs(batch.shots) do
         if record.id==shot.id then
             if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
-            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items)}
+            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items),counter_battery=copy(record.counter_battery)}
         end
     end
     local ammo,items
@@ -326,7 +336,7 @@ function M.attack(shooting,panel,player,shot,artillery)
             for _,entry in ipairs(items) do if entry.source_guid==declaration.artillery.source_guid then available=available-entry.spent end end
             local plan=artillery.planAttack({gun={unit=guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
                 ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
-                target={hex=d.target_hex,kind="infantry",adjacent=route.steps==1},ranges=declaration.ranges,
+                target={hex=d.target_hex,kind=batch.targets[d.target_hex].counter_battery and "artillery" or "infantry",adjacent=route.steps==1},ranges=declaration.ranges,
                 fire_kind="offensive",supply=declaration.artillery.supply,track_remaining=true})
             if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
                 or plan.plan.band~="short" or plan.plan.column_shift~=columnShift then return fail("artillery_attack_or_ammo_unresolved",plan) end
@@ -338,8 +348,15 @@ function M.attack(shooting,panel,player,shot,artillery)
     local res=shooting.resolveAttack(phase,request)
     if not accepted(res) then return fail("shot_unresolved",res) end
     if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=d.group and copy(d.group) or nil}
-    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items)}
+    local cb
+    if batch.targets[d.target_hex].counter_battery then
+        -- The ordinary fire table already rejected ratios below 1:3.
+        -- Check the actual raw dice, never the shifted result.
+        cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
+        if cb.status~="result" and cb.status~="blank" and cb.status~="no_effect" then return fail("counter_battery_unresolved",cb) end
+    end
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=d.group and copy(d.group) or nil,counter_battery=copy(cb)}
+    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
 end
 -- A trajectory is one fire attack, calculated independently of ordinary
 -- shooting's per-hex quota, but all losses stay frozen until the common panel.
@@ -457,6 +474,21 @@ function M.present(shooting,panel)
         end
     end
     local totalLosses=final.losses_total
+    local explosions={}
+    for _,shot in ipairs(batch.shots) do
+        local cb=shot.counter_battery
+        if cb and cb.status=="result" then
+            if not cb.effects or cb.effects.gun_destroyed~=true or not cb.target or not batch.expected[cb.target.guid] then
+                return fail("counter_battery_result_unbound",cb)
+            end
+            local guid=cb.target.guid
+            local remaining=patches[guid] and patches[guid].strength or batch.expected[guid].strength
+            if type(remaining)~="number" or remaining<0 then return fail("counter_battery_ledger_invalid") end
+            patches[guid]=patches[guid] or {guid=guid};patches[guid].strength=0
+            totalLosses=totalLosses+remaining
+            explosions[#explosions+1]={guid=guid,natural_dice=cb.dice,additional_losses=remaining}
+        end
+    end
     local ricochetSeen={}
     for _,shot in ipairs(batch.ricochetShots or {}) do
         totalLosses=totalLosses+shot.losses
@@ -495,9 +527,12 @@ function M.present(shooting,panel)
     local shown=panel:present(act)
     if not shown.ok then return shown end
     batch.stage="presented"
-    batch.final={losses=totalLosses,followups=followups,ammo_spent=ammoSpent,ammo_exhausted=ammoExhausted}
+    local eliminationRequired={}
+    for guid,patch in pairs(patches) do if patch.strength==0 then eliminationRequired[#eliminationRequired+1]=guid end end
+    batch.final={losses=totalLosses,followups=followups,ammo_spent=ammoSpent,ammo_exhausted=ammoExhausted,
+        explosions=explosions,elimination_required=eliminationRequired}
     return {ok=true,stage=batch.stage,losses=totalLosses,followups=copy(followups),ammo_spent=copy(ammoSpent),
-        ammo_exhausted=copy(ammoExhausted),panel=shown}
+        ammo_exhausted=copy(ammoExhausted),explosions=copy(explosions),elimination_required=copy(eliminationRequired),panel=shown}
 end
 -- Resolve one required single-counter morale event, after simultaneous
 -- casualties have been written. The caller must explicitly review situational
