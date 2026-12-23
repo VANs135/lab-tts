@@ -111,8 +111,8 @@ local function verifyPhysicalGroups(panel,orders)
     end
     return true
 end
-local function ordinary(st)
-    return st and (st.arm or st.kind)=="infantry" and (st.formation=="line" or st.formation=="column")
+local function ordinary(st,verifiedBuilding)
+    return st and (st.arm or st.kind)=="infantry" and (st.formation=="line" or st.formation=="column" or verifiedBuilding==true and st.formation=="general")
         and (st.echelon=="battalion" or st.echelon=="regiment") and not st.multi_hex and not st.removed
         and type(st.strength)=="number" and st.strength>0 and st.points==st.strength
         and (st.state=="good" or st.state=="disorder") and st.morale~=nil
@@ -135,11 +135,19 @@ function M.declare(api,panel,player,spec)
     if not attacker or not defender or attacker.side==defender.side or panel:resolvePlayerSide(player,{})~=attacker.side then
         return fail("wrong or unmapped assault player")
     end
-    local request={id=spec.id,attacker=spec.attacker,defender=spec.defender,context_reviewed=true,evidence=spec.evidence}
+    local special=spec.special_building_reviewed==true
+    if special then
+        local map=spec.map or api.newTitleMap(spec.edge_review)
+        local t=map and map.terrain(defender.hex)
+        if defender.formation~="general" or type(t)~="table" or t.terrain~="Church" or (t.sub~=nil and t.sub~="") then
+            return fail("verified Moscowa special Church and general defender required (4.10)")
+        end
+    end
+    local request={id=spec.id,attacker=spec.attacker,defender=spec.defender,context_reviewed=true,evidence=spec.evidence,special_building_reviewed=spec.special_building_reviewed}
     local id=key(spec.id,"declare")
     local duplicate=existing(panel,id,request,attacker.side,player)
     if duplicate then return duplicate end
-    if not ordinary(attacker) or not ordinary(defender) or attacker.state~="good" or defender.state~="good"
+    if not ordinary(attacker) or not ordinary(defender,special) or attacker.state~="good" or defender.state~="good"
         or not bound(panel,spec.attacker,attacker) or not bound(panel,spec.defender,defender)
         or attacker.in_assault~=false or attacker.assault_target~=false or defender.in_assault~=false or defender.assault_target~=false then
         return fail("ordinary single-counter assault state required")
@@ -160,7 +168,7 @@ function M.declare(api,panel,player,spec)
     end
     if not nearest or nearest>6 then return fail("ordinary approach distance outside 1–6") end
     local result={status="declared",assault_id=spec.id,attacker=spec.attacker,defender=spec.defender,
-        target_hex=defender.hex,approach_distance=nearest}
+        target_hex=defender.hex,approach_distance=nearest,special_building=special or nil}
     local receipt={kind="assault_declare",request=request,result=result,
         expected={[spec.attacker]=attacker,[spec.defender]=defender}}
     local action=panel.session.newAction({id=id,step="assault_declare",side=attacker.side,
@@ -231,7 +239,7 @@ local function declaration(panel,id)
         end
         local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
         local positioned=st and ((staged or groupAdvancing[guid]) and panel.adapter.positions[guid]==st.hex or assaultBound(panel,id,guid,st))
-        return ordinary(st) and st[flag]==true and positioned
+        return ordinary(st,flag=="assault_target" and d.result.special_building or flag=="in_assault" and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))] and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))].result.special_building) and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
         or (not applied and b.hex~=d.result.target_hex) then
@@ -670,6 +678,7 @@ function M.presentCheck(api,panel,player,spec)
             suppress=not prior.result.passed
         end
     end
+    if not attackerCheck and d.result.special_building then suppress=true end -- 16.5.4 auto-resist; roll only doubles fire/shift
     local fn=attackerCheck and api.assaultCombat.approachCheck or api.assaultCombat.resistanceCheck
     local checked=fn({event_id=id,dice=spec.dice,stack={{id=guid,morale=st.morale,state=st.state}},
         modifiers=mods,suppress_state_on_failure=suppress})
@@ -683,7 +692,7 @@ function M.presentCheck(api,panel,player,spec)
         shift=die==6 and 2 or die>=4 and 1 or 0
     end
     local result={status="ok",checked=checked,passed=pass,defensive_shift=shift,suppressed=suppress,
-        fire_multiplier=pass and 2 or 1}
+        fire_multiplier=pass and 2 or 1,automatic_resist=not attackerCheck and d.result.special_building or nil}
     local receipt={kind="assault_check",request=request,result=result,
         expected={[d.result.attacker]=a,[d.result.defender]=b}}
     local action=panel.session.newAction({id=id,step="assault_"..spec.step,side=st.side,
@@ -755,9 +764,21 @@ function M.presentExchange(api,panel,player,spec)
     for _,role in ipairs({"attacker","defender"}) do
         if not rolls[role] or not equal(rolls[role].postExpected or rolls[role].expected,expected) then return fail("both unchanged assault fire roll receipts required") end
     end
-    local tables=api.title_fire_tables.assaultLookups(api,expected)
+    local lookup=copy(expected)
+    if d.result.special_building then lookup[d.result.defender].formation="column" end -- general infantry uses original printed fire (12.7.3)
+    local tables=api.title_fire_tables.assaultLookups(api,lookup)
     if not tables.ok then return tables end
-    local combat,defense,density=tables.combat,tables.defense,tables.density
+    local combat,defense,density=tables.combat,copy(tables.defense),tables.density
+    if d.result.special_building then
+        local raw=api.table("moscowa.fire_defense")
+        local value
+        if raw and raw.status=="proofread" then for _,row in ipairs(raw.rows) do
+            if row.group=="步兵" and row.formation=="通用阵型" then value=tonumber(row.cells["特殊建筑"]) end
+        end end
+        if not value or value<=0 then return fail("proofread special-building defense missing") end
+        defense.rows["infantry|general"]={cells={}}
+        for _,dir in ipairs({"front","flank","rear"}) do defense.rows["infantry|general"].cells["Church|"..dir]={defense=value} end
+    end
     if a.strength>9 or b.strength>9 then return fail("dense assault requires special fire defense") end
     local map=spec.map or api.newTitleMap()
     if not map or type(map.terrain)~="function" then return fail("assault map unavailable") end
@@ -812,10 +833,11 @@ function M.presentExchange(api,panel,player,spec)
         -- For subsequent melee preserve the original printed values, so
         -- casualty.derive is not applied twice to an already-scaled figure.
         after[index]=combatUnit(side.guid,side.state,side.role)
-        after[index].strength=n
+        after[index].strength=d.result.special_building and math.min(6,n) or n
+        if d.result.special_building then after[index].actual_strength=n;after[index].special_building_points=math.min(6,n) end
     end
     exchange.melee_groups={{id="ordinary",attacker={after[1]},defender={after[2]},
-        attacker_context={target_direction=resistance.request.target_facing},target_hex=b.hex}}
+        attacker_context={target_direction=resistance.request.target_facing},target_hex=b.hex,special_building=d.result.special_building==true}}
     -- 16.1.1 3b: assault fire casualties do not generate morale checks for
     -- participants. Keep the underlying core events as evidence, not tasks.
     local result={status="ok",exchange=exchange,casualty_morale_suppressed="16.1.1 3b",
@@ -1067,6 +1089,7 @@ function M.presentResult(api,panel,player,spec)
     local guid=attackerLost and d.result.attacker or defenderLost and d.result.defender
     local losing=attackerLost and a or defenderLost and b or a
     local rout=code=="AR" or code=="DR" or (not surrender and guid~=nil and losing.state=="disorder")
+    local noFlinch=defenderLost and d.result.special_building and not surrender and not rout and code:match("^DD%d+$")~=nil
     if panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong or unmapped melee result player") end
     local id=roundKey(spec.id,"outcome",round)
     local request={id=spec.id,round=spec.round,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=spec.harassment_clear}
@@ -1092,7 +1115,8 @@ function M.presentResult(api,panel,player,spec)
             if not group.attacker[i] then return fail("printed additional attacker data missing",guid) end
         end
     end
-    if guid and not surrender then
+    if noFlinch then group.special_building=true end
+    if guid and not surrender and not noFlinch then
         if (losing.state~="good" and losing.state~="disorder") or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then
             return fail("ordered retreat choices, reviewed influence zones and no harassment required")
         end
@@ -1226,6 +1250,9 @@ function M.presentResult(api,panel,player,spec)
             if after.strength~=0 then return fail("surrender rule did not clear strength") end
             patches[1]={guid=guid,strength=0}
             patches[1][attackerLost and "in_assault" or "assault_target"]=false
+        elseif noFlinch then
+            if after.state~="disorder" or after.hex~=losing.hex or after.strength~=losing.strength then return fail("special building disorder without flinch mismatch") end
+            patches[1]={guid=guid,state="disorder"}
         else
             if after.strength~=losing.strength-pathPlan.verified.retreat_loss or after.hex~=pathPlan.to then return fail("retreat damage or position mismatch") end
             patches[1]={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
@@ -1236,12 +1263,12 @@ function M.presentResult(api,panel,player,spec)
             if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
         end
     end
-    local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code,surrender_guid=surrender and guid or nil,rout_guid=rout and guid or nil}
+    local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code,special_building_no_flinch=noFlinch or nil,surrender_guid=surrender and guid or nil,rout_guid=rout and guid or nil}
     if multi then result.participants={attacker=copy(multi.attacker),defender=copy(multi.defender)} end
     local receipt={kind=multi and "assault_multi_defender_result" or "assault_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves=moves}
     local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
-        options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and (rout and "落实溃退至 " or "落实畏缩至 ")..pathPlan.to or (round==1 and "确认空白进入预备队阶段" or "确认第二轮空白，进入清理")}},
+        options={{id="apply",label=surrender and "落实投降，等待实体移除" or noFlinch and "特殊建筑内陷入混乱，不畏缩" or guid and (rout and "落实溃退至 " or "落实畏缩至 ")..pathPlan.to or (round==1 and "确认空白进入预备队阶段" or "确认第二轮空白，进入清理")}},
         rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 结果 "..code}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
@@ -1269,7 +1296,7 @@ function M.presentAdvance(api,panel,player,spec)
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("advance influence source invalid") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    local ctx=api.title_movement.retreatContext(api,map,a);if not ctx.ok then return ctx end
+    local ctx=api.title_movement.retreatContext(api,map,a,{cover_ok=d.result.special_building==true});if not ctx.ok then return ctx end
     local function influence(h)
         for _,zone in ipairs(zones) do if zone.hex==h then return true end end
         return false
@@ -1321,7 +1348,7 @@ function M.presentAdvance(api,panel,player,spec)
         for die=tonumber(x),tonumber(y) do if chart[die]~=nil then return fail("momentum table overlap") end;chart[die]=n end
     end
     for die=1,6 do if chart[die]==nil then return fail("momentum table incomplete") end end
-    local needMomentum=not influence(initial.to)
+    local needMomentum=not d.result.special_building and not influence(initial.to)
     if needMomentum and chart[spec.momentum_die]==nil then return fail("momentum die required") end
     if not needMomentum and spec.momentum_die~=nil then return fail("momentum not allowed in enemy influence zone") end
     local currentHex=a.hex
@@ -1420,11 +1447,16 @@ function M.presentAdvance(api,panel,player,spec)
     if applied.status~="ok" then return fail("post assault advance unresolved",applied) end
     expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=defender and b.strength-defender.strength or 0,
-        momentum_die=spec.momentum_die}
+        momentum_die=spec.momentum_die,special_building=d.result.special_building==true}
     local receipt={kind="assault_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves={[d.result.attacker]={from=a.hex,to=currentHex}}}
     if #consumedReceipts>0 then receipt.consumed_receipts=consumedReceipts end
     local patches={{guid=d.result.attacker,hex=currentHex,state="disorder"}}
+    if d.result.special_building then
+        -- 12.7 exception: newly disordered units do not convert to general on entry.
+        -- 16.9 still marks them disorder before advancing, and 16.9.3.4 bars momentum.
+        result.no_momentum_reason="16.9.3.4";result.formation_basis="12.7 disordered exception"
+    end
     if defender then patches[#patches+1]={guid=d.result.defender,strength=defender.strength} end
     local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,
         options={{id="apply",label="落实突击后推进至 "..currentHex}},rule_commit=receipt,

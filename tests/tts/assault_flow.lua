@@ -1393,3 +1393,59 @@ assert(def.ok and not def.result.passed and def.result.suppressed)
 assert(labPanelClick("Red",def.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[b].state=="good" and LAB.assaultStatus(failure).stage=="fire_exchange")
 print("PASS actual assault declaration and checks, simultaneous doubled title fire, damage before melee, printed melee not scaled twice, defense shift, suppression and pending outcome")
+-- 4.10/16.5.4/16.6.2/16.7.1: verified special church. Resistance
+-- always holds; failed roll forfeits double fire/shift, not order.
+local function churchBattle(id,strong)
+    local x,y="church-attacker","church-defender"
+    local u=unit(x,"FR",firstContact);u.points=8;u.strength=8;u.base=8;u.printed_melee=strong and 80 or 16
+    local v=unit(y,"RU",targetHex);v.points=8;v.strength=8;v.base=8;v.printed_melee=16;v.formation="general"
+    v.facing={edge="W",front={"SW","W","NW","NE","SE"},rear={"E"}}
+    local o={[x]={position=world(firstContact)},[y]={position=world(targetHex)}}
+    local churchMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+        terrain=function(h)return {terrain=h==targetHex and "Church" or "Clear",sub=""}end}
+    ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[x]=firstContact,[y]=targetHex},ruleUnits={[x]=u,[y]=v},validateObjects=false,
+        runtime={getObject=function(guid)return o[guid]end,place=function(guid,w)o[guid].position=w;return true end}})
+    p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
+        show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local decl={id=id,attacker=x,defender=y,context_reviewed=true,evidence="fictional reviewed 4.10 Church",map=churchMap}
+    assert(not LAB.presentAssaultDeclaration("Blue",decl).ok)
+    decl.special_building_reviewed=true
+    confirm("Blue",LAB.presentAssaultDeclaration("Blue",decl))
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+    local failed=LAB.presentAssaultCheck("Red",request(id,"resistance",11))
+    assert(failed.ok and not failed.result.passed and failed.result.automatic_resist and failed.result.defensive_shift==0,failed.reason)
+    confirm("Red",failed)
+    assert(ad.ruleUnits[y].state=="good")
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=11}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=11}))
+    local ex=LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional Church special defense row",additional_dice_shift=0,map=churchMap})
+    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    local group=ex.result.exchange.melee_groups[1]
+    assert(group.special_building and group.attacker[1].strength==6 and group.defender[1].strength==6)
+    assert(ad.ruleUnits[x].strength>6 and ad.ruleUnits[y].strength>6)
+    local die,wanted
+    wanted=strong and "DS" or "DD1"
+    for t=1,6 do for o=1,6 do
+        local n=t*10+o;local c=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=n,dice_modifier=LAB.assaultStatus(id).melee_modifier,defense_shifts=0})
+        if c.code==wanted then die=n end
+    end end
+    assert(die,"actual Church table cell "..wanted)
+    confirm("Blue",LAB.presentAssaultMelee("Blue",{id=id,context_reviewed=true,evidence="fictional six-point capped melee",dice=die,commander_dice_modifier=0}))
+    local result=LAB.presentAssaultResult("Red",{id=id,context_reviewed=true,evidence="fictional Church result"})
+    assert(result.ok,result.reason);confirm("Red",result)
+    if strong then
+        assert(ad.ruleUnits[y].strength==0 and LAB.assaultStatus(id).stage=="surrender_removal")
+        o[y].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",y))
+        local adv=LAB.presentAssaultAdvance("Blue",{id=id,context_reviewed=true,evidence="fictional Church occupation, no momentum",zones={},charge_zone_clear=true,map=churchMap})
+        assert(adv.ok and adv.result.no_momentum_reason=="16.9.3.4",adv.reason);confirm("Blue",adv)
+        assert(ad.positions[x]==targetHex and ad.ruleUnits[x].state=="disorder" and ad.ruleUnits[x].formation=="column")
+    else
+        assert(ad.positions[y]==targetHex and ad.ruleUnits[y].state=="disorder" and result.result.special_building_no_flinch)
+    end
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete")
+end
+churchBattle("special-church-DD1",false)
+churchBattle("special-church-DS",true)
+print("PASS verified Church auto resistance, actual capped six-point melee, no-flinch DD and DS occupation without momentum")
