@@ -187,6 +187,20 @@ function M.chargeStep(api,map,unit,from,to)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
 end
+-- 19.2.5 / 19.16.4.4: a proofread NP cell, with a confirmed
+-- absence of the road/path passage exceptions, stops that part.
+-- Unknown terrain or crossing is not a legal stop and must stay pending.
+function M.grandChargeEntry(api,map,unit,from,to)
+    if map and type(map.terrain)=="function" and type(map.crossing)=="function" then
+        local terrain=map.terrain(to);local edge=map.crossing(from,to)
+        if type(terrain)=="table" and (terrain.sub==nil or terrain.sub=="") and edge and edge.known
+            and edge.road==0 and edge.path==0 and edge.river==0 and edge.stream==0 and edge.bridge==0 and edge.ferry==0 then
+            local value,raw=M.movementValue(api.table("moscowa.movement"),terrain.terrain,"cavalry")
+            if value=="NP" then return {ok=true,blocked=true,reason="verified_no_entry",terrain=terrain.terrain,entry=raw} end
+        end
+    end
+    return M.chargeStep(api,map,unit,from,to)
+end
 -- Title rule 5.3.8 identifies the four special cavalry officers.
 -- Match the stable roster key, not an unverified printed name or GUID.
 -- 19.16.2 uses the actual morale-check modifier, never cavalry melee bonus.

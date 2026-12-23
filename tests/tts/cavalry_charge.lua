@@ -727,7 +727,7 @@ print("PASS cavalry author module declaration, real forward grid path and cost, 
 
 -- 19.16 genuine multi-counter grand charge using an actual drawn command
 -- chit, title roster officer, fixed facing and simultaneous entity steps.
-local function grandFixture(id,slope)
+local function grandFixture(id,slope,barrier)
     local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
     local startA="012.012"
     local startB=LAB.coords.neighbor(startA,"E",grid)
@@ -737,7 +737,7 @@ local function grandFixture(id,slope)
         for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
         return hex
     end
-    local enemyHex=lane(startB,8)
+    local enemyHex=barrier and lane(startA,10) or lane(startB,8)
     local function cv(guid,hex)
         local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
         v.facing={front={"SE","NE"}};return v
@@ -758,10 +758,10 @@ local function grandFixture(id,slope)
     assert(mu.ok,mu.reason)
     cmd.phase="movement";cmd.phase_index=2
     local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
-    local ground={terrain=function()return {terrain="Clear",sub=""}end,
+    local ground={terrain=function(h)return {terrain=barrier and h==lane(startB,4) and "Church" or "Clear",sub=""}end,
         crossing=function(from,to)
-            if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0} end
-            return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0}
+            if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
+            return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
         end}
     local req={id=id,mu_id="grand-mu",leader=l,leader_stack=x,direction=dir,participants={x,y},keep_readiness={[x]=false,[y]=false},
         command_state=cmd,context_reviewed=true,evidence="fictional actual mapped officer and drawn activation",map=ground}
@@ -793,6 +793,30 @@ local function grandFixture(id,slope)
     assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).sequence==2)
     assert(LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
     if slope then return end
+    if barrier then
+        for i=2,10 do
+            tick.sequence=i
+            if i==4 then
+                tick.map={terrain=ground.terrain,crossing=function(from,to)
+                    local edge=ground.crossing(from,to)
+                    if to==lane(startB,4) then edge.road=nil end
+                    return edge
+                end}
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==lane(startB,3))
+                tick.map=ground
+            end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[y]==lane(startB,3) and step.result.progress.stopped[y]=="prohibited_terrain"
+                    and step.result.progress.blocked[y].terrain=="Church" and not ad.ruleUnits[y].charge_contact)
+            end
+            if i<10 then assert(ad.positions[x]==lane(startA,i) and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+            else assert(ad.positions[x]==lane(startA,9) and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted) end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        return
+    end
     for i=2,12 do
         tick.sequence=i
         if i==2 then
@@ -824,4 +848,6 @@ local function grandFixture(id,slope)
 end
 grandFixture("grand-clear-full-mp",false)
 grandFixture("grand-maximum-entering-cost",true)
+grandFixture("grand-proofread-church-block",false,true)
+print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
 print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")

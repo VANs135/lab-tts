@@ -1742,9 +1742,12 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 end
                 contacts[guid]={target=enemy,from=st.hex,target_hex=to}
             else
-                local cost=api.title_movement.chargeStep(api,map,st,st.hex,to)
+                local cost=api.title_movement.grandChargeEntry(api,map,st,st.hex,to)
                 if not cost.ok then return fail("grand charge terrain/edge unresolved; do not treat as a legal stop",cost) end
-                if cost.cost>progress.remaining[guid] then progress.active[guid]=nil;progress.stopped[guid]="insufficient_mp"
+                if cost.blocked then
+                    progress.active[guid]=nil;progress.stopped[guid]="prohibited_terrain"
+                    progress.blocked=progress.blocked or {};progress.blocked[guid]={hex=to,terrain=cost.terrain,entry=cost.entry}
+                elseif cost.cost>progress.remaining[guid] then progress.active[guid]=nil;progress.stopped[guid]="insufficient_mp"
                 else moving[guid]={from=st.hex,to=to,cost=cost.cost} end
             end
         end
