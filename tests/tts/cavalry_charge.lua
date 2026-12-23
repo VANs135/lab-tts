@@ -284,7 +284,7 @@ local function bounceBattle(id,die)
         local dice=t*10+n
         local shifted=LAB.fire.shift_dice(dice,-6)
         local cell=shifted and LAB.assaultMeleeTable.rows[shifted][o.column]
-        if cell and cell.code=="blank" then blank=dice end
+        if cell and cell.kind=="blank" then blank=dice end
     end end
     assert(blank)
     local hit=LAB.presentCavalryMelee("Blue",{id=id,dice=blank,context_reviewed=true,evidence="fictional blank melee",target_direction="front",time_of_day="day",leader_modifier=0})
