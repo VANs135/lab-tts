@@ -136,12 +136,17 @@ function M.declare(api,panel,player,spec)
         return fail("wrong or unmapped assault player")
     end
     local special=spec.special_building_reviewed==true
+    local buildingTerrain
     if special then
         local map=spec.map or api.newTitleMap(spec.edge_review)
         local t=map and map.terrain(defender.hex)
-        if defender.formation~="general" or type(t)~="table" or t.terrain~="Church" or (t.sub~=nil and t.sub~="") then
-            return fail("verified Moscowa special Church and general defender required (4.10)")
+        local title=api.title_terrain
+        local row=title and title.hexes and type(t)=="table" and title.hexes[t.terrain]
+        if defender.formation~="general" or not row or not title.columns
+            or row.fire_defense_column~=title.columns.special_building or (t.sub~=nil and t.sub~="") then
+            return fail("verified title special building and general defender required")
         end
+        buildingTerrain=t.terrain
     end
     local request={id=spec.id,attacker=spec.attacker,defender=spec.defender,context_reviewed=true,evidence=spec.evidence,special_building_reviewed=spec.special_building_reviewed}
     local id=key(spec.id,"declare")
@@ -168,7 +173,7 @@ function M.declare(api,panel,player,spec)
     end
     if not nearest or nearest>6 then return fail("ordinary approach distance outside 1–6") end
     local result={status="declared",assault_id=spec.id,attacker=spec.attacker,defender=spec.defender,
-        target_hex=defender.hex,approach_distance=nearest,special_building=special or nil}
+        target_hex=defender.hex,approach_distance=nearest,special_building=special or nil,building_terrain=buildingTerrain}
     local receipt={kind="assault_declare",request=request,result=result,
         expected={[spec.attacker]=attacker,[spec.defender]=defender}}
     local action=panel.session.newAction({id=id,step="assault_declare",side=attacker.side,
@@ -770,14 +775,16 @@ function M.presentExchange(api,panel,player,spec)
     if not tables.ok then return tables end
     local combat,defense,density=tables.combat,copy(tables.defense),tables.density
     if d.result.special_building then
-        local raw=api.table("moscowa.fire_defense")
+        local title=api.title_terrain
+        local lookup=title and title.special_building_defense_row
+        local raw=title and title.provenance and api.table(title.provenance.table)
         local value
-        if raw and raw.status=="proofread" then for _,row in ipairs(raw.rows) do
-            if row.group=="步兵" and row.formation=="通用阵型" then value=tonumber(row.cells["特殊建筑"]) end
+        if lookup and raw and raw.status=="proofread" then for _,row in ipairs(raw.rows) do
+            if row.group==lookup.group and row.formation==lookup.formation then value=tonumber(row.cells[title.columns.special_building]) end
         end end
         if not value or value<=0 then return fail("proofread special-building defense missing") end
         defense.rows["infantry|general"]={cells={}}
-        for _,dir in ipairs({"front","flank","rear"}) do defense.rows["infantry|general"].cells["Church|"..dir]={defense=value} end
+        for _,dir in ipairs({"front","flank","rear"}) do defense.rows["infantry|general"].cells[d.result.building_terrain.."|"..dir]={defense=value} end
     end
     if a.strength>9 or b.strength>9 then return fail("dense assault requires special fire defense") end
     local map=spec.map or api.newTitleMap()
