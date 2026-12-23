@@ -589,7 +589,7 @@ return function(dice, night, policy, tts, bundle)
         return api.fireFlow.begin(api.shooting,api.panelRuntime,spec)
     end
     function api.resolveFireAttack(player,shot)
-        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery)
+        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery,api.artilleryChain)
     end
     function api.resolveRicochetAttack(player,shot)
         return api.fireFlow.ricochet(api,api.panelRuntime,player,shot)

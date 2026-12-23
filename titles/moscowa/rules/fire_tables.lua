@@ -336,7 +336,7 @@ function M.recipe(api,panel,spec)
             local die=tens*10+ones
             cells[tostring(die)]=(die==65 or die==66) and {kind="result",code="18.6.1",effects={gun_destroyed=true}} or {kind="blank"}
         end end
-        out.inject.counter_battery={id="18.6.1",version="translated_rule",cells=cells}
+        out.inject.counter_battery={id="18.6.1",version="translated_rule",status="proofread",scope="single_deployed_gun_only",cells=cells}
     end
     return {ok=true,spec=out}
 end
