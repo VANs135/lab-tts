@@ -210,4 +210,15 @@ function M.caissonResupplyRule(spec)
     if spec.edition~="30_year" or spec.ordinary_resupply~=true then return nil end
     return {rule="6.12 / 18.14.3.2",success_dice={5,6}}
 end
+-- 4.17 identifies supply stations by named roads, not coordinate IDs. Until
+-- their map data is reviewed, require explicit station/corps confirmation.
+function M.caissonReturnRule(unit,spec,map)
+    if not unit or type(unit.corps)~="string" or unit.corps=="" or spec.station_corps~=unit.corps or spec.station_side~=unit.side
+        or spec.station_verified~=true or type(spec.imperial_guard)~="boolean" or type(unit.nationality)~="string" or unit.nationality==""
+        or not map or type(map.exists)~="function" or not map.exists(spec.station_hex) or type(map.terrain)~="function" then return nil end
+    local terrain=map.terrain(spec.station_hex)
+    if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then return nil end
+    if spec.imperial_guard and unit.nationality~="FR" and unit.nationality~="法国" then return nil end
+    return {rule="4.17 / 6.12 / 18.14.1 / 18.14.3.2",capacity=spec.imperial_guard and 16 or 12}
+end
 return M

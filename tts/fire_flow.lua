@@ -755,6 +755,44 @@ function M.resupplyCaisson(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
+function M.returnCaisson(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not nonempty(spec.guid) or spec.guid:find("|",1,true)
+        or not nonempty(spec.resupply_turn_id) or spec.resupply_turn_id:find("|",1,true)
+        or not nonempty(spec.draw_id) or spec.draw_id:find("|",1,true) or spec.phase~="reinforcement"
+        or spec.next_draw_verified~=true or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or not nonempty(spec.station_hex) or spec.station_verified~=true then return fail("reviewed_next_reinforcement_station_required") end
+    local guid=spec.guid
+    local st=panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_caisson_player") end
+    local id="ammo-return-"..#spec.resupply_turn_id..":"..spec.resupply_turn_id..":"..guid
+    local request={guid=guid,resupply_turn_id=spec.resupply_turn_id,draw_id=spec.draw_id,phase=spec.phase,next_draw_verified=true,
+        context_reviewed=true,evidence=spec.evidence,station_hex=spec.station_hex,station_verified=true,
+        station_side=spec.station_side,station_corps=spec.station_corps,imperial_guard=spec.imperial_guard}
+    local duplicate=ammoReceipt(panel,id,request);if duplicate then return duplicate end
+    local resupply=panel.ruleReceipts["ammo-resupply-"..#spec.resupply_turn_id..":"..spec.resupply_turn_id..":"..guid]
+    if not resupply or not resupply.result.resupplied or not equal(resupply.postExpected[guid],st) then
+        return fail("successful_resupply_receipt_required")
+    end
+    local batch=current(panel)
+    if batch and (batch.stage~="applied" and batch.stage~="cancelled" or batch.stage=="applied" and outstanding(batch)) then
+        return fail("fire_phase_followups_pending")
+    end
+    local checked=panel.adapter:observeAmmoWagonOffboard(guid)
+    if not checked.ok then return checked end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local rule=api.title_movement.caissonReturnRule(st,spec,map)
+    if not rule then return fail("verified_matching_corps_station_and_capacity_required") end
+    for other,hex in pairs(panel.adapter.positions) do if hex==spec.station_hex then return fail("reinforcement_station_occupied",other) end end
+    local result={status="ok",rule=rule.rule,hex=spec.station_hex,capacity=rule.capacity}
+    local action=panel.session.newAction({id=id,step="return_caisson",side=st.side,
+        options={{id="apply",label="增援签：返场并补满 "..tostring(rule.capacity).." 发"}},
+        rule_commit={kind="ammo_return",guid=guid,request=request,result=result,expected={[guid]=st},
+            position_snapshot=copy(panel.adapter.positions),offboard_position=checked.point},
+        effects={units={{guid=guid,hex=spec.station_hex,ammo=rule.capacity,ammo_status="on_board",removed=false}},
+            log="增援签弹药车返场 "..guid.." 至 "..spec.station_hex}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 function M.cancel(panel)
     local batch=current(panel)
     if not batch or batch.stage=="applied" or panel.pendingWriteback then return fail("fire_phase_not_cancellable") end

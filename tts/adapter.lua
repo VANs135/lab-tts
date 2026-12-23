@@ -578,6 +578,27 @@ function M:checkAmmoWagonRetirement(guid)
     if located.ok or located.reason~="outside map" then return fail("move exhausted caisson to its off-board battery box") end
     return {ok=true,hex=unit.hex}
 end
+function M:observeAmmoWagonOffboard(guid)
+    local unit=self.ruleUnits and self.ruleUnits[guid]
+    if not unit or (unit.arm or unit.kind)~="caisson" or unit.removed~=true
+        or unit.ammo_status~="reinforcement_pending" or unit.ammo~=0 or self.positions[guid]~=nil then
+        return fail("reinforcement pending caisson required")
+    end
+    local _,obj,point=self:_object(guid)
+    if not obj or not point or not finite(point.y) or not self.transform then return fail("calibrated battery box world point required") end
+    local located=self:_hexFromWorld(point)
+    if located.ok or located.reason~="outside map" then return fail("caisson must still be in battery box") end
+    return {ok=true,point={x=point.x,y=point.y,z=point.z}}
+end
+function M:placeAmmoWagonOffboard(guid,point)
+    if type(point)~="table" or not finite(point.x) or not finite(point.y) or not finite(point.z) then return fail("battery box point missing") end
+    local located=self:_hexFromWorld(point)
+    if located.ok or located.reason~="outside map" then return fail("battery box point no longer verified") end
+    if not self.runtime or type(self.runtime.place)~="function" then return fail("battery box placement unavailable") end
+    local ok,res=pcall(self.runtime.place,guid,point)
+    if not ok or res==false or (type(res)=="table" and res.ok==false) then return fail("battery box placement failed") end
+    return {ok=true}
+end
 function M:forgetEliminatedPosition(guid)
     local old=self.positions[guid]
     self.positions[guid]=nil
