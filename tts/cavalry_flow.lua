@@ -1791,12 +1791,8 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     if leaderTo~=leader.hex then
         if not sameSideAdjacent(leader.hex,leaderTo) then return fail("grand leader move not adjacent") end
         if spec.leader_to then
-            if map.exists and not map.exists(leaderTo) then return fail("grand officer destination not verified") end
-            local terrain=map.terrain(leaderTo)
-            local edge=map.crossing(leader.hex,leaderTo)
-            if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
-                or not edge or edge.known~=true or edge.slope~=0 or edge.river~=0 or edge.stream~=0
-                or edge.bridge~=0 or edge.ferry~=0 then return fail("grand officer clear flat crossing not verified") end
+            local entry=api.title_movement.grandChargeOfficerStep(api,map,leader.hex,leaderTo)
+            if not entry.ok then return fail("grand officer crossing not verified",entry) end
             for guid,u in pairs(expected) do
                 if guid~=d.request.leader then
                     local final=moving[guid] and moving[guid].to or u.hex
@@ -1805,7 +1801,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     end
                 end
             end
-            leaderCost=api.title_movement.movementValue(api.table("moscowa.movement"),"Clear","leader")
+            leaderCost=entry.cost
             if type(leaderCost)~="number" or leaderCost<=0 then return fail("proofread grand officer movement cost missing") end
         else leaderCost=max end
         if progress.leader_spent+leaderCost>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
