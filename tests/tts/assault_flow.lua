@@ -26,11 +26,12 @@ local function context()
         stacking={existing_units={},chart={terrains={clear={max_points=6}}}}}
 end
 local failPlace
-local function install(attackerMelee,reserveFacing)
+local function install(attackerMelee,reserveFacing,attackerStrength)
     local first=unit(a,"FR",ha)
     local reserve=unit(e,"RU",he)
     if reserveFacing then reserve.facing=reserveFacing end
     if attackerMelee then first.printed_melee=attackerMelee end
+    if attackerStrength then first.points=attackerStrength;first.strength=attackerStrength;first.base=attackerStrength;first.morale=11 end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=ha,[b]=hb,[e]=he},
         ruleUnits={[a]=first,[b]=unit(b,"RU",hb),[e]=reserve},moveContext=context,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)if guid==failPlace then return false end objects[guid].position=w;return true end}})
@@ -248,6 +249,34 @@ confirm("Blue",moving)
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
 assert(LAB.assaultStatus(win).stage=="complete")
 print("PASS ordinary defender DD flinch, actual assault advance and 1-hex momentum damage, no MP cost, undo and cleanup")
+-- Simultaneous defensive fire removes the final attacking strength point.
+-- No phantom melee dice, no fabricated surrender, and no cleanup before
+-- the owning side physically removes its now-zero counter.
+ad,p=install(nil,nil,1)
+local fireEnd="ordinary-fire-eliminates-attacker"
+begin(fireEnd)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(fireEnd,"approach",66)))
+local fend=request(fireEnd,"resistance",66);fend.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",fend))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=fireEnd,role="attacker",fire=true,dice=11}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=fireEnd,role="defender",fire=true,dice=oneLoss}))
+local ended=LAB.presentAssaultFireExchange("Blue",{id=fireEnd,context_reviewed=true,evidence="fictional clear-ground casualties",additional_dice_shift=0,map=exchangeSpec.map})
+confirm("Blue",ended)
+assert(ad.ruleUnits[a].strength==0 and ad.ruleUnits[b].strength>0)
+assert(LAB.assaultStatus(fireEnd).stage=="fire_elimination_removal")
+assert(not LAB.presentAssaultMelee("Blue",{id=fireEnd,dice=66,context_reviewed=true,evidence="fictional",commander_dice_modifier=0}).ok)
+assert(not LAB.presentAssaultCleanup("Blue",{id=fireEnd}).ok)
+assert(not LAB.presentElimination("Red",a).ok)
+objects[a].position={x=-100000,y=1,z=-100000}
+confirm("Blue",LAB.presentElimination("Blue",a))
+assert(LAB.assaultStatus(fireEnd).stage=="cleanup")
+assert(onLoad(onSave()).ok and LAB.assaultStatus(fireEnd).stage=="cleanup")
+local fclean=LAB.presentAssaultCleanup("Blue",{id=fireEnd})
+confirm("Blue",fclean)
+assert(LAB.assaultStatus(fireEnd).stage=="complete" and not ad.ruleUnits[b].assault_target)
+assert(p:undoLast().ok and LAB.assaultStatus(fireEnd).stage=="cleanup")
+confirm("Blue",fclean)
+print("PASS actual ordinary assault attacker eliminated by simultaneous fire, physical removal and cleanup without melee")
 -- Actual AS/DS outcomes use zero-strength removal receipts, not an
 -- invented disappearance. The opponent cannot confirm the removal.
 local off={x=-100000,z=-100000,y=1}
