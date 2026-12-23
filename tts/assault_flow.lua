@@ -174,7 +174,8 @@ local function declaration(panel,id)
             if p then
                 for _,guid in ipairs(g.attacker) do groupAdvancing[guid]=true end
                 for guid,kind in pairs(p.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true else groupRouted[guid]=true end end
-                if p.progress.defender_eliminated then groupSurrendered[g.defender[1]]=true;groupMomentumRemoved[g.defender[1]]=true end
+                for guid in pairs(p.defender_removals or {}) do groupSurrendered[guid]=true;groupMomentumRemoved[guid]=true end
+                if p.progress.defender_eliminated and not next(p.defender_removals or {}) then groupSurrendered[g.defender[1]]=true;groupMomentumRemoved[g.defender[1]]=true end
             end
         end
     end
@@ -272,15 +273,16 @@ multiAdvanceProgress=function(panel,id,prefix)
     local latest=plan
     local nextSeq=1
     local momentumRemoval
-    local interruptions={}
+    local interruptions,defenderRemovals={},{}
     while panel.ruleReceipts[key(id,prefix.."step-"..nextSeq)] do
         latest=panel.ruleReceipts[key(id,prefix.."step-"..nextSeq)]
         if latest.result.progress.defender_eliminated and not momentumRemoval then momentumRemoval=latest end
         for guid,kind in pairs(latest.result.progress.interrupted or {}) do if not interruptions[guid] then interruptions[guid]={kind=kind,receipt=latest} end end
+        for guid in pairs(latest.result.progress.momentum_surrendered or {}) do if not defenderRemovals[guid] then defenderRemovals[guid]=latest end end
         nextSeq=nextSeq+1
         if nextSeq>30 then return nil end
     end
-    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress),momentum_removal=momentumRemoval,interruptions=interruptions}
+    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress),momentum_removal=momentumRemoval,interruptions=interruptions,defender_removals=defenderRemovals}
 end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
@@ -414,15 +416,17 @@ function M.status(api,panel,id)
                 local p=multiAdvanceProgress(panel,id,groupAdvancePrefix(gid))
                 if p then
                     latest=p.latest
-                    if p.momentum_removal then advRemovals[g.defender[1]]=p.momentum_removal end
+                    if p.momentum_removal and not next(p.defender_removals or {}) then advRemovals[g.defender[1]]=p.momentum_removal end
+                    for guid,rec in pairs(p.defender_removals or {}) do advRemovals[guid]=rec end
                     for guid,interrupted in pairs(p.interruptions or {}) do if interrupted.kind=="eliminated" then advRemovals[guid]=interrupted.receipt end end
                 end
                 local target=panel:unitState(g.defender[1])
-                local pendingAttackerRemoval=false
+                local pendingAttackerRemoval=false;local pendingDefenderRemoval=false
+                if p then for guid in pairs(p.defender_removals or {}) do local st=panel:unitState(guid);if not st or not st.removed then pendingDefenderRemoval=true end end end
                 if p then for guid,interrupted in pairs(p.interruptions or {}) do
                     local st=panel:unitState(guid);if interrupted.kind=="eliminated" and st and not st.removed then pendingAttackerRemoval=true end
                 end end
-                if not p or not p.progress.complete or pendingAttackerRemoval or (p.progress.defender_eliminated and not target.removed) then
+                if not p or not p.progress.complete or pendingAttackerRemoval or pendingDefenderRemoval or (p.progress.defender_eliminated and not target.removed) then
                     currentGroup=gid;currentProgress=p;break
                 end
             end
@@ -2192,15 +2196,28 @@ function M.presentMultiAdvance(api,panel,player,spec)
         if spec.sequence~=staged.next_sequence or not equal(spec.order,staged.plan.request.order)
             or not equal(spec.zones,staged.plan.request.zones) then return fail("multi-advance order, zones or sequence changed") end
         progress=staged.progress;origins=staged.plan.result.origins;stackMembers=staged.plan.result.stack_members or stackMembers
-        local effectiveZones={}
+        local effectiveZones,defenders={},{}
+        for _,guid in ipairs(participants.defender) do defenders[guid]=true end
         for _,z in ipairs(spec.zones) do
             local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
-            if not (b.removed and source==d.result.defender) then effectiveZones[#effectiveZones+1]=z end
+            local src=defenders[source] and panel:unitState(source)
+            if not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
         end
         local zones=zonesFor(panel,a,effectiveZones);if not zones then return fail("invalid multi-advance influence sources") end
         local function influence(hex)
-            for _,z in ipairs(zones) do if z.hex==hex and not (progress.defender_eliminated and z.unit.id==d.result.defender) then return true end end
+            for _,z in ipairs(zones) do if z.hex==hex and not (progress.momentum_surrendered and progress.momentum_surrendered[z.unit.id])
+                and not (progress.defender_eliminated and defenders[z.unit.id]) then return true end end
             return false
+        end
+        local function defenderStack()
+            local order={}
+            for _,guid in ipairs(participants.defender) do
+                local st=panel:unitState(guid)
+                if st and not st.removed and st.strength>0 then order[#order+1]={guid=guid,st=st} end
+            end
+            local total=0;local hex=order[1] and order[1].st.hex
+            for _,entry in ipairs(order) do if entry.st.hex~=hex then return nil,nil,nil end;total=total+entry.st.strength end
+            return order,total,hex
         end
         local function unitsAt(hex,excluding)
             local out={}
@@ -2405,7 +2422,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     end
                     if spaces==nil then return fail("momentum table cell missing") end
                     progress.momentum_die=die;progress.momentum_spaces=spaces
-                    if b.removed and spaces>0 and spec.momentum_path~=nil then
+                    local live=defenderStack();if not live then return fail("defender stack separated") end
+                    if #live==0 and spaces>0 and spec.momentum_path~=nil then
                         if not list(spec.momentum_path) or #spec.momentum_path~=spaces then return fail("free-direction path must supply every remaining step") end
                         progress.free_path=copy(spec.momentum_path);progress.free_start=0
                     elseif spec.momentum_path~=nil then return fail("free direction only after all defenders removed") end
@@ -2414,7 +2432,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 elseif spec.momentum_die~=nil and spec.momentum_die~=progress.momentum_die then return fail("momentum die already locked")
                 elseif progress.momentum_steps>=progress.momentum_spaces then progress.complete=true;label="突击冲力完成"
                 else
-                    local free=b.removed==true
+                    local live,total,targetNow=defenderStack();if not live then return fail("defender stack separated") end
+                    local free=#live==0
                     if free and not progress.free_path then
                         local remain=progress.momentum_spaces-progress.momentum_steps
                         if not list(spec.momentum_path) or #spec.momentum_path~=remain then return fail("choose complete free-direction path after defender removal") end
@@ -2426,10 +2445,10 @@ function M.presentMultiAdvance(api,panel,player,spec)
                         local nextHex=free and progress.free_path[progress.momentum_steps-progress.free_start+1]
                             or retreat and retreat.path[progress.momentum_steps+2]
                         if not nextHex then return fail("momentum path missing") end
-                        local terminal=not free and nextHex==b.hex
+                        local terminal=not free and nextHex==targetNow
                         local occupants=unitsAt(nextHex)
                         local stopReason
-                        if terminal and b.strength>1 then stopReason="13.1.4 活敌占格"
+                        if terminal and total>1 then stopReason="13.1.4 活敌占格"
                         elseif terminal and #occupants~=1 then return fail("terminal momentum occupied by additional counters")
                         elseif not terminal and #occupants>0 then
                             for _,st in ipairs(occupants) do if st.side~=a.side then stopReason="13.1.4 活敌占格" end end
@@ -2445,19 +2464,30 @@ function M.presentMultiAdvance(api,panel,player,spec)
                         else
                             local visited=progress.visited or {[target]=true}
                             if visited[nextHex] then return fail("momentum path may not revisit a hex") end
-                            if #participants.defender>1 and not b.removed then return fail("momentum damage to joined defender stack pending") end
                             local stop=move(retainedMembers,progress.current,nextHex,"momentum",spec.momentum_facing);if stop then return stop end
                             if not free then
-                                local current=expected[d.result.defender]
-                                if not current or current.strength<=0 then return fail("momentum target strength changed") end
-                                local alloc=api.casualty.allocate({event=id,cause="involuntary_move",losses=1,
-                                    stack={{id=d.result.defender,kind="infantry",strength=current.strength,base=current.base,echelon=current.echelon,morale=current.morale}}})
+                                local alive,liveTotal=defenderStack()
+                                if not alive or liveTotal<=0 then return fail("momentum target strength changed") end
+                                local casualtyStack={}
+                                for _,entry in ipairs(alive) do
+                                    local st=entry.st
+                                    casualtyStack[#casualtyStack+1]={id=entry.guid,kind="infantry",strength=st.strength,base=st.base,echelon=st.echelon,morale=st.morale}
+                                end
+                                local alloc=api.casualty.allocate({event=id,cause="involuntary_move",losses=1,stack=casualtyStack})
                                 if alloc.status~="ok" or alloc.applied~=1 then return fail("momentum casualty allocation unresolved",alloc) end
-                                local patch={guid=d.result.defender,strength=current.strength-1}
-                                if patch.strength==0 then
-                                    patch.assault_target=false;progress.defender_eliminated=true
-                                    table.insert(patches,1,patch) -- zero the defender before physically occupying a terminal hex
-                                else patches[#patches+1]=patch end
+                                -- 17.1.2: one point from the top of the actual
+                                -- retreating stack. Remove that counter before
+                                -- the next step, even if the lower one survives.
+                                for _,loss in ipairs(alloc.losses or {}) do
+                                    local patch={guid=loss.id,strength=loss.strength_after}
+                                    if patch.strength==0 then
+                                        patch.assault_target=false
+                                        progress.momentum_surrendered=progress.momentum_surrendered or {}
+                                        progress.momentum_surrendered[loss.id]=true
+                                        if liveTotal==1 then progress.defender_eliminated=true end
+                                        table.insert(patches,1,patch)
+                                    else patches[#patches+1]=patch end
+                                end
                             end
                             progress.momentum_steps=progress.momentum_steps+1;progress.current=nextHex
                             visited[nextHex]=true;progress.visited=visited
