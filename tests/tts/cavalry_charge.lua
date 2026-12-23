@@ -191,7 +191,7 @@ local function confirm(player,shown)
     assert(shown.ok,shown.reason)
     assert(labPanelClick(player,shown.action_id.."|option:apply","labBtn1").writeback.ok)
 end
-local function win(id,third,targetSize)
+local function win(id,third,targetSize,contact)
     ad,p=install(third,true,false,targetSize);start(id)
     local r={id=id,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional",modifiers={}}
     confirm("Red",LAB.presentCavalryResist("Red",r))
@@ -215,12 +215,12 @@ local function win(id,third,targetSize)
         local die=tens*10+ones
         local shifted=LAB.fire.shift_dice(die,-6)
         local cell=shifted and LAB.assaultMeleeTable.rows[shifted][o.column]
-        if cell and type(cell.code)=="string" and cell.code:match("^DD[23]$") then winning=die end
+        if cell and type(cell.code)=="string" and cell.code:match(contact and "^DD1$" or "^DD[23]$") then winning=die end
     end end
     assert(winning,"ordinary win DD2/3 required")
     local m={id=id,dice=winning,context_reviewed=true,evidence="fictional frontal day charge",target_direction="front",time_of_day="day",leader_modifier=0}
     local hit=LAB.presentCavalryMelee("Blue",m)
-    assert(hit.ok and hit.result.code:match("^DD[23]$"),hit.reason or (hit.result and hit.result.code))
+    assert(hit.ok and hit.result.code:match(contact and "^DD1$" or "^DD[23]$"),hit.reason or (hit.result and hit.result.code))
     confirm("Blue",hit)
     local rs={id=id,context_reviewed=true,evidence="fictional open retreat path",choices={},zones={{guid=a,hex=h2}},harassment_clear=true,map=retreatMap}
     local wr=LAB.presentCavalryOutcome("Red",rs)
@@ -317,6 +317,37 @@ confirm("Blue",LAB.presentCavalryRegroup("Blue",regroupKill))
 confirm("Blue",LAB.presentCavalryFinish("Blue",{id=killId,marker_flipped=true,evidence="fictional marker after confirmed removal"}))
 assert(LAB.cavalryChargeStatus(killId).stage=="complete" and ad.ruleUnits[a].readiness=="exhausted")
 print("PASS cavalry pursuit early elimination on first hex, actual removal before regroup, undo and readiness")
+-- One-hex DD1 retreat is the actual target's current hex. Enter it only
+-- when the pursuit step itself exhausts that target, then require removal.
+objects[a].position=world(h0);objects[b].position=world(h2)
+local contactId="pursuit-terminal-contact-elimination"
+win(contactId,false,3,true)
+assert(ad.positions[b]==h3 and ad.ruleUnits[b].strength==2)
+confirm("Blue",LAB.presentCavalryRecall("Blue",{id=contactId,context_reviewed=true,evidence="fictional declined recall",zones={},charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
+local terminalReq={id=contactId,context_reviewed=true,evidence="fictional terminal pursuit",zones={},charge_zone_clear=true,map=retreatMap}
+local terminal=LAB.presentCavalryPursuit("Blue",terminalReq)
+assert(terminal.ok and terminal.result.contact_elimination and terminal.result.losses==2 and #terminal.result.steps==1,terminal.reason)
+confirm("Blue",terminal)
+assert(ad.positions[a]==h3 and ad.positions[b]==h3 and ad.ruleUnits[b].strength==0 and LAB.cavalryChargeStatus(contactId).stage=="pursuit_removal")
+assert(LAB.presentCavalryPursuit("Blue",terminalReq).duplicate)
+assert(onLoad(onSave()).ok and LAB.cavalryChargeStatus(contactId).stage=="pursuit_removal")
+assert(not LAB.presentElimination("Red",b).ok)
+assert(p:undoLast().ok and ad.positions[a]==h2 and ad.ruleUnits[b].strength==2)
+confirm("Blue",terminal)
+objects[b].position={x=-100000,z=-100000,y=1}
+confirm("Red",LAB.presentElimination("Red",b))
+assert(ad.positions[a]==h3 and ad.positions[b]==nil and LAB.cavalryChargeStatus(contactId).stage=="regroup")
+confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=contactId,context_reviewed=true,evidence="fictional decline",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=contactId,marker_flipped=true,evidence="fictional marker"}))
+assert(LAB.cavalryChargeStatus(contactId).stage=="complete")
+objects[a].position=world(h0);objects[b].position=world(h2)
+local liveId="pursuit-terminal-live-target"
+win(liveId,false,4,true)
+confirm("Blue",LAB.presentCavalryRecall("Blue",{id=liveId,context_reviewed=true,evidence="fictional declined recall",zones={},charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
+terminalReq.id=liveId
+local live=LAB.presentCavalryPursuit("Blue",terminalReq)
+assert(not live.ok and ad.positions[a]==h2 and ad.ruleUnits[b].strength==3)
+print("PASS actual terminal-contact elimination, physical counter removal and surviving-enemy contact guard")
 
 -- Ordinary blank bounce: general MP rounding, nonvoluntary
 -- retreat with observed source damage, then independent morale receipt.

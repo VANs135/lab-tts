@@ -203,9 +203,21 @@ local function charge(panel,id)
     local surrendered=outcome and outcome.result.surrender_guid
     local pursuit=panel.ruleReceipts[key(id,"pursuit")]
     local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
+    -- 19.11.1: if the last actual pursuit step itself eliminates the
+    -- target, the zero-strength counter may briefly share the destination
+    -- before its own side confirms physical removal. No live enemy stacking.
+    local terminalPair=pursuitEliminated==d.request.target and pursuit.result.contact_elimination==true
+        and rider and target and not target.removed and target.strength==0 and target.points==0
+        and rider.hex==target.hex and pursuit.result.hex==rider.hex
+        and panel.adapter.positions[d.request.guid]==rider.hex and panel.adapter.positions[d.request.target]==target.hex
+    if terminalPair then
+        for guid,hex in pairs(panel.adapter.positions) do
+            if hex==rider.hex and guid~=d.request.guid and guid~=d.request.target then terminalPair=false end
+        end
+    end
     local function validSurrender(guid,st)
         return st and st.strength==0 and st.points==0
-            and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and single(panel,guid,st))
+            and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and (single(panel,guid,st) or (terminalPair and guid==d.request.target)))
     end
     local riderValid
     if surrendered==d.request.guid then
@@ -215,7 +227,7 @@ local function charge(panel,id)
             and rider.readiness=="ready" and rider.charge_active and rider.charge_contact and not rider.charge_flipped
             and single(panel,d.request.guid,rider)
     else
-        riderValid=eligibleRider(rider,outcome~=nil or bounce~=nil) and rider.charge_active and single(panel,d.request.guid,rider)
+        riderValid=eligibleRider(rider,outcome~=nil or bounce~=nil) and rider.charge_active and (single(panel,d.request.guid,rider) or terminalPair)
     end
     local targetValid
     if surrendered==d.request.target or pursuitEliminated==d.request.target then
@@ -888,7 +900,11 @@ local function postContext(api,panel,rider,spec)
 end
 local function postStep(api,panel,rider,guid,ctx,from,to,voluntary,opt)
     if not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) then return nil,fail("charge post-move must be adjacent") end
-    for other,u in pairs(ctx.expected) do if other~=guid and u.hex==to then return nil,fail("charge post-move occupied hex requires dedicated resolver",to) end end
+    for other,u in pairs(ctx.expected) do
+        if other~=guid and u.hex==to and not (opt and opt.terminal_target==other and u.side~=rider.side) then
+            return nil,fail("charge post-move occupied hex requires dedicated resolver",to)
+        end
+    end
     local cost=api.title_movement.chargeStep(api,ctx.map,rider,from,to)
     if not cost.ok then return nil,cost end
     local edge
@@ -1062,6 +1078,7 @@ function M.presentPursuit(api,panel,player,spec)
     local retreatKind=outcome.result.rout_guid==d.request.target and "pgd" or "dd"
     if path[1]~=rider.hex or path[#path]~=target.hex then return fail("pursuit retreat path changed") end
     local rule,steps=nil,{}
+    local contactElimination=false
     local opportunity={consumed={},state=rider.state}
     local current=rider.hex
     if cavalryZone(current) then
@@ -1072,12 +1089,20 @@ function M.presentPursuit(api,panel,player,spec)
         local riderUnit=normalized(d.request.guid,rider)
         for index=1,max do
             local to=path[index+1]
-            if to==target.hex then return fail("pursuit contact or target elimination requires dedicated resolver") end
+            local terminalTarget
+            if to==target.hex then
+                local projected=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,
+                    max_hexes=#steps+1,target_strength=target.strength})
+                if projected.status~="ok" or projected.hexes~=#steps+1 or projected.losses<target.strength then
+                    return fail("pursuit contact with surviving enemy requires dedicated resolver",projected)
+                end
+                terminalTarget=d.request.target
+            end
             ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
             local proposalId=key(spec.id,"pursuit-proposal-"..tostring(index))
             local resolve=opportunityResolver(api,panel,spec,rider,d.request.guid,ctx,request,proposalId,
                 "cavalry_pursuit_proposal",opportunity)
-            local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,false,{resolve=resolve})
+            local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,false,{resolve=resolve,terminal_target=terminalTarget})
             if opportunity.created then return opportunity.created end
             if opportunity.canceled then
                 for _,rid in ipairs(opportunity.consumed) do api.reactionFlow.consume(panel,{rid}) end
@@ -1091,6 +1116,10 @@ function M.presentPursuit(api,panel,player,spec)
             -- Reuse the author rule's cumulative light bonus (only once).
             rule=api.cavalry.pursuit({unit=riderUnit,retreat_kind=retreatKind,dd_hexes=#path-1,max_hexes=#steps,target_strength=target.strength})
             if rule.status~="ok" or rule.hexes~=#steps then return fail("pursuit rule unresolved",rule) end
+            if terminalTarget then
+                if rule.losses<target.strength then return fail("terminal target no longer eliminated") end
+                contactElimination=true
+            end
             if rule.losses>=target.strength or cavalryZone(current) then break end
         end
         if #steps==0 or not rule then return fail("pursuit path unresolved") end
@@ -1108,7 +1137,7 @@ function M.presentPursuit(api,panel,player,spec)
     local eliminated=targetAfter==0
     local targetPatch={guid=d.request.target,strength=targetAfter}
     if eliminated then targetPatch.charge_targeted=false end
-    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil}
+    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil,contact_elimination=contactElimination}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     if #opportunity.consumed>0 then receipt.consumed_receipts=copy(opportunity.consumed) end
