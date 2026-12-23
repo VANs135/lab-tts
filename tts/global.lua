@@ -672,6 +672,11 @@ return function(dice, night, policy, tts, bundle)
         local begun = api.beginTitleFirePhase(converted.spec)
         if type(begun) == "table" then
             begun.spec = converted.spec
+            -- 15.5.1 的"若有可能"要先判定相邻格是否构成合法目标（射程／射击弧／LOS）。
+            -- 适配器目前没有 LOS 判定，shooting.lua 也明确不替玩家判 LOS，因此这里
+            -- 不注入 ctx.isLegalTarget：宁可暂不管这条，也不把未判定的相邻敌军当作禁止理由。
+            begun.adjacent_rule = "not_wired"
+            begun.adjacent_rule_reason = "los_check_missing"
         end
         return begun
     end
