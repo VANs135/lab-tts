@@ -353,7 +353,7 @@ function M.attack(shooting,panel,player,shot,artillery)
         -- The ordinary fire table already rejected ratios below 1:3.
         -- Check the actual raw dice, never the shifted result.
         cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
-        if cb.status~="result" and cb.status~="blank" and cb.status~="no_effect" then return fail("counter_battery_unresolved",cb) end
+        if cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
     end
     batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=d.group and copy(d.group) or nil,counter_battery=copy(cb)}
     return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
