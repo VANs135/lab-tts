@@ -345,10 +345,49 @@ multiAdvanceProgress=function(panel,id,prefix)
     end
     return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress),momentum_removal=momentumRemoval,interruptions=interruptions,defender_removals=defenderRemovals}
 end
+-- 16.1.1 steps 3b, 6 and 8: simultaneous fire can leave no attackers.
+-- Do not roll melee for a nonexistent side, or represent the casualties as
+-- a fake AS/DS table result. Each zero-strength object still needs its own
+-- exact confirmed physical-elimination receipt before cleanup is allowed.
+local function terminalOrdinaryFire(panel,id)
+    if phaseRound(panel,id)~=1 then return nil end
+    local d=panel.ruleReceipts[key(id,"declare")]
+    local ex=panel.ruleReceipts[key(id,"fire-exchange")]
+    if not d or d.kind~="assault_declare" or not ex or ex.kind~="assault_fire_exchange"
+        or not ex.postExpected then return nil end
+    local a,b=d.result.attacker,d.result.defender
+    local beforeA,beforeB=ex.postExpected[a],ex.postExpected[b]
+    if not beforeA or not beforeB or beforeA.strength~=0 then return nil end
+    if panel.ruleReceipts[key(id,"melee")] or panel.ruleReceipts[key(id,"outcome")] then
+        return fail("terminal fire cannot have melee or outcome receipts")
+    end
+    local pending={}
+    for _,guid in ipairs({a,b}) do
+        local expected,current=ex.postExpected[guid],panel:unitState(guid)
+        if not current then return fail("terminal fire participant missing",guid) end
+        if expected.strength==0 then
+            local gone=panel.ruleReceipts["eliminate-"..guid]
+            if current.removed then
+                if not gone or gone.kind~="elimination" or panel.adapter.positions[guid]~=nil
+                    or not equal(gone.expected[guid],expected) or not equal(gone.postExpected[guid],current) then
+                    return fail("terminal fire elimination receipt missing or changed",guid)
+                end
+            elseif gone or not equal(current,expected) or not bound(panel,guid,current) then
+                return fail("terminal fire casualty snapshot changed",guid)
+            else pending[#pending+1]=guid end
+        elseif not equal(current,expected) or not bound(panel,guid,current) then
+            return fail("terminal fire survivor snapshot changed",guid)
+        end
+    end
+    return {ok=true,assault_id=id,round=1,stage=#pending>0 and "fire_elimination_removal" or "cleanup",
+        guid=pending[1],guids=pending,terminal_fire=true,reason="all_attackers_eliminated_by_fire"}
+end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
+    local terminal=terminalOrdinaryFire(panel,id)
+    if terminal then return terminal end
     local d,a,b,err=declaration(panel,id)
     if not d then return err end
     local round=phaseRound(panel,id)
@@ -2685,11 +2724,17 @@ function M.presentCleanup(api,panel,player,spec)
         if panel:resolvePlayerSide(player,{})~=cleaned.request.side then return fail("wrong or unmapped assault player") end
         return {ok=true,duplicate=true}
     end
-    local d,a,b,err=declaration(panel,spec.id)
-    if not d then return err end
-    if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault player") end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.stage~="cleanup" then return fail("assault cleanup not pending",status) end
+    local d,a,b,err
+    if status.terminal_fire then
+        d=panel.ruleReceipts[key(spec.id,"declare")]
+        a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
+    else
+        d,a,b,err=declaration(panel,spec.id)
+        if not d then return err end
+    end
+    if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault player") end
     local id=key(spec.id,"cleanup")
     local request={id=spec.id,side=a.side}
     local expected,patches={},{}
