@@ -15,12 +15,13 @@ for _,hex in ipairs({"006.010","040.005","025.090"}) do anchors[#anchors+1]={hex
 local objects={[a]={position=world(h0)},[b]={position=world(h2)}}
 local function rider()
     return {id=a,arm="cavalry",side="FR",hex=h0,formation="line",facing={front={"SE","NE"}},state="good",
-        readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,
+        readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",lance="-",
         charge_flipped=false,charge_active=false,charge_contact=false,in_assault=false,assault_target=false}
 end
 local function target()
     return {id=b,arm="infantry",side="RU",hex=h2,formation="line",facing="NW",state="good",
-        strength=5,points=5,morale=33,charge_targeted=false,in_assault=false,assault_target=false}
+        strength=5,points=5,base=5,echelon="battalion",morale=33,charge_targeted=false,in_assault=false,assault_target=false,
+        fire_group="俄国",fire_class="火枪兵",printed_fire=8,printed_melee=10,first_fire_used=false}
 end
 local function install()
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=h0,[b]=h2},ruleUnits={[a]=rider(),[b]=target()},validateObjects=false,
@@ -81,6 +82,41 @@ assert(p:undoLast().ok)
 assert(LAB.cavalryChargeStatus(id).stage=="reaction")
 assert(labPanelClick("Red",res.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.cavalryChargeStatus(id).stage=="defensive_fire")
+-- Passed resistance doubles infantry defensive fire. Determine a one-loss
+-- cell from the actual title table, then apply the -6 cavalry melee modifier.
+local ft=LAB.title_fire_tables
+local combat=ft.combat(LAB.table("anxxx.fire_combat"))
+local defense=ft.cavalryDefense(LAB,ad.ruleUnits[a],{terrain="Clear",sub=""})
+assert(defense.ok and defense.defense==8)
+local oneLoss
+for tens=1,6 do for ones=1,6 do
+    local die=tens*10+ones
+    local r=LAB.fire.resolve({firepower=24,defense=defense.defense,dice=die,table=combat})
+    if r.effects and r.effects.losses==1 then oneLoss=die end
+end end
+assert(oneLoss)
+local fireSpec={id=id,fire=true,defender_front_verified=true,dice=oneLoss,context_reviewed=true,
+    evidence="fictional frontal defensive fire, no additional modifiers",additional_dice_shift=0,map=map}
+assert(not LAB.presentCavalryDefensiveFire("Blue",fireSpec).ok)
+local shot=LAB.presentCavalryDefensiveFire("Red",fireSpec)
+assert(shot.ok,shot.reason)
+assert(shot.result.firepower==24 and shot.result.losses==1 and shot.result.melee_dice_shift==-6)
+assert(ad.ruleUnits[a].strength==5)
+assert(labPanelClick("Red",shot.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[a].strength==4 and LAB.cavalryChargeStatus(id).stage=="melee")
+local meleeSpec={id=id,dice=44,context_reviewed=true,evidence="fictional ordinary frontal day charge",target_direction="front",time_of_day="day",leader_modifier=0}
+assert(not LAB.presentCavalryMelee("Red",meleeSpec).ok)
+local hit=LAB.presentCavalryMelee("Blue",meleeSpec)
+assert(hit.ok,hit.reason)
+assert(hit.result.straight_charge_hexes==2 and hit.result.attack.melee==8 and hit.result.defend.melee==10)
+assert(hit.result.rolled.shift==-6 and hit.result.odds.column_shift==2)
+assert(hit.result.source_status=="transcribed_needs_proofread")
+assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.cavalryChargeStatus(id).stage=="apply_results")
+assert(p:undoLast().ok)
+assert(LAB.cavalryChargeStatus(id).stage=="melee")
+assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.cavalryChargeStatus(id).stage=="apply_results")
 ad,p=install()
 local badId="charge-failed-resist";start(badId)
 req.id=badId;req.dice=11

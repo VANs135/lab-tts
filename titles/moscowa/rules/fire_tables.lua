@@ -281,4 +281,17 @@ function M.assaultLookups(api,units)
     if not density.ok then return density end
     return {ok=true,combat=combat,defense=defense,density=density,values=values}
 end
+-- 15.7.1: ordinary charging cavalry line, including the double-line
+-- defense change above six points. This does not infer special terrain.
+function M.cavalryDefense(api,unit,terrain)
+    if not unit or (unit.arm or unit.kind)~="cavalry" or unit.formation~="line" or unit.state~="good"
+        or type(unit.strength)~="number" or unit.strength>9 or type(terrain)~="table"
+        or not terrainCols[terrain.terrain] or (terrain.sub~=nil and terrain.sub~="") then return fail("ordinary_cavalry_defense_missing") end
+    local doc=api.table("moscowa.fire_defense")
+    local label=terrainCols[terrain.terrain]
+    local row=find(doc,function(r)return r.group=="骑兵" and r.formation==(unit.strength>6 and "纵队" or "横队")end)
+    local value=row and tonumber(row.cells[label])
+    if not value or value<=0 then return fail("proofread_cavalry_defense_missing") end
+    return {ok=true,defense=value,terrain=terrain.terrain,formation=unit.strength>6 and "column" or "line"}
+end
 return M

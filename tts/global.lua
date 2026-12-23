@@ -477,6 +477,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCavalryResist(player,spec)
         return api.cavalryFlow.presentResist(api,api.panelRuntime,player,spec)
     end
+    function api.presentCavalryDefensiveFire(player,spec)
+        return api.cavalryFlow.presentDefensiveFire(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryMelee(player,spec)
+        return api.cavalryFlow.presentMelee(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryComplete(player,spec)
         return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
     end
