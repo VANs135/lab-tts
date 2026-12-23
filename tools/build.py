@@ -385,6 +385,13 @@ def _callback_blocks():
         ] + remember(event)))
     blocks.append("\n".join(previous("labPanelClick") + [
         "function labPanelClick(player_color, value, id)",
+        "    -- 物件脚本用 Global.call 转投时只带一个表，这里解包成面板点击的三个参数。",
+        "    if type(player_color) == \"table\" then",
+        "        local args = player_color",
+        "        player_color = args.player_color or args.player or args.color",
+        "        value = args.value",
+        "        id = args.id",
+        "    end",
         "    local result = nil",
         "    if LAB and LAB.onGlobalEvent then",
         "        result = LAB.onGlobalEvent(\"labPanelClick\", player_color, value, id)",

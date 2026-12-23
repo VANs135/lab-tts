@@ -90,3 +90,21 @@ local counter = {
 faked.adapter.runtime = { getObject = function() return counter end }
 assert(#reach.highlight(faked, { "gun" }).marked == 1 and hits.on == 1, "highlight reaches the object")
 assert(#reach.clear(faked, { "gun" }).cleared == 1 and hits.off == 1, "clear turns the highlight off")
+
+-- 左键脚本：装上、不重装、收尾撤掉
+local scripts = { current = "" }
+local scripted = {
+    getGUID = function() return "gun" end,
+    setLuaScript = function(_, text) scripts.current = text end,
+    getLuaScript = function() return scripts.current end,
+}
+local clickPanel = panelWith(gun)
+clickPanel.adapter.runtime = { getObject = function() return scripted end }
+assert(#reach.attachClick(clickPanel, { "gun" }).attached == 1, "attach writes the click script")
+assert(scripts.current:find("Lab 机会射击", 1, true) or scripts.current:find("LAB 机会射击", 1, true), "script is the click entry")
+assert(scripts.current:find('"pick|"', 1, true) and scripts.current:find("labPanelClick", 1, true),
+    "script forwards pick|<guid> through the panel click channel")
+local markedBefore = scripts.current
+reach.attachClick(clickPanel, { "gun" })
+assert(scripts.current == markedBefore, "already attached script is not rewritten")
+assert(#reach.detachClick(clickPanel, { "gun" }).detached == 1 and scripts.current == "", "detach clears the click script")

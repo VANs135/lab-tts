@@ -134,4 +134,56 @@ function M.clear(panel, guids)
     return { ok = true, cleared = cleared }
 end
 
+-- 物件脚本：左键点这门炮就转投 Global 的面板点击通道，不拿起算子。
+-- Global 侧按 "pick|<guid>" 认这门炮，玩家颜色由 TTS 传入，故不会替别人指定。
+M.CLICK_SCRIPT = table.concat({
+    "-- LAB 机会射击：点这门炮即指定它射击，由 Global.lua 统一处理。",
+    "function onClick(player_color)",
+    "    local guid = self.getGUID()",
+    "    if Global and Global.call then",
+    "        Global.call(\"labPanelClick\", { player_color = player_color, value = \"pick|\" .. guid })",
+    "    end",
+    "end",
+}, "\n")
+
+-- 给可反应的炮装上左键脚本；已装过的不重装，避免把玩家自己写的东西冲掉。
+function M.attachClick(panel, guids)
+    local attached, skipped = {}, {}
+    for _, guid in ipairs(guids or {}) do
+        local obj = objectOf(panel, guid)
+        if not obj or type(obj.setLuaScript) ~= "function" then
+            skipped[#skipped + 1] = guid
+        else
+            local existing = type(obj.getLuaScript) == "function" and select(2, pcall(obj.getLuaScript, obj)) or ""
+            if type(existing) == "string" and existing:find("LAB 机会射击", 1, true) then
+                attached[#attached + 1] = guid
+            else
+                local ok = pcall(obj.setLuaScript, obj, M.CLICK_SCRIPT)
+                if ok then
+                    attached[#attached + 1] = guid
+                else
+                    skipped[#skipped + 1] = guid
+                end
+            end
+        end
+    end
+    return { ok = true, attached = attached, skipped = skipped }
+end
+
+-- 收尾时把脚本撤掉，别在图包里留下无人认领的点击入口。
+function M.detachClick(panel, guids)
+    local detached = {}
+    for _, guid in ipairs(guids or {}) do
+        local obj = objectOf(panel, guid)
+        if obj and type(obj.setLuaScript) == "function" then
+            local existing = type(obj.getLuaScript) == "function" and select(2, pcall(obj.getLuaScript, obj)) or ""
+            if type(existing) == "string" and existing:find("LAB 机会射击", 1, true) then
+                pcall(obj.setLuaScript, obj, "")
+                detached[#detached + 1] = guid
+            end
+        end
+    end
+    return { ok = true, detached = detached }
+end
+
 return M

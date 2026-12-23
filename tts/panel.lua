@@ -118,6 +118,16 @@ function M.render(result, opts)
     for index, note in ipairs(result.notes or {}) do
         xml[#xml + 1] = textLine("labNote" .. tostring(index), note)
     end
+    -- 机会射击窗口的操作条：点亮盘面上的炮、点炮即指定、确认或取消。
+    if opts.reaction ~= nil then
+        local controls = opts.reaction
+        xml[#xml + 1] = textLine("labReaction", controls.text
+            or "机会射击：盘面上点亮的炮点一下即指定，点完按确认开火；一门不点即放弃")
+        for index, control in ipairs(controls.buttons or {}) do
+            xml[#xml + 1] = buttonXml(#buttons + index, control.value, control.label, accent)
+        end
+    end
+
     for i, button in ipairs(buttons) do
         xml[#xml + 1] = buttonXml(i, actionId .. "|" .. button.kind .. ":" .. button.value,
             button.label, accent)

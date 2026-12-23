@@ -211,4 +211,29 @@ assert(closed.ok and #closed.shots == 1 and closed.target == "b", "close hands b
 assert(pickHits.cleared == 1, "close clears the highlight")
 assert(not PICK.reactionPick("gun", "FR_player").ok, "picking after close is refused")
 
+-- 面板"机会射击"操作条与盘面点击共用 pick| 通道
+local panelModule = dofile("tts/panel.lua")
+local shown = panelModule.render({ kind = "choice", actionId = "a1", step = 1, side = "RU",
+    options = { { id = "x", label = "X" } } }, {
+    reaction = { buttons = { { value = "pick|arm", label = "机会射击" }, { value = "pick|fire", label = "确认开火" } } },
+})
+assert(shown.xml:find("pick|arm", 1, true) and shown.xml:find("pick|fire", 1, true), "reaction buttons are rendered")
+assert(shown.xml:find("point", 1, true) == nil, "no stray control text")
+
+local clickThrough = {}
+local CLICK = compose(dice, night, policy, {
+    reactionReach = reachModule,
+    reactionFlow = { pendingWindow = function() return nil, nil end },
+}, bundle)
+CLICK.panelRuntime = {
+    adapter = { positions = {}, coords = { neighbor = function() return nil end, route = function() return { ok = false } end }, runtime = {} },
+    units = {},
+    unitState = function() return nil end,
+    resolvePlayerSide = function() return nil end,
+}
+assert(CLICK.onGlobalEvent("labPanelClick", "FR_player", "pick|gun-x", nil).reason == "reaction_pick_not_armed",
+    "object click reaches the pick channel")
+assert(CLICK.onGlobalEvent("labPanelClick", { player_color = "FR_player", value = "pick|gun-y" }).reason == "reaction_pick_not_armed",
+    "table-form call from the object script is unpacked")
+
 print("PASS: T21/#28 LAB data entry -- text/json/csv, title-relative path, cache, table id collision, module aliases, event dispatch, adapter install and panel runtime")

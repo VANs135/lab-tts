@@ -282,6 +282,26 @@ return function(dice, night, policy, tts, bundle)
 
         if key == "labPanelClick" then
             local playerColor, value, buttonId = ...
+            -- 物件脚本用 Global.call 转投时只带一个表，这里与生成的 labPanelClick 一样解包。
+            if type(playerColor) == "table" then
+                local args = playerColor
+                playerColor = args.player_color or args.player or args.color
+                value = args.value
+                buttonId = args.id
+            end
+            -- 盘面上点炮（物件 onClick 脚本转投这里）与面板"机会射击"按钮共用一条通道。
+            if type(value) == "string" and value:sub(1, 5) == "pick|" then
+                local cmd = value:sub(6)
+                if cmd == "arm" then
+                    return api.armReactionPick()
+                elseif cmd == "cancel" then
+                    return api.closeReactionPick()
+                elseif cmd == "fire" then
+                    return api.submitReactionPick(playerColor)
+                elseif cmd ~= "" then
+                    return api.reactionPick(cmd, playerColor)
+                end
+            end
             local board = api.fireBoardRuntime
             if board and type(value) == "string" and value:sub(1, 5) == "fire|" then
                 local boardResult = board:onClick(playerColor, value)
@@ -736,6 +756,26 @@ return function(dice, night, policy, tts, bundle)
             end
         end
         local eligible = api.reactionReach.eligible(api, panel, sources, step.from)
+        -- 15.5.2/presentFire 需要每门炮声明"目标相对它的受击面"，这里按目标单位
+        -- 的朝向与目标→射手的反方向算好，省得玩家自己填。
+        local mover = panel:unitState(step.guid)
+        local function targetFacing(guid)
+            local shooterHex = panel.adapter.positions[guid]
+            local moverHex = mover and panel.adapter.positions[step.guid]
+            if not shooterHex or not moverHex or not mover or not mover.facing then
+                return nil
+            end
+            local coords = panel.adapter.coords
+            for _, direction in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+                if coords.neighbor(moverHex, direction, panel.adapter.grid) == shooterHex then
+                    return api.move.edgeRelation(mover.facing, direction)
+                end
+            end
+            return nil
+        end
+        for _, entry in ipairs(eligible.can) do
+            entry.target_facing = targetFacing(entry.guid)
+        end
         local guids = {}
         for _, entry in ipairs(eligible.can) do
             guids[#guids + 1] = entry.guid
@@ -753,6 +793,22 @@ return function(dice, night, policy, tts, bundle)
                     api.reactionPick(guid, player_color)
                 end)
             end
+        end
+        -- 左键点炮：给这几门炮装物件脚本，点一下即转投 labPanelClick。
+        local clicks = api.reactionReach.attachClick(panel, guids)
+        api.reactionPickState.clickScripts = clicks.attached
+        -- 面板上挂操作条：点亮了几门炮、点了几门、确认或取消。
+        panel.reactionControls = {
+            text = table.concat({ "机会射击：点亮的炮点一下即指定（已点 ", tostring(#api.reactionPickState.picks),
+                " / ", tostring(#guids), "）；点完按确认开火，一门不点就是放弃" }),
+            buttons = {
+                { value = "pick|arm", label = "重新点亮可射击的炮" },
+                { value = "pick|fire", label = "确认开火" },
+                { value = "pick|cancel", label = "放弃本次机会射击" },
+            },
+        }
+        if type(panel.renderCurrent) == "function" then
+            pcall(panel.renderCurrent, panel)
         end
         return { ok = true, target = step.from, can = eligible.can, cannot = eligible.cannot, highlighted = guids }
     end
@@ -785,8 +841,51 @@ return function(dice, night, policy, tts, bundle)
                 return { ok = true, shots = state.picks, already = true }
             end
         end
-        state.picks[#state.picks + 1] = { guid = guid, side = st.side, player = player, target = state.target }
+        state.picks[#state.picks + 1] = {
+            guid = guid, side = st.side, player = player, target = state.target,
+            arm = st.arm or st.kind,
+        }
         return { ok = true, shots = state.picks }
+    end
+
+    -- 面板"确认开火"：把点过的炮交给 presentFire；一门没点就是放弃本次机会射击。
+    function api.submitReactionPick(player)
+        local panel = api.panelRuntime
+        if not panel then
+            return { ok = false, reason = "panel_missing" }
+        end
+        local state = api.reactionPickState
+        if not state then
+            return { ok = false, reason = "reaction_pick_not_armed" }
+        end
+        local closed = api.closeReactionPick()
+        if not closed.ok then
+            return closed
+        end
+        if #closed.shots == 0 then
+            return api.reactionFlow.presentDecline(panel, player)
+        end
+        local shooters = {}
+        for _, shot in ipairs(closed.shots) do
+            local facing = nil
+            for _, entry in ipairs(state.can) do
+                if entry.guid == shot.guid then
+                    facing = entry.target_facing
+                end
+            end
+            shooters[#shooters + 1] = { guid = shot.guid, target_facing = facing }
+        end
+        local evidence = {}
+        for _, shot in ipairs(closed.shots) do
+            evidence[#evidence + 1] = tostring(shot.guid)
+        end
+        return api.reactionFlow.presentFire(api, panel, player, {
+            shooters = shooters,
+            context_reviewed = true,
+            evidence = "fire-pick:" .. table.concat(evidence, ","),
+            additional_dice_shift = 0,
+            decline_others = true,
+        })
     end
 
     -- 反悔：撤掉已点的炮，并把高亮收回去。
@@ -811,6 +910,15 @@ return function(dice, night, policy, tts, bundle)
             return { ok = false, reason = "reaction_pick_not_armed" }
         end
         api.clearShooters(state.highlighted)
+        if type(state.clickScripts) == "table" then
+            api.reactionReach.detachClick(panel, state.clickScripts)
+        end
+        if panel then
+            panel.reactionControls = nil
+            if type(panel.renderCurrent) == "function" then
+                pcall(panel.renderCurrent, panel)
+            end
+        end
         api.reactionPickState = nil
         return { ok = true, shots = state.picks, target = state.target, side = state.side }
     end

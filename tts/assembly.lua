@@ -1033,6 +1033,10 @@ function M:renderCurrent()
     end
     local color = self:colorForSide(result.side)
     local opts = { color = color, panelId = M.PANEL_ID }
+    -- 机会射击窗口开着时，把"点炮指定／确认开火／取消"挂在这块面板上。
+    if type(result) == "table" and self.reactionControls ~= nil then
+        opts.reaction = self.reactionControls
+    end
     local rendered = self.panel.render(result, opts)
     local setRes = self:_setXml(rendered.xml)
     if not setRes.ok then
