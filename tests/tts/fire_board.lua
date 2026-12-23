@@ -114,11 +114,23 @@ assert(okSpec.ok, "plain designation converts")
 assert(#okSpec.spec.shooters == 1 and okSpec.spec.shooters[1].target_hex == "h2", "shooter keeps target hex")
 assert(#okSpec.spec.targets == 1 and okSpec.spec.targets[1].guid == "u-h2", "target resolved to unit guid")
 
--- 15.5.1：有相邻敌格时不能挑远处目标
-local blocked = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }), ctx({ adjacentEnemy = function() return true end }))
-assert(not blocked.ok and blocked.reason == "adjacent_target_required", "adjacent enemy forces adjacent target")
+-- 15.5.1：相邻敌军存在且该相邻格确实可射时，不能挑远处目标
+local blocked = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
+    ctx({ adjacentEnemy = function() return true end, isLegalTarget = function() return true end }))
+assert(not blocked.ok and blocked.reason == "adjacent_target_required", "shootable adjacent enemy forces adjacent target")
 assert(board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }),
-    ctx({ adjacentEnemy = function() return true end })).ok, "adjacent target still allowed")
+    ctx({ adjacentEnemy = function() return true end, isLegalTarget = function() return true end })).ok,
+    "adjacent target still allowed")
+
+-- "若有可能"：相邻格不可射（射程/弧/LOS 不满足）时不强制相邻
+local noForce = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
+    ctx({ adjacentEnemy = function() return true end, isLegalTarget = function() return false end }))
+assert(noForce.ok, "unshootable adjacent enemy does not force adjacent target")
+
+-- 缺"相邻格是否可射"的判定时不强制，宁可少管也不误禁
+local unspecified = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }),
+    ctx({ adjacentEnemy = function() return true end }))
+assert(unspecified.ok, "missing legality check does not block the designation")
 
 -- 15.4.1：射击环节一格只能被有意选一次，且跨方也约束
 local twice = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } }, RU = { { "r1", "h2" } } }), ctx({
@@ -140,13 +152,21 @@ local chit = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" }, { "g2", "h2" }
 }))
 assert(chit.ok, "artillery chit allows repeat targets and non-adjacent fire")
 
--- 18.5：同一格的炮兵必须打同一目标
+-- 同格限制：射击环节引 15.5.2，炮兵签引 18.5（条文不同，结论同为不得一格外打两个目标）
 local split = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h1" }, { "g3", "h5" } } }), ctx({
     resolveShooter = function(guid)
         return ({ g1 = { hex = "h1", side = "FR" }, g3 = { hex = "h1", side = "FR" } })[guid]
     end,
 }))
-assert(not split.ok and split.reason == "same_hex_artillery_same_target_required", "same-hex artillery must share target")
+assert(not split.ok and split.reason == "same_hex_single_attack_required", "phase: one shot per hex (15.5.2)")
+local splitChit = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h1" }, { "g3", "h5" } } }), ctx({
+    mode = "chit",
+    resolveShooter = function(guid)
+        return ({ g1 = { hex = "h1", side = "FR" }, g3 = { hex = "h1", side = "FR" } })[guid]
+    end,
+}))
+assert(not splitChit.ok and splitChit.reason == "same_hex_artillery_same_target_required",
+    "chit: same-hex artillery must share target (18.5)")
 
 -- 阵营不符与未知位置
 assert(not board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }),

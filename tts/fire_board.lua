@@ -101,15 +101,23 @@ function M.toPhaseSpec(payload, ctx)
             if shooter.side and shooter.side ~= side then
                 return fail("fire_board_shooter_side_mismatch", { shooter = shot.shooter })
             end
-            -- 18.5：同格炮兵必须打同一目标
+            -- 同格限制按条文分开引：
+            --   射击环节 15.5.2「一个格子在一个射击环节中只能射击一次」（方阵、骑兵散兵例外）；
+            --   炮兵签   18.5「一叠完全由炮兵单位组成时…必须射击同一目标，弹道路径相同」。
             local previous = sameHexTarget[shooter.hex]
             if previous and previous ~= shot.target then
-                return fail("same_hex_artillery_same_target_required", { hex = shooter.hex })
+                if mode == "chit" then
+                    return fail("same_hex_artillery_same_target_required", { hex = shooter.hex })
+                end
+                return fail("same_hex_single_attack_required", { hex = shooter.hex })
             end
             sameHexTarget[shooter.hex] = shot.target
-            -- 15.5.1：有相邻敌格时不得挑远处目标（仅射击环节）
+            -- 15.5.1 例外：条文是"若有可能，所有单位都必须射击相邻单位"。因此只有
+            -- 相邻格确实构成合法目标（射程／射击弧／LOS 由调用方判定）时才强制相邻；
+            -- 缺该项判定时不强制，避免把"打不到的相邻敌军"当成禁止理由。
             if mode ~= "chit" and ctx.adjacentEnemy and ctx.adjacentEnemy(shooter.hex, side) then
-                if not (ctx.adjacent and ctx.adjacent(shooter.hex, shot.target)) then
+                local adjacentIsShootable = ctx.isLegalTarget and ctx.isLegalTarget(shooter.hex, side, shot.target) == true
+                if adjacentIsShootable and not (ctx.adjacent and ctx.adjacent(shooter.hex, shot.target)) then
                     return fail("adjacent_target_required", { shooter = shot.shooter })
                 end
             end
