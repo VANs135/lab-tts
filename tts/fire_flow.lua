@@ -85,6 +85,10 @@ local function outstanding(batch)
     local follow=batch.final and batch.final.followups
     if not follow then return true end
     local eliminated=batch.eliminations or {}
+    for _,guid in ipairs(batch.final.ammo_exhausted or {}) do
+        local st=batch.expected[guid]
+        if st and (st.arm or st.kind)=="caisson" and not (batch.ammoRetired and batch.ammoRetired[guid]) then return true end
+    end
     for _,check in ipairs(follow.morale or {}) do
         local allGone=#(check.check_units or {})>0
         for _,guid in ipairs(check.check_units or {}) do if not eliminated[guid] then allGone=false end end
@@ -682,6 +686,73 @@ function M.displace(api,panel,player,spec)
         effects={units={{guid=spec.guid,hex=to}},log="混合士气位移 "..spec.guid.." → "..to}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 18.14.1: only a caisson whose last shot was actually expended (not a
+-- combat-damaged wreck) may retire to the battery box and be resupplied.
+local function ammoReceipt(panel,id,request)
+    local existing=panel.ruleReceipts[id]
+    local current=panel.current and panel.current.action
+    if not existing and current and current.id==id then existing=current.rule_commit end
+    if not existing then return nil end
+    if not equal(existing.request,request) then return fail("ammo_receipt_conflict") end
+    return {ok=true,duplicate=true,action_id=id,result=copy(existing.result)}
+end
+function M.retireCaisson(panel,player,spec)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" or type(spec)~="table" or not nonempty(spec.guid) or spec.guid:find("|",1,true)
+        or spec.battery_box_verified~=true or not nonempty(spec.evidence) then return fail("reviewed_exhausted_caisson_retirement_required") end
+    local guid=spec.guid
+    local st=panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_caisson_player") end
+    local request={guid=guid,batch_id=batch.id,battery_box_verified=true,evidence=spec.evidence}
+    local id="ammo-retire-"..batch.id.."-"..guid
+    local duplicate=ammoReceipt(panel,id,request);if duplicate then return duplicate end
+    if not includes(batch.final.ammo_exhausted,guid) or not batch.final.ammo_spent[guid] or not batch.postExpected
+        or not equal(batch.postExpected[guid],st) or (st.arm or st.kind)~="caisson" or st.ammo~=0
+        or st.wrecked==true or st.destroyed==true or st.removed==true then return fail("intact_exhausted_caisson_from_fire_phase_required") end
+    local checked=panel.adapter:checkAmmoWagonRetirement(guid);if not checked.ok then return checked end
+    local result={status="ok",guid=guid,rule="18.14.1",destination="battery_box"}
+    local action=panel.session.newAction({id=id,step="retire_caisson",side=st.side,
+        options={{id="apply",label="确认完整耗尽弹药车进入炮连栏"}},
+        rule_commit={kind="ammo_wagon_retire",guid=guid,fire_batch_id=batch.id,request=request,result=result,expected={[guid]=st}},
+        effects={units={{guid=guid,removed=true,ammo_status="battery_box"}},log="耗尽弹药车退至炮连栏 "..guid}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.resupplyCaisson(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not nonempty(spec.guid) or spec.guid:find("|",1,true)
+        or not nonempty(spec.turn_id) or spec.turn_id:find("|",1,true) or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or spec.phase~="reorganization" then return fail("reviewed_reorganization_turn_required") end
+    local st=panel:unitState(spec.guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_caisson_player") end
+    local id="ammo-resupply-"..#spec.turn_id..":"..spec.turn_id..":"..spec.guid
+    local request={guid=spec.guid,turn_id=spec.turn_id,phase=spec.phase,dice=spec.dice,evidence=spec.evidence,
+        context_reviewed=true,edition=spec.edition,ordinary_resupply=spec.ordinary_resupply}
+    local duplicate=ammoReceipt(panel,id,request);if duplicate then return duplicate end
+    local batch=current(panel)
+    if batch and (batch.stage~="applied" and batch.stage~="cancelled" or batch.stage=="applied" and outstanding(batch)) then
+        return fail("fire_phase_followups_pending")
+    end
+    if (st.arm or st.kind)~="caisson" or st.ammo~=0 or st.removed~=true or st.ammo_status~="battery_box"
+        or panel.adapter.positions[spec.guid] or st.wrecked==true or st.destroyed==true then return fail("intact_caisson_in_battery_box_required") end
+    local retired
+    for _,receipt in pairs(panel.ruleReceipts) do
+        if receipt.kind=="ammo_wagon_retire" and receipt.guid==spec.guid then retired=true end
+    end
+    if not retired then return fail("caisson_retirement_receipt_missing") end
+    local rule=api.title_movement.caissonResupplyRule(spec)
+    if not rule then return fail("title_resupply_context_unverified") end
+    local result=api.artillery.resupply({gun={unit=spec.guid},die=spec.dice,success_dice=rule.success_dice})
+    if result.status~="ok" then return fail("caisson_resupply_rule_unresolved",result) end
+    result.title_rule=rule.rule;result.next_phase=result.resupplied and "reinforcement" or nil
+    local patches={}
+    if result.resupplied then patches[1]={guid=spec.guid,ammo_status="reinforcement_pending"} end
+    local action=panel.session.newAction({id=id,step="resupply_caisson",side=st.side,
+        options={{id="apply",label=result.resupplied and "再补给成功，等待下次增援签返场" or "再补给失败，本回合不得重试"}},
+        rule_commit={kind="ammo_resupply",guid=spec.guid,request=request,result=result,expected={[spec.guid]=st}},
+        effects={units=patches,log="弹药车再补给 "..spec.turn_id.." "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.cancel(panel)

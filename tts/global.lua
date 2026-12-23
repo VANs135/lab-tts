@@ -534,6 +534,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentFireDisplacement(player,spec)
         return api.fireFlow.displace(api,api.panelRuntime,player,spec)
     end
+    function api.presentCaissonRetirement(player,spec)
+        return api.fireFlow.retireCaisson(api.panelRuntime,player,spec)
+    end
+    function api.presentCaissonResupply(player,spec)
+        return api.fireFlow.resupplyCaisson(api,api.panelRuntime,player,spec)
+    end
     function api.cancelFirePhase()
         return api.fireFlow.cancel(api.panelRuntime)
     end

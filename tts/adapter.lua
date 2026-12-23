@@ -563,6 +563,21 @@ function M:checkElimination(guid)
     if located.ok or located.reason~="outside map" then return fail("place destroyed counter outside calibrated map") end
     return {ok=true,hex=unit.hex}
 end
+-- A spent but intact caisson is sent to the battery box, not destroyed.
+function M:checkAmmoWagonRetirement(guid)
+    local unit=self.ruleUnits and self.ruleUnits[guid]
+    if not unit or (unit.arm or unit.kind)~="caisson" or unit.ammo~=0 or unit.removed==true
+        or unit.destroyed==true or unit.wrecked==true or self.positions[guid]~=unit.hex then
+        return fail("exhausted bound intact caisson required")
+    end
+    local action=self:_actionActive()
+    if action and contains(self:_actionGuids(action),guid) then return fail("finish or cancel active move before caisson retirement") end
+    local _,obj,point=self:_object(guid)
+    if not obj or not point or not self.transform then return fail("calibrated caisson position required") end
+    local located=self:_hexFromWorld(point)
+    if located.ok or located.reason~="outside map" then return fail("move exhausted caisson to its off-board battery box") end
+    return {ok=true,hex=unit.hex}
+end
 function M:forgetEliminatedPosition(guid)
     local old=self.positions[guid]
     self.positions[guid]=nil
@@ -1034,6 +1049,12 @@ function M:onDrop(player, object, world)
     local located = self:_hexFromWorld(point)
     local unit=self.ruleUnits and self.ruleUnits[guid]
     if unit and unit.removed==true then return fail("counter eliminated; undo removal to restore it") end
+    if unit and (unit.arm or unit.kind)=="caisson" and unit.ammo==0 and unit.wrecked~=true and unit.destroyed~=true then
+        self.held=nil
+        if located.reason=="outside map" then return {ok=true,kind="caisson_retirement_pending",guid=guid,from=from} end
+        self:_restoreAfterPreview(guid,from)
+        return fail("exhausted caisson must be retired to battery box")
+    end
     if unit and unit.charge_active==true then
         self:_restoreAfterPreview(guid,from)
         return fail("charge movement requires the validated charge panel")
@@ -1103,6 +1124,9 @@ function M:declareMove(player, spec)
         return fail("guid required")
     end
     local unit=self.ruleUnits and self.ruleUnits[guid]
+    if unit and (unit.arm or unit.kind)=="caisson" and unit.ammo==0 and unit.wrecked~=true and unit.destroyed~=true then
+        return fail("exhausted caisson must be retired")
+    end
     if unit and unit.charge_active==true then return fail("charge movement requires the validated charge panel") end
     if unit and (unit.removed==true or ((unit.arm=="infantry" or unit.arm=="artillery" or unit.arm=="cavalry"
         or unit.kind=="infantry" or unit.kind=="artillery" or unit.kind=="cavalry") and unit.points==0)) then

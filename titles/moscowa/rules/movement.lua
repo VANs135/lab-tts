@@ -204,4 +204,10 @@ function M.recallTable(api,rider,spec)
     end
     return {id=doc.id,rows=rows}
 end
+-- 6.12 applies the 30-year general caisson resupply rule 18.14.3.2.
+-- Overnight and other scenario-specific exceptions must be reviewed separately.
+function M.caissonResupplyRule(spec)
+    if spec.edition~="30_year" or spec.ordinary_resupply~=true then return nil end
+    return {rule="6.12 / 18.14.3.2",success_dice={5,6}}
+end
 return M

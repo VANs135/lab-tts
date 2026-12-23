@@ -200,3 +200,7 @@ AS/DS 之外，普通单算子 AR/DR，或原本混乱且结果要求畏缩时�
 ## 两轮普通突击（双方放弃预备队）
 
 第一轮近战表空白，由攻防双方按序通过 `LAB.presentAssaultReserveDecline(playerColor,{id=...,role="attacker"/"defender",decline=true,context_reviewed=true,evidence=...})` 明确放弃投入；不得直接跳过，非放弃的实际预备队移动/加入堆叠仍待专门处理。双方确认后进入第2轮，所有检定、火力骰、同时交换、近战、结果及需要的推进均在原入口传 `round=2`（不传仍为第1轮），本轮先抵抗后接近，核心忽略已撤接近距离修正，实际双方新骰与损失单独记录；双方未投入时强制查火战栏。第二轮空白直接清理，没有第三轮。仅双方存活普通单格单算子，混乱火力/新增堆叠等仍阻断；未实机验证。
+
+## 完整耗尽弹药车退至炮连栏与再补给
+
+真实火力批次扣除最后一发之后，弹药车必须离开棋盘进入炮连栏。拥有方实际放置在已校准棋盘外、确认炮连栏位置后调用 `LAB.presentCaissonRetirement(playerColor,{guid=...,battery_box_verified=true,evidence=...})`。仅由已落实火力消耗所致、非残骸的完整弹药车可移入栏，保留实体、逻辑退场，未确认前不可开启下一火力环节。莫斯科瓦专规6.12/通规18.14.3.2，普通30年规则重整阶段 `LAB.presentCaissonResupply(playerColor,{guid=...,turn_id=...,phase="reorganization",dice=...,edition="30_year",ordinary_resupply=true,context_reviewed=true,evidence=...})`，完整炮连栏弹药车每回合一次独立D6，5/6成功，失败不能重投，成功仍处于栏中等待下次增援签、未返场前不可供弹。实际军团补给站放置与恢复容量、固有弹药再补给及夜间剧本特殊补给仍待核实接入。未实机验证。
