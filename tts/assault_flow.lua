@@ -904,7 +904,7 @@ function M.presentReserveCommit(api,panel,player,spec)
             local top=expected[original]
             -- Ordinary column stack uses precisely the top counter's defensive
             -- and offensive fire; line stack and special formations stay pending.
-            if top.formation~="column" then return fail("ordinary column reserve join supported; line stack pending") end
+            if top.formation~="column" and top.formation~="line" then return fail("ordinary line or column reserve join required") end
             joinedFormation=top.formation;joinedFacing=copy(top.facing);arrivedSeq=0
             for _,u in ipairs(occupants) do
                 if not ordinary(u) or u.state~="good" or u.side~=side or u.formation~=joinedFormation
@@ -1395,7 +1395,7 @@ function M.presentGroupPlan(api,panel,player,spec)
         if #order>1 then
             hasJoin=true
             local top=board[order[1]]
-            if top.formation~="column" then return fail("cohex line stack fire pending") end
+            if top.formation~="column" and top.formation~="line" then return fail("joined formation unsupported") end
             for _,guid in ipairs(order) do
                 local u=board[guid]
                 if wanted[guid]~=occupied[hex] or u.formation~=top.formation or not equal(u.facing,top.facing) then return fail("joined stack incompatible",guid) end
@@ -1540,7 +1540,7 @@ function M.presentMultiFireRoll(api,panel,player,spec)
     local request={id=spec.id,round=2,role=spec.role,dice=spec.dice,target_guid=spec.target_guid,rolls=copy(spec.rolls),context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     if status.stage~="fire_exchange" then return fail("multi-round stage not pending",status) end
-    for _,st in pairs(plan.states) do if st.state~="good" then return fail("multi-round disorder fire requires dedicated resolver") end end
+    for _,st in pairs(plan.states) do if st.state~="good" and not (plan.groups and st.state=="disorder") then return fail("multi-round special fire state pending") end end
     local result
     local function validDice(dice)return type(dice)=="number" and dice%1==0 and dice>=11 and dice<=66 and dice%10>=1 and dice%10<=6 end
     if plan.groups then
@@ -1589,25 +1589,37 @@ function M.presentMultiExchange(api,panel,player,spec)
         if not r or not equal(r.expected,plan.groups and positionSnapshot(panel) or plan.states) then return fail("both unchanged multi-round fire rolls required") end
         rolls[role]=r.result
     end
-    local tables=api.title_fire_tables.assaultLookups(api,plan.states);if not tables.ok then return tables end
+    -- Title lookup resolves the base printed fire value, not a fire action.
+    -- For a disordered grouped stack obtain its good-order table row only;
+    -- the actual shooter below retains disorder so the core applies 1/2.
+    local lookupUnits=copy(plan.states)
+    if plan.groups then for _,u in pairs(lookupUnits) do if u.state=="disorder" then u.state="good" end end end
+    local tables=api.title_fire_tables.assaultLookups(api,lookupUnits);if not tables.ok then return tables end
     local map=spec.map or api.newTitleMap();if not map then return fail("multi-round map missing") end
     local values={id="proofread-multi-assault-values",rows={}}
     local shooters,targets,combat,attacks={},{},{},{}
     local targetByHex,maxDensity={},0
+    local defense=copy(tables.defense);local disorderAlias=false
     for _,role in ipairs({"attacker","defender"}) do
         local check=panel.ruleReceipts[roundKey(spec.id,role=="attacker" and "approach" or "resistance",2)]
         if not check or not check.result.by_guid then return fail("multi-round check receipt missing") end
         for _,guid in ipairs(plan[role]) do
             local st=plan.states[guid]
             local terrain=map.terrain(st.hex)
-            if st.state~="good" or type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
+            if (st.state~="good" and not (plan.groups and st.state=="disorder")) or type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
                 return fail("multi-round special terrain or disorder requires resolver")
             end
             local cu=combatUnit(guid,st,role);if not cu then return fail("multi-round printed combat state missing",guid) end
             combat[guid]=cu
             local order=plan.stack_orders and plan.stack_orders[st.hex] or {guid}
             if not targetByHex[st.hex] then
-                targetByHex[st.hex]={hex=st.hex,side=role,personnel={"infantry"},formation=st.formation,
+                local defenseFormation=st.formation
+                if st.state=="disorder" then
+                    if not defense.rows or not defense.rows["infantry|general|disorder"] then return fail("proofread disordered infantry defense missing") end
+                    defense.rows["infantry|general"]=copy(defense.rows["infantry|general|disorder"])
+                    defenseFormation="general";disorderAlias=true
+                end
+                targetByHex[st.hex]={hex=st.hex,side=role,personnel={"infantry"},formation=defenseFormation,
                     terrain=terrain.terrain,facing=plan.directions and plan.directions[guid] or "front",strength=0,stack={}}
                 targets[#targets+1]=targetByHex[st.hex]
             end
@@ -1621,19 +1633,33 @@ function M.presentMultiExchange(api,panel,player,spec)
             elseif row.mode=="printed" then shoot.printed_fire=value.printed_fire*multiplier
             else return fail("multi-round fire value mode unresolved") end
             shoot.firing_points=value.firing_points
-            values.rows[guid]=row;if order[1]==guid then shooters[#shooters+1]=shoot end
+            local eligible=order[1]==guid
+            if st.formation=="line" and #order>1 then
+                -- 12.6.5: a line hex fires no more than four strength
+                -- points; allocate top-to-bottom and never count them twice.
+                local remaining=4
+                for _,member in ipairs(order) do
+                    if member==guid then break end
+                    remaining=math.max(0,remaining-plan.states[member].strength)
+                end
+                shoot.firing_points=math.min(value.firing_points,remaining)
+                eligible=shoot.firing_points>0
+            end
+            values.rows[guid]=row;if eligible then shooters[#shooters+1]=shoot end
         end
         local function appendAttack(ids,target,dice,groupId)
+            local lineStack=false
             if plan.stack_orders then
                 local tops={};for _,guid in ipairs(ids) do if plan.stack_orders[plan.states[guid].hex][1]==guid then tops[#tops+1]=guid end end
                 ids=tops
+                lineStack=#ids==1 and plan.states[ids[1]].formation=="line" and #plan.stack_orders[plan.states[ids[1]].hex]>1
             end
             local sources
             if #ids>1 then
                 sources={};for _,guid in ipairs(ids) do sources[#sources+1]={hex=plan.states[guid].hex,unit=guid} end
             end
             local first=ids[1]
-            attacks[#attacks+1]={shooter_hex=plan.states[first].hex,shooter_side=role,shooter_unit=not sources and first or nil,shooter_sources=sources,
+            attacks[#attacks+1]={shooter_hex=plan.states[first].hex,shooter_side=role,shooter_unit=not sources and not lineStack and first or nil,shooter_sources=sources,
                 target_hex=plan.states[target].hex,target_side=role=="attacker" and "defender" or "attacker",dice=dice,
                 target_kind="infantry",target_band="short",event_id=id.."|"..role.."|"..groupId,rule="16.1.1"}
         end
@@ -1652,17 +1678,19 @@ function M.presentMultiExchange(api,panel,player,spec)
     local density=api.title_fire_tables.density(api.table("anxxx.fire_roll_mods"),maxDensity)
     if not density.ok then return density end
     local exchange=api.assaultCombat.fireExchange({phase_id=id,shooters=shooters,targets=targets,attacks=attacks,
-        inject={fire_value=values,fire_defense=tables.defense,density=density,fire_table=tables.combat}})
+        inject={fire_value=values,fire_defense=defense,density=density,fire_table=tables.combat}})
     if exchange.status~="ok" or type(exchange.strength_ledger)~="table" or #(exchange.casualty_detail.unallocated or {})>0 then
         return fail("multi-round fire ledger unresolved",exchange)
     end
+    local fired={}
+    for _,attack in ipairs(exchange.results or {}) do for _,shooter in ipairs(attack.resolution.shooters or {}) do fired[shooter.unit]=true end end
     local patches,groups,after={},{attacker={},defender={}},{ }
     for _,role in ipairs({"attacker","defender"}) do
         for _,guid in ipairs(plan[role]) do
             local st=plan.states[guid]
             local n=exchange.strength_ledger[st.hex] and exchange.strength_ledger[st.hex][guid] or st.strength
             if type(n)~="number" or n<0 or n>st.strength then return fail("multi-round fire ledger invalid",guid) end
-            patches[#patches+1]={guid=guid,strength=n,first_fire_used=true}
+            patches[#patches+1]={guid=guid,strength=n,first_fire_used=fired[guid] and true or nil}
             local unit=combatUnit(guid,st,role);unit.strength=n
             groups[role][#groups[role]+1]=unit;after[guid]=unit
         end
@@ -1683,6 +1711,7 @@ function M.presentMultiExchange(api,panel,player,spec)
             attacker_context={target_direction="front"},target_hex=plan.states[plan.defender[1]].hex}}
     end
     local result={status="ok",exchange=exchange,casualty_morale_suppressed="16.1.1 5c / 3b",
+        disorder_defense_basis=disorderAlias and "12.11/15.3 proofread infantry general disorder row" or nil,
         attacker_losses=exchange.attacker_losses,defender_losses=exchange.defender_losses}
     local action=panel.session.newAction({id=id,step="assault_multi_exchange",side=side,
         options={{id="apply",label="同时落实多攻一守火力损失"}},

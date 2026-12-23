@@ -447,9 +447,10 @@ local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
-if variant=="join" then
+if (variant=="join" or variant=="join-line") then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     z.facing={edge="E",front={"NE","E","SE"}}
+    if variant=="join-line" then x.formation="line";x.facing={edges={"E","SE"},front={"E","SE"}} end
 elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
@@ -529,14 +530,22 @@ if more then
 end
 local reserveReq={id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
     charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap,more=more and true or nil}
-if variant=="join" then
+if (variant=="join" or variant=="join-line") then
     reserveReq.path={reserveContact,firstContact}
     assert(not LAB.presentAssaultReserveCommit("Blue",reserveReq).ok)
     reserveReq.stack_order_reviewed=true;reserveReq.stack_evidence="fictional original top, incoming bottom"
+    if variant=="join-line" then
+        local invalidMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,
+            crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==reserveContact and "Forest" or "Clear",sub=""}end}
+        reserveReq.map=invalidMap
+        assert(not LAB.presentAssaultReserveCommit("Blue",reserveReq).ok and ad.positions[uz]==reserveOrigin)
+        reserveReq.map=retreatMap
+    end
     local join=LAB.presentAssaultReserveCommit("Blue",reserveReq)
     assert(join.ok and join.result.committed[1].joined_order[1]==ux and join.result.committed[1].joined_order[2]==uz,join.reason)
     confirm("Blue",join)
-    assert(ad.positions[uz]==firstContact and ad.positions[ux]==firstContact and ad.ruleUnits[uz].facing==ad.ruleUnits[ux].facing)
+    assert(ad.positions[uz]==firstContact and ad.positions[ux]==firstContact and ad.ruleUnits[uz].formation==ad.ruleUnits[ux].formation)
+    assert(LAB.move.edgeRelation(ad.ruleUnits[uz].facing,"SE")==LAB.move.edgeRelation(ad.ruleUnits[ux].facing,"SE"))
 else confirm("Blue",LAB.presentAssaultReserveCommit("Blue",reserveReq));assert(ad.positions[uz]==reserveContact) end
 if more then
     assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker")
@@ -553,7 +562,7 @@ if variant=="groups" then
     return multiObjects
 else confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"})) end
 local ms=LAB.assaultStatus(ma)
-if variant=="join" then assert(ms.ok and ms.stage=="round2_multi_unit_pending",ms.reason);return multiObjects end
+if (variant=="join" or variant=="join-line") then assert(ms.ok and ms.stage=="round2_multi_unit_pending",ms.reason);return multiObjects end
 if more=="pass" then
     assert(ms.ok and ms.stage=="round2_multi_unit_pending" and ms.committed_reserves==2,ms.reason)
     assert(not LAB.presentAssaultCheck("Red",{id=ma,round=2,step="resistance",dice=66}).ok)
@@ -1015,6 +1024,7 @@ assert(joinedFire.ok,joinedFire.reason)
 assert(#joinedFire.result.exchange.results[1].resolution.shooters==1 and joinedFire.result.exchange.results[1].resolution.firepower==16)
 assert(#joinedFire.result.exchange.melee_groups[1].attacker==2)
 confirm("Blue",joinedFire)
+assert(ad.ruleUnits[ux].first_fire_used and not ad.ruleUnits[uz].first_fire_used)
 local joinedSaved=onSave()
 local joinedDice
 for t=1,6 do for o=1,6 do
@@ -1071,6 +1081,46 @@ assert(LAB.assaultStatus(joinId).stage=="cleanup")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=joinId}))
 assert(LAB.assaultStatus(joinId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
 print("PASS joined column nonblank AD1 whole-stack retreat once, DD1 winning entire stack actual advance")
+local lineId="line-reserve-disorder-round2"
+setupMulti(lineId,false,nil,"join-line")
+assert(ad.ruleUnits[ux].formation=="line" and ad.ruleUnits[uz].formation=="line")
+confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=lineId,context_reviewed=true,evidence="fictional column converts to line on join",
+    groups={{id="line",attacker={ux,uz},defender={uy}}}}))
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=lineId,step="resistance",context_reviewed=true,evidence="fictional defender fails resistance",
+    rolls={[uy]={dice=11,general_morale_modifier=0}}}))
+assert(ad.ruleUnits[uy].state=="disorder")
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=lineId,step="approach",context_reviewed=true,evidence="fictional top passes",
+    rolls={[ux]={dice=66,general_morale_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=lineId,role="attacker",context_reviewed=true,evidence="fictional line cap",
+    rolls={line={fire=true,target_guid=uy,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=lineId,role="defender",context_reviewed=true,evidence="fictional disorder half",
+    rolls={line={fire=true,target_guid=ux,dice=11}}}))
+local baseView={};for k,v in pairs(ad.ruleUnits[uy]) do baseView[k]=v end;baseView.state="good"
+local lineValues=LAB.title_fire_tables.assaultLookups(LAB,{[uy]=baseView})
+assert(lineValues.ok,lineValues.reason)
+local row=lineValues.values[uy].row
+local half=row.mode=="multiplier" and row.multiplier*lineValues.values[uy].firing_points/2 or lineValues.values[uy].printed_fire/2
+local lf=LAB.presentAssaultMultiExchange("Blue",{id=lineId,context_reviewed=true,evidence="fictional line joined and disordered defender",map=retreatMap})
+assert(lf.ok,lf.reason)
+assert(lf.result.disorder_defense_basis and #lf.result.exchange.results[1].resolution.shooters==2)
+local points=0;for _,u in ipairs(lf.result.exchange.results[1].resolution.shooters) do points=points+u.firing_points end
+assert(points==4 and lf.result.exchange.results[2].resolution.firepower==half)
+confirm("Blue",lf)
+assert(ad.ruleUnits[ux].first_fire_used and ad.ruleUnits[uz].first_fire_used and LAB.assaultStatus(lineId).stage=="melee")
+local lineDie
+for t=1,6 do for o=1,6 do
+    local dice=t*10+o
+    local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},lf.result.exchange.melee_groups[1],{
+        dice=dice,dice_modifier=lf.result.exchange.group_modifiers.line,defense_shifts=0})
+    if cell.code=="blank" then lineDie=dice end
+end end
+assert(lineDie)
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=lineId,context_reviewed=true,evidence="fictional line and disorder melee",
+    rolls={line={dice=lineDie,commander_dice_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=lineId,context_reviewed=true,evidence="fictional blank"}))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=lineId}))
+assert(LAB.assaultStatus(lineId).stage=="complete" and ad.ruleUnits[uy].state=="disorder")
+print("PASS actual column-to-line reserve join, forbidden forest, four firing points total, real half disorder fire and verified defense, combined melee")
 
 
 
