@@ -345,10 +345,45 @@ function M.recipeWithArtillery(api,panel,spec)
     local out=prepared.spec
     local targets={}
     for _,target in ipairs(out.targets) do local st=panel:unitState(target.guid);targets[st.hex]=target.guid end
-    local usedTargets={}
+    local usedTargets,gunByGuid={},{}
     for _,shooter in ipairs(infantry) do usedTargets[shooter.target_hex]=true end
     for _,d in ipairs(guns) do
-        if not targets[d.target_hex] or usedTargets[d.target_hex] then return fail("combined_artillery_fire_requires_18_5_resolver",d.guid) end
+        if gunByGuid[d.guid] then return fail("duplicate_artillery_declaration",d.guid) end
+        gunByGuid[d.guid]=d
+    end
+    for _,d in ipairs(guns) do
+        local group=d.stack
+        local leader=type(group)=="table" and group[1] or d.guid
+        if not targets[d.target_hex] or (usedTargets[d.target_hex] and usedTargets[d.target_hex]~=leader) then
+            return fail("combined_artillery_fire_requires_18_5_resolver",d.guid)
+        end
+        if group~=nil then
+            local st=panel:unitState(d.guid)
+            if type(group)~="table" or #group<2 or d.stack_order_reviewed~=true or type(d.stack_evidence)~="string" or d.stack_evidence==""
+                or d.ricochet or not st or st.formation~="line" then return fail("reviewed_short_artillery_stack_required",d.guid) end
+            local map=spec.map or api.newTitleMap(spec.edge_review)
+            local terrain=map and map.terrain(st.hex)
+            if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then return fail("artillery_stack_ordinary_terrain_required") end
+            local chart=api.table("moscowa.stacking")
+            local row=find(chart,function(r)return r.unit_type=="炮兵^4"end)
+            local cell=row and row.cells and row.cells["平地、耕地、城镇、果园、灌木"]
+            local max=type(cell)=="string" and tonumber(cell:match("或(%d+)点架设炮兵"))
+            if not proof(chart) or not max or not api.stacking then return fail("proofread_artillery_stack_capacity_missing") end
+            local seen,units={},{}
+            for _,guid in ipairs(group) do
+                local u=panel:unitState(guid);local decl=gunByGuid[guid]
+                if seen[guid] or not u or not decl or type(decl.stack)~="table" or #decl.stack~=#group
+                    or decl.stack_order_reviewed~=true or decl.stack_evidence~=d.stack_evidence
+                    or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+                    or u.artillery_state~="deployed" or u.state~="good" or decl.target_hex~=d.target_hex
+                    or decl.facing~=d.facing or decl.direction~=d.direction or decl.ricochet then return fail("artillery_stack_declaration_mismatch",guid) end
+                for n,id in ipairs(group) do if decl.stack[n]~=id then return fail("artillery_stack_order_conflict",guid) end end
+                seen[guid]=true;local rec=copy(u);rec.id=guid;units[#units+1]=rec
+            end
+            if not seen[d.guid] then return fail("artillery_stack_missing_member",d.guid) end
+            local checked=api.stacking.checkStack({units=units,terrain=terrain.terrain,chart={terrains={[terrain.terrain]={max_points=max}}}})
+            if checked.status~="ok" then return fail("illegal_artillery_stack",checked) end
+        end
         local preparedGun
         if d.ricochet then
             preparedGun=M.ricochetParticipant(api,panel,d,spec.map or api.newTitleMap(spec.edge_review),targets)
@@ -364,7 +399,7 @@ function M.recipeWithArtillery(api,panel,spec)
                     usedTargets[entry.hex]=true
                 end
             end
-        else usedTargets[d.target_hex]=true end
+        else usedTargets[d.target_hex]=leader end
         out.shooters[#out.shooters+1]=rec
         out.inject.fire_value.rows[d.guid]=preparedGun.row
     end
