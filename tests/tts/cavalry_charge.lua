@@ -737,7 +737,7 @@ local function grandFixture(id,slope,barrier)
         for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
         return hex
     end
-    local enemyHex=barrier and lane(startA,10) or lane(startB,8)
+    local enemyHex=barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
     local function cv(guid,hex)
         local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
         v.facing={front={"SE","NE"}};return v
@@ -758,7 +758,7 @@ local function grandFixture(id,slope,barrier)
     assert(mu.ok,mu.reason)
     cmd.phase="movement";cmd.phase_index=2
     local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
-    local ground={terrain=function(h)return {terrain=barrier and h==lane(startB,4) and "Church" or "Clear",sub=""}end,
+    local ground={terrain=function(h)return {terrain=barrier and h==lane(startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
         crossing=function(from,to)
             if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
             return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
@@ -793,6 +793,31 @@ local function grandFixture(id,slope,barrier)
     assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).sequence==2)
     assert(LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
     if slope then return end
+    if barrier=="forest" then
+        for i=2,6 do
+            tick.sequence=i
+            if i==4 then
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                tick.general_facing={[y]="W"}
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==lane(startB,3))
+                tick.general_facing={[y]="SE"}
+            end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[y]==lane(startB,4) and ad.ruleUnits[y].formation=="general"
+                    and ad.ruleUnits[y].facing.edge=="SE" and step.result.progress.stopped[y]=="generic_formation")
+                assert(step.result.progress.general_entries[y].cost==7 and not ad.ruleUnits[y].charge_contact)
+                if i==4 then assert(step.result.group_mp==7 and step.result.progress.remaining[x]==2 and step.result.progress.remaining[y]==2) end
+            end
+            tick.general_facing=nil
+            if i<6 then assert(ad.positions[x]==lane(startA,i)) else
+                assert(ad.positions[x]==lane(startA,5) and ad.ruleUnits[x].charge_contact)
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        return
+    end
     if barrier then
         for i=2,10 do
             tick.sequence=i
@@ -849,5 +874,7 @@ end
 grandFixture("grand-clear-full-mp",false)
 grandFixture("grand-maximum-entering-cost",true)
 grandFixture("grand-proofread-church-block",false,true)
+grandFixture("grand-forced-general-formation",false,"forest")
+print("PASS grand charge enters verified Forest, pays real 7 MP for entire advancing group, forces checked general facing and ends only that part")
 print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
 print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")
