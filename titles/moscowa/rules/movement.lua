@@ -117,7 +117,8 @@ end
 -- Ordinary nonvoluntary infantry path search checks all candidate edges,
 -- without treating missing water/special terrain as a legal zero-cost edge.
 function M.retreatContext(api,map,unit)
-    if type(unit)~="table" or (unit.arm or unit.kind)~="infantry" or not map
+    local arm=type(unit)=="table" and (unit.arm or unit.kind)
+    if (arm~="infantry" and arm~="cavalry") or not map
         or type(map.neighbour)~="function" or type(map.exists)~="function"
         or type(map.crossing)~="function" or type(map.terrain)~="function" then
         return missing("retreat_map_or_unit_missing")
@@ -125,7 +126,7 @@ function M.retreatContext(api,map,unit)
     local doc=api.table("moscowa.movement")
     local costs={}
     for terrain in pairs(open) do
-        local n=M.movementValue(doc,terrain,"infantry")
+        local n=M.movementValue(doc,terrain,arm)
         if type(n)~="number" then return missing("retreat_movement_cell_missing") end
         costs[terrain]=n
     end
@@ -146,9 +147,9 @@ function M.retreatContext(api,map,unit)
         local prefix=info.slope==2 and "陡坡" or "斜坡"
         local color=info.slope==2 and "黑色" or "棕色"
         local label=prefix..(info.uphill and "上行" or "下行").."格子边（"..color.."）^6"
-        return M.cell(doc,label,"infantry",true)
+        return M.cell(doc,label,arm,true)
     end
-    return {ok=true,map=wrapped,chart={costs={infantry=costs},edge_costs=edgeCost}}
+    return {ok=true,map=wrapped,chart={costs={[arm]=costs},edge_costs=edgeCost}}
 end
 -- Ordinary single-counter charge: verified clear terrain and edge only.
 -- The cavalry core accepts integral MP; special terrain stays unresolved.
