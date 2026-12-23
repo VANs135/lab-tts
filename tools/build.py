@@ -455,6 +455,7 @@ def build(title):
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local coords = " + module(ROOT / "tts/coords.lua"),
         "local adapter = " + module(ROOT / "tts/adapter.lua"),
+        "local moveFlow = " + module(ROOT / "tts/move_flow.lua"),
         "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
     for name, path in modules.items():
@@ -500,6 +501,7 @@ def build(title):
         "scenario = scenario",
         "coords = coords",
         "adapter = adapter",
+        "moveFlow = moveFlow",
         "bindings = bindings",
         "action = action",
         "command = command",

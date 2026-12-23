@@ -277,8 +277,10 @@ local function defaultRuntime()
     function runtime.place(guid, world, hex)
         local obj = runtime.getObject(guid)
         if obj and obj.setPosition then
-            pcall(obj.setPosition, obj, { x = world.x, y = world.y or 0, z = world.z })
+            local ok=pcall(obj.setPosition, obj, { x = world.x, y = world.y or 0, z = world.z })
+            return ok
         end
+        return false
     end
     return runtime
 end
@@ -314,6 +316,7 @@ function M.new(opts)
     self.transform = opts.transform or nil
     self.calibration = nil
     self.positions = {}
+    self.ruleUnits = opts.ruleUnits and deepcopy(opts.ruleUnits) or nil
     self.stacks = {}
     self.selected = nil
     self.held = nil
@@ -654,6 +657,7 @@ function M:_freeDrop(player, guid, from, hex, reason)
     local wasSelected = self.selected and contains(self.selected.guids, guid)
     self.held = nil
     self:syncPosition(guid, hex)
+    if self.ruleUnits and self.ruleUnits[guid] then self.ruleUnits[guid].hex = hex end
     if wasSelected or not self.selected then
         self:selectHex(hex)
     end
@@ -745,6 +749,37 @@ function M:_step(guid, from, to, target)
         return fail("not adjacent: " .. tostring(from) .. " -> " .. tostring(to))
     end
     local action = self:_actionActive()
+    local checked = nil
+    if self.ruleUnits or self.opts.ruleMove then
+        if not action or #self:_actionGuids(action) ~= 1 or not self.ruleUnits
+            or not self.opts.ruleMove or type(self.opts.moveContext) ~= "function" then
+            self:_restoreAfterPreview(guid, from)
+            return fail("rule move requires single unit and configured context")
+        end
+        local request={actionId=action.id,player=action.player,side=action.side,guid=guid,
+            from=from,to=to,step=(action.step or 0)+1}
+        local ok, context=pcall(self.opts.moveContext, deepcopy(request), self)
+        if not ok then self:_restoreAfterPreview(guid,from); return fail("movement context failed") end
+        checked=self.opts.ruleMove.prepare(self.opts.move,request,self.ruleUnits[guid],context)
+        if not checked.ok then
+            self:_restoreAfterPreview(guid,from)
+            action.rulePending=deepcopy(checked)
+            self:_log("move.rule_pending",{actionId=action.id,player=action.player,guid=guid,from=from,to=to,reason=checked.reason})
+            return checked
+        end
+        -- Confirm placement before state mutation. Failed host placement leaves MP
+        -- unchanged and reports failure rather than completing the step.
+        local world=self:_worldOfHex(to)
+        if not world or not self.runtime or type(self.runtime.place)~="function" then
+            self:_restoreAfterPreview(guid,from); return fail("move placement unavailable")
+        end
+        local placed,value=pcall(self.runtime.place,guid,world,to)
+        if not placed or value==false or (type(value)=="table" and value.ok==false) then
+            self:_restoreAfterPreview(guid,from); return fail("move placement failed")
+        end
+        action.rulePending=nil
+        self.ruleUnits[guid]=deepcopy(checked.after)
+    end
     for _, g in ipairs(action and self:_actionGuids(action) or {}) do
         local gFrom = self.positions[g]
         if gFrom == from or gFrom == nil then
@@ -761,7 +796,7 @@ function M:_step(guid, from, to, target)
             action.next = action.path[action.step + 1]
         end
         local destination = action.destination or action.to
-        if destination and destination == to then
+        if (checked and checked.stopped) or (destination and destination == to) then
             action.status = "done"
             self.mode = "free"
         else
@@ -780,7 +815,10 @@ function M:_step(guid, from, to, target)
         interrupted = false,
     }
     local reaction = nil
-    if type(self.opts.onMoveStep) == "function" then
+    if checked then
+        stepRecord.rule = deepcopy(checked)
+        stepRecord.triggeredOpportunity = checked.reaction_resolved == true
+    elseif type(self.opts.onMoveStep) == "function" then
         reaction = self.opts.onMoveStep(deepcopy(stepRecord), self)
         if type(reaction) == "table" then
             stepRecord.reaction = deepcopy(reaction)
@@ -797,7 +835,7 @@ function M:_step(guid, from, to, target)
             end
         end
     end
-    self:_placeObject(guid, to)
+    if not checked then self:_placeObject(guid, to) end
     if self.selected and contains(self.selected.guids, guid) then
         self:selectHex(to)
     end
@@ -810,6 +848,7 @@ function M:_step(guid, from, to, target)
         step = stepRecord.step,
         kind = "move",
         triggeredOpportunity = stepRecord.triggeredOpportunity,
+        rule = deepcopy(stepRecord.rule),
     })
     stepRecord.status = action and action.status or "done"
     stepRecord.ok = true
@@ -820,6 +859,10 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
     local action = self:_actionActive()
     if not action or not contains(self:_actionGuids(action), guid) then
         return self:_freeDrop(player, guid, from, hex)
+    end
+    if self.ruleUnits and player~=action.player then
+        self:_restoreAfterPreview(guid,from)
+        return fail("wrong move player")
     end
     if action.status == "interrupted" then
         return fail("move interrupted; resolve pending reaction first", {
@@ -1187,6 +1230,13 @@ function M:confirmRoute(opts)
         local from = route[i - 1]
         local to = route[i]
         local step = self:_step(p.guid, from, to, nil)
+        if not step.ok then
+            step.steps=steps
+            step.changed=#steps>0
+            step.hex=self.positions[p.guid]
+            self.held=nil
+            return step
+        end
         steps[#steps + 1] = deepcopy(step)
         if step.triggeredOpportunity then
             triggered = true
@@ -1195,7 +1245,7 @@ function M:confirmRoute(opts)
             interrupted = true
             break
         end
-        if action.destination and action.current == action.destination then
+        if action.status == "done" or (action.destination and action.current == action.destination) then
             break
         end
     end
@@ -1340,6 +1390,7 @@ function M:snapshot()
     local snap = {
         version = SAVE_VERSION,
         positions = deepcopy(self.positions),
+        ruleUnits = deepcopy(self.ruleUnits),
         selected = deepcopy(self.selected),
         action = deepcopy(self.action),
         preview = deepcopy(self.preview),
@@ -1421,6 +1472,7 @@ function M:onLoad(data)
         end
     end
     self.positions = positions
+    if type(snap.ruleUnits)=="table" then self.ruleUnits=deepcopy(snap.ruleUnits) end
     self.selected = deepcopy(snap.selected)
     self.action = deepcopy(snap.action)
     self.preview = deepcopy(snap.preview)

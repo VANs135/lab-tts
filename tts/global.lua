@@ -350,6 +350,10 @@ return function(dice, night, policy, tts, bundle)
             merged[k] = v
         end
         merged.coords = merged.coords or api.coords
+        if merged.ruleUnits then
+            merged.ruleMove = merged.ruleMove or api.moveFlow
+            merged.move = merged.move or api.move
+        end
         merged.bindings = bindings
         if merged.grid == nil then
             merged.grid = bindings.grid
