@@ -483,6 +483,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCavalryMelee(player,spec)
         return api.cavalryFlow.presentMelee(api,api.panelRuntime,player,spec)
     end
+    function api.presentCavalryOutcome(player,spec)
+        return api.cavalryFlow.presentOutcome(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryFinish(player,spec)
+        return api.cavalryFlow.presentFinish(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryComplete(player,spec)
         return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
     end

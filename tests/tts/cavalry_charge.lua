@@ -104,7 +104,17 @@ assert(shot.result.firepower==24 and shot.result.losses==1 and shot.result.melee
 assert(ad.ruleUnits[a].strength==5)
 assert(labPanelClick("Red",shot.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[a].strength==4 and LAB.cavalryChargeStatus(id).stage=="melee")
-local meleeSpec={id=id,dice=44,context_reviewed=true,evidence="fictional ordinary frontal day charge",target_direction="front",time_of_day="day",leader_modifier=0}
+local odds=LAB.cavalry.odds({attacker_melee=8,defender_melee=10,column_shift=2,columns=LAB.assaultMeleeTable.columns})
+assert(odds.status=="ok")
+local retreatDie
+for tens=1,6 do for ones=1,6 do
+    local die=tens*10+ones
+    local shifted=LAB.fire.shift_dice(die,-6)
+    local cell=shifted and LAB.assaultMeleeTable.rows[shifted][odds.column]
+    if cell and type(cell.code)=="string" and cell.code:match("^AD[1-9]%d*$") then retreatDie=die end
+end end
+assert(retreatDie)
+local meleeSpec={id=id,dice=retreatDie,context_reviewed=true,evidence="fictional ordinary frontal day charge",target_direction="front",time_of_day="day",leader_modifier=0}
 assert(not LAB.presentCavalryMelee("Red",meleeSpec).ok)
 local hit=LAB.presentCavalryMelee("Blue",meleeSpec)
 assert(hit.ok,hit.reason)
@@ -117,6 +127,50 @@ assert(p:undoLast().ok)
 assert(LAB.cavalryChargeStatus(id).stage=="melee")
 assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.cavalryChargeStatus(id).stage=="apply_results")
+-- Real involuntary charge result, ordinary clear grid, no harassment.
+local retreatMap={
+    sides={"E","SE","SW","W","NW","NE"},
+    neighbour=function(h,s)return LAB.coords.neighbor(h,s,grid)end,
+    exists=function(h)local c,r=LAB.coords.parseHex(h);return c and LAB.coords.inGrid(c,r,grid)end,
+    terrain=function()return {terrain="Clear",sub=""}end,
+    crossing=function(from,to)
+        for _,s in ipairs({"E","SE","SW","W","NW","NE"})do
+            if LAB.coords.neighbor(from,s,grid)==to then return {known=true,side=s,slope=0,river=0,stream=0,bridge=0,ferry=0}end
+        end
+        return {known=false}
+    end
+}
+local outcomeSpec={id=id,context_reviewed=true,evidence="fictional complete retreat zone and clear edges",
+    choices={},zones={{guid=b,hex=h1}},harassment_clear=true,map=retreatMap}
+assert(not LAB.presentCavalryOutcome("Red",outcomeSpec).ok)
+local outcome=LAB.presentCavalryOutcome("Blue",outcomeSpec)
+for _=1,8 do
+    if outcome.ok then break end
+    assert(outcome.detail and outcome.detail.options and #outcome.detail.options>0,outcome.reason)
+    local choices={}
+    for i=2,#outcome.detail.path do choices[#choices+1]=outcome.detail.path[i] end
+    choices[#choices+1]=outcome.detail.options[1].next_hex
+    outcomeSpec.choices=choices
+    outcome=LAB.presentCavalryOutcome("Blue",outcomeSpec)
+end
+assert(outcome.ok,outcome.reason)
+assert(outcome.result.path.retreat_loss==1)
+assert(ad.positions[a]==h1 and ad.ruleUnits[a].strength==4)
+assert(labPanelClick("Blue",outcome.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.positions[a]==outcome.result.path.final_hex and ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].strength==3)
+assert(LAB.cavalryChargeStatus(id).stage=="finish")
+local finishSpec={id=id,marker_flipped=true,evidence="fictional player confirmed flipped charge marker after flinch"}
+local finished=LAB.presentCavalryFinish("Blue",finishSpec)
+assert(finished.ok,finished.reason)
+assert(finished.result.updates[1].to=="exhausted")
+assert(labPanelClick("Blue",finished.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.cavalryChargeStatus(id).stage=="complete")
+assert(ad.ruleUnits[a].readiness=="exhausted" and ad.ruleUnits[a].charge_flipped
+    and not ad.ruleUnits[a].charge_active and not ad.ruleUnits[b].charge_targeted)
+assert(p:undoLast().ok)
+assert(LAB.cavalryChargeStatus(id).stage=="finish" and ad.ruleUnits[a].readiness=="ready")
+assert(labPanelClick("Blue",finished.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.cavalryChargeStatus(id).stage=="complete")
 ad,p=install()
 local badId="charge-failed-resist";start(badId)
 req.id=badId;req.dice=11
