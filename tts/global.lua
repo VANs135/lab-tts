@@ -239,11 +239,16 @@ return function(dice, night, policy, tts, bundle)
     end
 
     -- Keep title-specific scenario setup separate from the common registry.
+    function api.newTitleMap(review)
+        assert(api.title_map, "title map module not bundled")
+        return api.title_map.fromBundle(api, review)
+    end
     function api.newScenarioAssembly(opts)
         assert(api.title_scenarios and api.scenario, "scenario modules not bundled")
         local merged = {}
         for k, v in pairs(opts or {}) do merged[k] = v end
         merged.core = merged.core or api.scenario
+        if merged.map and not merged.edgeIndex then merged.edgeIndex = merged.map.edgeIndex end
         return api.title_scenarios.new(merged)
     end
     api.titleBindings = tts and tts.bindings or {}
