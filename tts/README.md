@@ -147,3 +147,5 @@ lua tests/run.lua
 ## 离开影响区与机会反应
 
 步兵和徒步炮兵首步欲离开敌方影响区时，适配器根据实际移动预检挂起。所属玩家先用 `LAB.presentLeaveZoneMorale(playerColor,{dice=...,context_reviewed=true,evidence=...,modifiers={{source=...,value=...}}})` 检定（10.2.2）；规则理由及当前混乱/PGD修正合并，不默认非伤亡的环境修正。失败写入状态且禁止移动，已混乱失败登记溃退待办。成功仍不花费 MP，纯机会射击窗口由有资格的防御方经 `LAB.presentOpportunityDecline(playerColor)` 明确放弃（不同方不得代选），再次落子才消费与原行动、步号、格、来源和单位状态匹配的持久凭证。机会射击真正开火、骑兵反应、溃退实体位移与堆叠士气仍须进一步接入；未具备相应结果时移动保持挂起。
+
+普通单算子步兵的实际机会射击入口：`LAB.presentOpportunityFire(playerColor,{dice=...,context_reviewed=true,evidence=...,additional_dice_shift=0,decline_others=true/false,shooters={{guid=...,target_facing="front"}}})`。仅能选择当前原格机会射击来源中相邻的良好秩序单格步兵；剩余来源必须显式放弃，双方不得代选。实际校读表给出合并火力，通规 15.6 减半，不消耗炮兵弹药（本切片未接炮兵）；即时伤亡由移动算子承担。必要时所属方用 `LAB.presentOpportunityMorale(playerColor,{dice=...,context_reviewed=true,evidence=...,modifiers={...}})` 按伤亡事件检定，失败混乱并按 12.11.2 将剩余 MP 减半；实际再次移动时仅消费匹配的持久凭证。非普通射击、密集目标、炮兵/骑兵反应、复合堆叠仍显式缺项；零兵力不能移动，先结束其移动再按零兵力移除流程处理。

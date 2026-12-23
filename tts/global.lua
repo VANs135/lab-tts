@@ -429,6 +429,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentOpportunityDecline(player)
         return api.reactionFlow.presentDecline(api.panelRuntime,player)
     end
+    function api.presentOpportunityFire(player,spec)
+        return api.reactionFlow.presentFire(api,api.panelRuntime,player,spec)
+    end
+    function api.presentOpportunityMorale(player,spec)
+        return api.reactionFlow.presentCasualtyMorale(api.morale,api.panelRuntime,player,spec)
+    end
 
     function api.presentElimination(player,guid)
         return api.eliminationFlow.present(api.panelRuntime,player,guid)
