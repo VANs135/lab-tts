@@ -1,0 +1,91 @@
+-- Real packaged author cavalry module drives a single ordinary line charge,
+-- with actual board zone/path validation and explicit defender resistance.
+dofile("dist/moscowa/Global.lua")
+local a,b="charge-light","charge-target"
+local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
+    radius=70.14805770653952,half=60.75,colMin=1,colMax=68,rowMin=0,rowMax=120,edgeTolerance=0.75}
+local h0="010.010"
+local h1=LAB.coords.neighbor(h0,"SE",grid)
+local h2=LAB.coords.neighbor(h1,"SE",grid)
+local function world(hex)
+    local c=LAB.coords.hexCenter(hex,grid);return {x=c.x,z=c.y,y=1}
+end
+local anchors={}
+for _,hex in ipairs({"006.010","040.005","025.090"}) do anchors[#anchors+1]={hex=hex,world=world(hex)} end
+local objects={[a]={position=world(h0)},[b]={position=world(h2)}}
+local function rider()
+    return {id=a,arm="cavalry",side="FR",hex=h0,formation="line",facing={front={"SE","NE"}},state="good",
+        readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,
+        charge_flipped=false,charge_active=false,charge_contact=false,in_assault=false,assault_target=false}
+end
+local function target()
+    return {id=b,arm="infantry",side="RU",hex=h2,formation="line",facing="NW",state="good",
+        strength=5,points=5,morale=33,charge_targeted=false,in_assault=false,assault_target=false}
+end
+local function install()
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=h0,[b]=h2},ruleUnits={[a]=rider(),[b]=target()},validateObjects=false,
+        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
+        applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,show=function()return {ok=true}end,
+        hide=function()return {ok=true}end,broadcast=function()end}})
+    return ad,p
+end
+local map={terrain=function()return {terrain="Clear",sub=""}end,
+    crossing=function()return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0}end}
+local ad,p=install()
+local function declaration(id)
+    return {id=id,turn_id="fictional-turn",guid=a,target=b,keep_readiness=false,context_reviewed=true,
+        evidence="fictional complete single-line forward zone and enemy decisions",
+        zone={{hex=h1,depth=1},{hex=h2,depth=2}},candidates={{guid=b,selected=true,front=true,los=true}}}
+end
+local function path(id)
+    return {id=id,path={h1},zones={},context_reviewed=true,evidence="fictional clear edge no other reactions",
+        reaction_clear=true,frontal_contact_confirmed=true,map=map}
+end
+local function start(id)
+    assert(not LAB.presentCavalryCharge("Red",declaration(id)).ok)
+    local declared=LAB.presentCavalryCharge("Blue",declaration(id))
+    assert(declared.ok,declared.reason)
+    assert(declared.result.zone.depth==5 and #declared.result.stages==6)
+    assert(labPanelClick("Blue",declared.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.ruleUnits[a].charge_active and LAB.cavalryChargeStatus(id).stage=="charge_movement")
+    assert(not ad:declareMove("Blue",{id="ordinary",guid=a,side="FR"}).ok)
+    local legacy={phase_id=id,side="FR",units={{guid=a,melee=true,charge_kind={cavalry=true},
+        steps_completed=true,marker_flipped=true,evidence="fictional"}}}
+    assert(not LAB.presentCavalryComplete("Blue",legacy).ok)
+    local bad=path(id);bad.path={h2}
+    assert(not LAB.presentCavalryChargeMove("Blue",bad).ok)
+    local moved=LAB.presentCavalryChargeMove("Blue",path(id))
+    assert(moved.ok,moved.reason)
+    assert(moved.result.spent==1 and ad.positions[a]==h0)
+    assert(labPanelClick("Blue",moved.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[a]==h1 and ad.ruleUnits[a].charge_contact and ad.ruleUnits[b].charge_targeted)
+    assert(LAB.cavalryChargeStatus(id).stage=="reaction")
+end
+local id="ordinary-charge"
+start(id)
+local req={id=id,choice="resist_roll",dice=66,defensive_die=6,context_reviewed=true,
+    evidence="fictional isolated ordinary infantry, no additional modifier",modifiers={}}
+assert(not LAB.presentCavalryResist("Blue",req).ok)
+local res=LAB.presentCavalryResist("Red",req)
+assert(res.ok,res.reason)
+assert(res.result.resistance.passed and res.result.resistance.defensive_shift==2 and res.result.resistance.firepower_multiplier==2)
+local saved=onSave()
+dofile("dist/moscowa/Global.lua")
+ad,p=install()
+assert(onLoad(saved).ok)
+assert(labPanelClick("Red",res.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.cavalryChargeStatus(id).stage=="defensive_fire")
+assert(LAB.presentCavalryResist("Red",req).duplicate)
+assert(p:undoLast().ok)
+assert(LAB.cavalryChargeStatus(id).stage=="reaction")
+assert(labPanelClick("Red",res.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.cavalryChargeStatus(id).stage=="defensive_fire")
+ad,p=install()
+local badId="charge-failed-resist";start(badId)
+req.id=badId;req.dice=11
+local failed=LAB.presentCavalryResist("Red",req)
+assert(failed.ok and not failed.result.resistance.passed)
+assert(labPanelClick("Red",failed.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[b].state=="disorder" and LAB.cavalryChargeStatus(badId).stage=="defensive_fire")
+print("PASS cavalry author module declaration, real forward grid path and cost, no bypass, defender choice/resist, persistence and explicit next stage")

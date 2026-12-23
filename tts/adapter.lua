@@ -1034,6 +1034,10 @@ function M:onDrop(player, object, world)
     local located = self:_hexFromWorld(point)
     local unit=self.ruleUnits and self.ruleUnits[guid]
     if unit and unit.removed==true then return fail("counter eliminated; undo removal to restore it") end
+    if unit and unit.charge_active==true then
+        self:_restoreAfterPreview(guid,from)
+        return fail("charge movement requires the validated charge panel")
+    end
     if unit and (unit.arm=="infantry" or unit.arm=="artillery" or unit.arm=="cavalry"
             or unit.kind=="infantry" or unit.kind=="artillery" or unit.kind=="cavalry") and unit.points==0 then
         self.held=nil
@@ -1099,6 +1103,7 @@ function M:declareMove(player, spec)
         return fail("guid required")
     end
     local unit=self.ruleUnits and self.ruleUnits[guid]
+    if unit and unit.charge_active==true then return fail("charge movement requires the validated charge panel") end
     if unit and (unit.removed==true or ((unit.arm=="infantry" or unit.arm=="artillery" or unit.arm=="cavalry"
         or unit.kind=="infantry" or unit.kind=="artillery" or unit.kind=="cavalry") and unit.points==0)) then
         return fail("destroyed counter cannot declare move")
