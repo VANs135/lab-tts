@@ -1132,7 +1132,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status", "cells", "multi_hex", "arrived_seq" }
 
 function M:_effectsForSettle()
     if not self.current then
@@ -1301,7 +1301,7 @@ function M:_runOp(op)
             local checked
             if op.after.ammo_status=="battery_box" then
                 checked=self.adapter:checkAmmoWagonRetirement(op.guid)
-            else checked=self.adapter:checkElimination(op.guid) end
+            else checked=self.adapter:checkElimination(op.guid,{zero_on_apply=op.after.strength==0 and op.after.points==0}) end
             if not checked.ok then return checked end
         end
         local relocating=op.before.hex~=op.after.hex
@@ -1418,6 +1418,9 @@ function M:_runWriteback(entry)
         local durable=self.ruleReceipts[entry.action.id]
         durable.postExpected={}
         for guid in pairs(record.expected or {}) do durable.postExpected[guid]=deepcopy(self.units[guid]) end
+        for _,receiptId in ipairs(record.consumed_receipts or {}) do
+            if self.ruleReceipts[receiptId] then self.ruleReceipts[receiptId].used=true end
+        end
         if record.kind=="ammo_wagon_retire" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
             self.fireBatch.ammoRetired=self.fireBatch.ammoRetired or {}
             self.fireBatch.ammoRetired[record.guid]=true
@@ -1433,6 +1436,23 @@ function M:_runWriteback(entry)
             self.fireBatch.eliminations=self.fireBatch.eliminations or {}
             self.fireBatch.eliminations[record.guid]=true
             self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+        -- 机会射击（15.7.1.4 混堆靶）与 17.1.4 整堆士气会改写同格其它单位；这些改动已由回执落账，
+        -- 批次快照必须跟着更新，否则后续位移会把它当成未登记的漂移。
+        if (record.kind=="opportunity_shot" or record.kind=="opportunity_casualty_morale")
+            and self.fireBatch and record.fire_batch_id and self.fireBatch.id==record.fire_batch_id
+            and type(self.fireBatch.postExpected)=="table" then
+            local touched={}
+            if record.kind=="opportunity_shot" then
+                for _,target in ipairs((record.result and record.result.targets) or {}) do touched[#touched+1]=target.guid end
+            else
+                for _,entry in ipairs((record.result and record.result.results) or {}) do touched[#touched+1]=entry.id end
+            end
+            for _,guid in ipairs(touched) do
+                if guid and self.units[guid] and self.fireBatch.postExpected[guid] then
+                    self.fireBatch.postExpected[guid]=deepcopy(self.units[guid])
+                end
+            end
         end
     end
     if entry.action and entry.action.fire_phase_id and self.fireBatch
@@ -1549,7 +1569,11 @@ function M:onButtonClick(playerColor, value, buttonId)
         if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
         if subject.rule_commit.position_snapshot and (not self.adapter or
             not equalValue(self.adapter.positions,subject.rule_commit.position_snapshot)) then return fail("rule map occupancy changed") end
-        if subject.rule_commit.move_step then
+        if subject.rule_commit.move_step and subject.rule_commit.special_move then
+            local pid=subject.rule_commit.special_proposal_id
+            local proposal=pid and self.ruleReceipts[pid]
+            if not proposal or proposal.used then return fail("special movement proposal no longer pending") end
+        elseif subject.rule_commit.move_step then
             local step=subject.rule_commit.move_step
             local move=self.adapter and self.adapter.action
             local pending=move and move.rulePending and move.rulePending.detail

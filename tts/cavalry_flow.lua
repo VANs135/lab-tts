@@ -731,7 +731,7 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    local ctx=api.title_movement.retreatContext(api,map,losing)
+    local ctx=api.title_movement.retreatContext(api,map,losing,{cover_ok=rout})
     if not ctx.ok then return ctx end
     local spaces=tonumber(code:sub(3)) or 0
     local mover=copy(losing)
@@ -746,32 +746,83 @@ function M.presentOutcome(api,panel,player,spec)
         mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
     end
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
-    planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=losing.hex,mode=rout and "rout" or "flinch",
+    local function isCover(hex)
+        local t=map.terrain(hex);local name=type(t)=="table" and t.terrain or t
+        name=tostring(name or ""):lower()
+        return name=="forest" or name=="marsh" or name=="orchard" or name=="cultivated"
+            or name=="village" or name=="church" or name=="town" or name=="building"
+            or name=="woods" or name=="swamp"
+    end
+    local collapse=losing.multi_hex==true or (type(losing.cells)=="table" and #losing.cells>1)
+    local startHex=spec.collapse_hex or losing.hex
+    if collapse and type(losing.cells)=="table" then
+        local member=false
+        for _,h in ipairs(losing.cells) do if h==startHex then member=true end end
+        if not member and startHex~=losing.hex then return fail("multi_hex retreat collapse hex not in formation",startHex) end
+    end
+    if (losing.arm or losing.kind)=="artillery"
+        and (losing.artillery_state=="unlimbered" or losing.artillery_state=="deployed" or losing.formation=="unlimbered") then
+        local reason="deployed_artillery_forced_displacement"
+        local patch={guid=guid,strength=0,removed=true}
+        if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
+        if collapse then patch.cells={startHex};patch.multi_hex=false end
+        local result={status="ok",code=code,retreat_eliminated=true,retreat_reason=reason,retreat_guid=guid,path=nil}
+        local receipt={kind="cavalry_charge_outcome",request=request,result=result,expected=expected,
+            position_snapshot=copy(panel.adapter.positions)}
+        local action=panel.session.newAction({id=id,step="cavalry_charge_outcome",side=losing.side,
+            options={{id="apply",label="确认放列炮兵被迫位移消灭并等待实体移除"}},rule_commit=receipt,
+            effects={units={patch},log="骑兵近战结果 "..spec.id.." "..code.."："..reason}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
+    end
+    planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=startHex,mode=rout and "rout" or "flinch",
         steps=not rout and spaces or nil,use_all_mp=rout,remaining_mp=allowance and allowance.allowance,
-        choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance})
+        choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance,
+        stop_at_distance=rout and 15 or nil,is_cover=rout and isCover or nil,cover_hex=rout and spec.cover_hex or nil})
     if planned.status~="ok" then return fail(planned.reason or "charge retreat unresolved",planned) end
     if planned.removed or (not rout and planned.retreated_hexes~=spaces) or planned.retreat_loss>=losing.strength then
-        return fail("charge retreat removal requires dedicated resolver",planned)
+        local reason=planned.removed and (planned.off_map and "off_map_elimination" or "no_legal_retreat_elimination")
+            or "retreat_loss_elimination"
+        local patch={guid=guid,strength=0,removed=true}
+        if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
+        if collapse then patch.cells={startHex};patch.multi_hex=false end
+        local result={status="ok",code=code,retreat_eliminated=true,retreat_reason=reason,retreat_guid=guid,path=nil}
+        local receipt={kind="cavalry_charge_outcome",request=request,result=result,expected=expected,
+            position_snapshot=copy(panel.adapter.positions)}
+        local action=panel.session.newAction({id=id,step="cavalry_charge_outcome",side=losing.side,
+            options={{id="apply",label="确认骑兵近战撤退消灭并等待实体移除"}},rule_commit=receipt,
+            effects={units={patch},log="骑兵近战结果 "..spec.id.." "..code.."："..reason}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
     end
+    local reached15=planned.ended=="distance_15" or planned.ended=="cover_reached"
     if rout then
-        if planned.remaining_mp~=0 or planned.retreated_hexes==0 then return fail("charge rout incomplete movement budget",planned) end
-        for _,hex in ipairs(planned.path) do
-            local nearest
-            for _,enemy in ipairs(enemies) do
-                local n=distance(hex,enemy.hex)
-                if not n then return fail("charge rout enemy distance missing") end
-                nearest=not nearest and n or math.min(nearest,n)
+        if planned.retreated_hexes==0 and not reached15 then return fail("charge rout incomplete movement budget",planned) end
+        if planned.remaining_mp~=0 and not reached15 then return fail("charge rout incomplete movement budget",planned) end
+        if not reached15 then
+            for _,hex in ipairs(planned.path) do
+                local nearest
+                for _,enemy in ipairs(enemies) do
+                    local n=distance(hex,enemy.hex)
+                    if not n then return fail("charge rout enemy distance missing") end
+                    nearest=not nearest and n or math.min(nearest,n)
+                end
+                if not nearest or nearest>=15 then return fail("charge rout seeking cover unresolved",hex) end
             end
-            if not nearest or nearest>=15 then return fail("charge rout seeking cover requires dedicated resolver",hex) end
         end
         planned.allowance=allowance
+        if reached15 then planned.cover_reached=planned.ended=="cover_reached" end
     end
-    for i,choice in ipairs(spec.choices) do if planned.path[i+1]~=choice then return fail("retreat choice does not match verified path",planned) end end
+    for i,choice in ipairs(spec.choices or {}) do
+        if planned.path[i+1]==nil then
+            if not (rout and reached15) then return fail("retreat choice does not match verified path",planned) end
+        elseif planned.path[i+1]~=choice then return fail("retreat choice does not match verified path",planned) end
+    end
     for i=2,#planned.path do
         for other,u in pairs(expected) do if other~=guid and u.hex==planned.path[i] then return fail("charge retreat occupied hex requires stack resolver",planned.path[i]) end end
     end
     pathPlan={status="ok",verified=planned,path=copy(planned.path),left=copy(planned.departed),through_friendly={},
-        zones=zones,from=losing.hex,to=planned.final_hex,mover=normalized(guid,mover)}
+        zones=zones,from=losing.hex,to=planned.final_hex,mover=normalized(guid,mover),collapse=collapse}
     elseif #spec.choices~=0 or #spec.zones~=0 then return fail("surrender does not require retreat path") end
     local function printed(g,st)
         local u=normalized(g,st);u.melee=st.printed_melee;u.fire=st.printed_fire;return u
@@ -801,6 +852,7 @@ function M.presentOutcome(api,panel,player,spec)
     else
         if after.strength~=losing.strength-planned.retreat_loss or after.hex~=planned.final_hex then return fail("charge retreat damage or position mismatch") end
         patch.state=after.state;patch.hex=after.hex
+        if pathPlan.collapse then patch.cells={after.hex};patch.multi_hex=false end
         if rout then patch.formation=after.formation;patch.facing=after.facing;patch.remaining_mp=0 end
         if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
     end
@@ -826,7 +878,7 @@ local function postContext(api,panel,rider,spec)
     if not map then return nil,fail("charge map missing") end
     return {expected=expected,zones=zones,map=map}
 end
-local function postStep(api,panel,rider,guid,ctx,from,to,voluntary)
+local function postStep(api,panel,rider,guid,ctx,from,to,voluntary,opt)
     if not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) then return nil,fail("charge post-move must be adjacent") end
     for other,u in pairs(ctx.expected) do if other~=guid and u.hex==to then return nil,fail("charge post-move occupied hex requires dedicated resolver",to) end end
     local cost=api.title_movement.chargeStep(api,ctx.map,rider,from,to)
@@ -840,8 +892,13 @@ local function postStep(api,panel,rider,guid,ctx,from,to,voluntary)
     end
     local check=api.opportunity.check({action="leave",from=from,to=to,zones=ctx.zones,
         mover={id=guid,side=rider.side,kind="cavalry",state=rider.state,formation=rider.formation}})
-    if check.status~="ok" or check.opportunity_fire or check.opportunity_reactions then
-        return nil,fail("charge post-move opportunity resolution pending",check)
+    if check.status~="ok" then return nil,fail("charge post-move opportunity resolution pending",check) end
+    if check.opportunity_fire or check.opportunity_reactions then
+        if not opt or type(opt.resolve)~="function" then
+            return nil,fail("charge post-move opportunity resolution pending",check)
+        end
+        local stopped=opt.resolve(check,from,to)
+        if stopped~=nil then return nil,stopped end
     end
     if voluntary then
         for _,zone in ipairs(ctx.zones) do if zone.hex==from or zone.hex==to then
@@ -849,6 +906,55 @@ local function postStep(api,panel,rider,guid,ctx,from,to,voluntary)
         end end
     end
     return {cost=cost.cost,check=check,from=from,to=to}
+end
+local function opportunityResolver(api,panel,spec,rider,guid,ctx,request,proposalId,kind,state)
+    local function resolve(checked,from,to)
+        if checked.opportunity_reactions then
+            return fail("cavalry post-move opportunity reactions require dedicated resolver")
+        end
+        if not checked.opportunity_fire then return nil end
+        local record=panel.ruleReceipts[proposalId]
+        if record then
+            if record.kind~=kind or record.guid~=guid
+                or not record.result or record.result.from~=from or record.result.to~=to then
+                return fail("charge opportunity proposal conflict")
+            end
+            local step={actionId=proposalId,step=1,guid=guid,from=from,to=to,side=rider.side}
+            local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
+                special={proposal_id=proposalId,record=record}})
+            if not res.ok then return fail("charge post-move opportunity resolution pending",res) end
+            if res.resolution and res.resolution.allow_move==false then
+                state.canceled={proposal_id=proposalId,res=res}
+                return fail("charge post-move cancelled by opportunity fire",res)
+            end
+            for _,rid in ipairs(res.ids or {}) do state.consumed[#state.consumed+1]=rid end
+            if api.reactionFlow.consume then api.reactionFlow.consume(panel,res.ids or {}) end
+            return nil
+        end
+        if spec.propose_opportunity~=true then return fail("charge post-move opportunity resolution pending") end
+        if type(ctx.expected)~="table" then return fail("complete charge board snapshot required") end
+        local side
+        for _,sources in ipairs({checked.fire_sources or {},checked.reaction_sources or {}}) do
+            for _,source in ipairs(sources) do
+                if not token(source.side) or source.side==rider.side or (side and source.side~=side) then
+                    return fail("multi-side charge opportunity requires resolver")
+                end
+                side=source.side
+            end
+        end
+        if not side then return fail("charge opportunity sources missing") end
+        local pending={status="pending",from=from,to=to,opportunity=checked,reaction_side=side,mover_side=rider.side,
+            mover_guid=guid,formation=rider.formation,mover_state=rider.state or state.state}
+        local action=panel.session.newAction({id=proposalId,step=kind,side=rider.side,
+            options={{id="apply",label="确认拟移动至 "..to.."，等待敌方机会反应"}},
+            rule_commit={kind=kind,guid=guid,side=rider.side,request=copy(request),result=pending,
+                expected=copy(ctx.expected),position_snapshot=copy(panel.adapter.positions)},
+            effects={log="拟骑兵移动 "..guid.." → "..to.."，等待敌方反应"}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        state.created={ok=true,action_id=proposalId,result=pending,panel=shown}
+        return fail("charge opportunity proposal created")
+    end
+    return resolve
 end
 function M.presentAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
@@ -870,11 +976,22 @@ function M.presentAdvance(api,panel,player,spec)
     local rules=api.cavalry.advance({unit=normalized(d.request.guid,rider),empty_hexes={{hex=d.result.target_hex}}})
     if rules.status~="ok" or not rules.must_advance or rules.hexes~=1 then return fail("charge advance rule unresolved",rules) end
     local mover=copy(rider);mover.state=rules.state_after
-    local step,why=postStep(api,panel,mover,d.request.guid,ctx,rider.hex,d.result.target_hex,false)
+    local opportunity={consumed={},state=rules.state_after}
+    local resolve=opportunityResolver(api,panel,spec,mover,d.request.guid,ctx,request,key(spec.id,"advance-proposal"),
+        "cavalry_advance_proposal",opportunity)
+    local step,why=postStep(api,panel,mover,d.request.guid,ctx,rider.hex,d.result.target_hex,false,{resolve=resolve})
+    if opportunity.created then return opportunity.created end
+    if opportunity.canceled then
+        for _,rid in ipairs(opportunity.consumed) do api.reactionFlow.consume(panel,{rid}) end
+        api.reactionFlow.consume(panel,opportunity.canceled.res.ids or {})
+        return fail("cavalry_advance_cancelled_target_eliminated",opportunity.canceled.res)
+    end
     if not step then return why end
+    ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
     local result={status="ok",rules=rules,step=step}
     local receipt={kind="cavalry_charge_advance",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves={[d.request.guid]={from=rider.hex,to=step.to}}}
+    if #opportunity.consumed>0 then receipt.consumed_receipts=copy(opportunity.consumed) end
     local action=panel.session.newAction({id=id,step="cavalry_charge_advance",side=rider.side,
         options={{id="apply",label="占领原目标格并陷入混乱"}},rule_commit=receipt,
         effects={units={{guid=d.request.guid,hex=step.to,state=rules.state_after}},log="骑兵近战后推进 "..spec.id}})
@@ -937,6 +1054,7 @@ function M.presentPursuit(api,panel,player,spec)
     local retreatKind=outcome.result.rout_guid==d.request.target and "pgd" or "dd"
     if path[1]~=rider.hex or path[#path]~=target.hex then return fail("pursuit retreat path changed") end
     local rule,steps=nil,{}
+    local opportunity={consumed={},state=rider.state}
     local current=rider.hex
     if cavalryZone(current) then
         rule=api.cavalry.pursuit({unit=normalized(d.request.guid,rider),retreat_kind=retreatKind,dd_hexes=#path-1,blocked_by_zoc=true})
@@ -947,7 +1065,17 @@ function M.presentPursuit(api,panel,player,spec)
         for index=1,max do
             local to=path[index+1]
             if to==target.hex then return fail("pursuit contact or target elimination requires dedicated resolver") end
-            local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,false)
+            ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
+            local proposalId=key(spec.id,"pursuit-proposal-"..tostring(index))
+            local resolve=opportunityResolver(api,panel,spec,rider,d.request.guid,ctx,request,proposalId,
+                "cavalry_pursuit_proposal",opportunity)
+            local step,why=postStep(api,panel,rider,d.request.guid,ctx,current,to,false,{resolve=resolve})
+            if opportunity.created then return opportunity.created end
+            if opportunity.canceled then
+                for _,rid in ipairs(opportunity.consumed) do api.reactionFlow.consume(panel,{rid}) end
+                api.reactionFlow.consume(panel,opportunity.canceled.res.ids or {})
+                return fail("cavalry_pursuit_cancelled_target_eliminated",opportunity.canceled.res)
+            end
             if not step then return why end
             steps[#steps+1]=step;current=to
             -- 19.11.1: stop on the first actual pursuit hex that exhausts
@@ -968,12 +1096,14 @@ function M.presentPursuit(api,panel,player,spec)
         targetAfter=target.strength-losses
     end
     local moves={};if current~=rider.hex then moves[d.request.guid]={from=rider.hex,to=current} end
+    ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
     local eliminated=targetAfter==0
     local targetPatch={guid=d.request.target,strength=targetAfter}
     if eliminated then targetPatch.charge_targeted=false end
     local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    if #opportunity.consumed>0 then receipt.consumed_receipts=copy(opportunity.consumed) end
     local action=panel.session.newAction({id=id,step="cavalry_charge_pursuit",side=rider.side,
         options={{id="apply",label=eliminated and "落实追击全灭，等待实体移除" or "落实追击"}},rule_commit=receipt,
         effects={units={{guid=d.request.guid,hex=current},targetPatch},log="骑兵追击结算 "..spec.id}})

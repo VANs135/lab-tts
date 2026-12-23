@@ -548,11 +548,13 @@ end
 
 -- Removal preserves the physical counter and binding. The user moves it
 -- off the calibrated board; only that observed location permits removal.
-function M:checkElimination(guid)
+function M:checkElimination(guid,opts)
     local unit=self.ruleUnits and self.ruleUnits[guid]
     local kind=unit and (unit.arm or unit.kind)
+    local pendingZero=type(opts)=="table" and opts.zero_on_apply==true
     if not unit or (kind~="infantry" and kind~="artillery" and kind~="cavalry")
-        or unit.points~=0 or unit.strength~=0 or unit.removed==true or self.positions[guid]~=unit.hex then
+        or (not pendingZero and (unit.points~=0 or unit.strength~=0))
+        or unit.removed==true or self.positions[guid]~=unit.hex then
         return fail("destroyed bound counter required")
     end
     local action=self:_actionActive()
