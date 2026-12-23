@@ -76,6 +76,41 @@ local function assaultBound(panel,id,guid,st)
     for _,g in ipairs(order) do if g==guid then return true end end
     return false
 end
+-- Real TTS must agree with logical top-to-bottom order. Movement uses
+-- hex-center placement, so an actual reserve can physically land on top.
+-- Verify actual calibrated hex and strictly descending world heights
+-- before the next check/fire. Synthetic fixtures may explicitly opt in.
+local function physicalStackOrder(panel,order)
+    if #order<2 then return true end
+    local previous
+    for _,guid in ipairs(order) do
+        local expected=panel.adapter.positions[guid]
+        if not expected then return false,"stack counter not positioned" end
+        local _,obj,point=panel.adapter:_object(guid)
+        if not obj or type(point)~="table" or type(point.y)~="number" or point.y~=point.y or point.y==math.huge or point.y==-math.huge then
+            return false,"physical stack height unavailable"
+        end
+        local loc=panel.adapter:_hexFromWorld(point)
+        if not loc.ok or loc.ambiguous or loc.hex~=expected then return false,"physical stack counter outside confirmed hex" end
+        if previous and previous<=point.y+0.0001 then return false,"rearrange physical stack: verified top counter must be above next counter" end
+        previous=point.y
+    end
+    return true
+end
+local function verifyPhysicalGroups(panel,orders)
+    for _,order in pairs(orders or {}) do
+        local byHex={}
+        for _,guid in ipairs(order) do
+            local hex=panel.adapter.positions[guid]
+            if hex then byHex[hex]=byHex[hex] or {};byHex[hex][#byHex[hex]+1]=guid end
+        end
+        for _,stack in pairs(byHex) do
+            local ok,why=physicalStackOrder(panel,stack)
+            if not ok then return false,why end
+        end
+    end
+    return true
+end
 local function ordinary(st)
     return st and (st.arm or st.kind)=="infantry" and (st.formation=="line" or st.formation=="column")
         and (st.echelon=="battalion" or st.echelon=="regiment") and not st.multi_hex and not st.removed
@@ -398,6 +433,10 @@ function M.status(api,panel,id)
     end
     local grouped=panel.ruleReceipts[key(id,"group-plan")]
     if grouped then
+        if grouped.result.physical_order_required then
+            local ok,why=verifyPhysicalGroups(panel,grouped.result.stack_orders)
+            if not ok then return fail(why) end
+        end
         local checkD=panel.ruleReceipts[roundKey(id,"resistance",2)]
         local checkA=panel.ruleReceipts[roundKey(id,"approach",2)]
         local exchange=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
@@ -1407,7 +1446,7 @@ function M.presentGroupPlan(api,panel,player,spec)
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong group planning player") end
     local id=key(spec.id,"group-plan")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,groups=copy(spec.groups)}
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,groups=copy(spec.groups),require_physical_order=spec.require_physical_order}
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.stage~="round2_multi_unit_pending" then return fail("separate round-two groups not pending",status) end
@@ -1483,7 +1522,9 @@ function M.presentGroupPlan(api,panel,player,spec)
         groups[#groups+1]={id=g.id,attacker=copy(g.attacker),defender=copy(g.defender),target_direction=dir,attacker_stacks=as,defender_stacks=ds}
     end
     for guid in pairs(wanted) do if not seen[guid] then return fail("group plan omitted participant",guid) end end
-    local result={status="ok",groups=groups,participants=participants,directions=directions,stack_orders=stackOrders}
+    local physicalRequired=spec.require_physical_order==true or (panel.adapter.opts and panel.adapter.opts.validateObjects~=false)
+    if physicalRequired then local ok,why=verifyPhysicalGroups(panel,stackOrders);if not ok then return fail(why) end end
+    local result={status="ok",groups=groups,participants=participants,directions=directions,stack_orders=stackOrders,physical_order_required=physicalRequired==true,logical_only=not physicalRequired}
     local action=panel.session.newAction({id=id,step="assault_group_plan",side=a.side,
         options={{id="apply",label="确认全部参战堆叠的合法独立近战组"}},
         rule_commit={kind="assault_group_plan",request=request,result=result,expected=board,position_snapshot=copy(panel.adapter.positions)},
