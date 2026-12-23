@@ -1,0 +1,117 @@
+-- Read proofread title tables, never replace an unrecognised cell by zero.
+local M = {}
+local terrainRows = {Clear="平地",Brush="灌木",Forest="森林、沼泽^3",Marsh="森林、沼泽^3",
+    Orchard="果园、耕地、城镇",Cultivated="果园、耕地、城镇",Village="果园、耕地、城镇",
+    Church="教堂、水车^3,4",Water="莫斯科河、水库、大坝",
+    road="道路^5",path="小路^5"}
+local columns={infantry="步兵",artillery="炮兵",leader="将领",general="将领",
+    skirmish_infantry="散兵状态、步兵连"}
+local open={Clear=true,Brush=true,Orchard=true,Cultivated=true,Village=true}
+local function missing(reason) return {ok=false,kind="missing",reason=reason} end
+local function row(doc,key,value)
+    if type(doc)~="table" or doc.status~="proofread" then return nil end
+    local found
+    for _,r in ipairs(doc.rows or {}) do
+        if r[key]==value then if found then return nil end; found=r end
+    end
+    return found
+end
+local function parse(value,edge)
+    if type(value)~="string" then return nil end
+    local plain=value:gsub("%^%d[%d,]*$","")
+    if plain=="NP" or plain=="OT" then return plain end
+    if plain=="-" then if edge then return 0 end; return nil end
+    local a,b=plain:match("^(%d+)/(%d+)$")
+    if a and tonumber(b)>0 then return tonumber(a)/tonumber(b) end
+    local n=plain:match("^%+?(%d+)$")
+    return n and tonumber(n) or nil
+end
+function M.cell(doc,key,arm,edge)
+    local r=row(doc,"terrain",key)
+    local raw=r and r.cells and r.cells[columns[arm]]
+    return parse(raw,edge),raw
+end
+function M.movementValue(doc,terrain,arm)
+    local key=terrainRows[terrain]
+    if not key then return nil end
+    return M.cell(doc,key,arm,false)
+end
+local function column(unit)
+    local arm=unit.arm or unit.kind
+    if arm=="infantry" and unit.formation=="skirmish" then
+        -- Only explicitly identified skirmishing companies use this column.
+        if unit.echelon~="company" then return nil end
+        return "skirmish_infantry"
+    end
+    return columns[arm] and arm or nil
+end
+function M.context(api,step,unit,opts)
+    opts=opts or {}
+    local map=opts.map
+    if type(unit)~="table" or not map or type(map.crossing)~="function" or type(map.terrain)~="function" then
+        return missing("title_move_map_or_unit_missing")
+    end
+    local to=map.terrain(step.to)
+    local terrain=type(to)=="table" and to.terrain or to
+    -- The special-terrain rows have compulsory formation changes, conditional
+    -- road passage, or fortification-facing constraints. Do not simplify them.
+    if not open[terrain] then return missing("title_special_terrain_rules_required") end
+    local edge=map.crossing(step.from,step.to)
+    if not edge or not edge.known then return missing("title_edge_review_pending") end
+    if (edge.river or 0)>0 or (edge.stream or 0)>0 or (edge.bridge or 0)>0 or (edge.ferry or 0)>0 then
+        return missing("title_water_crossing_rule_required")
+    end
+    local arm=column(unit)
+    if not arm then return missing("title_unit_column_missing") end
+    if unit.formation=="march_column" then return missing("title_march_column_stacking_required") end
+    local movement=api.table("moscowa.movement")
+    local stacking=api.table("moscowa.stacking")
+    local base=M.movementValue(movement,terrain,arm)
+    if type(base)~="number" then return missing("title_movement_cell_missing") end
+    local extra=0
+    if (edge.slope or 0)>0 then
+        if edge.uphill==edge.downhill then return missing("title_slope_direction_missing") end
+        local prefix=edge.slope==2 and "陡坡" or "斜坡"
+        local color=edge.slope==2 and "黑色" or "棕色"
+        local label=prefix..(edge.uphill and "上行" or "下行").."格子边（"..color.."）^6"
+        extra=M.cell(movement,label,arm,true)
+        if type(extra)~="number" then return missing("title_slope_cost_missing_or_forbidden") end
+    end
+    if type(opts.existing_units)~="table" or type(opts.zones)~="table" or type(opts.enemy_combat_hexes)~="table" then
+        return missing("title_occupancy_or_zones_missing")
+    end
+    local inf=row(stacking,"unit_type","步兵")
+    local art=row(stacking,"unit_type","炮兵^4")
+    local key="平地、耕地、城镇、果园、灌木"
+    local infText=inf and inf.cells and inf.cells[key]
+    local artText=art and art.cells and art.cells[key]
+    local infMax=infText and tonumber(infText:match("或(%d+)点纵队"))
+    local skiMax=infText and tonumber(infText:match("或(%d+)点散兵"))
+    local artMax=artText and tonumber(artText:match("^(%d+)点牵引炮兵"))
+    if not infMax or not skiMax or not artMax then return missing("title_stacking_cell_missing") end
+    local all={unit}
+    for _,u in ipairs(opts.existing_units) do all[#all+1]=u end
+    local infantry,artillery,skirmish,combat=0,0,0,0
+    for _,u in ipairs(all) do
+        local a=u.arm or u.kind
+        if a=="infantry" then
+            infantry=infantry+1; combat=combat+1
+            if u.formation=="skirmish" then skirmish=skirmish+1
+            elseif u.formation~="column" and u.formation~="line" and u.formation~="square" then return missing("title_infantry_formation_limit_required") end
+        elseif a=="artillery" then
+            artillery=artillery+1; combat=combat+1
+            if u.formation~="limbered" and u.formation~="unlimbered" then return missing("title_artillery_formation_required") end
+        elseif a~="leader" and a~="general" then return missing("title_other_arm_stacking_required") end
+    end
+    if skirmish>0 and (infantry~=skirmish or artillery>0) then return missing("title_mixed_skirmish_stack_required") end
+    if infantry>0 and artillery>0 then return missing("title_mixed_artillery_stack_required") end
+    local limit={max_points=infantry>0 and (skirmish>0 and skiMax or infMax) or artMax}
+    if combat==1 and infantry==1 and skirmish==0 then
+        for _,u in ipairs(all) do if (u.arm or u.kind)=="infantry" and u.echelon=="regiment" then limit.max_battalions=1 end end
+    end
+    local cost={costs={[arm]={[terrain]=base}},edge_costs=function() return extra end}
+    return {map=map,chart=cost,zones=opts.zones,enemy_combat_hexes=opts.enemy_combat_hexes,
+        stacking={existing_units=opts.existing_units,chart={terrains={[terrain]=limit}}},
+        approval=opts.approval,resolution=opts.resolution}
+end
+return M

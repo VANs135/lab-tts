@@ -87,3 +87,10 @@
 
 剧本示例见 `titles/moscowa/scenarios/sample_scenario.lua`（自指定日期起停用样区木桥，专规 8.1.2/4.8.1 同类做法）。
 用例见 `tests/titles/moscowa/map.lua`，随 `tests/run.lua` 执行。
+
+
+## 生产包入口（当前非骑兵单子切片）
+
+`LAB.newTitleMap(review)` 从包内 CSV 建立索引（共享边 ID 为字典序排列的两个格号、以 `|` 相连）。`map.edge` 供查看原始标注，`map.crossing` 只在独立复核记录明确提供 `evidence` 并确认 `blocked_waterline=false` 时返回已知跨边；未核则返回 `known=false`。不可批量把所有边标为已核。剧本装配可通过 `LAB.newScenarioAssembly({map=map,...})` 注入索引。
+
+`LAB.titleMoveContext(step, unit, opts)` 读取已校读移动、堆叠表；`opts` 需包含上述地图、当前格内已有单位、当前影响区与敌战斗单位格等真实上下文。仅支持当前已接入的普通地形、明确方向坡、非骑兵单格单位；水线、特殊地形、混堆规则尚缺完整接入，显式 missing。数值查询可通过 `LAB.title_movement.movementValue` 保留 1/2、3/4 的准确分数。适配器的 `moveContext` 回调可调用该接口；不能把合成数据用于正式游戏。
