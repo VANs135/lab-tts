@@ -131,8 +131,39 @@ function M.recipe(api,panel,spec)
             return fail("title_special_terrain_fire_required",t.guid)end
         if not defense.rows["infantry|"..st.formation]then return fail("title_formation_defense_missing",t.guid)end
         if type(st.strength)~="number"then return fail("target_strength_missing",t.guid)end
-        maxTarget=math.max(maxTarget,st.strength)
-        out.targets[#out.targets+1]={guid=t.guid,terrain=terrain.terrain,facing=t.facing}
+        local total=st.strength
+        local ordered=nil
+        if t.stack~=nil then
+            if type(t.stack)~="table" or #t.stack<2 or t.stack[1]~=t.guid
+                or t.stack_order_reviewed~=true or type(t.stack_evidence)~="string" or t.stack_evidence==""
+                or (st.formation~="line" and st.formation~="column") or terrain.terrain~="Clear" then
+                return fail("reviewed_ordinary_infantry_stack_required",t.guid)
+            end
+            local chart=api.table("moscowa.stacking")
+            local row=find(chart,function(r)return r.unit_type=="步兵"end)
+            local cell=row and row.cells and row.cells["平地、耕地、城镇、果园、灌木"]
+            local max=type(cell)=="string" and tonumber(cell:match("或(%d+)点纵队"))
+            if not proof(chart) or not max or not api.stacking then return fail("proofread_stack_limit_missing") end
+            local seen,units={},{}
+            total=0
+            for _,guid in ipairs(t.stack) do
+                local u=panel:unitState(guid)
+                if seen[guid] or not u or (u.arm or u.kind)~="infantry" or u.hex~=st.hex or u.side~=st.side
+                    or u.state~="good" or u.formation~=st.formation or u.facing~=st.facing
+                    or u.in_assault~=false or u.assault_target~=false or u.echelon~="battalion"
+                    or type(u.strength)~="number" or u.strength<=0 or u.points~=u.strength
+                    or type(u.nationality)~="string" or u.nationality=="" or type(u.corps)~="string" or u.corps==""
+                    or type(u.old_guard)~="boolean" then return fail("stack_member_data_missing_or_incompatible",guid) end
+                seen[guid]=true;total=total+u.strength
+                local rec=copy(u);rec.id=guid;units[#units+1]=rec
+            end
+            local checked=api.stacking.checkStack({units=units,terrain=terrain.terrain,chart={terrains={[terrain.terrain]={max_points=max}}}})
+            if checked.status~="ok" then return fail("ordinary_stack_not_legal",checked) end
+            ordered=copy(t.stack)
+        end
+        maxTarget=math.max(maxTarget,total)
+        out.targets[#out.targets+1]={guid=t.guid,terrain=terrain.terrain,facing=t.facing,stack=ordered,
+            stack_order_reviewed=t.stack_order_reviewed,stack_evidence=t.stack_evidence}
     end
     local values={id="moscowa.fire_effect",version="proofread",rows={}}
     for _,d in ipairs(spec.shooters)do

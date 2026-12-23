@@ -57,10 +57,25 @@ local function singleBound(panel,guid,st)
     for other,h in pairs(positions) do if other~=guid and h==st.hex then return false end end
     return true
 end
+local function groupBound(panel,guids,hex)
+    local positions=panel.adapter and panel.adapter.positions
+    if type(positions)~="table" then return false end
+    local seen={}
+    for _,guid in ipairs(guids) do
+        if seen[guid] or positions[guid]~=hex then return false end
+        seen[guid]=true
+    end
+    for guid,h in pairs(positions) do if h==hex and not seen[guid] then return false end end
+    return true
+end
+local function includes(list,guid)
+    for _,id in ipairs(list or {}) do if id==guid then return true end end
+    return false
+end
 local function unchanged(panel,batch)
     if batch.positionSnapshot and not equal(batch.positionSnapshot,panel.adapter.positions) then return false,"trajectory_occupancy" end
     for guid,st in pairs(batch.expected) do
-        if not equal(panel:unitState(guid),st) or not singleBound(panel,guid,st) then return false,guid end
+        if not equal(panel:unitState(guid),st) or not groupBound(panel,(batch.bindingGroups or {})[guid] or {guid},st.hex) then return false,guid end
     end
     return true
 end
@@ -77,9 +92,16 @@ local function outstanding(batch)
             return true
         end
     end
+    for _,record in pairs(batch.moraleSettled or {}) do
+        for _,guid in ipairs(record.result.displace or {}) do
+            if not (batch.displacements and batch.displacements[record.event_id] and batch.displacements[record.event_id][guid]) then return true end
+        end
+    end
     for _,entry in ipairs(follow.shifts or {}) do
         local target=batch.targets and batch.targets[entry.target_hex]
-        if entry.shifts and next(entry.shifts) and not (target and eliminated[target.guid]) then return true end
+        local allGone=target~=nil
+        if target then for _,guid in ipairs(target.guids or {target.guid}) do if not eliminated[guid] then allGone=false end end end
+        if entry.shifts and next(entry.shifts) and not allGone then return true end
     end
     return false
 end
@@ -111,19 +133,33 @@ function M.begin(shooting,panel,spec)
     if batch and batch.stage=="applied" and outstanding(batch) then return fail("fire_followups_pending") end
     local recipe={phase_id=spec.id,shooters={},targets={},opts=spec.opts,inject={}}
     for _,key in ipairs({"fire_table","fire_value","fire_defense","density"}) do recipe.inject[key]=spec.inject[key] end
-    local expected,declared,targetByHex,seenShootHex={},{},{},{}
+    local expected,declared,targetByHex,seenShootHex,bindingGroups={},{},{},{},{}
     local trajectoryTargets,normalTargets,hasTrajectory={},{},false
     for _,t in ipairs(spec.targets) do
         if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
         local st=panel:unitState(t.guid)
-        if not validUnit(st) or not singleBound(panel,t.guid,st) or not nonempty(t.terrain) or not nonempty(t.facing)
-            or type(st.base)~="number" or not nonempty(st.echelon) or type(st.morale)~="number"
-            or targetByHex[st.hex] then return fail("target_single_infantry_state_missing_or_duplicate",t.guid) end
-        expected[t.guid]=st
-        targetByHex[st.hex]={guid=t.guid,side=st.side}
+        local guids=t.stack or {t.guid}
+        if not validUnit(st) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
+            or not nonempty(t.terrain) or not nonempty(t.facing) or targetByHex[st.hex] then
+            return fail("target_infantry_state_missing_or_duplicate",t.guid) end
+        if t.stack and (#guids<2 or t.stack_order_reviewed~=true or not nonempty(t.stack_evidence)) then
+            return fail("target_stack_order_required",t.guid) end
+        local stack,total={},0
+        for _,guid in ipairs(guids) do
+            local u=panel:unitState(guid)
+            if expected[guid] or not validUnit(u) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+                or type(u.base)~="number" or not nonempty(u.echelon) or type(u.morale)~="number" then
+                return fail("target_stack_member_invalid",guid) end
+            if #guids>1 and (u.state~="good" or u.echelon~="battalion" or not nonempty(u.nationality)
+                or not nonempty(u.corps) or type(u.old_guard)~="boolean") then return fail("target_stack_morale_data_missing",guid) end
+            expected[guid]=u
+            if #guids>1 then bindingGroups[guid]=copy(guids) end
+            stack[#stack+1]={id=guid,kind="infantry",strength=u.strength,base=u.base,echelon=u.echelon,morale=u.morale}
+            total=total+u.strength
+        end
+        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence}
         recipe.targets[#recipe.targets+1]={hex=st.hex,kind="infantry",formation=st.formation,
-            terrain=t.terrain,facing=t.facing,strength=st.strength,unit_id=t.guid,
-            stack={{id=t.guid,kind="infantry",strength=st.strength,base=st.base,echelon=st.echelon,morale=st.morale}}}
+            terrain=t.terrain,facing=t.facing,strength=total,unit_id=t.guid,stack=stack}
     end
     for _,d in ipairs(spec.shooters) do
         if type(d)~="table" or not nonempty(d.guid) then return fail("shooter_guid_missing") end
@@ -161,7 +197,7 @@ function M.begin(shooting,panel,spec)
                 declared[d.guid].ricochet=copy(d.ricochet)
                 for _,entry in ipairs(d.ricochet.trajectory) do
                     if entry.target_guid then
-                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid then
+                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid or #targetByHex[entry.hex].guids>1 then
                             return fail("ricochet_intersection_or_target_invalid",entry.hex)
                         end
                         trajectoryTargets[entry.hex]=true
@@ -180,7 +216,7 @@ function M.begin(shooting,panel,spec)
     local valid,packed=pcall(pack,recipe)
     if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
     local nextBatch={id=spec.id,finish_side=spec.finish_side,stage="open",recipe=packed,
-        expected=expected,declared=declared,targets=targetByHex,shots={},ricochetShots={},
+        expected=expected,declared=declared,targets=targetByHex,bindingGroups=bindingGroups,shots={},ricochetShots={},
         positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil}
     local phase,err=replay(shooting,nextBatch)
     if not phase then return err end
@@ -351,7 +387,7 @@ function M.present(shooting,panel)
     for hex,ledger in pairs(final.strength_ledger or {}) do
         local t=batch.targets[hex]
         for id,n in pairs(ledger) do
-            if not t or id~=t.guid or type(n)~="number" or n<0 or n>batch.expected[id].strength then
+            if not t or not includes(t.guids or {t.guid},id) or type(n)~="number" or n<0 or n>batch.expected[id].strength then
                 return fail("fire_ledger_not_bound_to_snapshot",id)
             end
             patches[id]={guid=id,strength=n}
@@ -415,7 +451,7 @@ end
 -- casualties have been written. The caller must explicitly review situational
 -- modifiers (army morale, leaders, scenario effects etc.); absence is not zero.
 -- Casualty reasons are already registered by the core and cannot be reapplied.
-function M.presentMorale(morale,panel,player,request)
+function M.presentMorale(morale,panel,player,request,stacking)
     local batch=current(panel)
     if not batch or batch.stage~="applied" then return fail("fire_losses_not_applied") end
     if panel.pendingWriteback then return fail("panel_writeback_pending") end
@@ -429,16 +465,14 @@ function M.presentMorale(morale,panel,player,request)
             selected,selectedIndex=check,index
         end
     end
-    if not selected or not selected.required or #selected.check_units~=1 then
-        return fail("required_single_counter_morale_event_missing")
+    if not selected or not selected.required or #selected.check_units==0 then
+        return fail("required_morale_event_missing")
     end
-    local guid=selected.check_units[1]
-    local st=panel:unitState(guid)
-    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_or_unmapped_morale_player") end
+    local top=selected.check_units[1]
+    local initial=batch.expected[top]
+    if not initial or panel:resolvePlayerSide(player,{})~=initial.side then return fail("wrong_or_unmapped_morale_player") end
     for key in pairs(request.modifiers) do
-        if type(key)~="number" or key%1~=0 or key<1 or key>#request.modifiers then
-            return fail("morale_modifiers_must_be_a_list")
-        end
+        if type(key)~="number" or key%1~=0 or key<1 or key>#request.modifiers then return fail("morale_modifiers_must_be_a_list") end
     end
     for index=1,#request.modifiers do
         if request.modifiers[index]==nil then return fail("morale_modifiers_must_be_a_list") end
@@ -455,50 +489,91 @@ function M.presentMorale(morale,panel,player,request)
         return {ok=true,duplicate=true,result=copy(batch.pendingMorale.result)}
     end
     if panel.current and panel.result and panel.result.kind~="done" then return fail("other_panel_choice_pending") end
-    if not batch.postExpected or not equal(st,batch.postExpected[guid]) or not singleBound(panel,guid,st) then
-        return fail("post_fire_snapshot_changed",guid)
+    local original=(batch.bindingGroups or {})[top] or {top}
+    if not equal(original,selected.check_units) then return fail("morale_check_order_not_bound") end
+    local guids,expected,stack,units={},{},{},{}
+    for _,guid in ipairs(original) do
+        local st=panel:unitState(guid)
+        if not batch.postExpected or not equal(st,batch.postExpected[guid]) then return fail("post_fire_snapshot_changed",guid) end
+        if batch.eliminations and batch.eliminations[guid] then
+            if not st or st.strength~=0 or not st.removed or panel.adapter.positions[guid] then return fail("elimination_snapshot_changed",guid) end
+        else
+            if not validUnit(st) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
+            guids[#guids+1]=guid;expected[guid]=st
+            stack[#stack+1]={id=guid,morale=st.morale,state=st.state}
+            local unit=copy(st);unit.id=guid;units[#units+1]=unit
+        end
     end
-    if not validUnit(st) or not nonempty(st.state) then return fail("surviving_unit_state_required",guid) end
-    -- Other, non-empty result shifts for this counter need a separate rules
-    -- resolver. Never guess the order of a shift relative to a morale event.
+    if #guids==0 or not groupBound(panel,guids,initial.hex) then return fail("post_fire_stack_changed") end
     for _,entry in ipairs(batch.final.followups.shifts or {}) do
-        if entry.target_hex==st.hex and entry.shifts and next(entry.shifts) then return fail("fire_result_shift_pending",guid) end
+        if entry.target_hex==initial.hex and entry.shifts and next(entry.shifts) then return fail("fire_result_shift_pending",top) end
     end
     for _,check in ipairs(batch.final.followups.morale or {}) do
         if check==selected then break end
-        if check.required and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
-            for _,id in ipairs(check.check_units) do
-                if id==guid then return fail("earlier_morale_event_pending",check.event_id) end
+        for _,id in ipairs(check.check_units) do
+            if includes(guids,id) and check.required then
+                local settled=batch.moraleSettled and batch.moraleSettled[check.event_id]
+                if not settled then return fail("earlier_morale_event_pending",check.event_id) end
+                for _,displaced in ipairs(settled.result.displace or {}) do
+                    if not (batch.displacements and batch.displacements[check.event_id] and batch.displacements[check.event_id][displaced]) then
+                        return fail("earlier_morale_displacement_pending",check.event_id)
+                    end
+                end
             end
         end
     end
     local event=copy(selected.event)
     if type(event)~="table" or type(event.reasons)~="table" then return fail("morale_event_missing") end
-    local known={}
-    for _,reason in ipairs((event.reasons[guid] or {}).list or {}) do known[reason.source]=true end
-    -- 12.11.4/12.12.4 state modifiers are known from shared state.
-    local stateMod=({disorder=-3,pgd=-6})[st.state]
-    if stateMod then
-        local add=morale.addReason(event,{unit=guid,source="current_morale_state",value=stateMod})
-        if not add.ok then return fail("morale_state_modifier_invalid",add) end
+    local command,corps
+    if #original>1 then
+        if not stacking then return fail("stacking_morale_resolver_missing") end
+        command=stacking.commandStackModifier({units=units,has_leader=false})
+        corps=stacking.corpsMoraleModifier({units=units,common_commander=false})
+        if command.status~="ok" or corps.status~="ok" then return fail("stacking_morale_modifier_missing") end
     end
-    known.current_morale_state=true
+    local known={}
+    for _,guid in ipairs(guids) do
+        local st=expected[guid]
+        known[guid]={}
+        for _,reason in ipairs((event.reasons[guid] or {}).list or {}) do known[guid][reason.source]=true end
+        local stateMod=({disorder=-3,pgd=-6})[st.state]
+        local computed={current_morale_state=stateMod or 0}
+        if command then
+            computed.command_stack=command.modifier
+            computed.corps_stack=corps.modifier
+            computed.old_guard_stack=corps.per_unit_bonus[guid] or 0
+        end
+        for source,value in pairs(computed) do
+            if known[guid][source] then return fail("computed_morale_modifier_conflict",source) end
+            known[guid][source]=true
+            if value~=0 then
+                local add=morale.addReason(event,{unit=guid,source=source,value=value})
+                if not add.ok then return fail("computed_morale_modifier_invalid",add) end
+            end
+        end
+    end
     for _,reason in ipairs(normalized.modifiers) do
-        if type(reason)~="table" or not nonempty(reason.source) or known[reason.source] then
+        local guid=type(reason)=="table" and (reason.unit or (#guids==1 and guids[1]))
+        if not guid or not known[guid] or not nonempty(reason.source) or known[guid][reason.source] then
             return fail("morale_modifier_invalid_or_duplicate")
         end
-        known[reason.source]=true
+        known[guid][reason.source]=true
         local add=morale.addReason(event,{unit=guid,source=reason.source,value=reason.value})
         if not add.ok then return fail("morale_modifier_invalid",add) end
     end
-    local result=morale.resolve(event,{dice=request.dice,stack={{id=guid,morale=st.morale,state=st.state}}})
+    local result=morale.resolve(event,{dice=request.dice,stack=stack})
     if result.status~="ok" then return fail("morale_unresolved",result) end
-    local outcome=result.results[1]
-    local patch={guid=guid,state=outcome.next_state or st.state}
-    local record={event_id=request.event_id,guid=guid,request=normalized,result=result,expected=st}
-    local act=panel.session.newAction({id="fire-morale-"..batch.id.."-"..tostring(selectedIndex),step="fire_morale",side=st.side,options={{id="apply",label="落实射击后士气检定"}},
+    local patches={}
+    for index,outcome in ipairs(result.results) do
+        local guid=guids[index]
+        patches[#patches+1]={guid=guid,state=outcome.next_state or expected[guid].state}
+    end
+    local guid=guids[1]
+    local record={event_id=request.event_id,guid=guid,guids=guids,request=normalized,result=result,
+        expected=expected[guid],expected_units=expected}
+    local act=panel.session.newAction({id="fire-morale-"..batch.id.."-"..tostring(selectedIndex),step="fire_morale",side=initial.side,options={{id="apply",label="落实射击后士气检定"}},
         fire_morale_batch=batch.id,fire_morale=record,
-        effects={units={patch},log="射击后士气 "..request.event_id.." 骰点 "..tostring(request.dice).." "..outcome.outcome}})
+        effects={units=patches,log="射击后士气 "..request.event_id.." 骰点 "..tostring(request.dice)}})
     local oldCurrent,oldResult=panel.current,panel.result
     local shown=panel:present(act)
     if not shown.ok then panel.current, panel.result=oldCurrent,oldResult; return shown end

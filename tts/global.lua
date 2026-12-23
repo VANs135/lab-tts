@@ -511,7 +511,7 @@ return function(dice, night, policy, tts, bundle)
         return api.fireFlow.present(api.shooting,api.panelRuntime)
     end
     function api.presentFireMorale(player,request)
-        return api.fireFlow.presentMorale(api.morale,api.panelRuntime,player,request)
+        return api.fireFlow.presentMorale(api.morale,api.panelRuntime,player,request,api.stacking)
     end
     function api.cancelFirePhase()
         return api.fireFlow.cancel(api.panelRuntime)

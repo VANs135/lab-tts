@@ -1415,7 +1415,7 @@ function M:_runWriteback(entry)
         local record=entry.action.fire_morale
         self.fireBatch.moraleSettled=self.fireBatch.moraleSettled or {}
         self.fireBatch.moraleSettled[record.event_id]=deepcopy(record)
-        self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        for _,guid in ipairs(record.guids or {record.guid}) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
         self.fireBatch.pendingMorale=nil
     end
     if not entry.undoRecorded then
@@ -1483,8 +1483,14 @@ function M:onButtonClick(playerColor, value, buttonId)
             if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then
                 return fail("fire snapshot position changed",{guid=guid})
             end
+            local group=(batch.bindingGroups or {})[guid] or {guid}
+            local members={}
+            for _,id in ipairs(group) do
+                if self.adapter.positions[id]~=st.hex then return fail("fire snapshot stack changed",{guid=id}) end
+                members[id]=true
+            end
             for other,hex in pairs(self.adapter.positions) do
-                if other~=guid and hex==st.hex then return fail("fire snapshot stack changed",{guid=guid}) end
+                if not members[other] and hex==st.hex then return fail("fire snapshot stack changed",{guid=guid}) end
             end
         end
     end
@@ -1495,11 +1501,14 @@ function M:onButtonClick(playerColor, value, buttonId)
             or not equalValue(batch.pendingMorale,record) or not equalValue(self.units[record.guid],record.expected) then
             return fail("fire morale snapshot changed")
         end
-        if not self.adapter or not self.adapter.positions or self.adapter.positions[record.guid]~=record.expected.hex then
-            return fail("fire morale position changed")
+        local members={}
+        for guid,st in pairs(record.expected_units or {[record.guid]=record.expected}) do
+            if not equalValue(self.units[guid],st) or not self.adapter or not self.adapter.positions
+                or self.adapter.positions[guid]~=st.hex or st.hex~=record.expected.hex then return fail("fire morale position or state changed",{guid=guid}) end
+            members[guid]=true
         end
         for other,hex in pairs(self.adapter.positions) do
-            if other~=record.guid and hex==record.expected.hex then return fail("fire morale stack changed") end
+            if not members[other] and hex==record.expected.hex then return fail("fire morale stack changed") end
         end
     end
     if kind=="action" and subject.rule_commit and not subject.decision then
@@ -1795,7 +1804,7 @@ function M:undoLast()
         local record=before.action.fire_morale
         self.fireBatch.moraleSettled[record.event_id]=nil
         self.fireBatch.pendingMorale=deepcopy(record)
-        self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        for _,guid in ipairs(record.guids or {record.guid}) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
     end
     self.result = self:_computeResult()
     if self.current then
