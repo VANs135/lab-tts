@@ -275,9 +275,13 @@ function M.chargeStatus(api,panel,id)
     if not moved then return {ok=true,stage="charge_movement",stages=copy(d.result.stages)} end
     if not rider.charge_contact or not target.charge_targeted or not panel.adapter.coords.adjacent(rider.hex,target.hex,panel.adapter.grid) then return fail("charge contact changed") end
     local resisted=panel.ruleReceipts[key(id,"resist")]
-    local latest=resisted or moved
+    local fired=panel.ruleReceipts[key(id,"defensive-fire")]
+    local melee=panel.ruleReceipts[key(id,"melee")]
+    local latest=melee or fired or resisted or moved
     local post=latest.postExpected or latest.expected
     if not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge contact snapshot changed") end
+    if melee then return {ok=true,stage="apply_results",result=copy(melee.result)} end
+    if fired then return {ok=true,stage="melee",result=copy(fired.result)} end
     if resisted then return {ok=true,stage="defensive_fire",result=copy(resisted.result)} end
     local options=api.cavalry.reactions({charge={id=id,kind="cavalry",unit=normalized(d.request.guid,rider)},
         target=normalized(d.request.target,target),distance=1})
@@ -314,6 +318,144 @@ function M.presentResist(api,panel,player,spec)
     local action=panel.session.newAction({id=id,step="cavalry_charge_resist",side=target.side,
         options={{id="apply",label="落实冲锋抵抗检定"}},rule_commit=receipt,
         effects={units={{guid=d.request.target,state=resisted.state_after}},log="骑兵冲锋抵抗 "..spec.id}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 19.1.2: defensive fire takes place before melee and causes -6 per
+-- casualty. Only a verified ordinary frontal infantry shot is supported.
+function M.presentDefensiveFire(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or type(spec.fire)~="boolean"
+        or type(spec.defender_front_verified)~="boolean" or spec.context_reviewed~=true
+        or not token(spec.evidence) or spec.additional_dice_shift~=0 then return fail("reviewed charge defensive fire decision required") end
+    local d,rider,target,err=charge(panel,spec.id)
+    if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=target.side then return fail("wrong charge defender") end
+    local id=key(spec.id,"defensive-fire")
+    local request={id=spec.id,fire=spec.fire,defender_front_verified=spec.defender_front_verified,dice=spec.dice,
+        context_reviewed=true,evidence=spec.evidence,additional_dice_shift=0}
+    local duplicate=existing(panel,id,request,player,target.side)
+    if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="defensive_fire" or target.state~="good" then return fail("ordinary defensive fire not pending; disorder rules required") end
+    if spec.fire~=spec.defender_front_verified then return fail("defensive fire requires frontal contact") end
+    local result={status="ok",fired=false,losses=0,melee_dice_shift=0}
+    local patches={}
+    if spec.fire then
+        local map=spec.map or api.newTitleMap()
+        local ft=api.title_fire_tables
+        local defense=map and ft.cavalryDefense(api,rider,map.terrain(rider.hex))
+        local lookups=ft.assaultLookups(api,{[d.request.target]=target})
+        if not defense or not defense.ok or not lookups.ok then return fail("ordinary cavalry defense or fire table missing") end
+        local v=lookups.values[d.request.target]
+        local row=copy(v.row)
+        local printed=v.printed_fire
+        local multiplier=status.result.resistance.firepower_multiplier
+        if row.mode=="multiplier" then row.multiplier=row.multiplier*multiplier
+        elseif row.mode=="printed" then printed=printed*multiplier
+        else return fail("unsupported defensive fire value") end
+        local value=api.shooting.fireValue({rows={[d.request.target]=row}},{kind="infantry",formation=target.formation,
+            row_key=d.request.target,firing_points=v.firing_points,strength=target.strength,printed_fire=printed,
+            state=target.state,first_fire_used=target.first_fire_used,in_assault=false})
+        if value.status~="ok" then return fail("defensive fire value unresolved") end
+        local shot=api.fire.resolve({firepower=value.value,defense=defense.defense,dice=spec.dice,table=lookups.combat})
+        if shot.status~="result" and shot.status~="no_loss" then return fail("defensive fire table unresolved",shot) end
+        local loss=shot.effects and shot.effects.losses
+        if type(loss)~="number" or loss%1~=0 or loss<0 then return fail("defensive fire loss missing") end
+        local allocated=api.casualty.allocate({event=id,cause="defensive_fire",losses=loss,
+            stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,capabilities=rider.capabilities}}})
+        if allocated.status~="ok" or allocated.unallocated~=0 then return fail("defensive casualty allocation unresolved",allocated) end
+        result={status="ok",fired=true,losses=loss,melee_dice_shift=-6*loss,firepower=value.value,defense=defense,shot=shot,allocation=allocated}
+        patches={{guid=d.request.guid,strength=rider.strength-loss},{guid=d.request.target,first_fire_used=true}}
+    elseif spec.dice~=nil then return fail("ineligible defensive fire must not roll") end
+    local receipt={kind="cavalry_defensive_fire",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}}
+    local action=panel.session.newAction({id=id,step="cavalry_defensive_fire",side=target.side,
+        options={{id="apply",label=spec.fire and "落实冲锋防御火力" or "确认无正面防御火力"}},
+        rule_commit=receipt,effects={units=patches,log="骑兵冲锋防御火力 "..spec.id.." 伤亡 "..result.losses}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+local function measuredCharge(panel,d,moved)
+    local route={d.result.origin}
+    for _,h in ipairs(moved.result.path) do route[#route+1]=h end
+    route[#route+1]=d.result.target_hex
+    local last,count=nil,0
+    for i=#route,2,-1 do
+        local found
+        for _,side in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if panel.adapter.coords.neighbor(route[i-1],side,panel.adapter.grid)==route[i] then found=side;break end
+        end
+        if not found then return nil end
+        if last and last~=found then break end
+        last=found;count=count+1
+    end
+    return count
+end
+local function tableForCavalry(raw)
+    if type(raw)~="table" or type(raw.columns)~="table" or type(raw.rows)~="table" then return nil end
+    local cells={}
+    for _,col in ipairs(raw.columns) do cells[col.id]={} end
+    for dice,row in pairs(raw.rows) do
+        for col,cell in pairs(row) do
+            if cells[col] then cells[col][dice]={result=cell.kind=="blank" and "blank" or cell.code,kind=cell.kind} end
+        end
+    end
+    return {id=raw.id,cells=cells,columns=raw.columns}
+end
+local function meleeValue(api,st,guid,context,other)
+    local u=normalized(guid,st)
+    u.melee=st.printed_melee;u.fire=st.printed_fire;u.deployed_hexes=1;u.participating_hexes=1
+    local derived=api.casualty.derive(u)
+    if derived.status~="ok" then return nil,derived end
+    u.melee=derived.melee;u.lance=derived.lance or u.lance
+    context.opposing_stack={other}
+    return api.assaultUnitModifiers.derive(u,context)
+end
+function M.presentMelee(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or spec.target_direction~="front" or (spec.time_of_day~="day" and spec.time_of_day~="dusk" and spec.time_of_day~="night")
+        or type(spec.leader_modifier)~="number" or spec.leader_modifier%1~=0 then return fail("reviewed frontal cavalry melee context required") end
+    local d,rider,target,err=charge(panel,spec.id)
+    if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong charge player") end
+    local id=key(spec.id,"melee")
+    local request={id=spec.id,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,target_direction=spec.target_direction,
+        time_of_day=spec.time_of_day,leader_modifier=spec.leader_modifier}
+    local duplicate=existing(panel,id,request,player,rider.side)
+    if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="melee" then return fail("charge melee not pending") end
+    local moved=panel.ruleReceipts[key(spec.id,"move")]
+    local straight=measuredCharge(panel,d,moved)
+    if not straight then return fail("straight charge distance unresolved") end
+    local fire=panel.ruleReceipts[key(spec.id,"defensive-fire")]
+    local resist=panel.ruleReceipts[key(spec.id,"resist")]
+    local attack,attackErr=meleeValue(api,rider,d.request.guid,{role="attacker",target_direction="front",target_formation=target.formation,
+        short_charge=straight<3,straight_charge_hexes=straight,maintained_readiness=d.request.keep_readiness,
+        time_of_day=spec.time_of_day,require_complete=true,is_stack_top=true},normalized(d.request.target,target))
+    local defend,defendErr=meleeValue(api,target,d.request.target,{role="defender",target_formation=rider.formation,
+        require_complete=true,is_stack_top=true},normalized(d.request.guid,rider))
+    if not attack or attack.status~="ok" or not defend or defend.status~="ok" then return fail("cavalry melee value unresolved",attackErr or defendErr or attack or defend) end
+    -- Author odds expects integers; preserve exact fractional ratio by a
+    -- common scale (base strengths and simple ordinary multipliers).
+    local scale=rider.base*target.base*36
+    local function exactInt(v)local n=v*scale;local r=math.floor(n+0.5);return math.abs(n-r)<1e-6 and r or nil end
+    local av,dv=exactInt(attack.melee),exactInt(defend.melee)
+    if not av or not dv or av<=0 or dv<=0 then return fail("cavalry exact melee ratio unresolved") end
+    local chart=tableForCavalry(api.assaultMeleeTable)
+    if not chart then return fail("assault melee table missing") end
+    local odds=api.cavalry.odds({attacker_melee=av,defender_melee=dv,column_shift=resist.result.resistance.defensive_shift,columns=chart.columns})
+    if odds.status~="ok" then return fail("cavalry odds unresolved",odds) end
+    local rolled=api.cavalry.meleeRoll({dice=spec.dice,dice_shift=fire.result.melee_dice_shift+spec.leader_modifier,
+        leader_modifier=spec.leader_modifier,column=odds.column,table=chart})
+    if rolled.status~="ok" then return fail("cavalry melee table unresolved",rolled) end
+    local result={status="ok",code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,
+        odds=odds,rolled=rolled,source_status="transcribed_needs_proofread"}
+    local receipt={kind="cavalry_charge_melee",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}}
+    local action=panel.session.newAction({id=id,step="cavalry_charge_melee",side=rider.side,
+        options={{id="apply",label="记录骑兵近战结果，等待后续落实"}},
+        rule_commit=receipt,effects={log="骑兵近战 "..spec.id.." "..rolled.result}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
