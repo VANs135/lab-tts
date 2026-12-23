@@ -380,7 +380,7 @@ print("PASS actual terminal-contact elimination, physical counter removal and su
 
 -- Ordinary blank bounce: general MP rounding, nonvoluntary
 -- retreat with observed source damage, then independent morale receipt.
-local function bounceBattle(id,die,printed)
+local function bounceBattle(id,die,printed,exitBefore)
     objects[a].position=world(h0);objects[b].position=world(h2)
     ad,p=install(false,false,printed or true);start(id)
     confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=6,context_reviewed=true,
@@ -400,6 +400,21 @@ local function bounceBattle(id,die,printed)
     assert(hit.ok and hit.result.code=="blank",hit.reason or hit.result.code);confirm("Blue",hit)
     local bs={id=id,context_reviewed=true,evidence="fictional verified ordinary bounce",choices={},
         zones={{guid=b,hex=h1}},harassment_clear=true,map=retreatMap}
+    if exitBefore then
+        local edgeHex=ad.positions[a]
+        bs.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=function(h)return h==edgeHex end,
+            crossing=retreatMap.crossing,terrain=retreatMap.terrain}
+        local result=LAB.presentCavalryBounceMove("Blue",bs)
+        assert(result.ok and result.result.eliminated_guid==a and result.result.path.ended=="off_map",result.reason)
+        confirm("Blue",result)
+        assert(LAB.cavalryChargeStatus(id).stage=="bounce_removal" and ad.ruleUnits[a].strength==0)
+        assert(not LAB.presentCavalryBounceMorale("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional no morale",modifiers={}}).ok)
+        objects[a].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",a))
+        assert(LAB.cavalryChargeStatus(id).stage=="finish")
+        confirm("Blue",LAB.presentCavalryFinish("Blue",{id=id,marker_flipped=false,evidence="fictional offboard marker"}))
+        assert(LAB.cavalryChargeStatus(id).stage=="complete")
+        return
+    end
     local result=LAB.presentCavalryBounceMove("Blue",bs)
     for _=1,12 do
         if result.ok then break end
@@ -561,6 +576,8 @@ print("PASS failed bounce special 15-hex cover and offboard elimination with phy
 objects[a].position=world(h0);objects[b].position=world(h2)
 win("ordinary-defender-no-legal-retreat",false,5,false,true)
 print("PASS surrounded losing target no legal retreat, physical surrender removal, advance without pursuing removed target")
+bounceBattle("bounce-before-morale-offboard",11,15,true)
+print("PASS bounce offboard before morale requires removal and no morale or readiness reroll")
 
 -- Actual AS/DS matrix cells with fictional strong/weak cavalry. The losing
 -- counter must physically leave the calibrated table before advancing or finish.
