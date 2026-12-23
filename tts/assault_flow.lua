@@ -357,13 +357,25 @@ local function terminalOrdinaryFire(panel,id)
         or not ex.postExpected then return nil end
     local a,b=d.result.attacker,d.result.defender
     local beforeA,beforeB=ex.postExpected[a],ex.postExpected[b]
-    if not beforeA or not beforeB or beforeA.strength~=0 then return nil end
+    if not beforeA or not beforeB or (beforeA.strength~=0 and beforeB.strength~=0) then return nil end
     if panel.ruleReceipts[key(id,"melee")] or panel.ruleReceipts[key(id,"outcome")] then
         return fail("terminal fire cannot have melee or outcome receipts")
     end
     local pending={}
+    local previous,sequence=nil,0
+    if beforeA.strength>0 and beforeB.strength==0 then
+        while panel.ruleReceipts[key(id,"fire-advance-"..sequence)] do
+            local rec=panel.ruleReceipts[key(id,"fire-advance-"..sequence)]
+            local old=previous and previous.postExpected[a] or beforeA
+            if rec.kind~="assault_fire_vacancy_advance" or not rec.expected or not rec.postExpected
+                or not equal(rec.expected[a],old) or rec.request.sequence~=sequence then return fail("fire advance receipt chain invalid") end
+            previous=rec;sequence=sequence+1
+            if sequence>20 then return fail("fire advance receipt sequence too long") end
+        end
+    end
     for _,guid in ipairs({a,b}) do
         local expected,current=ex.postExpected[guid],panel:unitState(guid)
+        if guid==a and previous then expected=previous.postExpected[a] end
         if not current then return fail("terminal fire participant missing",guid) end
         if expected.strength==0 then
             local gone=panel.ruleReceipts["eliminate-"..guid]
@@ -379,8 +391,12 @@ local function terminalOrdinaryFire(panel,id)
             return fail("terminal fire survivor snapshot changed",guid)
         end
     end
-    return {ok=true,assault_id=id,round=1,stage=#pending>0 and "fire_elimination_removal" or "cleanup",
-        guid=pending[1],guids=pending,terminal_fire=true,reason="all_attackers_eliminated_by_fire"}
+    local advance=beforeA.strength>0 and beforeB.strength==0
+    local complete=previous and previous.result.progress.complete==true
+    return {ok=true,assault_id=id,round=1,stage=#pending>0 and "fire_elimination_removal" or advance and not complete and "post_advance" or "cleanup",
+        guid=pending[1],guids=pending,terminal_fire=true,fire_vacancy=advance,next_sequence=sequence,
+        progress=previous and copy(previous.result.progress) or nil,
+        reason=advance and "all_defenders_eliminated_by_fire" or "all_attackers_eliminated_by_fire"}
 end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
@@ -1325,11 +1341,107 @@ function M.presentResult(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 -- 16.9 ordinary post-melee advance from the stored defender retreat path.
+-- 16.9 / 16.9.3.2: fire (not a melee result) vacated the target.
+-- Preserve the attacker's state; confirm each physical entry separately.
+-- Unsupported opportunity/terrain/stack paths fail closed, never issue DS.
+local function presentFireVacancyAdvance(api,panel,player,spec,status)
+    local d=panel.ruleReceipts[key(spec.id,"declare")]
+    local a=panel:unitState(d.result.attacker)
+    if not a or panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong fire vacancy player") end
+    if type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<0 then return fail("fire advance sequence required") end
+    local id=key(spec.id,"fire-advance-"..spec.sequence)
+    local request={id=spec.id,sequence=spec.sequence,to=spec.to,context_reviewed=true,evidence=spec.evidence,
+        zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_facing=copy(spec.momentum_facing)}
+    local prior=existing(panel,id,request,a.side,player);if prior then return prior end
+    if not status.ok or status.stage~="post_advance" or status.next_sequence~=spec.sequence then return fail("fire advance step not pending",status) end
+    if d.result.special_building or not ordinary(a) or not bound(panel,d.result.attacker,a) then return fail("fire vacancy special formation resolver required") end
+    local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
+    local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("fire advance influence source invalid") end
+    local function influence(hex) for _,z in ipairs(zones) do if z.hex==hex then return true end end return false end
+    local progress=copy(status.progress or {entered=false,steps=0,visited={}})
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local patches,moves={},{}
+    local label
+    if progress.entered and influence(a.hex) then
+        if spec.to~=nil or spec.momentum_die~=nil or spec.momentum_facing~=nil then return fail("fire advance reached enemy influence") end
+        progress.complete=true;label="推进结束：敌军影响区"
+    elseif progress.entered and progress.die==nil then
+        local die=spec.momentum_die
+        if type(die)~="number" or die%1~=0 or die<1 or die>6 or spec.to~=nil or spec.momentum_facing~=nil then return fail("lock one momentum die before movement") end
+        local doc=api.table("anxxx.assault_advance")
+        if type(doc)~="table" or doc.status~="proofread" then return fail("proofread momentum table missing") end
+        local spaces
+        for _,row in ipairs(doc.rows) do
+            local x,y=tostring(row.dice):match("^(%d)%-(%d)$");if not x then x=tostring(row.dice):match("^(%d)$");y=x end
+            if x and die>=tonumber(x) and die<=tonumber(y) then
+                if spaces~=nil then return fail("momentum table overlap") end
+                spaces=row.result=="无推进" and 0 or tonumber(tostring(row.result):match("^推进(%d+)格$"))
+            end
+        end
+        if spaces==nil then return fail("momentum table cell missing") end
+        progress.die=die;progress.spaces=spaces;progress.complete=spaces==0
+        label="锁定火力全灭后的冲力骰"
+    else
+        if spec.momentum_die~=nil then return fail("no new momentum die during movement") end
+        local initial=not progress.entered
+        local to=spec.to
+        if not token(to) or initial and to~=d.result.target_hex or progress.visited[to]
+            or not panel.adapter.coords.adjacent(a.hex,to,panel.adapter.grid) then return fail("fire advance destination invalid") end
+        if not initial and (not progress.die or progress.steps>=progress.spaces) then return fail("fire advance momentum budget exhausted") end
+        for guid,st in pairs(expected) do if guid~=d.result.attacker and st.hex==to then return fail("occupied fire vacancy advance requires stack resolver",guid) end end
+        local terrain=map and map.terrain(to)
+        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~="" then return fail("fire vacancy advance currently requires verified ordinary clear terrain") end
+        local ctx=api.title_movement.retreatContext(api,map,a);if not ctx.ok then return ctx end
+        local edge=api.move.edgeInfo(ctx.map,a.hex,to)
+        if not edge then return fail("fire advance edge unverified") end
+        local mover=copy(a)
+        local facing
+        if api.move.edgeRelation(a.facing,edge.side)~="front" then
+            if initial then return fail("initial fire vacancy entry requires front") end
+            local turn=spec.momentum_facing
+            if type(turn)~="table" then return fail("choose legal momentum facing") end
+            local dirs={"E","SE","SW","W","NW","NE"}
+            if a.formation=="column" then
+                for i,dir in ipairs(dirs) do if turn.edge==dir then
+                    facing={edge=dir,front={dirs[(i+4)%6+1],dir,dirs[i%6+1]},flank={dirs[(i+3)%6+1],dirs[(i+1)%6+1]},rear={dirs[(i+2)%6+1]}}
+                end end
+            elseif a.formation=="line" and list(turn.edges) and #turn.edges==2 then
+                for i,dir in ipairs(dirs) do local second=dirs[i%6+1]
+                    if (turn.edges[1]==dir and turn.edges[2]==second) or (turn.edges[2]==dir and turn.edges[1]==second) then
+                        facing={edges={dir,second},front={dir,second},flank={dirs[(i+4)%6+1],dirs[(i+1)%6+1]},rear={dirs[(i+2)%6+1],dirs[(i+3)%6+1]}}
+                    end
+                end
+            end
+            if not facing or api.formation.checkFacing({formation=a.formation,facing=facing}).status~="ok"
+                or api.move.edgeRelation(facing,edge.side)~="front" then return fail("invalid fire vacancy momentum facing") end
+            mover.facing=facing
+        elseif spec.momentum_facing~=nil then return fail("unnecessary momentum facing change") end
+        local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=mover,from=a.hex,to=to,voluntary=false})
+        if cost.status~="ok" then return fail("fire vacancy edge unavailable",cost) end
+        local op=api.opportunity.check({action="leave",from=a.hex,to=to,zones=zones,
+            mover={id=d.result.attacker,side=a.side,kind="infantry",state=a.state,formation=a.formation}})
+        if op.status~="ok" or op.opportunity_fire or op.opportunity_reactions then return fail("fire vacancy opportunity resolver pending",op) end
+        patches[1]={guid=d.result.attacker,hex=to};if facing then patches[1].facing=facing end
+        moves[d.result.attacker]={from=a.hex,to=to}
+        progress.visited[a.hex]=true;progress.visited[to]=true
+        if initial then progress.entered=true else progress.steps=progress.steps+1 end
+        if influence(to) or not initial and progress.steps>=progress.spaces then progress.complete=true end
+        label=initial and "实际进入火力腾空格（保持状态）" or "实际全灭后自由方向冲力"
+    end
+    local result={status="ok",progress=progress,fire_vacancy=true,rule="16.9/16.9.3.2"}
+    local receipt={kind="assault_fire_vacancy_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="assault_fire_vacancy_advance",side=a.side,options={{id="apply",label=label}},
+        rule_commit=receipt,effects={units=patches,log=label}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 function M.presentAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed post-assault advance context required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
+    local terminal=terminalOrdinaryFire(panel,spec.id)
+    if terminal and terminal.fire_vacancy and round==1 then return presentFireVacancyAdvance(api,panel,player,spec,terminal) end
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped advance player") end
     local id=roundKey(spec.id,"advance",round)
