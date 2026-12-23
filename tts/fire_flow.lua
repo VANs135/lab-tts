@@ -63,10 +63,19 @@ local function validDisplacementState(st)
         and (st.points==nil or st.points==st.strength)
         and (arm~="artillery" or st.artillery_state~=nil or st.formation=="limbered" or st.formation=="unlimbered")
 end
+-- 18.5.1：射击格里站着协调射击的将领是合法的；将领不参射、不占射击名额，
+-- 所以堆叠绑定只看参射单位，遇到将领放行。
+local function leaderInStack(panel,guid)
+    local st=panel.units and panel.units[guid]
+    local arm=st and (st.arm or st.kind)
+    return arm=="leader" or arm=="general"
+end
 local function singleBound(panel,guid,st)
     local positions=panel.adapter and panel.adapter.positions
     if type(positions)~="table" or positions[guid]~=st.hex then return false end
-    for other,h in pairs(positions) do if other~=guid and h==st.hex then return false end end
+    for other,h in pairs(positions) do
+        if other~=guid and h==st.hex and not leaderInStack(panel,other) then return false end
+    end
     return true
 end
 local function groupBound(panel,guids,hex)
@@ -77,7 +86,9 @@ local function groupBound(panel,guids,hex)
         if seen[guid] or positions[guid]~=hex then return false end
         seen[guid]=true
     end
-    for guid,h in pairs(positions) do if h==hex and not seen[guid] then return false end end
+    for guid,h in pairs(positions) do
+        if h==hex and not seen[guid] and not leaderInStack(panel,guid) then return false end
+    end
     return true
 end
 local function includes(list,guid)
@@ -332,11 +343,41 @@ function M.begin(shooting,panel,spec)
         end
     end
     for hex in pairs(trajectoryTargets) do if normalTargets[hex] then return fail("ricochet_and_regular_target_overlap",hex) end end
+    -- 18.5.1：炮兵将领的炮兵加成以 title 层印面事实为准。调用方只能按 unit_id 指认将领，
+    -- 阵营与加成值一律由 leaderFacts 覆盖；没有事实表就报缺，不得凭调用方自报数值放行。
+    local coordination, reviewedGenerals
+    if type(spec.coordination)=="table" then
+        coordination=copy(spec.coordination)
+        if spec.coordination.generals~=nil then
+            if type(spec.coordination.generals)~="table" then return fail("artillery_leader_declaration_invalid") end
+            local facts=panel.leaderFacts
+            if type(facts)~="table" or type(facts.byUnitId)~="function" then return fail("leader_facts_missing") end
+            reviewedGenerals={}
+            for index,commander in ipairs(spec.coordination.generals) do
+                if type(commander)~="table" or not nonempty(commander.unit_id) then
+                    return fail("artillery_leader_unit_id_missing",index)
+                end
+                local known=facts.byUnitId(commander.unit_id)
+                if not known then return fail("artillery_leader_unknown",commander.unit_id) end
+                if commander.side~=nil and commander.side~=known.side then
+                    return fail("artillery_leader_side_mismatch",commander.unit_id)
+                end
+                if commander.artillery_bonus~=nil and commander.artillery_bonus~=known.artillery_bonus then
+                    return fail("artillery_leader_bonus_mismatch",commander.unit_id)
+                end
+                local entry=copy(commander)
+                entry.side=known.side
+                entry.artillery_bonus=known.artillery_bonus
+                reviewedGenerals[#reviewedGenerals+1]=entry
+            end
+            coordination.generals=reviewedGenerals
+        end
+    end
     local valid,packed=pcall(pack,recipe)
     if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
     local nextBatch={id=spec.id,finish_side=spec.finish_side,stage="open",recipe=packed,
         expected=expected,declared=declared,targets=targetByHex,bindingGroups=bindingGroups,shots={},ricochetShots={},
-        coordination=spec.coordination and copy(spec.coordination) or nil,
+        coordination=coordination,
         positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil,
         counterBatteryTable=copy(spec.inject.counter_battery)}
     local phase,err=replay(shooting,nextBatch)
@@ -372,6 +413,43 @@ function M.attack(shooting,panel,player,shot,artillery)
     local range=shooting.range({ranges=d.ranges,distance=route.steps})
     if range.status~="ok" then return fail("shot_range_missing_or_invalid",range) end
     local columnShift=shot.column_shift
+    -- 18.5.1：对最初目标的这一掷，骰点由炮兵将领的炮兵加成（印面 artilleryMod）修正；
+    -- 因此炮兵射击的额外骰点修正只有一个合法来源。没有将领事实时报缺，不当作 0 放行。
+    local function leaderShiftProblem()
+        local shift=shot.dice_shift
+        if shift==nil or shift==0 then return nil end
+        if type(shift)~="number" or shift%1~=0 or shift<0 then return "artillery_dice_shift_invalid" end
+        local commanders=type(batch.coordination)=="table" and batch.coordination.generals or nil
+        if type(commanders)~="table" then return "artillery_leader_bonus_unqualified" end
+        local hexes={}
+        for _,guid in ipairs(d.group or d.coordinated or {shot.guid}) do
+            local member=batch.declared[guid]
+            if member and member.hex then hexes[#hexes+1]=member.hex end
+        end
+        local sawLeader,sawValue,numeric=false,false,false
+        for _,commander in ipairs(commanders) do
+            if type(commander)=="table" and type(commander.hex)=="string" then
+                local inReach=false
+                for _,hex in ipairs(hexes) do
+                    if hex==commander.hex then inReach=true
+                    elseif ad and ad.coords and ad.coords.adjacent and ad.coords.adjacent(hex,commander.hex,ad.grid) then inReach=true end
+                end
+                if inReach and commander.side==d.side
+                    and (commander.artillery_bonus==true or type(commander.artillery_bonus)=="number"
+                    or commander.special_artillery==true) then
+                    sawLeader=true
+                    if type(commander.artillery_bonus)=="number" then
+                        numeric=true
+                        if commander.artillery_bonus==shift then sawValue=true end
+                    end
+                end
+            end
+        end
+        if sawValue then return nil end
+        if sawLeader and numeric then return "artillery_leader_bonus_mismatch" end
+        if sawLeader then return "artillery_leader_bonus_value_missing" end
+        return "artillery_leader_bonus_unqualified"
+    end
     local coordinatedRoutes
     if d.coordinated then
         -- 18.5／18.9.7：异格合射仍是一次攻击；每炮按自己到目标格的距离取射程段。
@@ -392,13 +470,15 @@ function M.attack(shooting,panel,player,shot,artillery)
         for _,item in ipairs(coordinatedRoutes) do if item.steps==1 then anyAdjacent=true end end
         local shift=anyAdjacent and 2 or 0
         if shot.column_shift~=nil and shot.column_shift~=shift then return fail("artillery_column_shift_mismatch") end
-        if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
+        local why=leaderShiftProblem()
+        if why then return fail(why) end
         columnShift=shift
     elseif d.artillery then
         if range.band~="short" then return fail("artillery_ricochet_flow_required") end
         local shift=route.steps==1 and 2 or 0
         if shot.column_shift~=nil and shot.column_shift~=shift then return fail("artillery_column_shift_mismatch") end
-        if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
+        local why=leaderShiftProblem()
+        if why then return fail(why) end
         columnShift=shift
     end
     local sources

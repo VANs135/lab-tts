@@ -624,6 +624,8 @@ function M.new(opts)
     self.roster = opts.roster or opts.rosterModule
     self.rosterState = opts.rosterState or opts.state
         or (self.adapter and self.adapter.rosterState)
+    -- 18.5.1 将领事实（title 层提供）；缺省时炮兵将领协调射击按缺失阻断，不默认放行。
+    self.leaderFacts = opts.leaderFacts
     self.sideColors = opts.sideColors or opts.colors or {}
     self.playerSides = {}
     for color, side in pairs(opts.playerSides or opts.players or {}) do

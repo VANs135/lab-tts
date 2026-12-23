@@ -391,6 +391,20 @@ end
 --              distance = 4, printed_fire = 12, los = true }, ... },
 --   cooperating = { { unit = "i1", kind = "infantry", strength = 6, hex = "h9" }, ... }
 -- }
+-- 18.5.1：将领的炮兵加成值。取值可以是布尔 true（旧式：只表示资格成立、
+-- 数值未核定，不得推出任何骰点修正）或正整数（印面 artilleryMod 原值）。
+local function bonusValue(commander)
+    if type(commander) ~= "table" then return nil end
+    local v = commander.artillery_bonus
+    if type(v) == "number" and v % 1 == 0 and v > 0 then return v end
+    return nil
+end
+
+local function hasArtilleryBonus(commander)
+    if type(commander) ~= "table" then return false end
+    return commander.artillery_bonus == true or bonusValue(commander) ~= nil
+end
+
 -- 只判「哪些炮连可以并进同一次攻击」与火力合计；比率选列仍由 engine/fire.lua 做。
 function M.combine(spec)
     local trace = { clause = { "18.3", "18.4", "18.5", "15.7.1" } }
@@ -504,7 +518,7 @@ function M.combine(spec)
         return result("missing", "gun_hex_missing", trace, { units = no_hex_units, clause = "18.5" })
     end
     local commanders = type(spec.commanders) == "table" and spec.commanders or {}
-    local general_hex, general_bonus = nil, false
+    local general_hex, general_bonus, general_bonus_value = nil, false, nil
     if hex_units > 0 then
         for _, entry in ipairs(eligible) do
             if hex_groups[entry.hex] == nil then
@@ -518,8 +532,9 @@ function M.combine(spec)
         -- 只要射击格里确实有这么一位将领，就把它标出来，供跳弹阶段排除加成。
         for _, commander in ipairs(commanders) do
             if type(commander) == "table" and hex_groups[commander.hex] ~= nil
-                and (commander.artillery_bonus == true or commander.special_artillery == true) then
+                and (hasArtilleryBonus(commander) or commander.special_artillery == true) then
                 general_hex, general_bonus = commander.hex, true
+                general_bonus_value = bonusValue(commander)
                 break
             end
         end
@@ -546,9 +561,10 @@ function M.combine(spec)
         if coordinated_by == nil and #hex_order == 2 and adjacency(hex_order[1], hex_order[2]) == true then
             -- 18.5 第 2 项：两个相邻且含炮兵的堆叠，其一有炮兵加成将领。
             for _, commander in ipairs(commanders) do
-                if type(commander) == "table" and commander.artillery_bonus == true
+                if hasArtilleryBonus(commander)
                     and (commander.hex == hex_order[1] or commander.hex == hex_order[2]) then
                     coordinated_by, general_hex = "artillery_general", commander.hex
+                    general_bonus, general_bonus_value = true, bonusValue(commander)
                     break
                 end
             end
@@ -565,6 +581,7 @@ function M.combine(spec)
                     if #others == 2 and adjacency(commander.hex, others[1]) == true
                         and adjacency(commander.hex, others[2]) == true then
                         coordinated_by, general_hex = "special_artillery_general", commander.hex
+                        general_bonus, general_bonus_value = true, bonusValue(commander)
                         break
                     end
                 end
@@ -592,8 +609,11 @@ function M.combine(spec)
         cross_hex = cross_hex, hex_groups = cross_hex and hex_groups or nil,
         coordinated_by = coordinated_by, general_hex = general_hex,
         -- 18.5.1：将领的炮兵加成只修正最初目标那一掷；后续跳弹（18.9）不再加。
+        -- general_bonus_value 为印面加成原值；布尔式资格（true）不带数值时为 nil，
+        -- 调用方不得把 nil 当成 0 去修正骰点。
         general_bonus_initial_only = general_bonus,
         general_bonus_excludes_ricochet = general_bonus,
+        general_bonus_value = general_bonus_value,
         rule = "18.3-18.5"
     })
 end

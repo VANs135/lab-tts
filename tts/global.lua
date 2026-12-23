@@ -385,6 +385,12 @@ return function(dice, night, policy, tts, bundle)
 
     -- 新增真实 TTS 面板装配（Issue #30）：注入 session/panel/runtime，
     -- 并自动复用当前 adapterInstance 与 rosterState。
+    -- 18.5.1 将领事实（title 层数据）：面板用它核对炮兵将领的炮兵加成值。
+    function api.setLeaderFacts(facts)
+        assert(type(facts) == "table", "leader facts table required")
+        api.leaderFacts = facts
+    end
+
     function api.createPanelRuntime(opts)
         opts = opts or {}
         assert(type(api.assembly) == "table" and type(api.assembly.new) == "function",
@@ -392,6 +398,9 @@ return function(dice, night, policy, tts, bundle)
         local merged = {}
         for k, v in pairs(opts) do
             merged[k] = v
+        end
+        if merged.leaderFacts == nil then
+            merged.leaderFacts = api.leaderFacts
         end
         merged.session = merged.session or api.session
         merged.panel = merged.panel or api.panel
