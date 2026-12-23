@@ -444,6 +444,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultResult(player,spec)
         return api.assaultFlow.presentResult(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultAdvance(player,spec)
+        return api.assaultFlow.presentAdvance(api,api.panelRuntime,player,spec)
+    end
     function api.presentAssaultCleanup(player,spec)
         return api.assaultFlow.presentCleanup(api,api.panelRuntime,player,spec)
     end

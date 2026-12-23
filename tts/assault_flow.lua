@@ -107,7 +107,8 @@ function M.status(api,panel,id)
     local exchange=panel.ruleReceipts[key(id,"fire-exchange")]
     local melee=panel.ruleReceipts[key(id,"melee")]
     local applied=panel.ruleReceipts[key(id,"outcome")]
-    local latest=applied or melee or exchange or resistance or approach
+    local advance=panel.ruleReceipts[key(id,"advance")]
+    local latest=advance or applied or melee or exchange or resistance or approach
     if latest then
         for guid,st in pairs(latest.postExpected or latest.expected) do
             if not equal(panel:unitState(guid),st) then return fail("assault check snapshot changed",guid) end
@@ -125,6 +126,7 @@ function M.status(api,panel,id)
         commit_reserves=function()return pendingChoice("commit_reserves")end,
         apply_results=function()return applied and copy(applied.result.applied) or pendingChoice("apply_results")end,
         post_advance=function()
+            if advance then return copy(advance.result.applied) end
             if applied and b.hex==d.result.target_hex then return {status="ok",not_required=true,target_occupied=true} end
             return pendingChoice("post_advance")
         end,
@@ -485,6 +487,95 @@ function M.presentResult(api,panel,player,spec)
         rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 结果 "..code}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 16.9 ordinary post-melee advance from the stored defender retreat path.
+function M.presentAdvance(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed post-assault advance context required") end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped advance player") end
+    local id=key(spec.id,"advance")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),
+        charge_zone_clear=true,momentum_die=spec.momentum_die}
+    local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
+    local status=M.status(api,panel,spec.id)
+    if not status.ok or status.stage~="post_advance" then return fail("post assault advance not pending",status) end
+    local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
+    local retreat=outcome and outcome.result.path
+    if not outcome or not outcome.result.code:match("^DD[1-9]%d*$") or not retreat or #retreat.path<2
+        or retreat.path[1]~=d.result.target_hex or retreat.final_hex~=b.hex then return fail("ordinary defender flinch required") end
+    local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
+    local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("advance influence source invalid") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,a);if not ctx.ok then return ctx end
+    local function influence(h)
+        for _,zone in ipairs(zones) do if zone.hex==h then return true end end
+        return false
+    end
+    local function segment(from,to)
+        for guid,st in pairs(expected) do if guid~=d.result.attacker and st.hex==to then return nil,"advance occupied hex" end end
+        local checked=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=a,from=from,to=to,voluntary=false})
+        if checked.status~="ok" then return nil,checked.reason end
+        local info=api.move.edgeInfo(ctx.map,from,to)
+        if not info or api.move.edgeRelation(a.facing,info.side)~="front" then return nil,"advance requiring facing change needs resolver" end
+        return {from=from,to=to,formation=a.formation,mover={id=d.result.attacker,side=a.side,kind="infantry",state="disorder",formation=a.formation},zones=zones}
+    end
+    local initial,why=segment(a.hex,retreat.path[1])
+    if not initial then return fail(why) end
+    local tableDoc=api.table("anxxx.assault_advance")
+    if type(tableDoc)~="table" or tableDoc.status~="proofread" or type(tableDoc.rows)~="table" then return fail("proofread momentum table missing") end
+    local chart={}
+    for _,row in ipairs(tableDoc.rows) do
+        local x,y=tostring(row.dice):match("^(%d)%-(%d)$")
+        if not x then x=tostring(row.dice):match("^(%d)$");y=x end
+        local n=row.result=="无推进" and 0 or tonumber(tostring(row.result):match("^推进(%d+)格$"))
+        if not x or n==nil then return fail("momentum table cell invalid") end
+        for die=tonumber(x),tonumber(y) do if chart[die]~=nil then return fail("momentum table overlap") end;chart[die]=n end
+    end
+    for die=1,6 do if chart[die]==nil then return fail("momentum table incomplete") end end
+    local needMomentum=not influence(initial.to)
+    if needMomentum and chart[spec.momentum_die]==nil then return fail("momentum die required") end
+    if not needMomentum and spec.momentum_die~=nil then return fail("momentum not allowed in enemy influence zone") end
+    local currentHex=a.hex
+    local defender=combatUnit(d.result.defender,b,"defender")
+    if not defender then return fail("defender combat state missing") end
+    local retreatStack={defender}
+    local function unsupported()return {status="missing",reason="special advance or opportunity resolver required"}end
+    local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
+        plan_retreat=unsupported,apply_retreat=unsupported,remove_stack=unsupported,destroy_artillery=unsupported,
+        plan_advance=function()
+            return {status="ok",segments={initial},momentum_events=needMomentum and {{die=spec.momentum_die}} or {}}
+        end,
+        apply_move=function(_,move)
+            if move.from~=currentHex then return {status="invalid",reason="advance continuity mismatch"} end
+            currentHex=move.to;return {status="ok",from=move.from,to=move.to}
+        end,
+        momentum_table=chart,plan_momentum=function(_,_,spaces)
+            local segments={}
+            local from=initial.to
+            for n=1,spaces do
+                if influence(from) then break end
+                local to=retreat.path[n+1]
+                if not to or to==b.hex or n>=b.strength then return {status="missing",reason="momentum contact or elimination requires dedicated resolver"} end
+                local step,reason=segment(from,to)
+                if not step then return {status="missing",reason=reason} end
+                step.retreat_stack=retreatStack
+                segments[#segments+1]=step;from=to
+            end
+            return {status="ok",segments=segments}
+        end,resolve_opportunity=unsupported})
+    local applied=resolver.postAdvance({id=spec.id,state={}},{{code=outcome.result.code}})
+    if applied.status~="ok" then return fail("post assault advance unresolved",applied) end
+    local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=b.strength-defender.strength,
+        momentum_die=spec.momentum_die}
+    local receipt={kind="assault_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+        position_moves={[d.result.attacker]={from=a.hex,to=currentHex}}}
+    local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,
+        options={{id="apply",label="落实突击后推进至 "..currentHex}},rule_commit=receipt,
+        effects={units={{guid=d.result.attacker,hex=currentHex,state="disorder"},{guid=d.result.defender,strength=defender.strength}},
+            log="突击后推进 "..spec.id.." 至 "..currentHex}})
+    local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.presentCleanup(api,panel,player,spec)

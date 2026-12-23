@@ -185,6 +185,65 @@ local closed=LAB.presentAssaultCleanup("Blue",{id=id})
 assert(closed.ok,closed.reason)
 assert(labPanelClick("Blue",closed.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[a].in_assault and not ad.ruleUnits[b].assault_target)
+-- Defender flinch -> mandatory initial advance, actual proofread momentum table.
+ad,p=install()
+local win="ordinary-success"
+begin(win)
+local aa=LAB.presentAssaultCheck("Blue",request(win,"approach",66))
+assert(aa.ok and labPanelClick("Blue",aa.action_id.."|option:apply","labBtn1").writeback.ok)
+local rr=request(win,"resistance",66);rr.resistance_die=3
+local bb=LAB.presentAssaultCheck("Red",rr)
+assert(bb.ok and labPanelClick("Red",bb.action_id.."|option:apply","labBtn1").writeback.ok)
+local function confirm(player,shown)
+    assert(shown.ok,shown.reason)
+    assert(labPanelClick(player,shown.action_id.."|option:apply","labBtn1").writeback.ok)
+end
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=win,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=win,role="defender",fire=true,dice=oneLoss}))
+local ex={id=win,context_reviewed=true,evidence="fictional clear-ground",additional_dice_shift=0,map=exchangeSpec.map}
+local wx=LAB.presentAssaultFireExchange("Blue",ex);confirm("Blue",wx)
+local wg=p.ruleReceipts[wx.action_id].result.exchange.melee_groups[1]
+local winner
+for tens=1,6 do for ones=1,6 do
+    local dice=tens*10+ones
+    local v=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},wg,{dice=dice,dice_modifier=0,defense_shifts=0})
+    if v.status=="ok" and type(v.code)=="string" and v.code:match("^DD[1-9]%d*$") then winner=dice end
+end end
+assert(winner,"table must include a defender flinch")
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=win,dice=winner,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0}))
+local rs={id=win,context_reviewed=true,evidence="fictional ordinary retreat",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    assert(wr.detail and wr.detail.options and #wr.detail.options>0,wr.reason)
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+confirm("Red",wr)
+assert(LAB.assaultStatus(win).stage=="post_advance")
+local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance and no other opportunity zones",zones={},
+    charge_zone_clear=true,momentum_die=1,map=retreatMap}
+assert(not LAB.presentAssaultAdvance("Red",adv).ok)
+assert(not LAB.presentAssaultCleanup("Blue",{id=win}).ok)
+local moving=LAB.presentAssaultAdvance("Blue",adv)
+assert(moving.ok,moving.reason)
+assert(moving.result.applied.momentum[1].spaces==1 and moving.result.defender_losses==1)
+assert(ad.positions[a]==contact and ad.ruleUnits[a].state=="good")
+confirm("Blue",moving)
+assert(ad.positions[a]==wr.result.path.path[2] and ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].remaining_mp==2)
+assert(ad.ruleUnits[b].strength==2)
+assert(LAB.assaultStatus(win).stage=="cleanup")
+assert(p:undoLast().ok and ad.positions[a]==contact and ad.ruleUnits[a].state=="good" and ad.ruleUnits[b].strength==3)
+confirm("Blue",moving)
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
+assert(LAB.assaultStatus(win).stage=="complete")
+print("PASS ordinary defender DD flinch, actual assault advance and 1-hex momentum damage, no MP cost, undo and cleanup")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
