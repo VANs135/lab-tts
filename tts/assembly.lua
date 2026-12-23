@@ -385,7 +385,7 @@ local function defaultRuntime(opts)
 
     local function setFields(obj, state)
         local wrote = false
-        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped" }
+        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed" }
         if type(obj.setVar) == "function" then
             for _, key in ipairs(keys) do
                 if state[key] ~= nil then
@@ -572,7 +572,7 @@ end
 
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped" }) do
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed" }) do
         if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
@@ -1132,7 +1132,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed" }
 
 function M:_effectsForSettle()
     if not self.current then
@@ -1282,11 +1282,18 @@ end
 
 function M:_runOp(op)
     if op.kind == "unit" then
+        local eliminating=op.after.removed==true and op.before.removed~=true
+        if eliminating then
+            if not self.adapter or not self.adapter.checkElimination then return fail("elimination adapter required") end
+            local checked=self.adapter:checkElimination(op.guid)
+            if not checked.ok then return checked end
+        end
         local res = self:_applyUnit(op.guid, op.after, op.before, op.changes)
         if not res.ok then
             return res
         end
         self.units[op.guid] = deepcopy(op.after)
+        if eliminating then self.adapter:forgetEliminatedPosition(op.guid) end
         self:_updateRoster(op.guid, op.after)
         op.applied = true
         return { ok = true }
@@ -1372,7 +1379,13 @@ function M:_runWriteback(entry)
     entry.complete = true
     entry.error = nil
     if entry.action and entry.action.rule_commit then
-        self.ruleReceipts[entry.action.id]=deepcopy(entry.action.rule_commit)
+        local record=entry.action.rule_commit
+        self.ruleReceipts[entry.action.id]=deepcopy(record)
+        if record.kind=="elimination" and record.fire_batch_id and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.eliminations=self.fireBatch.eliminations or {}
+            self.fireBatch.eliminations[record.guid]=true
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
     end
     if entry.action and entry.action.fire_phase_id and self.fireBatch
         and self.fireBatch.id==entry.action.fire_phase_id then
@@ -1474,6 +1487,10 @@ function M:onButtonClick(playerColor, value, buttonId)
     end
     if kind=="action" and subject.rule_commit and not subject.decision then
         if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        if subject.rule_commit.kind=="elimination" then
+            local checked=self.adapter:checkElimination(subject.rule_commit.guid)
+            if not checked.ok then return checked end
+        end
         for guid,st in pairs(subject.rule_commit.expected or {}) do
             if not equalValue(self.units[guid],st) then return fail("rule snapshot changed",{guid=guid}) end
             if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then
@@ -1598,6 +1615,10 @@ function M:undoLast()
     end
     local active=self.current and self.current.action
     if active and active.rule_commit and not active.decision then return fail("finish pending rule decision before undo") end
+    local commit=before.action and before.action.rule_commit
+    if commit and commit.fire_batch_id and (not self.fireBatch or self.fireBatch.id~=commit.fire_batch_id) then
+        return fail("fire removal history changed; cannot undo earlier phase")
+    end
     local failures = {}
     -- A panel undo must not silently undo a newer move (whose physical
     -- position and movement log it does not own). An interrupted undo may
@@ -1624,12 +1645,23 @@ function M:undoLast()
         local target = before.units and before.units[guid]
         if target then
             local changes = current and diffFields(current, target) or diffFields({}, target)
-            if not current or next(changes) ~= nil then
-                local res = self:_applyUnit(guid, target, current or {}, changes)
+            local restoring=current and current.removed==true and target.removed~=true
+            local physicalTarget=target
+            local placement={ok=true}
+            if restoring then
+                changes.removed=false
+                physicalTarget=deepcopy(target);physicalTarget.removed=false
+                placement=self.adapter and self.adapter:placeRestoredCounter(guid,target.hex) or fail("elimination adapter missing")
+            end
+            if not placement.ok then
+                failures[#failures + 1]={op="unit",guid=guid,reason=placement.reason}
+            elseif not current or next(changes) ~= nil then
+                local res = self:_applyUnit(guid, physicalTarget, current or {}, changes)
                 if not res.ok then
                     failures[#failures + 1] = { op = "unit", guid = guid, reason = res.reason }
                 else
                     self.units[guid] = deepcopy(target)
+                    if restoring then self.adapter:syncPosition(guid,target.hex,true) end
                     self:_updateRoster(guid, target)
                 end
             end
@@ -1708,11 +1740,19 @@ function M:undoLast()
     end
     self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
     table.remove(self.undoStack)
-    if before.action and before.action.rule_commit then self.ruleReceipts[before.action.id]=nil end
+    if before.action and before.action.rule_commit then
+        local record=before.action.rule_commit
+        self.ruleReceipts[before.action.id]=nil
+        if record.kind=="elimination" and record.fire_batch_id and self.fireBatch then
+            self.fireBatch.eliminations[record.guid]=nil
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+    end
     if before.action and before.action.fire_phase_id and self.fireBatch then
         self.fireBatch.stage="presented"
         self.fireBatch.postExpected=nil
         self.fireBatch.moraleSettled=nil
+        self.fireBatch.eliminations=nil
     end
     if before.action and before.action.fire_morale and self.fireBatch then
         local record=before.action.fire_morale
