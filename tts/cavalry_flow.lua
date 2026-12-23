@@ -529,9 +529,15 @@ end
 -- 19.1.2 uses the same involuntary flinch priority as infantry assault.
 -- Keep outcomes, movement and finishing distinct; a losing cavalry stack
 -- is ineligible for regrouping, so no artificial movement is inserted.
--- 19.9.3: actual blank-melee bounce precedes morale. Only printed MP
--- exactly divisible by three here (no assumption on conflicting rounding
--- examples); the author core is unchanged. Failure is locked pending rout.
+-- 19.9.3 gives one third of printed MP. 13.1.1.1 explicitly rounds
+-- every adjusted MP to the nearest integer (half up). The printed-11
+-- example's formula 11/3=4 and 17-4=13 agrees; its solitary "3 MP"
+-- wording conflicts. Keep the author floor as diagnostic only.
+local function bounceBudget(printed)
+    if type(printed)~="number" or printed<=0 or printed%1~=0 then return nil end
+    return math.floor(printed/3+0.5)
+end
+-- Actual blank-melee bounce precedes the separately locked morale roll.
 function M.presentBounceMove(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed bounce retreat context required") end
@@ -546,8 +552,8 @@ function M.presentBounceMove(api,panel,player,spec)
         return fail("ordinary blank cavalry bounce not pending")
     end
     local printed=rider.printed_movement
-    if type(printed)~="number" or printed<=0 or printed%3~=0 then return fail("bounce rounding requires independent rule review") end
-    local budget=printed/3
+    local budget=bounceBudget(printed)
+    if not budget or budget<=0 then return fail("verified printed bounce movement required") end
     local expected=board(panel)
     local zones=zoneSources(panel,rider,spec.zones)
     if not expected or not zones then return fail("bounce occupancy or influence missing") end
@@ -576,7 +582,7 @@ function M.presentBounceMove(api,panel,player,spec)
     local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
         stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
     if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce loss allocation unresolved",allocated) end
-    local result={status="ok",code="blank",budget=budget,path=planned,allocation=allocated}
+    local result={status="ok",code="blank",budget=budget,printed=printed,budget_basis="13.1.1.1/19.9.3",author_floor=math.floor(printed/3),path=planned,allocation=allocated}
     local receipt={kind="cavalry_bounce_move",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves={[d.request.guid]={from=rider.hex,to=planned.final_hex}}}
     local action=panel.session.newAction({id=id,step="cavalry_bounce_move",side=rider.side,
@@ -607,12 +613,13 @@ function M.presentBounceMorale(api,panel,player,spec)
     local checked=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.guid,morale=rider.morale,state=rider.state}}})
     if checked.status~="ok" then return fail("bounce morale unresolved",checked) end
     local rule=api.cavalry.bounce({unit=normalized(d.request.guid,rider),morale=checked})
-    if rule.status~="ok" or rule.mp~=moved.result.budget then return fail("author bounce rule unresolved",rule) end
+    local budget=bounceBudget(rider.printed_movement)
+    if not budget or rule.status~="ok" or rule.mp~=math.floor(rider.printed_movement/3)
+        or budget~=moved.result.budget or budget~=moved.result.path.total_cost then return fail("author bounce rule or actual expenditure unresolved",rule) end
     local passed=rule.state=="disorder"
-    -- Failed bounce has a separate remaining rout step. Preserve the actual
-    -- die and result, rather than allowing rerolls. The discrepancy in the
-    -- translated example and author rout_mp needs independent review.
-    local result={status="ok",rule=rule,checked=checked,passed=passed,rout_pending=not passed}
+    -- Preserve the author result and actual expenditure, never reroll.
+    local result={status="ok",rule=rule,checked=checked,passed=passed,rout_pending=not passed,
+        rounded_bounce_mp=budget,author_bounce_mp=rule.mp,budget_basis="13.1.1.1/19.9.3"}
     local patches=passed and {{guid=d.request.guid,state="disorder"}} or {}
     local action=panel.session.newAction({id=id,step="cavalry_bounce_morale",side=rider.side,
         options={{id="apply",label=passed and "弹回检定通过，陷入混乱；不能集结" or "锁定失败检定，等待严重混乱溃退处理"}},
@@ -625,8 +632,8 @@ end
 -- allowance (12.12.2) minus the *actual* preceding bounce expenditure.
 -- The author module supplies the locked morale result, but its rout_mp
 -- adds a third of the printed rate; use the already verified formation
--- allowance instead and expose both quantities. Nonintegral bounce
--- rounding is deliberately still rejected by presentBounceMove.
+-- allowance instead and expose both quantities; the preceding bounce
+-- uses the general MP rounding rule (13.1.1.1), not the author's floor.
 function M.presentBounceRout(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed bounce rout context required") end
@@ -643,8 +650,9 @@ function M.presentBounceRout(api,panel,player,spec)
     end
     local printed=rider.printed_movement
     local spent=moved.result.path.total_cost
-    if type(printed)~="number" or printed<=0 or printed%3~=0 or spent~=printed/3 or spent~=moved.result.budget then
-        return fail("verified integral preceding bounce expenditure required")
+    local rounded=bounceBudget(printed)
+    if not rounded or spent~=rounded or spent~=moved.result.budget then
+        return fail("verified preceding bounce expenditure required")
     end
     local allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
     if allowance.status~="ok" or allowance.allowance<=spent then return fail("bounce rout allowance unresolved",allowance) end
@@ -685,7 +693,7 @@ function M.presentBounceRout(api,panel,player,spec)
         stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
     if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce rout loss allocation unresolved",allocated) end
     local result={status="ok",budget=budget,printed=printed,bounce_spent=spent,full_allowance=allowance,author_rout_mp=morale.result.rule.rout_mp,
-        budget_basis="12.12.2/19.9.3/24.0",path=planned,allocation=allocated}
+        budget_basis="12.12.2/13.1.1.1/19.9.3/24.0",path=planned,allocation=allocated}
     local action=panel.session.newAction({id=id,step="cavalry_bounce_rout",side=rider.side,options={{id="apply",label="落实失败弹回后的PGD溃退"}},
         rule_commit={kind="cavalry_bounce_rout",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
             position_moves={[d.request.guid]={from=rider.hex,to=planned.final_hex}}},
