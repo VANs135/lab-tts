@@ -1397,6 +1397,12 @@ function M:_runWriteback(entry)
         local durable=self.ruleReceipts[entry.action.id]
         durable.postExpected={}
         for guid in pairs(record.expected or {}) do durable.postExpected[guid]=deepcopy(self.units[guid]) end
+        if record.kind=="fire_displacement" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.displacements=self.fireBatch.displacements or {}
+            self.fireBatch.displacements[record.event_id]=self.fireBatch.displacements[record.event_id] or {}
+            self.fireBatch.displacements[record.event_id][record.guid]=deepcopy(record.result)
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
         if record.kind=="elimination" and record.fire_batch_id and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
             self.fireBatch.eliminations=self.fireBatch.eliminations or {}
             self.fireBatch.eliminations[record.guid]=true
@@ -1408,6 +1414,7 @@ function M:_runWriteback(entry)
         self.fireBatch.stage="applied"
         self.fireBatch.postExpected={}
         self.fireBatch.moraleSettled={}
+        self.fireBatch.displacements={}
         for guid in pairs(self.fireBatch.expected) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
     end
     if entry.action and entry.action.fire_morale and self.fireBatch
@@ -1524,6 +1531,15 @@ function M:onButtonClick(playerColor, value, buttonId)
                 or not equalValue(pending.opportunity,subject.rule_commit.opportunity)
                 or not equalValue(pending.morale_checks,subject.rule_commit.morale_checks) then
                 return fail("movement reaction snapshot changed")
+            end
+        end
+        if subject.rule_commit.kind=="fire_displacement" then
+            local record=subject.rule_commit
+            local batch=self.fireBatch
+            if not batch or batch.id~=record.fire_batch_id or batch.stage~="applied"
+                or not batch.moraleSettled or not batch.moraleSettled[record.event_id]
+                or (batch.displacements and batch.displacements[record.event_id] and batch.displacements[record.event_id][record.guid]) then
+                return fail("fire displacement no longer pending")
             end
         end
         if subject.rule_commit.kind=="elimination" then
@@ -1651,6 +1667,10 @@ function M:undoLast()
     if self.fireBatch and self.fireBatch.pendingMorale then return fail("finish pending fire morale before undo") end
     if before.action and before.action.fire_morale and (not self.fireBatch or self.fireBatch.id~=before.action.fire_morale_batch) then
         return fail("fire morale history changed; cannot undo earlier phase")
+    end
+    if before.action and before.action.rule_commit and before.action.rule_commit.kind=="fire_displacement"
+        and (not self.fireBatch or self.fireBatch.id~=before.action.rule_commit.fire_batch_id) then
+        return fail("fire displacement history changed; cannot undo earlier phase")
     end
     local active=self.current and self.current.action
     if active and active.rule_commit and not active.decision then return fail("finish pending rule decision before undo") end
@@ -1789,6 +1809,10 @@ function M:undoLast()
     if before.action and before.action.rule_commit then
         local record=before.action.rule_commit
         self.ruleReceipts[before.action.id]=nil
+        if record.kind=="fire_displacement" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.displacements[record.event_id][record.guid]=nil
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
         if record.kind=="elimination" and record.fire_batch_id and self.fireBatch then
             self.fireBatch.eliminations[record.guid]=nil
             self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
@@ -1799,6 +1823,7 @@ function M:undoLast()
         self.fireBatch.postExpected=nil
         self.fireBatch.moraleSettled=nil
         self.fireBatch.eliminations=nil
+        self.fireBatch.displacements=nil
     end
     if before.action and before.action.fire_morale and self.fireBatch then
         local record=before.action.fire_morale

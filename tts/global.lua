@@ -513,6 +513,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentFireMorale(player,request)
         return api.fireFlow.presentMorale(api.morale,api.panelRuntime,player,request,api.stacking)
     end
+    function api.presentFireDisplacement(player,spec)
+        return api.fireFlow.displace(api,api.panelRuntime,player,spec)
+    end
     function api.cancelFirePhase()
         return api.fireFlow.cancel(api.panelRuntime)
     end

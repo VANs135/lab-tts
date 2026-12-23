@@ -205,7 +205,12 @@ function M.begin(shooting,panel,spec)
                 end
             end
         end
-        if not d.ricochet then normalTargets[d.target_hex]=true end
+        if not d.ricochet then
+            if normalTargets[d.target_hex] and #targetByHex[d.target_hex].guids>1 then
+                return fail("multiple_attacks_on_stack_require_ordered_followups",d.target_hex)
+            end
+            normalTargets[d.target_hex]=true
+        end
         recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind=gun and "artillery" or "infantry",
             artillery_state=gun and st.artillery_state or nil,has_ammo=gun and true or nil,
             formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
@@ -579,6 +584,105 @@ function M.presentMorale(morale,panel,player,request,stacking)
     if not shown.ok then panel.current, panel.result=oldCurrent,oldResult; return shown end
     batch.pendingMorale=copy(record)
     return {ok=true,result=copy(result),panel=shown}
+end
+-- 11.1.5 / 20.1.1: displace the worse-order member first, one space
+-- along the retreat priority without treating this as a flinch or rout.
+function M.displace(api,panel,player,spec)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" or type(spec)~="table" or not nonempty(spec.event_id)
+        or not nonempty(spec.guid) or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or type(spec.zones)~="table" or spec.charge_zone_clear~=true then return fail("reviewed_displacement_context_required") end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    local settled=batch.moraleSettled and batch.moraleSettled[spec.event_id]
+    if not settled or not includes(settled.result.displace,spec.guid) then return fail("mixed_morale_displacement_not_pending") end
+    local u=panel:unitState(spec.guid)
+    if not u or panel:resolvePlayerSide(player,{})~=u.side then return fail("wrong_or_unmapped_displacement_player") end
+    local index,rank
+    for n,check in ipairs(batch.final.followups.morale) do if check.event_id==spec.event_id then index=n end end
+    for n,guid in ipairs(settled.guids or {}) do if guid==spec.guid then rank=n end end
+    if not index or not rank then return fail("displacement_receipt_unbound") end
+    local id="fire-displace-"..batch.id.."-"..tostring(index).."-"..tostring(rank)
+    local request={event_id=spec.event_id,guid=spec.guid,to=spec.to,context_reviewed=true,evidence=spec.evidence,
+        zones=copy(spec.zones),charge_zone_clear=true}
+    local previous=panel.ruleReceipts[id]
+    if previous then
+        if not equal(previous.request,request) then return fail("displacement_request_conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(previous.result)}
+    end
+    if panel.current and panel.result and panel.result.kind~="done" then
+        if panel.current.id==id and panel.current.rule_commit and equal(panel.current.rule_commit.request,request) then
+            return {ok=true,duplicate=true,action_id=id,result=copy(panel.current.rule_commit.result)}
+        end
+        return fail("other_panel_choice_pending")
+    end
+    local done=(batch.displacements or {})[spec.event_id] or {}
+    local remaining,guids={},{}
+    local origin=settled.expected.hex
+    for _,guid in ipairs(settled.guids) do
+        if not done[guid] then
+            local st=panel:unitState(guid)
+            if not equal(st,batch.postExpected[guid]) or not validUnit(st) or st.hex~=origin then
+                return fail("displacement_stack_snapshot_changed",guid)
+            end
+            local rec=copy(st);rec.id=guid;remaining[#remaining+1]=rec;guids[#guids+1]=guid
+        end
+    end
+    if not groupBound(panel,guids,origin) then return fail("displacement_stack_occupancy_changed") end
+    local order=api.stacking.displacementOrder(remaining)
+    local nextGuid
+    for _,guid in ipairs(order or {}) do if includes(settled.result.displace,guid) then nextGuid=guid;break end end
+    if nextGuid~=spec.guid then return fail("displacement_order_required",nextGuid) end
+    local expected,enemies={},{}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex or not nonempty(st.side) then return fail("board_occupancy_state_missing",guid) end
+        expected[guid]=st
+        local arm=st.arm or st.kind
+        if st.side~=u.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+            if type(st.strength)~="number" or st.strength<=0 then return fail("enemy_unit_state_missing",guid) end
+            enemies[#enemies+1]={id=guid,hex=hex,kind=arm}
+        end
+    end
+    local zones={}
+    for k,z in pairs(spec.zones) do
+        if type(k)~="number" or k%1~=0 or k<1 or k>#spec.zones or type(z)~="table" then return fail("invalid_displacement_zones") end
+    end
+    for _,z in ipairs(spec.zones) do
+        local st=expected[z.guid]
+        local arm=st and (st.arm or st.kind)
+        if not st or st.side==u.side or (arm~="infantry" and arm~="artillery" and arm~="cavalry")
+            or not nonempty(z.hex) or not panel.adapter.coords.adjacent(st.hex,z.hex,panel.adapter.grid) then
+            return fail("invalid_displacement_zone_source",z.guid)
+        end
+        zones[#zones+1]={unit={id=z.guid},side=st.side,arm=arm,hex=z.hex}
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,u)
+    if not ctx.ok then return ctx end
+    -- Use the retreat priority only, not retreatLoss (10.5) or routing.
+    local planned=api.move.retreatStep({map=ctx.map,chart=ctx.chart,unit=u,start=origin,mode="flinch",
+        choices=spec.to and {spec.to} or {},enemies=enemies,
+        distance=function(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end})
+    if planned.status~="ok" then return fail(planned.reason or "displacement_priority_unresolved",planned) end
+    if planned.removed or planned.off_map or not planned.next_hex then return fail("displacement_removal_requires_dedicated_resolver",planned) end
+    if spec.to~=planned.next_hex then return fail("explicit_displacement_destination_required",planned) end
+    local to=planned.next_hex
+    for guid,st in pairs(expected) do if st.hex==to then return fail("displacement_occupied_hex_requires_new_stack_resolver",guid) end end
+    local check=api.opportunity.check({mover={id=spec.guid,side=u.side,kind="infantry",state=u.state,formation=u.formation},
+        action="leave",from=origin,to=to,zones=zones})
+    if check.status~="ok" or check.opportunity_fire or check.opportunity_reactions then
+        return fail("displacement_opportunity_resolution_pending",check)
+    end
+    local result={status="ok",from=origin,to=to,step=planned,opportunity=check}
+    local receipt={kind="fire_displacement",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,request=request,
+        result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+        position_moves={[spec.guid]={from=origin,to=to}}}
+    local action=panel.session.newAction({id=id,step="fire_displacement",side=u.side,
+        options={{id="apply",label="保持朝向阵型位移至 "..to}},rule_commit=receipt,
+        effects={units={{guid=spec.guid,hex=to}},log="混合士气位移 "..spec.guid.." → "..to}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.cancel(panel)
     local batch=current(panel)
