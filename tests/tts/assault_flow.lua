@@ -1015,6 +1015,7 @@ assert(joinedFire.ok,joinedFire.reason)
 assert(#joinedFire.result.exchange.results[1].resolution.shooters==1 and joinedFire.result.exchange.results[1].resolution.firepower==16)
 assert(#joinedFire.result.exchange.melee_groups[1].attacker==2)
 confirm("Blue",joinedFire)
+local joinedSaved=onSave()
 local joinedDice
 for t=1,6 do for o=1,6 do
     local dice=t*10+o
@@ -1029,6 +1030,48 @@ confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=joinId,context_reviewed=t
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=joinId}))
 assert(LAB.assaultStatus(joinId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and ad.positions[ux]==ad.positions[uz])
 print("PASS actual column reserve joins bottom, one top morale and fire, combined melee, full stack cleanup")
+local function joinedOutcome(code)
+    assert(onLoad(joinedSaved).ok and LAB.assaultStatus(joinId).stage=="melee")
+    local chosen
+    for t=1,6 do for o=1,6 do
+        local dice=t*10+o
+        local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},joinedFire.result.exchange.melee_groups[1],
+            {dice=dice,dice_modifier=joinedFire.result.exchange.group_modifiers.joined,defense_shifts=0})
+        if cell.code==code then chosen=dice end
+    end end
+    assert(chosen,"actual joined stack cell "..code)
+    confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=joinId,context_reviewed=true,evidence="fictional joined actual nonblank",
+        rolls={joined={dice=chosen,commander_dice_modifier=0}}}))
+end
+joinedOutcome("AD1")
+local ja={id=joinId,role="attacker",context_reviewed=true,evidence="fictional one stack retreat",harassment_clear=true,
+    choices={[ux]={}},zones={{unit={id=uy},side="RU",hex=firstContact,arm="infantry"}},map=retreatMap}
+local xbefore,zbefore=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength
+local ar=chooseGroupPath("Blue",ja,firstOrigin)
+confirm("Blue",ar)
+assert(ad.positions[ux]==ad.positions[uz] and ad.positions[ux]==ar.result.paths[ux].to)
+assert(ad.ruleUnits[ux].strength==xbefore-1 and ad.ruleUnits[uz].strength==zbefore,"one 10.5 loss to top only")
+confirm("Red",LAB.presentAssaultGroupResults("Red",{id=joinId,role="defender",context_reviewed=true,evidence="fictional no losing defenders",harassment_clear=true,choices={},zones={},map=retreatMap}))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=joinId}))
+assert(LAB.assaultStatus(joinId).stage=="complete" and not ad.ruleUnits[uz].in_assault)
+joinedOutcome("DD1")
+confirm("Blue",LAB.presentAssaultGroupResults("Blue",{id=joinId,role="attacker",context_reviewed=true,evidence="fictional no losing attacker",harassment_clear=true,choices={},zones={},map=retreatMap}))
+local jd={id=joinId,role="defender",context_reviewed=true,evidence="fictional defender retreat",harassment_clear=true,choices={[uy]={}},
+    zones={{unit={id=ux},side="FR",hex=targetHex,arm="infantry"}},map=retreatMap}
+local rd=chooseGroupPath("Red",jd,LAB.coords.neighbor(targetHex,"SE",grid))
+confirm("Red",rd)
+assert(LAB.assaultStatus(joinId).current_group=="joined")
+local jadv={id=joinId,group_id="joined",sequence=0,order={ux},context_reviewed=true,evidence="fictional entire column stack advances",
+    zones={},charge_zone_clear=true,map=retreatMap}
+confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",jadv))
+jadv.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",jadv))
+assert(ad.positions[ux]==targetHex and ad.positions[uz]==targetHex)
+jadv.sequence=2;jadv.momentum_die=4;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",jadv))
+assert(LAB.assaultStatus(joinId).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=joinId}))
+assert(LAB.assaultStatus(joinId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
+print("PASS joined column nonblank AD1 whole-stack retreat once, DD1 winning entire stack actual advance")
+
 
 
 
