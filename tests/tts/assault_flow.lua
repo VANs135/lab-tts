@@ -959,7 +959,7 @@ end
 local beforeX,beforeW=ad.ruleUnits[ux].strength,ad.ruleUnits[w].strength
 local resultA=chooseGroupPath("Blue",reqA,firstOrigin)
 confirm("Blue",resultA)
-assert(ad.positions[ux]==firstOrigin and ad.ruleUnits[ux].strength==beforeX-1 and ad.ruleUnits[w].strength==beforeW)
+assert(ad.positions[ux]==resultA.result.paths[ux].to and ad.ruleUnits[ux].strength==beforeX-1 and ad.ruleUnits[w].strength==beforeW,"actual attacker path and one loss")
 assert(LAB.assaultStatus(groupedId).stage=="group_defender_results")
 assert(p:undoLast().ok and ad.positions[ux]==firstContact and LAB.assaultStatus(groupedId).stage=="round2_group_results_pending")
 confirm("Blue",resultA);assert(onLoad(onSave()).ok)
@@ -969,7 +969,17 @@ confirm("Red",resultD)
 assert(ad.positions[w]~=reqD.zones[1].hex and ad.ruleUnits[w].strength==beforeW-1)
 assert(LAB.assaultStatus(groupedId).stage=="group_advances_pending")
 assert(not LAB.presentAssaultCleanup("Blue",{id=groupedId}).ok)
-print("PASS 16.1.1 5d locked actual AD1 and DD1, attacker batch before defender batch, separate movement/damage, save/undo, no early cleanup")
+local ga={id=groupedId,group_id="second",sequence=0,order={uz},context_reviewed=true,evidence="fictional winning group advance",zones={},charge_zone_clear=true,map=retreatMap}
+local targetGroupHex=resultD.result.paths[w].from
+assert(LAB.assaultStatus(groupedId).current_group=="second")
+confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",ga))
+ga.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",ga))
+assert(ad.positions[uz]==targetGroupHex and ad.positions[ux]==resultA.result.paths[ux].to)
+ga.sequence=2;ga.momentum_die=4;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",ga))
+assert(LAB.assaultStatus(groupedId).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=groupedId}))
+assert(LAB.assaultStatus(groupedId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[w].assault_target and not ad.ruleUnits[uy].assault_target)
+print("PASS 16.1.1 5d locked actual AD1 and DD1, attacker batch before defender batch, separate movement/damage, save/undo, winning group advance and cleanup")
 print("PASS disjoint legal groups, independent checks and four simultaneous fire attacks, separate melee and all-blank cleanup; nonblank batch explicitly pending")
 
 

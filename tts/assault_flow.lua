@@ -102,6 +102,7 @@ function M.declare(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 local multiAdvanceProgress
+local function groupAdvancePrefix(groupId)return "group-advance-"..#groupId..":"..groupId.."-" end
 local function declaration(panel,id)
     local d=panel.ruleReceipts[key(id,"declare")]
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
@@ -109,7 +110,7 @@ local function declaration(panel,id)
     local applied=panel.ruleReceipts[roundKey(id,"outcome",phaseRound(panel,id))] or panel.ruleReceipts[key(id,"outcome")]
     local surrendered=applied and applied.result.surrender_guid
     local routed=applied and applied.result.rout_guid
-    local groupRouted,groupSurrendered={},{}
+    local groupRouted,groupSurrendered,groupAdvancing,groupMomentumRemoved={},{},{},{}
     for _,role in ipairs({"attacker","defender"}) do
         local result=panel.ruleReceipts[key(id,"group-results-"..role)]
         if result then
@@ -117,12 +118,22 @@ local function declaration(panel,id)
             for guid in pairs(result.result.surrender_guids or {}) do groupSurrendered[guid]=true end
         end
     end
+    local grouped=panel.ruleReceipts[key(id,"group-plan")]
+    if grouped then
+        for _,g in ipairs(grouped.result.groups) do
+            local p=multiAdvanceProgress(panel,id,groupAdvancePrefix(g.id))
+            if p then
+                for _,guid in ipairs(g.attacker) do groupAdvancing[guid]=true end
+                if p.progress.defender_eliminated then groupSurrendered[g.defender[1]]=true;groupMomentumRemoved[g.defender[1]]=true end
+            end
+        end
+    end
     local advance=multiAdvanceProgress(panel,id)
     local momentumRemoval=advance and advance.progress and advance.progress.defender_eliminated
     if momentumRemoval then surrendered=d.result.defender end
     local function valid(guid,st,flag)
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
-            local position=st and (bound(panel,guid,st) or (momentumRemoval and guid==d.result.defender and panel.adapter.positions[guid]==st.hex))
+            local position=st and (bound(panel,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and position)
         end
@@ -131,7 +142,7 @@ local function declaration(panel,id)
                 and st[flag]==true and bound(panel,guid,st)
         end
         local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
-        local positioned=st and (staged and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st))
+        local positioned=st and ((staged or groupAdvancing[guid]) and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st))
         return ordinary(st) and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
@@ -202,17 +213,20 @@ end
 -- are separately committed physical moves. A pending reaction may be resolved
 -- only against its original proposal, never by editing the earlier outcome.
 local positionSnapshot
-multiAdvanceProgress=function(panel,id)
-    local plan=panel.ruleReceipts[key(id,"multi-advance-plan")]
+multiAdvanceProgress=function(panel,id,prefix)
+    prefix=prefix or "multi-advance-"
+    local plan=panel.ruleReceipts[key(id,prefix.."plan")]
     if not plan then return nil end
     local latest=plan
     local nextSeq=1
-    while panel.ruleReceipts[key(id,"multi-advance-step-"..nextSeq)] do
-        latest=panel.ruleReceipts[key(id,"multi-advance-step-"..nextSeq)]
+    local momentumRemoval
+    while panel.ruleReceipts[key(id,prefix.."step-"..nextSeq)] do
+        latest=panel.ruleReceipts[key(id,prefix.."step-"..nextSeq)]
+        if latest.result.progress.defender_eliminated and not momentumRemoval then momentumRemoval=latest end
         nextSeq=nextSeq+1
         if nextSeq>30 then return nil end
     end
-    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress)}
+    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress),momentum_removal=momentumRemoval}
 end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
@@ -320,6 +334,24 @@ function M.status(api,panel,id)
         local attack=panel.ruleReceipts[key(id,"group-results-attacker")]
         local defend=panel.ruleReceipts[key(id,"group-results-defender")]
         local latest=defend or attack or outcome or melee or exchange or checkA or checkD or grouped
+        local currentGroup,currentProgress
+        local advRemovals={}
+        if defend then
+            for _,gid in ipairs(defend.result.winning_groups) do
+                local g
+                for _,candidate in ipairs(grouped.result.groups) do if candidate.id==gid then g=candidate end end
+                if not g then return fail("winning group identity missing",gid) end
+                local p=multiAdvanceProgress(panel,id,groupAdvancePrefix(gid))
+                if p then
+                    latest=p.latest
+                    if p.momentum_removal then advRemovals[g.defender[1]]=p.momentum_removal end
+                end
+                local target=panel:unitState(g.defender[1])
+                if not p or not p.progress.complete or (p.progress.defender_eliminated and not target.removed) then
+                    currentGroup=gid;currentProgress=p;break
+                end
+            end
+        end
         local now=positionSnapshot(panel);local expected=copy(latest.postExpected)
         local pending={}
         for _,rec in ipairs({attack or false,defend or false}) do
@@ -338,15 +370,30 @@ function M.status(api,panel,id)
                 end
             end
         end
-        if not now or not equal(now,expected) then return fail("grouped assault board changed") end
+        for guid,rec in pairs(advRemovals) do
+            local st=panel:unitState(guid)
+            if not st or st.strength~=0 then return fail("group momentum defeated target changed",guid) end
+            if st.removed then
+                local removal=panel.ruleReceipts["eliminate-"..guid]
+                if not removal or removal.kind~="elimination" or not equal(removal.expected[guid],rec.postExpected[guid])
+                    or not equal(removal.postExpected[guid],st) or panel.adapter.positions[guid]~=nil then return fail("group momentum physical removal missing",guid) end
+                expected[guid]=nil
+            else pending[#pending+1]=guid end
+        end
+        local proposal=currentProgress and panel.ruleReceipts[key(id,groupAdvancePrefix(currentGroup).."step-"..currentProgress.next_sequence).."-proposal"]
+        if proposal then
+            if proposal.used or proposal.kind~="assault_advance_proposal" then return fail("group advance proposal invalid") end
+        elseif not now or not equal(now,expected) then return fail("grouped assault board changed") end
         table.sort(pending)
         local stage=not checkD and "resistance" or not checkA and "approach" or not exchange and "fire_exchange" or not melee and "melee"
             or outcome and "cleanup" or melee.result.all_blank and "apply_results" or #pending>0 and "surrender_removal"
             or not attack and "round2_group_results_pending" or not defend and "group_defender_results"
-            or #defend.result.winning_groups>0 and "group_advances_pending" or "cleanup"
+            or currentGroup and "group_advances_pending" or "cleanup"
         return {ok=true,assault_id=id,round=2,stage=stage,multi_unit=true,multi_group=true,use_fire_fight=false,
             groups=copy(grouped.result.groups),participants=copy(grouped.result.participants),
-            guid=pending[1],guids=pending,winning_groups=defend and copy(defend.result.winning_groups) or nil}
+            guid=pending[1],guids=pending,winning_groups=defend and copy(defend.result.winning_groups) or nil,
+            current_group=currentGroup,next_sequence=currentProgress and currentProgress.next_sequence or currentGroup and 0 or nil,
+            advance_progress=currentProgress and currentProgress.progress or nil}
     end
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
@@ -1862,19 +1909,39 @@ function M.presentMultiAdvance(api,panel,player,spec)
     end
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong multi-advance player") end
-    local id=key(spec.id,spec.sequence==0 and "multi-advance-plan" or "multi-advance-step-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,context_reviewed=true,evidence=spec.evidence,order=copy(spec.order),
+    if spec.group_id~=nil and not token(spec.group_id) then return fail("invalid advance group ID") end
+    local prefix=spec.group_id and groupAdvancePrefix(spec.group_id) or "multi-advance-"
+    local id=key(spec.id,prefix..(spec.sequence==0 and "plan" or "step-"..spec.sequence))
+    local request={id=spec.id,sequence=spec.sequence,group_id=spec.group_id,context_reviewed=true,evidence=spec.evidence,order=copy(spec.order),
         zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path),momentum_facing=copy(spec.momentum_facing)}
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~="multi_advance_pending" or not status.multi_unit then return fail("multi-advance not pending",status) end
-    local outcome=panel.ruleReceipts[roundKey(spec.id,"outcome",2)]
-    if not outcome or outcome.kind~="assault_multi_defender_result" then return fail("confirmed multi-defender outcome required") end
+    if not status.ok or not status.multi_unit then return fail("multi-advance not pending",status) end
+    local outcome
+    if spec.group_id then
+        if status.stage~="group_advances_pending" or status.current_group~=spec.group_id then return fail("winning group advance order required",status) end
+        local plan=panel.ruleReceipts[key(spec.id,"group-plan")]
+        local defeat=panel.ruleReceipts[key(spec.id,"group-results-defender")]
+        local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
+        local g,actual
+        for _,candidate in ipairs(plan.result.groups) do if candidate.id==spec.group_id then g=candidate end end
+        for _,candidate in ipairs(melee.result.outcomes) do if candidate.group.id==spec.group_id then actual=candidate end end
+        if not g or not actual or not defeat then return fail("winning group records missing") end
+        local guid=g.defender[1]
+        local p=defeat.result.paths[guid]
+        outcome={result={participants={attacker=copy(g.attacker),defender=copy(g.defender)},path=p and p.verified or nil,code=actual.code}}
+        d={result={attacker=g.attacker[1],defender=guid,target_hex=actual.group.target_hex}}
+        a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
+    else
+        if status.stage~="multi_advance_pending" then return fail("multi-advance not pending",status) end
+        outcome=panel.ruleReceipts[roundKey(spec.id,"outcome",2)]
+        if not outcome or outcome.kind~="assault_multi_defender_result" then return fail("confirmed multi-defender outcome required") end
+    end
     local participants=outcome.result.participants
     local target=d.result.target_hex
     local map=spec.map or api.newTitleMap(spec.edge_review)
     local expected=positionSnapshot(panel);if not expected then return fail("complete multi-advance board required") end
-    local staged=multiAdvanceProgress(panel,spec.id)
+    local staged=multiAdvanceProgress(panel,spec.id,prefix)
     local progress,origins
     local patches,moves,consumed={},{},{}
     local label
@@ -2149,11 +2216,11 @@ function M.presentCleanup(api,panel,player,spec)
                     local outcome=panel.ruleReceipts[key(spec.id,"group-results-"..role)]
                     local surrendered=outcome and outcome.result.surrender_guids[guid]
                     local routed=outcome and outcome.result.routed_guids[guid]
-                    if surrendered then
+                    if surrendered or (st and st.removed and st.strength==0 and panel.ruleReceipts["eliminate-"..guid]) then
                         if not st or not st.removed or st.strength~=0 then return fail("group cleanup surrender not removed",guid) end
                     else
                         if not (ordinary(st) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0))
-                            or not bound(panel,guid,st) then return fail("group cleanup participant changed",guid) end
+                            or panel.adapter.positions[guid]~=st.hex then return fail("group cleanup participant changed",guid) end
                         expected[guid]=st;patches[#patches+1]={guid=guid,[role=="attacker" and "in_assault" or "assault_target"]=false}
                     end
                 end
