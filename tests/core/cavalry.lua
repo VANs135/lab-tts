@@ -42,15 +42,15 @@ local function lineMap(costs, blocked)
             if index == nil then return out end
             for _, delta in ipairs({ -1, 1 }) do
                 local to = "h" .. tostring(index + delta)
-                local cost = self.costs[hex .. ">" .. to]
-                if cost == nil then cost = self.costs[to .. ">" .. hex] end
-                if cost ~= nil and not self.blocked[to] then out[#out + 1] = to end
+                local cost = ctx.costs[hex .. ">" .. to]
+                if cost == nil then cost = ctx.costs[to .. ">" .. hex] end
+                if cost ~= nil and not ctx.blocked[to] then out[#out + 1] = to end
             end
             return out
         end,
         step_cost = function(self, from, to)
-            local cost = self.costs[from .. ">" .. to]
-            if cost == nil then cost = self.costs[to .. ">" .. from] end
+            local cost = ctx.costs[from .. ">" .. to]
+            if cost == nil then cost = ctx.costs[to .. ">" .. from] end
             return cost
         end
     }
@@ -120,7 +120,7 @@ local noClassReach = cavalry.reach({ unit = noClass, origin = "h1", zone = zone.
     deps = { neighbors = function() return {} end, step_cost = function() return nil end } })
 assert(noClassReach.status == "missing" and noClassReach.reason == "unit_cavalry_class_missing_or_unknown",
     noClassReach.reason)
-local noFormation = cavalryUnit("cv-nof")
+local noFormation = cavalryUnit("cv-nof", "FR")
 noFormation.formation = nil
 local noFormationZone = cavalry.zone({ kind = "charge", unit = noFormation, hexes = hexFace })
 assert(noFormationZone.status == "missing" and noFormationZone.reason == "unit_formation_missing",
@@ -205,7 +205,7 @@ local targets = cavalry.targets({ unit = light, charge_id = "ch-1",
         { unit = unit("inf-old", "RU", "infantry", { formation = "line" }), hex = "f4", distance = 4, front = true }
     } })
 assert(targets.status == "ok", targets.reason)
-assert(#targets.eligible == 3, "正面且在冲锋区内的三个敌方单位")
+assert(#targets.eligible == 2, "正面并在冲锋区内的敌方单位两个：inf-1、cv-ru（inf-old 另按已冲锋排除）")
 assert(targets.must_declare_count == 1, "2 格以内必须宣布的目标恰一个")
 local excludedReasons = {}
 for _, item in ipairs(targets.excluded) do excludedReasons[item.unit] = item.reason end
@@ -409,7 +409,7 @@ local heavyCavalry = cavalryUnit("cv-heavy", "RU", { formation = "line", cavalry
     printed_movement = 12, readiness = "ready" })
 -- 19.5.1：印制移动力高于冲锋者 → 可冲锋前撤退或抵抗（两者皆非强制）。
 local retreatOrResist = cavalry.reactions({ charge = { id = "ch-T11a", kind = "cavalry", unit = light },
-    target = heavyCavalry, target_movement = 12, cavalry_movement = 14 })
+    target = heavyCavalry, target_movement = 15, cavalry_movement = 14 })
 assert(retreatOrResist.status == "ok", retreatOrResist.reason)
 assert(hasKind(retreatOrResist.candidates, "pre_charge_retreat") ~= nil)
 assert(hasKind(retreatOrResist.candidates, "resist_roll") ~= nil)
@@ -547,7 +547,9 @@ local missingAmount = cavalry.modifiers({ unit = light, modifiers = { id = "t", 
 assert(missingAmount.status == "missing" and missingAmount.reason == "modifier_amount_missing",
     missingAmount.reason)
 -- 缺印刷近战值：missing，不按 0。
-local noMelee = cavalry.modifiers({ unit = noMovement, modifiers = modifierTable, shots = {} })
+local noMeleeUnit = cavalryUnit("cv-nomelee", "FR")
+noMeleeUnit.printed_melee = nil
+local noMelee = cavalry.modifiers({ unit = noMeleeUnit, modifiers = modifierTable, shots = {} })
 assert(noMelee.status == "missing" and noMelee.reason == "printed_melee_missing", noMelee.reason)
 -- 19.2.9：多格但未给出参战格数：missing。
 local partialMissing = cavalry.modifiers({ unit = light, modifiers = modifierTable, base_melee = 33, hexes = 3 })
@@ -590,13 +592,14 @@ assert(noColumns.status == "missing" and noColumns.reason == "melee_columns_miss
 
 -- 19.1.2 第 5 步：骰点 + 防御射击每点伤亡 -6 修正后查表。
 local meleeTable = { id = "synthetic.melee_table", cells = {
-    ["1:1"] = { [11] = { result = "AS" }, [41] = { result = "blank" }, [66] = { result = "DD2" } },
+    ["1:1"] = { [11] = { result = "AS" }, [14] = { result = "DR" }, [41] = { result = "blank" },
+        [66] = { result = "DD2" } },
     ["3:2"] = { [14] = { result = "DR" } }
 } }
 local roll = cavalry.meleeRoll({ dice = 41, dice_shift = 0, column = "1:1", table = meleeTable })
 assert(roll.status == "ok" and roll.result == "blank", roll.reason)
-local shiftedRoll = cavalry.meleeRoll({ dice = 41, dice_shift = -6, column = "1:1", table = meleeTable })
-assert(shiftedRoll.status == "ok" and shiftedRoll.modified_dice == 14, "41 位移 -6 得 14")
+local shiftedRoll = cavalry.meleeRoll({ dice = 24, dice_shift = -6, column = "1:1", table = meleeTable })
+assert(shiftedRoll.status == "ok" and shiftedRoll.modified_dice == 14, "24 位移 -6 得 14")
 local outOfRange = cavalry.meleeRoll({ dice = 11, dice_shift = -6, column = "1:1", table = meleeTable })
 assert(outOfRange.status == "invalid" and outOfRange.reason == "modified_melee_roll_out_of_range",
     outOfRange.reason)
@@ -651,7 +654,7 @@ assert(conflict.status == "invalid" and conflict.reason == "cavalry_class_confli
 local noPrinted = cavalry.readiness({ unit = noMovement })
 assert(noPrinted.status == "missing" and noPrinted.reason == "printed_movement_missing_or_invalid",
     noPrinted.reason)
-local noReadiness = cavalryUnit("cv-nord")
+local noReadiness = cavalryUnit("cv-nord", "FR")
 noReadiness.readiness = nil
 assert(cavalry.readiness({ unit = noReadiness }).status == "missing", "缺备战度报 missing")
 
