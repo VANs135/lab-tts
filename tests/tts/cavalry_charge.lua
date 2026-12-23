@@ -17,7 +17,7 @@ for _,hex in ipairs({"006.010","040.005","025.090"}) do anchors[#anchors+1]={hex
 local objects={[a]={position=world(h0)},[b]={position=world(h2)},[c]={position=world(hc)}}
 local function rider()
     return {id=a,arm="cavalry",side="FR",hex=h0,formation="line",facing={front={"SE","NE"}},state="good",
-        nationality="法国",readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",lance="-",
+        nationality="法国",readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,strength=5,points=5,base=5,echelon="regiment",morale=33,lance="-",
         charge_flipped=false,charge_active=false,charge_contact=false,in_assault=false,assault_target=false}
 end
 local function target()
@@ -25,9 +25,10 @@ local function target()
         strength=5,points=5,base=5,echelon="battalion",morale=33,charge_targeted=false,in_assault=false,assault_target=false,
         fire_group="俄国",fire_class="火枪兵",printed_fire=8,printed_melee=10,first_fire_used=false}
 end
-local function install(third,winningRider)
+local function install(third,winningRider,bounceRider)
     local positions,units={[a]=h0,[b]=h2},{[a]=rider(),[b]=target()}
     if winningRider then units[a].printed_melee=40 end
+    if bounceRider then units[a].printed_movement=15 end
     if third then
         positions[c]=hc
         units[c]={id=c,arm="cavalry",side="RU",hex=hc,formation="line",facing="SW",state="good",strength=4,points=4,base=4,echelon="regiment",
@@ -268,6 +269,58 @@ confirm("Blue",LAB.presentCavalryRegroup("Blue",regroup))
 confirm("Blue",LAB.presentCavalryFinish("Blue",{id=followId,marker_flipped=true,evidence="fictional physical marker"}))
 assert(LAB.cavalryChargeStatus(followId).stage=="complete")
 print("PASS cavalry win, mandatory advance, actual recall chart, failed recall receipt, light pursuit loss and cavalry ZOI stop, regroup/finish")
+-- Ordinary blank bounce: exactly divisible printed movement, nonvoluntary
+-- retreat with observed source damage, then independent morale receipt.
+local function bounceBattle(id,die)
+    objects[a].position=world(h0);objects[b].position=world(h2)
+    ad,p=install(false,false,true);start(id)
+    confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=6,context_reviewed=true,
+        evidence="fictional resistance",modifiers={}}))
+    confirm("Red",LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=oneLoss,context_reviewed=true,
+        evidence="fictional frontal fire",additional_dice_shift=0,map=map}))
+    local o=LAB.cavalry.odds({attacker_melee=8,defender_melee=10,column_shift=2,columns=LAB.assaultMeleeTable.columns})
+    local blank
+    for t=1,6 do for n=1,6 do
+        local dice=t*10+n
+        local shifted=LAB.fire.shift_dice(dice,-6)
+        local cell=shifted and LAB.assaultMeleeTable.rows[shifted][o.column]
+        if cell and cell.kind=="blank" then blank=dice end
+    end end
+    assert(blank)
+    local hit=LAB.presentCavalryMelee("Blue",{id=id,dice=blank,context_reviewed=true,evidence="fictional blank melee",target_direction="front",time_of_day="day",leader_modifier=0})
+    assert(hit.ok and hit.result.code=="blank",hit.reason or hit.result.code);confirm("Blue",hit)
+    local bs={id=id,context_reviewed=true,evidence="fictional verified ordinary bounce",choices={},
+        zones={{guid=b,hex=h1}},harassment_clear=true,map=retreatMap}
+    local result=LAB.presentCavalryBounceMove("Blue",bs)
+    for _=1,12 do
+        if result.ok then break end
+        assert(result.detail and result.detail.options and #result.detail.options>0,result.reason)
+        local choices={}
+        for j=2,#result.detail.path do choices[#choices+1]=result.detail.path[j] end
+        choices[#choices+1]=result.detail.options[1].next_hex;bs.choices=choices
+        result=LAB.presentCavalryBounceMove("Blue",bs)
+    end
+    assert(result.ok and result.result.budget==5 and result.result.path.total_cost==5 and result.result.path.retreat_loss==1,result.reason)
+    confirm("Blue",result)
+    assert(ad.ruleUnits[a].strength==3 and ad.positions[a]==result.result.path.final_hex and ad.ruleUnits[a].state=="good")
+    assert(LAB.cavalryChargeStatus(id).stage=="bounce_morale")
+    local req={id=id,dice=die,context_reviewed=true,evidence="fictional reviewed bounce morale",modifiers={}}
+    local rolled=LAB.presentCavalryBounceMorale("Blue",req);confirm("Blue",rolled)
+    assert(LAB.presentCavalryBounceMorale("Blue",req).duplicate)
+    req.dice=die==11 and 66 or 11
+    assert(not LAB.presentCavalryBounceMorale("Blue",req).ok)
+    return rolled
+end
+local goodBounce="bounce-pass"
+local passedBounce=bounceBattle(goodBounce,66)
+assert(passedBounce.result.passed and ad.ruleUnits[a].state=="disorder" and LAB.cavalryChargeStatus(goodBounce).stage=="finish")
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=goodBounce,marker_flipped=true,evidence="fictional actual marker"}))
+assert(LAB.cavalryChargeStatus(goodBounce).stage=="complete" and ad.ruleUnits[a].readiness=="exhausted")
+local failBounce="bounce-failure"
+local failedBounce=bounceBattle(failBounce,11)
+assert(failedBounce.result.rout_pending and LAB.cavalryChargeStatus(failBounce).stage=="bounce_rout_pending")
+assert(not LAB.presentCavalryFinish("Blue",{id=failBounce,marker_flipped=true,evidence="fictional marker premature"}).ok)
+print("PASS cavalry blank bounce actual 5 MP loss, locked morale, passed finish and failed rout gate")
 ad,p=install()
 local badId="charge-failed-resist";start(badId)
 req.id=badId;req.dice=11

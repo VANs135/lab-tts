@@ -198,7 +198,8 @@ local function charge(panel,id)
     if not d then return nil,nil,nil,fail("confirmed charge declaration required") end
     local rider,target=panel:unitState(d.request.guid),panel:unitState(d.request.target)
     local outcome=panel.ruleReceipts[key(id,"outcome")]
-    if not eligibleRider(rider,outcome~=nil) or not rider.charge_active or not single(panel,d.request.guid,rider)
+    local bounce=panel.ruleReceipts[key(id,"bounce-morale")]
+    if not eligibleRider(rider,outcome~=nil or bounce~=nil) or not rider.charge_active or not single(panel,d.request.guid,rider)
         or not single(panel,d.request.target,target) or (not outcome and target.hex~=d.result.target_hex) then return nil,nil,nil,fail("charge contact changed") end
     return d,rider,target
 end
@@ -285,6 +286,14 @@ function M.chargeStatus(api,panel,id)
         if not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge result snapshot changed") end
         local stage=outcome.result.code:match("^AD") and "finish" or (regroup and "finish" or (pursuit or recall and recall.result.recalled) and "regroup" or recall and "pursuit" or advance and "recall" or "advance")
         return {ok=true,stage=stage,result=copy(latest.result)}
+    end
+    local bounceMove=panel.ruleReceipts[key(id,"bounce-move")]
+    local bounceMorale=panel.ruleReceipts[key(id,"bounce-morale")]
+    if bounceMove then
+        local latest=bounceMorale or bounceMove
+        local post=latest.postExpected or latest.expected
+        if not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge bounce snapshot changed") end
+        return {ok=true,stage=bounceMorale and (bounceMorale.result.passed and "finish" or "bounce_rout_pending") or "bounce_morale",result=copy(latest.result)}
     end
     local moved=panel.ruleReceipts[key(id,"move")]
     if not moved then return {ok=true,stage="charge_movement",stages=copy(d.result.stages)} end
@@ -478,6 +487,98 @@ end
 -- 19.1.2 uses the same involuntary flinch priority as infantry assault.
 -- Keep outcomes, movement and finishing distinct; a losing cavalry stack
 -- is ineligible for regrouping, so no artificial movement is inserted.
+-- 19.9.3: actual blank-melee bounce precedes morale. Only printed MP
+-- exactly divisible by three here (no assumption on conflicting rounding
+-- examples); the author core is unchanged. Failure is locked pending rout.
+function M.presentBounceMove(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed bounce retreat context required") end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong bounce player") end
+    local id=key(spec.id,"bounce-move")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=true}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    local melee=panel.ruleReceipts[key(spec.id,"melee")]
+    if not status.ok or status.stage~="apply_results" or not melee or melee.result.code~="blank" or rider.state~="good" then
+        return fail("ordinary blank cavalry bounce not pending")
+    end
+    local printed=rider.printed_movement
+    if type(printed)~="number" or printed<=0 or printed%3~=0 then return fail("bounce rounding requires independent rule review") end
+    local budget=printed/3
+    local expected=board(panel)
+    local zones=zoneSources(panel,rider,spec.zones)
+    if not expected or not zones then return fail("bounce occupancy or influence missing") end
+    local enemies={}
+    for guid,u in pairs(expected) do
+        local arm=u.arm or u.kind
+        if u.side~=rider.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+            if type(u.strength)~="number" then return fail("enemy strength missing") end
+            if u.strength>0 then enemies[#enemies+1]={id=guid,hex=u.hex,kind=arm} end
+        end
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,rider)
+    if not ctx.ok then return ctx end
+    local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=rider,start=rider.hex,mode="bounce",
+        use_all_mp=true,remaining_mp=budget,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},
+        distance=function(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end})
+    if planned.status~="ok" then return fail(planned.reason or "bounce path unresolved",planned) end
+    if planned.removed or planned.remaining_mp~=0 or planned.retreated_hexes==0 or planned.retreat_loss>=rider.strength then
+        return fail("bounce removal or incomplete movement budget requires dedicated resolver",planned)
+    end
+    for index,choice in ipairs(spec.choices) do if planned.path[index+1]~=choice then return fail("bounce choice mismatch") end end
+    for index=2,#planned.path do
+        for guid,u in pairs(expected) do if guid~=d.request.guid and u.hex==planned.path[index] then return fail("bounce occupied hex requires stack resolver",planned.path[index]) end end
+    end
+    local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
+        stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
+    if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce loss allocation unresolved",allocated) end
+    local result={status="ok",code="blank",budget=budget,path=planned,allocation=allocated}
+    local receipt={kind="cavalry_bounce_move",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+        position_moves={[d.request.guid]={from=rider.hex,to=planned.final_hex}}}
+    local action=panel.session.newAction({id=id,step="cavalry_bounce_move",side=rider.side,
+        options={{id="apply",label="落实弹回 "..tostring(budget).." MP 后检定士气"}},
+        rule_commit=receipt,effects={units={{guid=d.request.guid,hex=planned.final_hex,strength=rider.strength-planned.retreat_loss}},
+            log="骑兵弹回 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.presentBounceMorale(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.modifiers) then return fail("reviewed bounce morale required") end
+    local d,rider,target,err=charge(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong bounce player") end
+    local id=key(spec.id,"bounce-morale")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers=copy(spec.modifiers)}
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
+    local status=M.chargeStatus(api,panel,spec.id)
+    local moved=panel.ruleReceipts[key(spec.id,"bounce-move")]
+    if not status.ok or status.stage~="bounce_morale" or not moved then return fail("bounce morale not pending") end
+    local event=api.morale.newEvent({id=id,cause="cavalry_bounce"})
+    local known={}
+    for _,reason in ipairs(spec.modifiers) do
+        if type(reason)~="table" or not token(reason.source) or known[reason.source] then return fail("bounce morale modifier duplicate or invalid") end
+        known[reason.source]=true
+        if not api.morale.addReason(event,{unit=d.request.guid,source=reason.source,value=reason.value}).ok then return fail("bounce morale modifier invalid") end
+    end
+    local checked=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.guid,morale=rider.morale,state=rider.state}}})
+    if checked.status~="ok" then return fail("bounce morale unresolved",checked) end
+    local rule=api.cavalry.bounce({unit=normalized(d.request.guid,rider),morale=checked})
+    if rule.status~="ok" or rule.mp~=moved.result.budget then return fail("author bounce rule unresolved",rule) end
+    local passed=rule.state=="disorder"
+    -- Failed bounce has a separate remaining rout step. Preserve the actual
+    -- die and result, rather than allowing rerolls. The discrepancy in the
+    -- translated example and author rout_mp needs independent review.
+    local result={status="ok",rule=rule,checked=checked,passed=passed,rout_pending=not passed}
+    local patches=passed and {{guid=d.request.guid,state="disorder"}} or {}
+    local action=panel.session.newAction({id=id,step="cavalry_bounce_morale",side=rider.side,
+        options={{id="apply",label=passed and "弹回检定通过，陷入混乱；不能集结" or "锁定失败检定，等待严重混乱溃退处理"}},
+        rule_commit={kind="cavalry_bounce_morale",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}},
+        effects={units=patches,log="骑兵弹回士气 "..spec.id.." "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 function M.presentOutcome(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed charge retreat context required") end
