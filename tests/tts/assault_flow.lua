@@ -15,7 +15,7 @@ local objects={[a]={position=world(ha)},[b]={position=world(hb)},[e]={position=w
 local function unit(id,side,hex)
     return {id=id,arm="infantry",side=side,hex=hex,formation="column",facing="SE",
         points=4,strength=4,base=4,echelon="battalion",morale=33,state="good",remaining_mp=4,
-        assault_style="french",in_assault=false,assault_target=false,
+        printed_movement=4,assault_style="french",in_assault=false,assault_target=false,
         fire_group=side=="FR" and "法国" or "俄国",fire_class=side=="FR" and "线列步兵、工兵" or "火枪兵",
         printed_fire=8,printed_melee=8,first_fire_used=false}
 end
@@ -289,6 +289,58 @@ assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="disorder")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ds}))
 assert(LAB.assaultStatus(ds).stage=="complete")
 print("PASS AS and DS table results, physical removal gates cleanup and defender surrender advance, undo")
+assert(LAB.formation.movementSurcharge({arm="infantry",formation="pgd"}).status=="invalid")
+assert(LAB.formation.movementSurcharge({arm="infantry",formation="pgd",voluntary=false}).surcharge_per_hex==0)
+-- AR and DR use the actual general-side printed movement x1.5, not
+-- movement remaining from before melee. PGD is a single all-around formation.
+local function routBattle(id,code,printed,loser,player,die)
+    objects[a].position=world(ha);objects[b].position=world(hb)
+    ad,p=install(printed);begin(id)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+    local res=request(id,"resistance",66);res.resistance_die=3
+    confirm("Red",LAB.presentAssaultCheck("Red",res))
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=oneLoss}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=oneLoss}))
+    confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional clear",additional_dice_shift=0,map=exchangeSpec.map}))
+    local hit=LAB.presentAssaultMelee("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional no commander",commander_dice_modifier=0})
+    assert(hit.ok and hit.result.code==code,hit.reason or hit.result.code);confirm("Blue",hit)
+    local origin=ad.positions[loser]
+    local enemy=loser==a and b or a
+    local rs={id=id,context_reviewed=true,evidence="fictional reviewed ordinary route and enemy influence",choices={},
+        zones={{unit={id=enemy},side=loser==a and "RU" or "FR",arm="infantry",hex=origin}},harassment_clear=true,map=retreatMap}
+    local route=LAB.presentAssaultResult(player,rs)
+    for _=1,12 do
+        if route.ok then break end
+        assert(route.detail and route.detail.options and #route.detail.options>0,route.reason)
+        local choices={}
+        for i=2,#route.detail.path do choices[#choices+1]=route.detail.path[i] end
+        local straight=LAB.coords.neighbor(route.detail.path[#route.detail.path],"SE",grid)
+        local chosen=route.detail.options[1].next_hex
+        for _,option in ipairs(route.detail.options) do if option.next_hex==straight then chosen=straight end end
+        choices[#choices+1]=chosen;rs.choices=choices;route=LAB.presentAssaultResult(player,rs)
+    end
+    assert(route.ok,route.reason)
+    assert(route.result.path.allowance.allowance==6 and route.result.path.total_cost==6 and route.result.path.retreat_loss==1)
+    confirm(player,route)
+    assert(ad.positions[loser]==route.result.path.final_hex and ad.ruleUnits[loser].state=="pgd"
+        and ad.ruleUnits[loser].formation=="pgd" and ad.ruleUnits[loser].facing.all_around and ad.ruleUnits[loser].strength==2)
+    assert(p:undoLast().ok and ad.positions[loser]==origin and ad.ruleUnits[loser].state=="good")
+    confirm(player,route)
+end
+local ar="assault-attacker-rout"
+routBattle(ar,"AR",2,a,"Blue",13)
+assert(LAB.assaultStatus(ar).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ar}))
+assert(LAB.assaultStatus(ar).stage=="complete")
+local dr="assault-defender-rout"
+routBattle(dr,"DR",8,b,"Red",66)
+assert(LAB.assaultStatus(dr).stage=="post_advance")
+confirm("Blue",LAB.presentAssaultAdvance("Blue",{id=dr,context_reviewed=true,evidence="fictional clear after rout",zones={},
+    charge_zone_clear=true,momentum_die=4,map=retreatMap}))
+assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="disorder")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=dr}))
+assert(LAB.assaultStatus(dr).stage=="complete")
+print("PASS ordinary AR/DR actual PGD full printed allowance, retreat loss, formation and facing, undo, cleanup/advance")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()

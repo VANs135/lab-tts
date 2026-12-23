@@ -448,7 +448,7 @@ function M.stepCost(spec)
     local surchargeInfo = nil
     if not isLeader then
         local sc = formation.movementSurcharge({
-            arm = arm, formation = formationName,
+            arm = arm, formation = formationName, voluntary = voluntary,
             cells = unit.cells or unit.cell_count or spec.cells or 1,
             old_guard = unit.old_guard == true
         })
