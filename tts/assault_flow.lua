@@ -926,6 +926,7 @@ function M.presentReserveCommit(api,panel,player,spec)
         return false
     end
     local from,spent,steps=st.hex,0,{}
+    local ordinaryTerrain={Clear=true,Orchard=true,Cultivated=true,Brush=true}
     local joinedOrder,joinedFormation,joinedFacing,arrivedSeq
     local seen={[from]=true}
     for index,to in ipairs(spec.path) do
@@ -933,8 +934,8 @@ function M.presentReserveCommit(api,panel,player,spec)
             return fail("reserve path leaves valid front commitment zone",to)
         end
         local terrain=map.terrain(to)
-        if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
-            return fail("reserve path special terrain requires dedicated resolver",to)
+        if type(terrain)~="table" or not ordinaryTerrain[terrain.terrain] or (terrain.sub~=nil and terrain.sub~="") then
+            return fail("reserve path forbidden or special terrain requires dedicated resolver",to)
         end
         local occupants={}
         for guid,u in pairs(expected) do if u.hex==to then occupants[#occupants+1]=u end end
@@ -963,7 +964,7 @@ function M.presentReserveCommit(api,panel,player,spec)
         local title=api.title_movement.context(api,{from=from,to=to},arrival,{map=map,existing_units=occupants,zones={},enemy_combat_hexes={}})
         if not title.stacking then return fail("reserve stack capacity missing",title) end
         local all={arrival};for _,u in ipairs(occupants) do all[#all+1]=u end
-        local checkedStack=api.stacking.checkStack({units=all,terrain="Clear",chart=title.stacking.chart})
+        local checkedStack=api.stacking.checkStack({units=all,terrain=terrain.terrain,chart=title.stacking.chart})
         if checkedStack.status~="ok" then return fail("reserve destination stack illegal",checkedStack) end
         local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=st,from=from,to=to,voluntary=true})
         if cost.status~="ok" then return fail("reserve movement cost unresolved",cost) end
@@ -1650,7 +1651,8 @@ function M.presentMultiExchange(api,panel,player,spec)
         for _,guid in ipairs(plan[role]) do
             local st=plan.states[guid]
             local terrain=map.terrain(st.hex)
-            if (st.state~="good" and not (plan.groups and st.state=="disorder")) or type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
+            local ordinaryGroupTerrain=plan.groups and type(terrain)=="table" and ({Clear=true,Orchard=true,Cultivated=true,Brush=true})[terrain.terrain]
+            if (st.state~="good" and not (plan.groups and st.state=="disorder")) or type(terrain)~="table" or (terrain.terrain~="Clear" and not ordinaryGroupTerrain) or (terrain.sub~=nil and terrain.sub~="") then
                 return fail("multi-round special terrain or disorder requires resolver")
             end
             local cu=combatUnit(guid,st,role);if not cu then return fail("multi-round printed combat state missing",guid) end

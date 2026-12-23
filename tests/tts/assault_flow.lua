@@ -553,6 +553,11 @@ if (variant=="join" or variant=="join-line") then
             crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==reserveContact and "Forest" or "Clear",sub=""}end}
         reserveReq.map=invalidMap
         assert(not LAB.presentAssaultReserveCommit("Blue",reserveReq).ok and ad.positions[uz]==reserveOrigin)
+        local expensive={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,
+            crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==reserveContact and "Orchard" or "Clear",sub=""}end}
+        reserveReq.map=expensive
+        local costly=LAB.presentAssaultReserveCommit("Blue",reserveReq)
+        assert(not costly.ok and costly.reason=="reserve rule unresolved" and ad.positions[uz]==reserveOrigin,costly.reason or "legal terrain but half-MP exceeded")
         reserveReq.map=retreatMap
     end
     local join=LAB.presentAssaultReserveCommit("Blue",reserveReq)
