@@ -443,15 +443,24 @@ local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
 local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
-local function setupMulti(ma,weak)
+local function setupMulti(ma,weak,more)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
 elseif weak then x.printed_melee=2;z.printed_melee=2;y.printed_melee=16 end
 local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
-ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin},
-    ruleUnits={[ux]=x,[uy]=y,[uz]=z},moveContext=context,validateObjects=false,
+local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
+local units={[ux]=x,[uy]=y,[uz]=z}
+local extra="multi-extra-reserve"
+local extraContact=LAB.coords.neighbor(targetHex,"NE",grid)
+local extraOrigin=LAB.coords.neighbor(extraContact,"NE",grid)
+if more then
+    positions[extra]=extraOrigin;units[extra]=unit(extra,"FR",extraOrigin);units[extra].facing="SW"
+    multiObjects[extra]={position=world(extraOrigin)}
+end
+ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,
+    ruleUnits=units,moveContext=context,validateObjects=false,
     runtime={getObject=function(guid)return multiObjects[guid]end,place=function(guid,w)multiObjects[guid].position=w;return true end}})
 p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
     show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
@@ -476,11 +485,38 @@ end end
 assert(firstBlank)
 confirm("Blue",LAB.presentAssaultMelee("Blue",{id=ma,dice=firstBlank,context_reviewed=true,evidence="fictional first blank",commander_dice_modifier=0}))
 confirm("Blue",LAB.presentAssaultResult("Blue",{id=ma,context_reviewed=true,evidence="fictional first blank result"}))
+if more then
+    local first={id=ma,guid=extra,role="attacker",dice=more=="pass" and 66 or 11,context_reviewed=true,evidence="fictional additional reserve",
+        charge_zone_clear=true,path={extraContact},zones={},modifiers={},map=retreatMap,more=true}
+    assert(not LAB.presentAssaultReserveCommit("Red",first).ok)
+    local attempted=LAB.presentAssaultReserveCommit("Blue",first);confirm("Blue",attempted)
+    assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker" and LAB.assaultStatus(ma).round==1)
+    assert(ad.positions[extra]==(more=="pass" and extraContact or extraOrigin))
+    local saved=onSave();assert(onLoad(saved).ok)
+    assert(LAB.presentAssaultReserveCommit("Blue",first).duplicate)
+    first.dice=first.dice==66 and 11 or 66
+    assert(not LAB.presentAssaultReserveCommit("Blue",first).ok)
+    first.more=false
+    assert(not LAB.presentAssaultReserveCommit("Blue",first).ok)
+    assert(not LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional premature defender"}).ok)
+end
 confirm("Blue",LAB.presentAssaultReserveCommit("Blue",{id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
-    charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap}))
+    charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap,more=more and true or nil}))
 assert(ad.positions[uz]==reserveContact)
+if more then
+    assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker")
+    local done=LAB.presentAssaultReserveDecline("Blue",{id=ma,role="attacker",decline=true,context_reviewed=true,evidence="fictional no more attacker reserves"})
+    assert(done.ok and done.result.attempts==2 and #done.result.committed==(more=="pass" and 2 or 1)
+        and #done.result.failed==(more=="pass" and 0 or 1) and not done.result.declined,done.reason)
+    confirm("Blue",done)
+end
 confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
 local ms=LAB.assaultStatus(ma)
+if more=="pass" then
+    assert(ms.ok and ms.stage=="round2_multi_unit_pending" and ms.committed_reserves==2,ms.reason)
+    assert(not LAB.presentAssaultCheck("Red",{id=ma,round=2,step="resistance",dice=66}).ok)
+    return multiObjects
+end
 assert(ms.ok and ms.round==2 and ms.multi_unit and ms.stage=="resistance",ms.reason)
 local ordinaryCheck=request(ma,"resistance",66);ordinaryCheck.round=2
 assert(not LAB.presentAssaultCheck("Red",ordinaryCheck).ok)
@@ -687,6 +723,11 @@ defenderLoss("DD2")
 defenderLoss("DR")
 defenderLoss("DS")
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
+local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
+assert(mg and #mg.attacker==2 and #mg.defender==1)
+setupMulti("reserve-multiple-pass",false,"pass")
+print("PASS sequential reserve attempts locked across save, explicit finish of each side, failed candidate cannot reroll, multiple successes not silently omitted")
+
 
 
 

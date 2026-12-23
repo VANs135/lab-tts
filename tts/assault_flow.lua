@@ -17,6 +17,21 @@ local function fail(reason,detail)return {ok=false,reason=reason,detail=detail}e
 local function token(v)return type(v)=="string" and v~="" and not v:find("|",1,true)end
 local function key(id,step)return "assault-"..#id..":"..id..":"..step end
 local function roundKey(id,step,round)return key(id,round==2 and "r2-"..step or step) end
+-- An optional multi-reserve decision consists of independently locked
+-- attempts followed by an explicit close of that side's remaining choices.
+local function reserveAttempts(panel,id,role)
+    local out={}
+    for _,receipt in pairs(panel.ruleReceipts) do
+        local req=receipt.request
+        if receipt.kind=="assault_reserve_attempt" and req and req.id==id and req.role==role then
+            if not receipt.result or type(receipt.result.sequence)~="number" then return nil end
+            out[#out+1]=receipt
+        end
+    end
+    table.sort(out,function(a,b)return a.result.sequence<b.result.sequence end)
+    for i,r in ipairs(out) do if r.result.sequence~=i then return nil end end
+    return out
+end
 local function phaseRound(panel,id)
     if panel.ruleReceipts[key(id,"reserves-attacker")] and panel.ruleReceipts[key(id,"reserves-defender")] then return 2 end
     return 1
@@ -202,7 +217,11 @@ function M.status(api,panel,id)
     end
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
-    local reserveLatest=panel.ruleReceipts[key(id,"reserves-defender")] or panel.ruleReceipts[key(id,"reserves-attacker")]
+    local attackAttempts=reserveAttempts(panel,id,"attacker")
+    local defendAttempts=reserveAttempts(panel,id,"defender")
+    if not attackAttempts or not defendAttempts then return fail("reserve attempt sequence invalid") end
+    local reserveLatest=panel.ruleReceipts[key(id,"reserves-defender")] or defendAttempts[#defendAttempts]
+        or panel.ruleReceipts[key(id,"reserves-attacker")] or attackAttempts[#attackAttempts]
     local latest=(round==1 and reserveLatest) or advance or applied or melee or exchange or (round==2 and (approach or resistance) or (resistance or approach))
         or reserveLatest or receipt("outcome",1)
     local surrender=applied and applied.result.surrender_guid
@@ -287,7 +306,13 @@ function M.presentReserveDecline(api,panel,player,spec)
     local duplicate=existing(panel,id,request,st.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve decision order required",status) end
-    local result={status="ok",committed={},declined=true}
+    local attempts=reserveAttempts(panel,spec.id,spec.role)
+    if not attempts then return fail("reserve attempt sequence invalid") end
+    local result={status="ok",committed={},failed={},declined=#attempts==0,attempts=#attempts}
+    for _,attempt in ipairs(attempts) do
+        for _,unit in ipairs(attempt.result.committed or {}) do result.committed[#result.committed+1]=copy(unit) end
+        for _,unit in ipairs(attempt.result.failed or {}) do result.failed[#result.failed+1]=copy(unit) end
+    end
     local expected={}
     for guid,hex in pairs(panel.adapter.positions) do
         local st=panel:unitState(guid)
@@ -296,7 +321,7 @@ function M.presentReserveDecline(api,panel,player,spec)
     end
     local receipt={kind="assault_reserve_decline",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="assault_reserve_decline",side=st.side,
-        options={{id="apply",label="确认本方不投入预备队"}},rule_commit=receipt,effects={log="突击 "..spec.id.." 放弃预备队 "..spec.role}})
+        options={{id="apply",label=#attempts>0 and "结束本方剩余预备队投入" or "确认本方不投入预备队"}},rule_commit=receipt,effects={log="突击 "..spec.id.." 放弃预备队 "..spec.role}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -585,12 +610,19 @@ function M.presentReserveCommit(api,panel,player,spec)
     local side=spec.role=="attacker" and a.side or b.side
     local st=panel:unitState(spec.guid)
     if not st or st.side~=side or panel:resolvePlayerSide(player,{})~=side then return fail("wrong or unmapped reserve player") end
-    local id=key(spec.id,"reserves-"..spec.role)
+    local attempts=reserveAttempts(panel,spec.id,spec.role)
+    if not attempts then return fail("reserve attempt sequence invalid") end
+    if spec.more~=nil and type(spec.more)~="boolean" then return fail("reserve continuation decision must be boolean") end
+    local intermediate=spec.more==true
+    local id=key(spec.id,intermediate and ("reserve-attempt-"..spec.role..":"..#spec.guid..":"..spec.guid) or "reserves-"..spec.role)
     local request={id=spec.id,guid=spec.guid,role=spec.role,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
         charge_zone_clear=true,path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers)}
+    if intermediate then request.more=true end
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve commitment order required",status) end
+    if #attempts>0 and not intermediate then return fail("finalize multiple reserve attempts with explicit no-more-reserves decision") end
+    for _,attempt in ipairs(attempts) do if attempt.request.guid==spec.guid then return fail("reserve candidate already attempted") end end
     if not ordinary(st) or st.state~="good" or st.in_assault~=false or st.assault_target~=false or st.charge_targeted==true or st.charge_active==true or not bound(panel,spec.guid,st) then
         return fail("ordinary eligible reserve counter required")
     end
@@ -606,6 +638,21 @@ function M.presentReserveCommit(api,panel,player,spec)
     local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
     local function adjacentRound1(hex)
         return panel.adapter.coords.adjacent(hex,a.hex,panel.adapter.grid) or panel.adapter.coords.adjacent(hex,b.hex,panel.adapter.grid)
+    end
+    local function adjacentCommitted(hex)
+        for _,role in ipairs({"attacker","defender"}) do
+            local prior=reserveAttempts(panel,spec.id,role)
+            if not prior then return false end
+            local committed={}
+            for _,attempt in ipairs(prior) do for _,u in ipairs(attempt.result.committed or {}) do committed[#committed+1]=u end end
+            local final=panel.ruleReceipts[key(spec.id,"reserves-"..role)]
+            for _,u in ipairs(final and final.result.committed or {}) do committed[#committed+1]=u end
+            for _,unit in ipairs(committed) do
+                local pos=panel.adapter.positions[unit.id]
+                if pos and panel.adapter.coords.adjacent(hex,pos,panel.adapter.grid) then return true end
+            end
+        end
+        return false
     end
     local function commitment(hex)
         local route=panel.adapter.coords.route(st.hex,hex,panel.adapter.grid)
@@ -643,7 +690,7 @@ function M.presentReserveCommit(api,panel,player,spec)
         end
         spent=spent+cost.cost
         steps[#steps+1]={hex=to,enemy_occupied=false,generic_formation_terrain=false,in_commitment_zone=true,
-            enemy_influence=influence(to),adjacent_to_round1=adjacentRound1(to),cost=cost.cost}
+            enemy_influence=influence(to),adjacent_to_round1=adjacentRound1(to),adjacent_to_committed=adjacentCommitted(to),cost=cost.cost}
         from=to;seen[to]=true
     end
     if not adjacentRound1(from) then return fail("reserve destination must adjoin a first-round participant") end
@@ -668,7 +715,8 @@ function M.presentReserveCommit(api,panel,player,spec)
         patch[spec.role=="attacker" and "in_assault" or "assault_target"]=true
         patches[1]=patch;moves[spec.guid]={from=st.hex,to=from}
     end
-    local receipt={kind="assault_reserve_commit",request=request,result=result,expected=expected,
+    if intermediate then result.sequence=#attempts+1 end
+    local receipt={kind=intermediate and "assault_reserve_attempt" or "assault_reserve_commit",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="assault_reserve_commit",side=side,
         options={{id="apply",label=moved and "投入预备队至 "..from or "投入检定失败，留在原地"}},
