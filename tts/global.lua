@@ -423,6 +423,16 @@ return function(dice, night, policy, tts, bundle)
         return api.createPanelRuntime(opts)
     end
 
+    function api.presentAssaultDeclaration(player,spec)
+        return api.assaultFlow.declare(api,api.panelRuntime,player,spec)
+    end
+    function api.assaultStatus(assaultId)
+        return api.assaultFlow.status(api,api.panelRuntime,assaultId)
+    end
+    function api.presentAssaultCheck(player,spec)
+        return api.assaultFlow.presentCheck(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentLeaveZoneMorale(player,spec)
         return api.reactionFlow.presentMorale(api.morale,api.panelRuntime,player,spec)
     end

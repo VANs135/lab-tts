@@ -385,7 +385,7 @@ local function defaultRuntime(opts)
 
     local function setFields(obj, state)
         local wrote = false
-        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed" }
+        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed", "in_assault", "assault_target" }
         if type(obj.setVar) == "function" then
             for _, key in ipairs(keys) do
                 if state[key] ~= nil then
@@ -572,7 +572,7 @@ end
 
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp" }) do
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target" }) do
         if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
@@ -1132,7 +1132,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target" }
 
 function M:_effectsForSettle()
     if not self.current then

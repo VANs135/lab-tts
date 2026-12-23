@@ -155,3 +155,8 @@ lua tests/run.lua
 `LAB.beginTitleFirePhase` 可加入已放列良好秩序的单格炮连（`artillery_state="deployed"`；明确棋子短程印刷火力、最大射程、印刷近战、国籍、口径、是否骑乘、初始与当前兵力）。调用方选择固有补给 `supply={source="inherent",context_reviewed=true,evidence=...}` 或弹药车 `supply={source="caisson",guid=...,route={炮格,...,弹药车格},forbidden_edges={...},zoi_hexes={...},context_reviewed=true,evidence=...}`。校读表核验短程 1–2 格及弹药车徒步/骑乘半径，地图核验路线连续、实际已登记敌棋位置，以及调用方核过的禁止格边与影响区；缺项明确阻止。通规负责兵力比例火力、炮兵射击计划、相邻抵近两列及扣弹；同环节多炮共用弹药车时先预留，结束面板一次性扣除来源弹药，记录耗尽来源，保存、重试、撤销和重复确认受保护。仅普通短程对单格步兵，炮兵合射/反炮兵/中远程跳弹/耗尽 AAW 实体移往炮连栏及补给恢复待后续接入，不把短程当完整炮兵程序。
 
 普通炮兵机会射击也通过 `LAB.presentOpportunityFire`：在炮兵来源项传与短程火力战相同的 `supply`，先核验实际补给路径和可用弹药，再与所选步兵/炮兵并合火力、减半且相邻加两列；任何情况下本次机会射击不扣弹。供应来源及其快照持久记录，阻断空弹或失效供应的机会射击。仍不覆盖复合堆叠、特殊炮兵和反炮兵目标。
+
+## 普通突击宣告与第一轮接近/抵抗
+
+`LAB.presentAssaultDeclaration(playerColor,{id=...,attacker=GUID,defender=GUID,context_reviewed=true,evidence=...})` 针对单格横队/纵队步兵营或团（良好秩序且无特殊情形），根据实际登记的敌战斗算子算最近敌距离而非只算目标距离，确认后登记突击/目标旗标，避免进入普通火力战。玩家按规则移动至目标邻格；`LAB.assaultStatus(id)` 从真实通规状态机确定下一待决阶段，未到接触位置不允许接近检定。
+`LAB.presentAssaultCheck(playerColor,{id=...,step="approach"|"resistance",dice=...,context_reviewed=true,evidence=...,general_morale_modifier=...,target_higher_terrain=true/false,frontal_contact_confirmed=true,target_facing="front"|"flank"|"rear",resistance_die=...})` 接通单算子第一轮检定，按实际兵力、显式部队 `assault_style`、玩家核对的地形/角度及修正走通规；进攻先接近、防御再抵抗，抵抗通过才使用防御位移 D6。若所有进攻者接近失败，防御仍须检定但失败不混乱；骰点和结果不可重复改掷。当前通规状态机在实际待完成的火力交换阶段显式暂停，复合堆叠、预备、撤退/推进、特殊建筑和后续近战不可伪造完成。
