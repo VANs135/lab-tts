@@ -449,6 +449,7 @@ local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
+if weak==true and more=="three" then x.printed_fire=1;z.printed_fire=1 end
 local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
 local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
 local units={[ux]=x,[uy]=y,[uz]=z}
@@ -460,6 +461,7 @@ local extraOrigin=LAB.coords.neighbor(extraContact,extraDir,grid)
 if more then
     positions[extra]=extraOrigin;units[extra]=unit(extra,"FR",extraOrigin);units[extra].facing=more=="three" and "NE" or "SW"
     if weak=="strong" then units[extra].printed_melee=40 elseif weak then units[extra].printed_melee=more=="three" and 1 or 2 end
+    if weak==true and more=="three" then units[extra].printed_fire=1 end
     multiObjects[extra]={position=world(extraOrigin)}
 end
 ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,
@@ -538,7 +540,7 @@ confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=ma,role="defender",targe
 local secondEx=LAB.presentAssaultMultiExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional frozen group",map=retreatMap})
 assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==(more=="three" and 3 or 2),secondEx.reason)
 local combined=secondEx.result.exchange.results[1].resolution
-assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(more=="three" and 48 or 32))
+assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(more=="three" and (weak==true and 6 or 48) or 32))
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
 return multiObjects,secondGroup,onSave()
