@@ -1574,3 +1574,148 @@ end
 churchGroup("group-church-DD1",false)
 churchGroup("group-church-DS",true)
 print("PASS special-building second round two separate attacker stacks, six shared melee points, DD no flinch, DS initial entry without momentum")
+
+-- 16.8.2 + 16.2.7.2: the original column and actual bottom reserve
+-- share a top check/fire, while a distinct frontal stack also participates.
+local mixedId="joined-column-and-independent-attack"
+local mixedObjects=setupMulti(mixedId,"strong","three","join")
+local mixedExtra="multi-extra-reserve"
+local mixedContact=ad.positions[mixedExtra]
+assert(ad.positions[ux]==firstContact and ad.positions[uz]==firstContact and mixedContact~=firstContact)
+local plan=LAB.presentAssaultGroupPlan("Blue",{id=mixedId,context_reviewed=true,evidence="fictional complete joined column and distinct frontal reserve",
+    groups={{id="combined",attacker={ux,uz,mixedExtra},defender={uy}}}})
+assert(plan.ok and #plan.result.groups[1].attacker_stacks==2 and #plan.result.groups[1].attacker_stacks[1]==2,plan.reason)
+confirm("Blue",plan)
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=mixedId,step="resistance",context_reviewed=true,evidence="fictional one defender stack",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+local checks={id=mixedId,step="approach",context_reviewed=true,evidence="fictional two stack tops",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[mixedExtra]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}
+assert(not LAB.presentAssaultMultiCheck("Blue",checks).ok)
+checks.rolls[uz]=nil
+local approach=LAB.presentAssaultMultiCheck("Blue",checks)
+assert(approach.ok and approach.result.by_guid[uz].top==ux and approach.result.by_guid[mixedExtra].top==mixedExtra,approach.reason)
+confirm("Blue",approach)
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=mixedId,role="attacker",context_reviewed=true,evidence="fictional two shooting tops",
+    rolls={combined={fire=true,target_guid=uy,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=mixedId,role="defender",context_reviewed=true,evidence="fictional defender targets joined column top",
+    rolls={combined={fire=true,target_guid=ux,dice=11}}}))
+local mex=LAB.presentAssaultMultiExchange("Blue",{id=mixedId,context_reviewed=true,evidence="fictional combined fire and full melee strength",map=retreatMap})
+assert(mex.ok,tostring(mex.reason).." / "..tostring(mex.detail and mex.detail.reason))
+assert(#mex.result.exchange.results[1].resolution.shooters==2 and #mex.result.exchange.melee_groups[1].attacker==3)
+local shooters={};for _,e in ipairs(mex.result.exchange.results[1].resolution.shooters) do shooters[e.unit]=true end
+assert(shooters[ux] and shooters[mixedExtra] and not shooters[uz])
+confirm("Blue",mex)
+assert(ad.ruleUnits[ux].first_fire_used and ad.ruleUnits[mixedExtra].first_fire_used and not ad.ruleUnits[uz].first_fire_used)
+local mixedDie
+for h=1,6 do for l=1,6 do local dice=h*10+l
+    local result=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},mex.result.exchange.melee_groups[1],{
+        dice=dice,dice_modifier=mex.result.exchange.group_modifiers.combined,defense_shifts=0})
+    if result.code=="DS" then mixedDie=dice end
+end end
+assert(mixedDie,"actual mixed group DS cell")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=mixedId,context_reviewed=true,evidence="fictional one locked actual combined melee",
+    rolls={combined={dice=mixedDie,commander_dice_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultGroupResults("Blue",{id=mixedId,role="attacker",context_reviewed=true,evidence="fictional no attacker loss",
+    choices={},zones={},harassment_clear=true,map=retreatMap}))
+confirm("Red",LAB.presentAssaultGroupResults("Red",{id=mixedId,role="defender",context_reviewed=true,evidence="fictional actual surrender",
+    choices={[uy]={}},zones={},harassment_clear=true,map=retreatMap}))
+assert(ad.ruleUnits[uy].strength==0 and LAB.assaultStatus(mixedId).stage=="surrender_removal")
+mixedObjects[uy].position={x=-100000,y=1,z=-100000}
+confirm("Red",LAB.presentElimination("Red",uy))
+local move={id=mixedId,group_id="combined",sequence=0,order={mixedExtra,ux},context_reviewed=true,evidence="fictional latest singleton displacement",
+    zones={},charge_zone_clear=true,map=retreatMap}
+assert(not LAB.presentAssaultMultiAdvance("Blue",move).ok)
+move.order={ux,mixedExtra};confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+move.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+assert(ad.positions[ux]==targetHex and ad.positions[uz]==targetHex)
+move.sequence=2;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+assert(ad.positions[mixedExtra]==targetHex)
+move.sequence=3;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+assert(ad.positions[mixedExtra]==mixedContact and ad.positions[ux]==targetHex and ad.positions[uz]==targetHex)
+assert(onLoad(onSave()).ok)
+move.sequence=4;move.momentum_die=4;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+assert(LAB.assaultStatus(mixedId).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=mixedId}))
+assert(LAB.assaultStatus(mixedId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[mixedExtra].in_assault)
+print("PASS joined column plus independent frontal stack: two top checks/fire, all three melee, real surrender, joined-first entry and singleton displacement")
+
+-- Nonempty losing outcomes for the same joined-plus-independent geometry.
+-- Both actual stacks lose; the top-checked bottom unit must not disappear
+-- from the result ledger, and each distinct departed ZOI costs once.
+local function mixedAttackerLoss(code)
+    local id="joined-column-independent-loss-"..code
+    local objects=setupMulti(id,true,"three","join")
+    local extra="multi-extra-reserve"
+    local extraContact=ad.positions[extra]
+    local extraOrigin=LAB.coords.neighbor(extraContact,"SW",grid)
+    confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional joined and separate stack",
+        groups={{id="combined",attacker={ux,uz,extra},defender={uy}}}}))
+    confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional defender check",
+        rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+    confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional top checks",
+        rolls={[ux]={dice=66,general_morale_modifier=0},[extra]={dice=66,general_morale_modifier=0}}}))
+    confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional two tops",
+        rolls={combined={fire=true,target_guid=uy,dice=11}}}))
+    confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional defender fire",
+        rolls={combined={fire=true,target_guid=ux,dice=11}}}))
+    local exch=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional combined exchange",map=retreatMap})
+    confirm("Blue",exch)
+    local die,actual
+    for h=1,6 do for l=1,6 do local d=h*10+l
+        local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},exch.result.exchange.melee_groups[1],{
+            dice=d,dice_modifier=exch.result.exchange.group_modifiers.combined,defense_shifts=0})
+        if r.code==code or (code=="AD1" and type(r.code)=="string" and r.code:match("^AD%d+$")) then die=d;actual=r.code end
+    end end
+    assert(die,"actual mixed losing cell "..code)
+    confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional recorded combat result",
+        rolls={combined={dice=die,commander_dice_modifier=0}}}))
+    local x,z,e=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength,ad.ruleUnits[extra].strength
+    local choices={[ux]={},[extra]={}}
+    local zones={{unit={id=uy},side="RU",arm="infantry",hex=firstContact},{unit={id=uy},side="RU",arm="infantry",hex=extraContact}}
+    -- Let the actual printed AD cell determine its number of retreat hexes.
+    local req={id=id,role="attacker",context_reviewed=true,evidence="fictional independently verified loss paths",choices=choices,
+        zones=code=="AS" and {} or zones,harassment_clear=true,map=retreatMap}
+    assert(not LAB.presentAssaultGroupResults("Red",req).ok)
+    local result=LAB.presentAssaultGroupResults("Blue",req)
+    if code~="AS" then
+        for i=1,16 do
+            if result.ok then break end
+            local detail=result.detail
+            assert(detail and detail.guid and detail.options and #detail.options>0,result.reason)
+            local choices0={}
+            for k=2,#detail.path do choices0[#choices0+1]=detail.path[k] end
+            local preferred=LAB.coords.neighbor(detail.path[#detail.path],detail.guid==ux and "NW" or "SW",grid)
+            local nextHex=detail.options[1].next_hex
+            for _,opt in ipairs(detail.options) do if opt.next_hex==preferred then nextHex=preferred end end
+            choices0[#choices0+1]=nextHex;req.choices[detail.guid]=choices0
+            result=LAB.presentAssaultGroupResults("Blue",req)
+        end
+    end
+    assert(result.ok,tostring(result.reason).." / "..tostring(result.detail and result.detail.guid))
+    confirm("Blue",result)
+    if code=="AS" then
+        for _,guid in ipairs({ux,uz,extra}) do
+            assert(ad.ruleUnits[guid].strength==0 and LAB.assaultStatus(id).stage=="surrender_removal")
+            objects[guid].position={x=-100000,y=1,z=-100000}
+            confirm("Blue",LAB.presentElimination("Blue",guid))
+        end
+    else
+        assert(ad.positions[ux]==ad.positions[uz] and ad.positions[ux]==result.result.paths[ux].to and ad.positions[extra]==result.result.paths[extra].to)
+        assert(ad.ruleUnits[ux].strength==x-1 and ad.ruleUnits[uz].strength==z and ad.ruleUnits[extra].strength==e-1)
+        assert(ad.ruleUnits[ux].state==(code=="AR" and "pgd" or "disorder") and ad.ruleUnits[uz].state==ad.ruleUnits[ux].state and ad.ruleUnits[extra].state==ad.ruleUnits[ux].state)
+        if code=="AR" then assert(result.result.paths[ux].verified.total_cost==6 and result.result.paths[extra].verified.total_cost==6)
+        else local n=tonumber(actual:sub(3));assert(result.result.paths[ux].verified.retreated_hexes==n and result.result.paths[extra].verified.retreated_hexes==n) end
+        assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==firstContact and ad.positions[extra]==extraContact)
+        confirm("Blue",result)
+    end
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="group_defender_results")
+    confirm("Red",LAB.presentAssaultGroupResults("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional no defender loss",
+        choices={},zones={},harassment_clear=true,map=retreatMap}))
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete")
+end
+mixedAttackerLoss("AD1")
+mixedAttackerLoss("AR")
+mixedAttackerLoss("AS")
+print("PASS mixed joined column and separate frontal attacker AD/AR/AS: two stack paths or all three real removals, one ZOI loss per stack, save/undo and cleanup")

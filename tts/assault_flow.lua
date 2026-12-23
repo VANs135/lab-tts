@@ -1549,9 +1549,20 @@ function M.presentGroupPlan(api,panel,player,spec)
         ids[g.id]=true
         local as,ds=verifyWholeStacks(g.attacker,"attacker"),verifyWholeStacks(g.defender,"defender")
         if not as or not ds or #ds~=1 then return fail("one defender stack, complete ordered stacks required",g.id) end
-        if #as>1 then for _,st in ipairs(as) do if #st>1 then return fail("multiple advancing stacks with a joined stack pending") end end end
         local def=ds[1][1]
         local special=def==d.result.defender and d.result.special_building==true
+        -- 16.2.7.2: complete joined column plus independent frontal
+        -- singles. A joined line needs a different combined-fire source
+        -- allocation; special-building joined attacks remain explicit.
+        if #as>1 then
+            local joined=0
+            for _,stack in ipairs(as) do if #stack>1 then
+                joined=joined+1
+                if special or joined>1 or board[stack[1]].formation~="column" then
+                    return fail("mixed advancing joined formation requires dedicated resolver")
+                end
+            end end
+        end
         if special and #ds[1]~=1 then return fail("joined special building defender requires dedicated resolver") end
         local dir
         for _,stack in ipairs(as) do
@@ -2299,6 +2310,12 @@ function M.presentMultiAdvance(api,panel,player,spec)
     if not staged then
         local count=0;for _ in pairs(stackMembers) do count=count+1 end
         if spec.sequence~=0 or #spec.order~=count or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("first confirm entry order only") end
+        -- The joined column enters first; any over-limit return therefore
+        -- displaces the latest separately entering singleton, not an
+        -- entire joined stack when only one counter must be displaced.
+        if count>1 then for top,members in pairs(stackMembers) do
+            if #members>1 and spec.order[1]~=top then return fail("joined column must enter before independent stacks") end
+        end end
         local seen={};origins={}
         for _,guid in ipairs(spec.order) do
             local stack=stackMembers[guid]
