@@ -27,7 +27,7 @@ local function target()
 end
 local function install(third,winningRider,bounceRider)
     local positions,units={[a]=h0,[b]=h2},{[a]=rider(),[b]=target()}
-    if winningRider then units[a].printed_melee=40 end
+    if winningRider then units[a].printed_melee=type(winningRider)=="number" and winningRider or 40 end
     if bounceRider then units[a].printed_movement=15 end
     if third then
         positions[c]=hc
@@ -321,6 +321,69 @@ local failedBounce=bounceBattle(failBounce,11)
 assert(failedBounce.result.rout_pending and LAB.cavalryChargeStatus(failBounce).stage=="bounce_rout_pending")
 assert(not LAB.presentCavalryFinish("Blue",{id=failBounce,marker_flipped=true,evidence="fictional marker premature"}).ok)
 print("PASS cavalry blank bounce actual 5 MP loss, locked morale, passed finish and failed rout gate")
+-- Actual AS/DS matrix cells with fictional strong/weak cavalry. The losing
+-- counter must physically leave the calibrated table before advancing or finish.
+local function surrenderBattle(code)
+    local id="charge-surrender-"..code
+    objects[a].position=world(h0);objects[b].position=world(h2)
+    ad,p=install(false,code=="AS" and 6 or 200)
+    start(id)
+    confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=3,
+        context_reviewed=true,evidence="fictional resistance",modifiers={}}))
+    local noLoss
+    for t=1,6 do for n=1,6 do
+        local die=t*10+n
+        local r=LAB.fire.resolve({firepower=24,defense=8,dice=die,table=combat})
+        if r.effects and r.effects.losses==0 then noLoss=die end
+    end end
+    assert(noLoss)
+    local shot=LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=noLoss,
+        context_reviewed=true,evidence="fictional frontal zero-loss fire",additional_dice_shift=0,map=map})
+    assert(shot.ok and shot.result.losses==0,shot.reason);confirm("Red",shot)
+    local hit=LAB.presentCavalryMelee("Blue",{id=id,dice=code=="AS" and 11 or 66,context_reviewed=true,
+        evidence="fictional verified surrender cell",target_direction="front",time_of_day="day",leader_modifier=0})
+    assert(hit.ok and hit.result.code==code,hit.reason or hit.result.code)
+    confirm("Blue",hit)
+    local loser=code=="AS" and a or b
+    local loserSide=code=="AS" and "Blue" or "Red"
+    local otherSide=code=="AS" and "Red" or "Blue"
+    local req={id=id,context_reviewed=true,evidence="fictional surrender",choices={},zones={},harassment_clear=true}
+    assert(not LAB.presentCavalryOutcome(otherSide,req).ok)
+    confirm(loserSide,LAB.presentCavalryOutcome(loserSide,req))
+    assert(ad.ruleUnits[loser].strength==0 and ad.positions[loser] and LAB.cavalryChargeStatus(id).stage=="surrender_removal")
+    local finish={id=id,marker_flipped=code=="DS",evidence="fictional actual closeout"}
+    assert(not LAB.presentCavalryFinish("Blue",finish).ok)
+    assert(not LAB.presentElimination(loserSide,loser).ok)
+    local original=ad.positions[loser]
+    objects[loser].position={x=-100000,z=-100000,y=1}
+    assert(not LAB.presentElimination(otherSide,loser).ok)
+    local removal=LAB.presentElimination(loserSide,loser)
+    confirm(loserSide,removal)
+    assert(ad.ruleUnits[loser].removed and ad.positions[loser]==nil)
+    assert(p:undoLast().ok and ad.positions[loser]==original and LAB.cavalryChargeStatus(id).stage=="surrender_removal")
+    objects[loser].position={x=-100000,z=-100000,y=1}
+    confirm(loserSide,removal)
+    if code=="DS" then
+        assert(LAB.cavalryChargeStatus(id).stage=="advance")
+        local advance={id=id,context_reviewed=true,evidence="fictional empty former target",zones={},charge_zone_clear=true,map=retreatMap}
+        confirm("Blue",LAB.presentCavalryAdvance("Blue",advance))
+        assert(ad.positions[a]==h2 and ad.ruleUnits[a].state=="disorder" and LAB.cavalryChargeStatus(id).stage=="regroup")
+        confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=id,context_reviewed=true,evidence="fictional declined regroup",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+    end
+    assert(LAB.cavalryChargeStatus(id).stage=="finish")
+    local bad={id=id,marker_flipped=not finish.marker_flipped,evidence=finish.evidence}
+    assert(not LAB.presentCavalryFinish("Blue",bad).ok)
+    confirm("Blue",LAB.presentCavalryFinish("Blue",finish))
+    assert(LAB.cavalryChargeStatus(id).stage=="complete" and not ad.ruleUnits[b].charge_targeted)
+    assert(LAB.presentCavalryFinish("Blue",finish).duplicate)
+    if code=="DS" then assert(ad.ruleUnits[a].readiness=="exhausted" and ad.ruleUnits[a].charge_flipped)
+    else assert(ad.ruleUnits[a].removed and not ad.ruleUnits[a].charge_flipped and not ad.ruleUnits[a].charge_active) end
+    assert(p:undoLast().ok and LAB.cavalryChargeStatus(id).stage=="finish")
+end
+surrenderBattle("AS")
+surrenderBattle("DS")
+print("PASS cavalry AS/DS actual table, own-side physical elimination, undo, DS no pursuit, survivor-only readiness")
+objects[a].position=world(h0);objects[b].position=world(h2)
 ad,p=install()
 local badId="charge-failed-resist";start(badId)
 req.id=badId;req.dice=11
