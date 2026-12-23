@@ -4,10 +4,21 @@
 --   kind = "choice" | "missing" | "done"
 -- 规则依据：11.1.4 违反堆叠上限、13.1.1 移动力消耗（越界提示差额，玩家可改动／取消／确认覆盖）；
 -- 14.0–14.2 LOS、13.1.8 行动权、剧本胜负均不约束；读档与幂等见架构文档「存档和纠错」。
+local ActionEngine = nil
 local M = {}
 
 local function fail(reason)
     return { ok = false, reason = reason }
+end
+
+-- 由外层注入统一动作状态机（独立运行时调用方注入；构建包由 build.py 注入）。
+function M.setActionEngine(engine)
+    ActionEngine = engine
+    return M
+end
+local function actionEngineOrFail()
+    if ActionEngine == nil then return nil, fail("action_engine_missing") end
+    return ActionEngine
 end
 
 local function nonEmpty(value)
@@ -504,6 +515,69 @@ end
 function M.finishScenario(state, spec)
     state.scenario = { ended = true, winner = spec and spec.winner or nil, auto = false }
     return { ok = true, ended = true, winner = state.scenario.winner, auto_victory = false }
+end
+
+-- 统一动作入口（架构 §4 / Issue #19）：供所有规则模块经同一状态机进入。
+-- 与上面的单步 action 记录兼容并存；新动作使用 actionSession。
+function M.newActionSession(state, hooks)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.newSession(state, hooks)
+end
+
+function M.registerAction(session, kind, hooks)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.register(session, kind, hooks)
+end
+
+function M.startAction(session, spec)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.start(session, spec)
+end
+
+function M.actionResult(session)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    if not session or not session.active then return session and session.last_result or nil end
+    return engine.result(session.active)
+end
+
+function M.resumeAction(session)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.resume(session)
+end
+
+function M.supplyAction(session, key, value)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.supply(session, key, value)
+end
+
+function M.chooseAction(session, optionId, by)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.choose(session, optionId, by)
+end
+
+function M.undoAction(session)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.undo(session)
+end
+
+function M.saveActionSession(session)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.save(session)
+end
+
+function M.loadActionSession(data, state, hooks)
+    local engine, err = actionEngineOrFail()
+    if not engine then return err end
+    return engine.load(data, state, hooks)
 end
 
 return M
