@@ -263,4 +263,22 @@ function M.recipeWithArtillery(api,panel,spec)
     end
     return {ok=true,spec=out}
 end
+-- Title table preparation for the ordinary assault bridge; the generic TTS
+-- layer consumes the normalized data without naming this title's tables.
+function M.assaultLookups(api,units)
+    local combat=M.combat(api.table("anxxx.fire_combat"))
+    local defense=M.defense(api.table("moscowa.fire_defense"))
+    if not combat.ok then return combat end
+    if not defense.ok then return defense end
+    local values,maxTarget={},0
+    for guid,unit in pairs(units) do
+        local v=M.fireValue(api.table("moscowa.fire_effect"),api.table("anxxx.fire_value"),unit)
+        if not v.ok then return v end
+        values[guid]=v
+        maxTarget=math.max(maxTarget,unit.strength)
+    end
+    local density=M.density(api.table("anxxx.fire_roll_mods"),maxTarget)
+    if not density.ok then return density end
+    return {ok=true,combat=combat,defense=defense,density=density,values=values}
+end
 return M

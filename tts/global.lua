@@ -432,6 +432,15 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultCheck(player,spec)
         return api.assaultFlow.presentCheck(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultFireRoll(player,spec)
+        return api.assaultFlow.presentFireRoll(api,api.panelRuntime,player,spec)
+    end
+    function api.presentAssaultFireExchange(player,spec)
+        return api.assaultFlow.presentExchange(api,api.panelRuntime,player,spec)
+    end
+    function api.presentAssaultMelee(player,spec)
+        return api.assaultFlow.presentMelee(api,api.panelRuntime,player,spec)
+    end
 
     function api.presentLeaveZoneMorale(player,spec)
         return api.reactionFlow.presentMorale(api.morale,api.panelRuntime,player,spec)

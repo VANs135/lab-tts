@@ -15,7 +15,9 @@ local objects={[a]={position=world(ha)},[b]={position=world(hb)},[e]={position=w
 local function unit(id,side,hex)
     return {id=id,arm="infantry",side=side,hex=hex,formation="column",facing="SE",
         points=4,strength=4,base=4,echelon="battalion",morale=33,state="good",remaining_mp=4,
-        assault_style="french",in_assault=false,assault_target=false}
+        assault_style="french",in_assault=false,assault_target=false,
+        fire_group=side=="FR" and "法国" or "俄国",fire_class=side=="FR" and "线列步兵、工兵" or "火枪兵",
+        printed_fire=8,printed_melee=8,first_fire_used=false}
 end
 local map={terrain=function()return "clear" end,
     crossing=function()return {known=true,side="SE",slope=0,river=0,stream=0,bridge=0,ferry=0}end}
@@ -83,6 +85,50 @@ assert(p:undoLast().ok)
 assert(LAB.assaultStatus(id).stage=="resistance")
 assert(labPanelClick("Red",res.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.assaultStatus(id).stage=="fire_exchange")
+-- Both players register their own rolls. Ordinary column printed 8 doubled
+-- by passed checks yields 16 firepower against the title column defense.
+local combat=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
+local defense=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense")).rows["infantry|column"].cells["Clear|front"].defense
+local oneLoss
+for i=1,6 do for j=1,6 do
+    local roll=i*10+j
+    local cell=LAB.fire.resolve({firepower=16,defense=defense,dice=roll,table=combat})
+    if cell.effects and cell.effects.losses==1 then oneLoss=roll end
+end end
+assert(oneLoss)
+local exchangeSpec={id=id,context_reviewed=true,evidence="fictional clear-ground ordinary assault, no additional fire shifts",
+    additional_dice_shift=0,map={terrain=function()return {terrain="Clear",sub=""}end}}
+assert(not LAB.presentAssaultFireExchange("Blue",exchangeSpec).ok)
+local attackRoll={id=id,role="attacker",fire=true,dice=oneLoss}
+local defendRoll={id=id,role="defender",fire=true,dice=oneLoss}
+assert(not LAB.presentAssaultFireRoll("Red",attackRoll).ok)
+local ra=LAB.presentAssaultFireRoll("Blue",attackRoll)
+assert(ra.ok,ra.reason)
+assert(labPanelClick("Blue",ra.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(not LAB.presentAssaultFireExchange("Blue",exchangeSpec).ok)
+local rb=LAB.presentAssaultFireRoll("Red",defendRoll)
+assert(rb.ok,rb.reason)
+assert(labPanelClick("Red",rb.action_id.."|option:apply","labBtn1").writeback.ok)
+local exchange=LAB.presentAssaultFireExchange("Blue",exchangeSpec)
+assert(exchange.ok,exchange.reason)
+assert(exchange.result.exchange.attacker_losses==1 and exchange.result.exchange.defender_losses==1)
+assert(exchange.result.casualty_morale_suppressed=="16.1.1 3b")
+assert(ad.ruleUnits[a].points==4 and ad.ruleUnits[b].points==4)
+assert(labPanelClick("Blue",exchange.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[a].points==3 and ad.ruleUnits[b].points==3)
+assert(LAB.assaultStatus(id).stage=="melee" and LAB.assaultStatus(id).melee_modifier==0)
+local meleeSpec={id=id,dice=44,context_reviewed=true,evidence="fictional ordinary commander modifier zero",commander_dice_modifier=0}
+assert(not LAB.presentAssaultMelee("Red",meleeSpec).ok)
+local melee=LAB.presentAssaultMelee("Blue",meleeSpec)
+assert(melee.ok,melee.reason)
+assert(melee.result.table_result.trace.attacker.total==6 and melee.result.table_result.trace.defender.total==6)
+assert(melee.result.table_result.trace.defense_shifts==2)
+assert(labPanelClick("Blue",melee.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.assaultStatus(id).stage=="apply_results")
+assert(p:undoLast().ok)
+assert(LAB.assaultStatus(id).stage=="melee")
+assert(labPanelClick("Blue",melee.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.assaultStatus(id).stage=="apply_results")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
@@ -96,4 +142,4 @@ local def=LAB.presentAssaultCheck("Red",request(failure,"resistance",11))
 assert(def.ok and not def.result.passed and def.result.suppressed)
 assert(labPanelClick("Red",def.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[b].state=="good" and LAB.assaultStatus(failure).stage=="fire_exchange")
-print("PASS actual assault declaration, nearest enemy distance, contact move, ordered checks, defensive shift, suppression, save/undo and explicit next stage")
+print("PASS actual assault declaration and checks, simultaneous doubled title fire, damage before melee, printed melee not scaled twice, defense shift, suppression and pending outcome")
