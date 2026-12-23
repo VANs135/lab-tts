@@ -473,9 +473,9 @@ if variant=="defender-join" then
     positions[groupDef]=origin;units[groupDef]=unit(groupDef,"RU",origin);units[groupDef].facing="W"
     units[groupDef].strength=2;units[groupDef].points=2;units[groupDef].base=2
     multiObjects[groupDef]={position=world(origin)}
-elseif variant=="groups" or variant=="groups-flank" or variant=="groups-rear" then
+elseif variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or variant=="groups-terrain" then
     z.facing=variant=="groups-rear" and {edge="E",front={"NE","E","SE"}} or {edge="NE",front={"NW","NE","E"}}
-    local origin=LAB.coords.neighbor(groupContact,variant=="groups" and "NW" or "W",grid)
+    local origin=LAB.coords.neighbor(groupContact,(variant=="groups" or variant=="groups-terrain") and "NW" or "W",grid)
     positions[groupDef]=origin;units[groupDef]=unit(groupDef,"RU",origin);units[groupDef].facing="SE"
     if variant=="groups-flank" then
         units[groupDef].formation="line";units[groupDef].facing={edges={"NE","E"},front={"NE","E"},flank={"NW","SE"},rear={"W","SW"}}
@@ -553,6 +553,11 @@ if (variant=="join" or variant=="join-line") then
             crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==reserveContact and "Forest" or "Clear",sub=""}end}
         reserveReq.map=invalidMap
         assert(not LAB.presentAssaultReserveCommit("Blue",reserveReq).ok and ad.positions[uz]==reserveOrigin)
+        local expensive={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,
+            crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==reserveContact and "Brush" or "Clear",sub=""}end}
+        reserveReq.map=expensive
+        local costly=LAB.presentAssaultReserveCommit("Blue",reserveReq)
+        assert(not costly.ok and costly.reason=="reserve rule unresolved" and ad.positions[uz]==reserveOrigin,costly.reason or "legal terrain but half-MP exceeded")
         reserveReq.map=retreatMap
     end
     local join=LAB.presentAssaultReserveCommit("Blue",reserveReq)
@@ -568,10 +573,11 @@ if more then
         and #done.result.failed==((more=="pass" or more=="three") and 0 or 1) and not done.result.declined,done.reason)
     confirm("Blue",done)
 end
-if variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or variant=="defender-join" then
+if variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or variant=="groups-terrain" or variant=="defender-join" then
     local rq={id=ma,guid=groupDef,role="defender",dice=66,context_reviewed=true,
         evidence="fictional defender reserve",charge_zone_clear=true,path={groupContact},zones={},modifiers={},map=retreatMap}
     if variant=="defender-join" then rq.stack_order_reviewed=true;rq.stack_evidence="fictional defender original top and reserve bottom" end
+    if variant=="groups-terrain" then rq.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==groupContact and "Orchard" or "Clear",sub=""}end} end
     local joined=LAB.presentAssaultReserveCommit("Red",rq)
     assert(joined.ok,joined.reason);confirm("Red",joined)
     assert(ad.positions[groupDef]==groupContact and LAB.assaultStatus(ma).stage=="round2_multi_unit_pending")
@@ -1127,7 +1133,9 @@ local function directionalRounds(variant,failAttack)
         defend.rolls.second={fire=false}
     end
     confirm("Red",LAB.presentAssaultMultiFireRoll("Red",defend))
-    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional simultaneous group shots",map=retreatMap})
+    local firingMap=retreatMap
+    if variant=="groups-terrain" then local hex=ad.positions[w];firingMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,terrain=function(h)return {terrain=h==hex and "Orchard" or "Clear",sub=""}end} end
+    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional simultaneous group shots",map=firingMap})
     assert(ex.ok,ex.reason)
     assert(#ex.result.exchange.results==(direction=="front" and 4 or 3))
     if failAttack then assert(ex.result.disorder_defense_basis and ex.result.exchange.results[1].resolution.firepower==4) end
@@ -1173,6 +1181,7 @@ local function directionalRounds(variant,failAttack)
 end
 directionalRounds("groups-flank",false)
 directionalRounds("groups-rear",false)
+directionalRounds("groups-terrain",false)
 directionalRounds("groups",true)
 print("PASS flank/rear actual group facing/fire and exact melee multipliers; worked AD2 disorder rout before DD1, winner only advances")
 local dm="joined-defender-stack-momentum"
