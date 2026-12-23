@@ -509,6 +509,55 @@ assert(LAB.assaultStatus(ma).stage=="cleanup")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ma}))
 assert(LAB.assaultStatus(ma).stage=="complete" and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uy].assault_target)
 print("PASS actual attacker reserve and full second round two frontal attackers vs one defender, combined 32 fire, odds not fire-fight, blank cleanup")
+-- Undo the second-round closeout to replay a different fictional table cell
+-- as a separate test. Two losing stacks leave different ZOI hexes; each
+-- must take its own 10.5 loss and neither may be omitted or jointly pooled.
+assert(p:undoLast().ok and LAB.assaultStatus(ma).stage=="cleanup")
+assert(p:undoLast().ok and LAB.assaultStatus(ma).stage=="apply_results")
+assert(p:undoLast().ok and LAB.assaultStatus(ma).stage=="melee")
+local adDie
+for t=1,6 do for o=1,6 do
+    local dice=t*10+o
+    local result=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},secondGroup,{dice=dice,dice_modifier=LAB.assaultStatus(ma).melee_modifier,defense_shifts=0})
+    if type(result.code)=="string" and result.code:match("^AD[1-9]%d*$") then adDie=dice end
+end end
+assert(adDie)
+local lost=LAB.presentAssaultMultiMelee("Blue",{id=ma,dice=adDie,context_reviewed=true,evidence="fictional actual AD",commander_dice_modifier=0})
+assert(lost.ok and lost.result.code:match("^AD[1-9]%d*$"),lost.reason);confirm("Blue",lost)
+local beforeX,beforeZ=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength
+local retreat={id=ma,context_reviewed=true,evidence="fictional complete retreat routes",harassment_clear=true,map=retreatMap,
+    choices={[ux]={},[uz]={}},zones={{unit={id=uy},side="RU",arm="infantry",hex=firstContact},
+        {unit={id=uy},side="RU",arm="infantry",hex=reserveContact}}}
+assert(not LAB.presentAssaultMultiRetreat("Red",retreat).ok)
+assert(not LAB.presentAssaultResult("Blue",{id=ma,round=2,context_reviewed=true,evidence="fictional bypass"}).ok)
+local routed=LAB.presentAssaultMultiRetreat("Blue",retreat)
+for _=1,12 do
+    if routed.ok then break end
+    assert(routed.detail and routed.detail.guid and routed.detail.options and #routed.detail.options>0,routed.reason)
+    local guid=routed.detail.guid
+    local choices={}
+    for i=2,#routed.detail.path do choices[#choices+1]=routed.detail.path[i] end
+    local preferred=LAB.coords.neighbor(routed.detail.path[#routed.detail.path],guid==ux and "NW" or "W",grid)
+    local chosen=routed.detail.options[1].next_hex
+    for _,option in ipairs(routed.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+    choices[#choices+1]=chosen;retreat.choices[guid]=choices
+    routed=LAB.presentAssaultMultiRetreat("Blue",retreat)
+end
+assert(routed.ok,routed.reason)
+assert(routed.result.paths[ux].retreat_loss==1 and routed.result.paths[uz].retreat_loss==1)
+assert(ad.positions[ux]==firstContact and ad.positions[uz]==reserveContact)
+confirm("Blue",routed)
+assert(ad.positions[ux]==routed.result.paths[ux].final_hex and ad.positions[uz]==routed.result.paths[uz].final_hex)
+assert(ad.ruleUnits[ux].strength==beforeX-1 and ad.ruleUnits[uz].strength==beforeZ-1)
+assert(ad.ruleUnits[ux].state=="disorder" and ad.ruleUnits[uz].state=="disorder")
+assert(ad.positions[uy]==targetHex and LAB.assaultStatus(ma).stage=="cleanup")
+assert(LAB.presentAssaultMultiRetreat("Blue",retreat).duplicate)
+assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==reserveContact)
+confirm("Blue",routed)
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ma}))
+assert(LAB.assaultStatus(ma).stage=="complete" and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uy].assault_target)
+print("PASS multi-round actual AD, independent paths and 10.5 losses, both placements, duplicate/undo and cleanup")
+
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
