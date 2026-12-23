@@ -25,10 +25,11 @@ local function context()
     return {map=map,chart={costs={infantry={clear=2}}},zones={},enemy_combat_hexes={},
         stacking={existing_units={},chart={terrains={clear={max_points=6}}}}}
 end
+local failPlace
 local function install()
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=ha,[b]=hb,[e]=he},
         ruleUnits={[a]=unit(a,"FR",ha),[b]=unit(b,"RU",hb),[e]=unit(e,"RU",he)},moveContext=context,validateObjects=false,
-        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)if guid==failPlace then return false end objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
         applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
         show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
@@ -117,7 +118,15 @@ assert(ad.ruleUnits[a].points==4 and ad.ruleUnits[b].points==4)
 assert(labPanelClick("Blue",exchange.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[a].points==3 and ad.ruleUnits[b].points==3)
 assert(LAB.assaultStatus(id).stage=="melee" and LAB.assaultStatus(id).melee_modifier==0)
-local meleeSpec={id=id,dice=44,context_reviewed=true,evidence="fictional ordinary commander modifier zero",commander_dice_modifier=0}
+local group=p.ruleReceipts[exchange.action_id].result.exchange.melee_groups[1]
+local retreatDie
+for tens=1,6 do for ones=1,6 do
+    local die=tens*10+ones
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=die,dice_modifier=0,defense_shifts=2})
+    if r.status=="ok" and type(r.code)=="string" and r.code:match("^AD[1-9]%d*$") then retreatDie=die end
+end end
+assert(retreatDie,"proofread table must include an attacker flinch")
+local meleeSpec={id=id,dice=retreatDie,context_reviewed=true,evidence="fictional ordinary commander modifier zero",commander_dice_modifier=0}
 assert(not LAB.presentAssaultMelee("Red",meleeSpec).ok)
 local melee=LAB.presentAssaultMelee("Blue",meleeSpec)
 assert(melee.ok,melee.reason)
@@ -129,6 +138,53 @@ assert(p:undoLast().ok)
 assert(LAB.assaultStatus(id).stage=="melee")
 assert(labPanelClick("Blue",melee.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.assaultStatus(id).stage=="apply_results")
+-- Retreat choices really come from the move core, not a hard-coded path.
+local retreatMap={
+    sides={"E","SE","SW","W","NW","NE"},
+    neighbour=function(h,s)return LAB.coords.neighbor(h,s,grid)end,
+    exists=function(h)local c,r=LAB.coords.parseHex(h);return c and LAB.coords.inGrid(c,r,grid)end,
+    terrain=function()return {terrain="Clear",sub=""}end,
+    crossing=function(from,to)
+        for _,s in ipairs({"E","SE","SW","W","NW","NE"})do
+            if LAB.coords.neighbor(from,s,grid)==to then return {known=true,side=s,slope=0,river=0,stream=0,bridge=0,ferry=0}end
+        end
+        return {known=false}
+    end
+}
+local retreatSpec={id=id,context_reviewed=true,evidence="fictional ordinary valid edges and complete enemy influence list",
+    choices={},zones={{unit={id=b},side="RU",hex=contact,arm="infantry"}},harassment_clear=true,map=retreatMap}
+assert(not LAB.presentAssaultResult("Red",retreatSpec).ok)
+local result=LAB.presentAssaultResult("Blue",retreatSpec)
+for _=1,8 do
+    if result.ok then break end
+    assert(result.detail and result.detail.options and #result.detail.options>0,result.reason)
+    local choices={}
+    for i=2,#result.detail.path do choices[#choices+1]=result.detail.path[i] end
+    choices[#choices+1]=result.detail.options[1].next_hex -- arbitrary legal choice in fiction test
+    retreatSpec.choices=choices
+    result=LAB.presentAssaultResult("Blue",retreatSpec)
+end
+assert(result.ok,result.reason)
+assert(result.result.path.retreat_loss==1)
+assert(ad.positions[a]==contact and ad.ruleUnits[a].points==3)
+local retreatClick=result.action_id.."|option:apply"
+failPlace=a
+local partial=labPanelClick("Blue",retreatClick,"labBtn1")
+assert(partial.ok and partial.retry and not partial.writeback.ok)
+assert(ad.positions[a]==contact and ad.ruleUnits[a].points==3)
+failPlace=nil
+assert(p:retryWriteback().ok)
+local destination=result.result.path.final_hex
+assert(ad.positions[a]==destination and ad.ruleUnits[a].hex==destination)
+assert(ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].points==2)
+assert(LAB.assaultStatus(id).stage=="cleanup")
+assert(p:undoLast().ok)
+assert(ad.positions[a]==contact and ad.ruleUnits[a].points==3)
+assert(labPanelClick("Blue",retreatClick,"labBtn1").writeback.ok)
+local closed=LAB.presentAssaultCleanup("Blue",{id=id})
+assert(closed.ok,closed.reason)
+assert(labPanelClick("Blue",closed.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[a].in_assault and not ad.ruleUnits[b].assault_target)
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
