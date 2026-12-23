@@ -90,7 +90,8 @@ class TtsLayerTest(unittest.TestCase):
         ):
             self.assertIn(needle, lua)
         self.assertNotIn("dofile(", lua)
-        self.assertNotIn('LAB.onGlobalEvent("onObjectDrop"', lua)
+        self.assertIn('LAB.onGlobalEvent("onObjectPickUp"', lua)
+        self.assertIn('LAB.onGlobalEvent("onObjectDrop"', lua)
         self.assertIn(
             'function onSave()\n'
             '    local result = nil\n'

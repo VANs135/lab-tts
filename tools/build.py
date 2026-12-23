@@ -339,8 +339,8 @@ def _callback_blocks():
         blocks.append("\n".join(lines + ["end"]))
     # TTS API spellings used by older saves and by the adapter's short names.
     aliases = [
-        ("onObjectPickUp", "player_color, object", "onObjectPickedUp"),
-        ("onObjectDrop", "player_color, object", "onObjectDropped"),
+        ("onObjectPickUp", "player_color, object", "onObjectPickUp"),
+        ("onObjectDrop", "player_color, object", "onObjectDrop"),
     ]
     for event, args, forwarded in aliases:
         blocks.append("\n".join([

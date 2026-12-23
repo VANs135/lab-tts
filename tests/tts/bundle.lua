@@ -14,12 +14,17 @@ local pick, drop = 0, 0
 LAB.onEvent("onObjectPickUp", function(color, object)
     assert(color == "Blue" and object == "synthetic")
     pick = pick + 1
+    return 'picked'
 end)
 LAB.onEvent("onObjectDrop", function(color, object)
     assert(color == "Blue" and object == "synthetic")
     drop = drop + 1
+    return 'dropped'
 end)
-onObjectPickUp("Blue", "synthetic")
-onObjectDrop("Blue", "synthetic")
-assert(pick == 1 and drop == 1, "documented Global callbacks must forward once")
+assert(type(LAB.handlers.onObjectPickedUp) == "function", "pickup alias not registered")
+assert(type(LAB.handlers.onObjectDropped) == "function", "drop alias not registered")
+local a = onObjectPickUp("Blue", "synthetic")
+local b = onObjectDrop("Blue", "synthetic")
+assert(a == "picked" and b == "dropped", "callback results: " .. tostring(a) .. "/" .. tostring(b))
+assert(pick == 1 and drop == 1, "documented Global callbacks must forward once: " .. pick .. "/" .. drop)
 print("PASS: generated LAB bundle loads, keeps main rule APIs, packages scenario registry and forwards documented callbacks")

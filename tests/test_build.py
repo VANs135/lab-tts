@@ -86,7 +86,8 @@ class BuildTest(unittest.TestCase):
             "labPrev_onObjectDropped",
         ):
             self.assertIn(needle, lua)
-        self.assertNotIn('LAB.onGlobalEvent("onObjectDrop"', lua)
+        self.assertIn('LAB.onGlobalEvent("onObjectPickUp"', lua)
+        self.assertIn('LAB.onGlobalEvent("onObjectDrop"', lua)
         self.assertIn(
             'function onSave()\n'
             '    local result = nil\n'
