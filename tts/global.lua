@@ -239,6 +239,10 @@ return function(dice, night, policy, tts, bundle)
     end
 
     -- Keep title-specific scenario setup separate from the common registry.
+    function api.titleMoveContext(step, unit, opts)
+        assert(api.title_movement, "title movement module not bundled")
+        return api.title_movement.context(api, step, unit, opts)
+    end
     function api.newTitleMap(review)
         assert(api.title_map, "title map module not bundled")
         return api.title_map.fromBundle(api, review)

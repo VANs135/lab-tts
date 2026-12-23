@@ -10,7 +10,8 @@
     "pending": "bindings/pending.lua",
     "title_assault": "rules/assault.lua",
     "title_scenarios": "scenarios/init.lua",
-    "title_map": "map/index.lua"
+    "title_map": "map/index.lua",
+    "title_movement": "rules/movement.lua"
   },
   "data": [
     {

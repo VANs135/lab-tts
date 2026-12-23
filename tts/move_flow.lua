@@ -18,6 +18,7 @@ function M.prepare(move,step,unit,context)
     if arm~="infantry" and arm~="artillery" and arm~="leader" and arm~="general" then
         return fail("missing","single_unit_non_cavalry_move_only")
     end
+    if type(context)=="table" and context.ok==false then return fail(context.kind or "missing",context.reason) end
     if type(context)~="table" or type(context.zones)~="table" or type(context.enemy_combat_hexes)~="table"
         or type(context.stacking)~="table" or type(context.stacking.existing_units)~="table"
         or type(context.stacking.chart)~="table" then
