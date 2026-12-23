@@ -138,6 +138,20 @@ function M.declare(api,panel,player,spec)
 end
 local multiAdvanceProgress
 local function groupAdvancePrefix(groupId)return "group-advance-"..#groupId..":"..groupId.."-" end
+local function verifiedPendingInterruption(panel,id,guid,st)
+    if not st or not (st.strength==0 or st.state=="pgd") then return false end
+    for proposalId,proposal in pairs(panel.ruleReceipts) do
+        if proposal.kind=="assault_advance_proposal" and proposal.used~=true and proposal.request and proposal.request.id==id
+            and proposal.request.sequence~=nil and proposal.guid==guid then
+            for _,rec in pairs(panel.ruleReceipts) do
+                if rec.special_proposal_id==proposalId and rec.used~=true and rec.postExpected
+                    and ((st.strength==0 and rec.kind=="opportunity_shot") or (st.state=="pgd" and rec.kind=="opportunity_casualty_morale"))
+                    and equal(rec.postExpected[guid],st) and panel.adapter.positions[guid]==st.hex then return true end
+            end
+        end
+    end
+    return false
+end
 local function declaration(panel,id)
     local d=panel.ruleReceipts[key(id,"declare")]
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
@@ -159,6 +173,7 @@ local function declaration(panel,id)
             local p=multiAdvanceProgress(panel,id,groupAdvancePrefix(g.id))
             if p then
                 for _,guid in ipairs(g.attacker) do groupAdvancing[guid]=true end
+                for guid,kind in pairs(p.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true else groupRouted[guid]=true end end
                 if p.progress.defender_eliminated then groupSurrendered[g.defender[1]]=true;groupMomentumRemoved[g.defender[1]]=true end
             end
         end
@@ -166,7 +181,9 @@ local function declaration(panel,id)
     local advance=multiAdvanceProgress(panel,id)
     local momentumRemoval=advance and advance.progress and advance.progress.defender_eliminated
     if momentumRemoval then surrendered=d.result.defender end
+    if advance then for guid,kind in pairs(advance.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true else groupRouted[guid]=true end end end
     local function valid(guid,st,flag)
+        if flag=="in_assault" and verifiedPendingInterruption(panel,id,guid,st) then return true end
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
             local position=st and (assaultBound(panel,id,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
             return st and st.strength==0 and st.points==0 and st[flag]==false
@@ -255,13 +272,15 @@ multiAdvanceProgress=function(panel,id,prefix)
     local latest=plan
     local nextSeq=1
     local momentumRemoval
+    local interruptions={}
     while panel.ruleReceipts[key(id,prefix.."step-"..nextSeq)] do
         latest=panel.ruleReceipts[key(id,prefix.."step-"..nextSeq)]
         if latest.result.progress.defender_eliminated and not momentumRemoval then momentumRemoval=latest end
+        for guid,kind in pairs(latest.result.progress.interrupted or {}) do if not interruptions[guid] then interruptions[guid]={kind=kind,receipt=latest} end end
         nextSeq=nextSeq+1
         if nextSeq>30 then return nil end
     end
-    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress),momentum_removal=momentumRemoval}
+    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress),momentum_removal=momentumRemoval,interruptions=interruptions}
 end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
@@ -310,9 +329,22 @@ function M.status(api,panel,id)
             if not progress or not equal(staged.plan.result.participants,participants) then return fail("multi-advance participants changed") end
             local nextId=key(id,"multi-advance-step-"..staged.next_sequence).."-proposal"
             local pending=panel.ruleReceipts[nextId]
+            local pendingRemoval={}
             if not pending then
                 local now=positionSnapshot(panel)
                 local expected=copy(staged.latest.postExpected)
+                for guid,interrupted in pairs(staged.interruptions or {}) do
+                    if interrupted.kind=="eliminated" then
+                        local st=panel:unitState(guid)
+                        if not st or st.strength~=0 then return fail("interrupted counter strength changed",guid) end
+                        if st.removed then
+                            local removal=panel.ruleReceipts["eliminate-"..guid]
+                            if not removal or removal.kind~="elimination" or not equal(removal.expected[guid],interrupted.receipt.postExpected[guid])
+                                or not equal(removal.postExpected[guid],st) then return fail("interrupted physical removal not verified",guid) end
+                            expected[guid]=nil
+                        else pendingRemoval[#pendingRemoval+1]=guid end
+                    end
+                end
                 if progress.defender_eliminated and b.removed then
                     local removal=panel.ruleReceipts["eliminate-"..d.result.defender]
                     -- If the last progress receipt was recorded after removal,
@@ -330,8 +362,11 @@ function M.status(api,panel,id)
             elseif pending.used or pending.kind~="assault_advance_proposal" then return fail("multi-advance proposal invalid") end
             for _,guid in ipairs(participants.attacker) do
                 local st=panel:unitState(guid)
-                if not st or st.side~=a.side or st.in_assault~=true then return fail("multi-advance attacker changed",guid) end
+                local interrupted=progress.interrupted and progress.interrupted[guid]
+                if not st or st.side~=a.side or (interrupted=="eliminated" and (st.strength~=0 or st.in_assault~=false))
+                    or (interrupted~="eliminated" and st.in_assault~=true) then return fail("multi-advance attacker changed",guid) end
             end
+            if #pendingRemoval>0 then table.sort(pendingRemoval);return {ok=true,assault_id=id,round=2,stage="surrender_removal",guid=pendingRemoval[1],guids=pendingRemoval,multi_unit=true,participants=copy(participants)} end
             return {ok=true,assault_id=id,round=2,stage=progress.complete and "cleanup" or "multi_advance_pending",
                 multi_unit=true,participants=copy(participants),target_hex=d.result.target_hex,
                 next_sequence=staged.next_sequence,advance_progress=progress}
@@ -380,9 +415,14 @@ function M.status(api,panel,id)
                 if p then
                     latest=p.latest
                     if p.momentum_removal then advRemovals[g.defender[1]]=p.momentum_removal end
+                    for guid,interrupted in pairs(p.interruptions or {}) do if interrupted.kind=="eliminated" then advRemovals[guid]=interrupted.receipt end end
                 end
                 local target=panel:unitState(g.defender[1])
-                if not p or not p.progress.complete or (p.progress.defender_eliminated and not target.removed) then
+                local pendingAttackerRemoval=false
+                if p then for guid,interrupted in pairs(p.interruptions or {}) do
+                    local st=panel:unitState(guid);if interrupted.kind=="eliminated" and st and not st.removed then pendingAttackerRemoval=true end
+                end end
+                if not p or not p.progress.complete or pendingAttackerRemoval or (p.progress.defender_eliminated and not target.removed) then
                     currentGroup=gid;currentProgress=p;break
                 end
             end
@@ -2090,7 +2130,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local prefix=spec.group_id and groupAdvancePrefix(spec.group_id) or "multi-advance-"
     local id=key(spec.id,prefix..(spec.sequence==0 and "plan" or "step-"..spec.sequence))
     local request={id=spec.id,sequence=spec.sequence,group_id=spec.group_id,context_reviewed=true,evidence=spec.evidence,order=copy(spec.order),
-        zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path),momentum_facing=copy(spec.momentum_facing)}
+        zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path),momentum_facing=copy(spec.momentum_facing),
+        interruption=spec.interruption,interruption_choices=copy(spec.interruption_choices),interruption_zones=copy(spec.interruption_zones),harassment_clear=spec.harassment_clear}
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or not status.multi_unit then return fail("multi-advance not pending",status) end
@@ -2266,7 +2307,63 @@ function M.presentMultiAdvance(api,panel,player,spec)
             end
             return nil
         end
-        if progress.entered<#spec.order then
+        if spec.interruption==true then
+            -- Resolve only the actual already-locked #91 reaction on this
+            -- stage. A normal failed morale from disorder is PGD; never
+            -- continue a canceled movement or reuse its consumed dice.
+            local proposalId=id.."-proposal"
+            local record=panel.ruleReceipts[proposalId]
+            if not record or record.kind~="assault_advance_proposal" or record.used or not record.result then return fail("confirmed interruption proposal required") end
+            local guid=record.guid;local st=expected[guid]
+            if not st or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end
+            local res=api.reactionFlow.receipt(panel,{actionId=proposalId,step=1,guid=guid,from=record.result.from,to=record.result.to,side=a.side},
+                {opportunity=record.result.opportunity,morale_checks={},special={proposal_id=proposalId,record=record}})
+            if not res.ok then return res end
+            if st.strength~=0 and st.state~="pgd" then return fail("opportunity did not interrupt this advance") end
+            progress.interrupted=progress.interrupted or {}
+            if progress.interrupted[guid] then return fail("attacker interruption already resolved") end
+            consumed=copy(res.ids or {})
+            if st.strength==0 then
+                patches[#patches+1]={guid=guid,strength=0,in_assault=false}
+                progress.interrupted[guid]="eliminated"
+            else
+                if not list(spec.interruption_choices) or not list(spec.interruption_zones) or spec.harassment_clear~=true then return fail("actual PGD retreat choices and reviewed influence required") end
+                local printed=st.printed_movement or st.printed_mp
+                if type(printed)~="number" or printed<=0 or (st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp) then return fail("verified printed movement required") end
+                local allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
+                if allowance.status~="ok" then return fail("PGD allowance missing") end
+                local enemies={}
+                for other,u in pairs(expected) do
+                    local arm=u.arm or u.kind
+                    if u.side~=st.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and type(u.strength)=="number" and u.strength>0 then
+                        enemies[#enemies+1]={id=other,hex=u.hex,kind=arm}
+                    end
+                end
+                local rz=zonesFor(panel,st,spec.interruption_zones);if not rz then return fail("PGD influence source invalid") end
+                local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
+                local mover=copy(st);mover.formation="pgd";mover.facing={all_around=true}
+                local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+                local route=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=st.hex,mode="rout",use_all_mp=true,
+                    remaining_mp=allowance.allowance,choices=spec.interruption_choices,zones=rz,enemies=enemies,through_friendly={},distance=distance})
+                if route.status~="ok" then return fail(route.reason,route) end
+                if route.removed or route.retreat_loss>=st.strength or route.remaining_mp~=0 then return fail("interrupted special PGD removal/cover requires dedicated resolver",route) end
+                for index,choice in ipairs(spec.interruption_choices) do if route.path[index+1]~=choice then return fail("PGD path not verified",route) end end
+                for index=2,#route.path do
+                    for other,u in pairs(expected) do if other~=guid and u.hex==route.path[index] then return fail("PGD occupied hex requires stack resolver",route.path[index]) end end
+                    local nearest
+                    for _,enemy in ipairs(enemies) do local n=distance(route.path[index],enemy.hex);if not n then return fail("PGD distance missing") end;nearest=not nearest and n or math.min(nearest,n) end
+                    if not nearest or nearest>=15 then return fail("interrupted PGD cover route pending",route) end
+                end
+                local allocation=api.casualty.allocate({event=id,cause="involuntary_move",losses=route.retreat_loss,
+                    stack={{id=guid,kind="infantry",strength=st.strength,base=st.base,echelon=st.echelon,morale=st.morale}}})
+                if allocation.status~="ok" or allocation.applied~=route.retreat_loss then return fail("PGD casualty allocation unresolved") end
+                patches[#patches+1]={guid=guid,hex=route.final_hex,strength=st.strength-route.retreat_loss,state="pgd",formation="pgd",facing={all_around=true},remaining_mp=0}
+                moves[guid]={from=st.hex,to=route.final_hex};progress.interrupted[guid]="pgd"
+                progress.interruption_paths=progress.interruption_paths or {};progress.interruption_paths[guid]=route
+            end
+            if record.result.advance_kind=="entry" then progress.entered=progress.entered+1 end
+            label="落实机会射击中断，取消本攻堆推进"
+        elseif progress.entered<#spec.order then
             if spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("complete initial entries before momentum") end
             local guid=spec.order[progress.entered+1]
             local stop=move(stackMembers[guid],origins[guid],target,"entry");if stop then return stop end
@@ -2274,7 +2371,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             label="落实攻堆进入原守方格"
         else
             local retained={}
-            for _,guid in ipairs(spec.order) do if not progress.displaced[guid] then retained[#retained+1]=guid end end
+            for _,guid in ipairs(spec.order) do if not progress.displaced[guid] and not (progress.interrupted and progress.interrupted[guid]) then retained[#retained+1]=guid end end
             local units,retainedMembers={},{}
             for _,top in ipairs(retained) do
                 for _,guid in ipairs(stackMembers[top]) do
@@ -2284,7 +2381,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
             end
             local legal,why=verifyStack(units,progress.current)
             if legal==nil then return fail("retained stack not verified",why) end
-            if not legal then
+            if #retained==0 then progress.complete=true;label="所有攻堆已中断，不再推进"
+            elseif not legal then
                 if #retained<2 or progress.momentum_steps>0 or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("stack capacity requires prior displacement",why) end
                 local guid=retained[#retained]
                 if #unitsAt(origins[guid])>0 then return fail("displacement origin occupied; dedicated resolver pending",guid) end
@@ -2422,10 +2520,12 @@ function M.presentCleanup(api,panel,player,spec)
                 local st=panel:unitState(guid)
                 local outcome=panel.ruleReceipts[roundKey(spec.id,"outcome",2)]
                 local result=outcome and outcome.result or {}
-                if result.surrender_guids and result.surrender_guids[guid] then
+                local staged=multiAdvanceProgress(panel,spec.id)
+                local interrupted=staged and staged.progress.interrupted and staged.progress.interrupted[guid]
+                if result.surrender_guids and result.surrender_guids[guid] or interrupted=="eliminated" then
                     if not st or not st.removed or st.strength~=0 then return fail("multi-round surrendered stack not removed",guid) end
                 else
-                    local routed=result.routed_guids and result.routed_guids[guid]
+                    local routed=result.routed_guids and result.routed_guids[guid] or interrupted=="pgd"
                     local valid=ordinary(st) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0)
                     local staged=multiAdvanceProgress(panel,spec.id)
                     local positioned=staged and staged.progress.complete and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st)
