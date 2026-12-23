@@ -302,6 +302,21 @@ function M.status(api,panel,id)
         -- Never fall back to the single-counter advance or cleanup.
         return {ok=true,assault_id=id,round=2,stage="multi_advance_pending",multi_unit=true,participants=copy(participants),target_hex=d.result.target_hex}
     end
+    local grouped=panel.ruleReceipts[key(id,"group-plan")]
+    if grouped then
+        local checkD=panel.ruleReceipts[roundKey(id,"resistance",2)]
+        local checkA=panel.ruleReceipts[roundKey(id,"approach",2)]
+        local exchange=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
+        local melee=panel.ruleReceipts[roundKey(id,"melee",2)]
+        local outcome=panel.ruleReceipts[roundKey(id,"outcome",2)]
+        local latest=outcome or melee or exchange or checkA or checkD or grouped
+        local now=positionSnapshot(panel)
+        if not now or not equal(now,latest.postExpected) then return fail("grouped assault board changed") end
+        local stage=not checkD and "resistance" or not checkA and "approach" or not exchange and "fire_exchange" or not melee and "melee"
+            or outcome and "cleanup" or melee.result.all_blank and "apply_results" or "round2_group_results_pending"
+        return {ok=true,assault_id=id,round=2,stage=stage,multi_unit=true,multi_group=true,use_fire_fight=false,
+            groups=copy(grouped.result.groups),participants=copy(grouped.result.participants)}
+    end
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
     local attackAttempts=reserveAttempts(panel,id,"attacker")
@@ -1197,12 +1212,90 @@ end
 -- 16.2.7.2/16.1.1 round two, ordinary mutually frontal group.
 -- Each stack checks independently, each source's actual fire value is
 -- frozen, and combined offensive fire receives one die, not two.
+-- 16.1.1 step 5d / 16.2.7: all committed participants are assigned
+-- exactly once to legal groups. More than one attacking stack may attack
+-- one defender, never a multi-vs-multi roll. This entry supports distinct
+-- ordinary single-counter hexes; cohex, multihex, and special formations
+-- remain explicit pending rather than silently losing counters.
+function M.presentGroupPlan(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.groups) or #spec.groups<2 then return fail("reviewed separate melee group choices required") end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong group planning player") end
+    local id=key(spec.id,"group-plan")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,groups=copy(spec.groups)}
+    local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
+    local status=M.status(api,panel,spec.id)
+    if not status.ok or status.stage~="round2_multi_unit_pending" then return fail("separate round-two groups not pending",status) end
+    local participants={attacker={d.result.attacker},defender={d.result.defender}}
+    for _,role in ipairs({"attacker","defender"}) do
+        local receipt=panel.ruleReceipts[key(spec.id,"reserves-"..role)]
+        if not receipt then return fail("both reserve choices must be complete") end
+        for _,u in ipairs(receipt.result.committed or {}) do participants[role][#participants[role]+1]=u.id end
+    end
+    local board=positionSnapshot(panel);if not board then return fail("group board missing") end
+    local wanted,occupied={},{}
+    for _,role in ipairs({"attacker","defender"}) do
+        for _,guid in ipairs(participants[role]) do
+            local st=board[guid]
+            if wanted[guid] or not ordinary(st) or st.state~="good" or not bound(panel,guid,st) or occupied[st.hex]
+                or st.side~=(role=="attacker" and a.side or b.side)
+                or st[role=="attacker" and "in_assault" or "assault_target"]~=true then return fail("invalid distinct group participant",guid) end
+            wanted[guid]=role;occupied[st.hex]=guid
+        end
+    end
+    local function relation(from,to)
+        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if panel.adapter.coords.neighbor(from.hex,dir,panel.adapter.grid)==to.hex then return api.move.edgeRelation(from.facing,dir) end
+        end
+    end
+    local seen,ids,groups,directions={},{},{},{}
+    for _,g in ipairs(spec.groups) do
+        if type(g)~="table" or not token(g.id) or ids[g.id] or not list(g.attacker) or #g.attacker<1
+            or not list(g.defender) or #g.defender~=1 then return fail("16.2.7 one defender per group required") end
+        ids[g.id]=true
+        local def=g.defender[1]
+        if wanted[def]~="defender" or seen[def] then return fail("duplicate or invalid defender",def) end
+        seen[def]=true
+        local dir
+        for _,guid in ipairs(g.attacker) do
+            if wanted[guid]~="attacker" or seen[guid] then return fail("duplicate or invalid attacker",guid) end
+            seen[guid]=true
+            if relation(board[guid],board[def])~="front" then return fail("attacker not frontal or adjacent",guid) end
+            local reverse=relation(board[def],board[guid])
+            if reverse~="front" and reverse~="flank" and reverse~="rear" then return fail("defender contact direction missing",guid) end
+            if #g.attacker>1 and reverse~="front" then return fail("mixed-direction combined group requires dedicated resolver") end
+            dir=reverse;directions[guid]="front"
+        end
+        directions[def]=dir
+        groups[#groups+1]={id=g.id,attacker=copy(g.attacker),defender=copy(g.defender),target_direction=dir}
+    end
+    for guid in pairs(wanted) do if not seen[guid] then return fail("group plan omitted participant",guid) end end
+    local result={status="ok",groups=groups,participants=participants,directions=directions}
+    local action=panel.session.newAction({id=id,step="assault_group_plan",side=a.side,
+        options={{id="apply",label="确认全部参战堆叠的合法独立近战组"}},
+        rule_commit={kind="assault_group_plan",request=request,result=result,expected=board,position_snapshot=copy(panel.adapter.positions)},
+        effects={log="突击二轮分组 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 local function multiContext(api,panel,player,spec,stage,role)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
         return nil,nil,fail("reviewed multi-round context required")
     end
     local d,a,b,err=declaration(panel,spec.id);if not d then return nil,nil,err end
-    local plan=multiPlan(api,panel,spec.id,d,a,b)
+    local grouped=panel.ruleReceipts[key(spec.id,"group-plan")]
+    local plan
+    if grouped then
+        plan=copy(grouped.result.participants);plan.groups=copy(grouped.result.groups);plan.directions=copy(grouped.result.directions);plan.states={}
+        for _,role0 in ipairs({"attacker","defender"}) do
+            for _,guid in ipairs(plan[role0]) do
+                local st=panel:unitState(guid)
+                if not ordinary(st) or not bound(panel,guid,st) then return nil,nil,fail("group participant no longer ordinary",guid) end
+                plan.states[guid]=st
+            end
+        end
+    else plan=multiPlan(api,panel,spec.id,d,a,b) end
     if not plan then return nil,nil,fail("supported mutually frontal attacker group required") end
     local side=role=="defender" and b.side or a.side
     if panel:resolvePlayerSide(player,{})~=side then return nil,nil,fail("wrong multi-round player") end
@@ -1252,13 +1345,14 @@ function M.presentMultiCheck(api,panel,player,spec)
             local die=roll.resistance_die
             if type(die)~="number" or die%1~=0 or die<1 or die>6 then return fail("defensive shift d6 required") end
             shift=die==6 and 2 or die>=4 and 1 or 0
+            byGuid[guid].defensive_shift=shift
         end
         patches[#patches+1]={guid=guid,state=suppress and unit.state or one.next_state or unit.state}
     end
     local result={status="ok",checked=checked,by_guid=byGuid,defensive_shift=shift,suppressed=suppress}
     local action=panel.session.newAction({id=id,step="assault_multi_check",side=side,
         options={{id="apply",label="落实本方各独立堆叠检定"}},
-        rule_commit={kind="assault_multi_check",request=request,result=result,expected=plan.states},
+        rule_commit={kind="assault_multi_check",request=request,result=result,expected=plan.groups and positionSnapshot(panel) or plan.states},
         effects={units=patches,log="第二轮分堆检定 "..spec.id.." "..role}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
@@ -1267,21 +1361,41 @@ function M.presentMultiFireRoll(api,panel,player,spec)
     if not spec or (spec.role~="attacker" and spec.role~="defender") then return fail("multi-round fire role required") end
     local plan,status,err,side=multiContext(api,panel,player,spec,"fire_exchange",spec.role);if not plan then return err end
     local id=roundKey(spec.id,"fire-roll-"..spec.role,2)
-    local request={id=spec.id,round=2,role=spec.role,dice=spec.dice,target_guid=spec.target_guid,context_reviewed=true,evidence=spec.evidence}
+    local request={id=spec.id,round=2,role=spec.role,dice=spec.dice,target_guid=spec.target_guid,rolls=copy(spec.rolls),context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     if status.stage~="fire_exchange" then return fail("multi-round stage not pending",status) end
     for _,st in pairs(plan.states) do if st.state~="good" then return fail("multi-round disorder fire requires dedicated resolver") end end
-    local eligible=false
-    local targets=spec.role=="attacker" and plan.defender or plan.attacker
-    for _,guid in ipairs(targets) do if guid==spec.target_guid then eligible=true end end
-    local dice=spec.dice
-    if not eligible or type(dice)~="number" or dice%1~=0 or dice<11 or dice>66 or dice%10<1 or dice%10>6 then
-        return fail("valid multi-round fire target and ordered dice required")
+    local result
+    local function validDice(dice)return type(dice)=="number" and dice%1==0 and dice>=11 and dice<=66 and dice%10>=1 and dice%10<=6 end
+    if plan.groups then
+        if type(spec.rolls)~="table" or spec.dice~=nil or spec.target_guid~=nil then return fail("one fire decision per group required") end
+        local got,rolls={},{}
+        for _,g in ipairs(plan.groups) do
+            local roll=spec.rolls[g.id]
+            if type(roll)~="table" then return fail("missing group fire decision",g.id) end
+            got[g.id]=true
+            local canFire=spec.role=="attacker" or g.target_direction=="front"
+            if not canFire then
+                if roll.fire~=false or roll.dice~=nil or roll.target_guid~=nil then return fail("defender with no front contact cannot fire",g.id) end
+            else
+                local targets=spec.role=="attacker" and g.defender or g.attacker
+                local eligible=false;for _,guid in ipairs(targets) do if roll.target_guid==guid then eligible=true end end
+                if not eligible or not validDice(roll.dice) or roll.fire~=true then return fail("valid group fire target and dice required",g.id) end
+            end
+            rolls[g.id]=copy(roll)
+        end
+        for id0 in pairs(spec.rolls) do if not got[id0] then return fail("unexpected group fire decision",id0) end end
+        result={status="recorded",role=spec.role,rolls=rolls}
+    else
+        local eligible=false
+        local targets=spec.role=="attacker" and plan.defender or plan.attacker
+        for _,guid in ipairs(targets) do if guid==spec.target_guid then eligible=true end end
+        if not eligible or not validDice(spec.dice) then return fail("valid multi-round fire target and ordered dice required") end
+        result={status="recorded",role=spec.role,target_guid=spec.target_guid,dice=spec.dice}
     end
-    local result={status="recorded",role=spec.role,target_guid=spec.target_guid,dice=dice}
     local action=panel.session.newAction({id=id,step="assault_multi_fire_roll",side=side,
         options={{id="apply",label="锁定本方目标及火力骰点"}},
-        rule_commit={kind="assault_multi_fire_roll",request=request,result=result,expected=plan.states},
+        rule_commit={kind="assault_multi_fire_roll",request=request,result=result,expected=plan.groups and positionSnapshot(panel) or plan.states},
         effects={log="二轮联合火力骰 "..spec.id.." "..spec.role}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
@@ -1295,7 +1409,7 @@ function M.presentMultiExchange(api,panel,player,spec)
     local rolls={}
     for _,role in ipairs({"attacker","defender"}) do
         local r=panel.ruleReceipts[roundKey(spec.id,"fire-roll-"..role,2)]
-        if not r or not equal(r.expected,plan.states) then return fail("both unchanged multi-round fire rolls required") end
+        if not r or not equal(r.expected,plan.groups and positionSnapshot(panel) or plan.states) then return fail("both unchanged multi-round fire rolls required") end
         rolls[role]=r.result
     end
     local tables=api.title_fire_tables.assaultLookups(api,plan.states);if not tables.ok then return tables end
@@ -1314,7 +1428,7 @@ function M.presentMultiExchange(api,panel,player,spec)
             local cu=combatUnit(guid,st,role);if not cu then return fail("multi-round printed combat state missing",guid) end
             combat[guid]=cu
             targets[#targets+1]={hex=st.hex,side=role,personnel={"infantry"},formation=st.formation,
-                terrain=terrain.terrain,facing="front",strength=st.strength,stack={cu}}
+                terrain=terrain.terrain,facing=plan.directions and plan.directions[guid] or "front",strength=st.strength,stack={cu}}
             local value=tables.values[guid]
             local row=copy(value.row)
             local shoot=copy(cu)
@@ -1325,22 +1439,29 @@ function M.presentMultiExchange(api,panel,player,spec)
             shoot.firing_points=value.firing_points
             values.rows[guid]=row;shooters[#shooters+1]=shoot
         end
-        local first=plan[role][1]
-        local target=rolls[role].target_guid
-        local sources
-        if role=="attacker" then
-            sources={};for _,guid in ipairs(plan.attacker) do sources[#sources+1]={hex=plan.states[guid].hex,unit=guid} end
+        local function appendAttack(ids,target,dice,groupId)
+            local sources
+            if #ids>1 then
+                sources={};for _,guid in ipairs(ids) do sources[#sources+1]={hex=plan.states[guid].hex,unit=guid} end
+            end
+            local first=ids[1]
+            attacks[#attacks+1]={shooter_hex=plan.states[first].hex,shooter_side=role,shooter_unit=not sources and first or nil,shooter_sources=sources,
+                target_hex=plan.states[target].hex,target_side=role=="attacker" and "defender" or "attacker",dice=dice,
+                target_kind="infantry",target_band="short",event_id=id.."|"..role.."|"..groupId,rule="16.1.1"}
         end
-        attacks[#attacks+1]={shooter_hex=plan.states[first].hex,shooter_side=role,shooter_unit=not sources and first or nil,shooter_sources=sources,
-            target_hex=plan.states[target].hex,target_side=role=="attacker" and "defender" or "attacker",dice=rolls[role].dice,
-            target_kind="infantry",target_band="short",event_id=id.."|"..role,rule="16.1.1"}
+        if plan.groups then
+            for _,g in ipairs(plan.groups) do
+                local roll=rolls[role].rolls[g.id]
+                if roll.fire then appendAttack(g[role],roll.target_guid,roll.dice,g.id) end
+            end
+        else appendAttack(plan[role],rolls[role].target_guid,rolls[role].dice,"single") end
     end
     local exchange=api.assaultCombat.fireExchange({phase_id=id,shooters=shooters,targets=targets,attacks=attacks,
         inject={fire_value=values,fire_defense=tables.defense,density=tables.density,fire_table=tables.combat}})
     if exchange.status~="ok" or type(exchange.strength_ledger)~="table" or #(exchange.casualty_detail.unallocated or {})>0 then
         return fail("multi-round fire ledger unresolved",exchange)
     end
-    local patches,groups={},{attacker={},defender={}}
+    local patches,groups,after={},{attacker={},defender={}},{ }
     for _,role in ipairs({"attacker","defender"}) do
         for _,guid in ipairs(plan[role]) do
             local st=plan.states[guid]
@@ -1348,29 +1469,67 @@ function M.presentMultiExchange(api,panel,player,spec)
             if type(n)~="number" or n<0 or n>st.strength then return fail("multi-round fire ledger invalid",guid) end
             patches[#patches+1]={guid=guid,strength=n,first_fire_used=true}
             local unit=combatUnit(guid,st,role);unit.strength=n
-            groups[role][#groups[role]+1]=unit
+            groups[role][#groups[role]+1]=unit;after[guid]=unit
         end
     end
-    exchange.melee_groups={{id=#groups.attacker==2 and "two-attacker-one-defender" or "three-attacker-one-defender",attacker=groups.attacker,defender=groups.defender,
-        attacker_context={target_direction="front"},target_hex=plan.states[plan.defender[1]].hex}}
+    if plan.groups then
+        exchange.melee_groups={};exchange.group_modifiers={}
+        for _,g in ipairs(plan.groups) do
+            local attack,defense={},{}
+            local al,dl=0,0
+            for _,guid in ipairs(g.attacker) do attack[#attack+1]=after[guid];al=al+plan.states[guid].strength-after[guid].strength end
+            for _,guid in ipairs(g.defender) do defense[#defense+1]=after[guid];dl=dl+plan.states[guid].strength-after[guid].strength end
+            exchange.group_modifiers[g.id]=6*(dl-al)
+            exchange.melee_groups[#exchange.melee_groups+1]={id=g.id,attacker=attack,defender=defense,
+                attacker_context={target_direction=g.target_direction},target_hex=plan.states[g.defender[1]].hex}
+        end
+    else
+        exchange.melee_groups={{id=#groups.attacker==2 and "two-attacker-one-defender" or "three-attacker-one-defender",attacker=groups.attacker,defender=groups.defender,
+            attacker_context={target_direction="front"},target_hex=plan.states[plan.defender[1]].hex}}
+    end
     local result={status="ok",exchange=exchange,casualty_morale_suppressed="16.1.1 5c / 3b",
         attacker_losses=exchange.attacker_losses,defender_losses=exchange.defender_losses}
     local action=panel.session.newAction({id=id,step="assault_multi_exchange",side=side,
         options={{id="apply",label="同时落实多攻一守火力损失"}},
-        rule_commit={kind="assault_multi_exchange",request=request,result=result,expected=plan.states},
+        rule_commit={kind="assault_multi_exchange",request=request,result=result,expected=plan.groups and positionSnapshot(panel) or plan.states},
         effects={units=patches,log="二轮多攻一守火力交换 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.presentMultiMelee(api,panel,player,spec)
     local plan,status,err,side=multiContext(api,panel,player,spec,"melee","attacker");if not plan then return err end
-    if type(spec.commander_dice_modifier)~="number" or spec.commander_dice_modifier%1~=0 then return fail("reviewed multi-round commander modifier required") end
+    if not plan.groups and (type(spec.commander_dice_modifier)~="number" or spec.commander_dice_modifier%1~=0) then return fail("reviewed multi-round commander modifier required") end
     local id=roundKey(spec.id,"melee",2)
-    local request={id=spec.id,round=2,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,commander_dice_modifier=spec.commander_dice_modifier}
+    local request={id=spec.id,round=2,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,commander_dice_modifier=spec.commander_dice_modifier,rolls=copy(spec.rolls)}
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     if status.stage~="melee" then return fail("multi-round stage not pending",status) end
     local exchange=panel.ruleReceipts[roundKey(spec.id,"fire-exchange",2)]
     if not exchange then return fail("multi-round exchange receipt missing") end
+    if plan.groups then
+        if type(spec.rolls)~="table" or spec.dice~=nil or spec.commander_dice_modifier~=nil then return fail("separate melee dice required") end
+        local checked=panel.ruleReceipts[roundKey(spec.id,"resistance",2)]
+        local outcomes,seen,allBlank={},{},true
+        for _,group in ipairs(exchange.result.exchange.melee_groups) do
+            local roll=spec.rolls[group.id]
+            if type(roll)~="table" or type(roll.commander_dice_modifier)~="number" or roll.commander_dice_modifier%1~=0 then return fail("group melee modifier missing",group.id) end
+            seen[group.id]=true
+            local def=group.defender[1].id
+            local shift=checked.result.by_guid[def].defensive_shift or 0
+            local resolved=api.assaultCombat.meleeForAssault({use_fire_fight=false},copy(group),{
+                dice=roll.dice,dice_modifier=exchange.result.exchange.group_modifiers[group.id]+roll.commander_dice_modifier,
+                defense_shifts=shift,huzzah_shifts=0,attacker_modifier=0,defender_modifier=0})
+            if resolved.status~="result" and resolved.status~="blank" and resolved.status~="ok" then return fail("group melee unresolved",resolved) end
+            local code=resolved.code or resolved.kind or resolved.result
+            if code~="blank" then allBlank=false end
+            outcomes[#outcomes+1]={group=copy(group),code=code,detail=resolved}
+        end
+        for id0 in pairs(spec.rolls) do if not seen[id0] then return fail("unexpected melee group dice",id0) end end
+        local result={status="ok",outcomes=outcomes,all_blank=allBlank}
+        local action=panel.session.newAction({id=id,step="assault_group_melee",side=side,options={{id="apply",label="锁定所有独立近战组结果"}},
+            rule_commit={kind="assault_group_melee",request=request,result=result,expected=positionSnapshot(panel)},effects={log="独立近战组骰 "..spec.id}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
+    end
     local group=exchange.result.exchange.melee_groups[1]
     local resolved=api.assaultCombat.meleeForAssault({use_fire_fight=false},copy(group),{
         dice=spec.dice,dice_modifier=status.melee_modifier+spec.commander_dice_modifier,defense_shifts=status.defensive_shift,
@@ -1393,17 +1552,17 @@ function M.presentMultiBlank(api,panel,player,spec)
     if status.stage~="apply_results" then return fail("multi-round stage not pending",status) end
     local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
     local exchange=panel.ruleReceipts[roundKey(spec.id,"fire-exchange",2)]
-    if not melee or melee.result.code~="blank" or not exchange then return fail("multi-round nonblank needs all-stack movement resolver") end
+    if not melee or not exchange or (plan.groups and not melee.result.all_blank) or (not plan.groups and melee.result.code~="blank") then return fail("multi-round nonblank needs all-stack movement resolver") end
     local function unsupported()return {status="missing",reason="multi-round special result requires resolver"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,plan_retreat=unsupported,apply_retreat=unsupported,
         remove_stack=unsupported,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,resolve_opportunity=unsupported,
         commander_injury=function()return {status="ok",not_applicable=true}end})
-    local applied=resolver.applyMeleeResults({id=spec.id,state={}},{{code="blank",group=copy(exchange.result.exchange.melee_groups[1]),
-        detail=melee.result.table_result}})
+    local outcomes=plan.groups and copy(melee.result.outcomes) or {{code="blank",group=copy(exchange.result.exchange.melee_groups[1]),detail=melee.result.table_result}}
+    local applied=resolver.applyMeleeResults({id=spec.id,state={}},outcomes)
     if applied.status~="ok" then return fail("multi-round blank unresolved",applied) end
     local result={status="ok",applied=applied,code="blank"}
     local action=panel.session.newAction({id=id,step="assault_multi_blank",side=side,options={{id="apply",label="确认第二轮空白，无第三轮"}},
-        rule_commit={kind="assault_multi_blank",request=request,result=result,expected=plan.states},effects={log="二轮空白 "..spec.id}})
+        rule_commit={kind=plan.groups and "assault_group_blank" or "assault_multi_blank",request=request,result=result,expected=plan.groups and positionSnapshot(panel) or plan.states},effects={log="二轮空白 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -1420,7 +1579,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
     local request={id=spec.id,round=2,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=true}
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     local plan,status,why=multiContext(api,panel,player,spec,"apply_results","attacker");if not plan then return why end
-    if status.stage~="apply_results" then return fail("multi-round result not pending",status) end
+    if plan.groups or status.stage~="apply_results" then return fail("multi-round result not pending",status) end
     local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
     local code=melee and melee.result.code
     local spaces=type(code)=="string" and tonumber(code:match("^AD([1-9]%d*)$"))
@@ -1827,7 +1986,17 @@ function M.presentCleanup(api,panel,player,spec)
     local expected,patches={},{}
     if not a.removed then expected[d.result.attacker]=a;patches[#patches+1]={guid=d.result.attacker,in_assault=false} end
     if not b.removed then expected[d.result.defender]=b;patches[#patches+1]={guid=d.result.defender,assault_target=false} end
-    if status.multi_unit then
+    if status.multi_group then
+        for _,role in ipairs({"attacker","defender"}) do
+            for _,guid in ipairs(status.participants[role]) do
+                if guid~=d.result.attacker and guid~=d.result.defender then
+                    local st=panel:unitState(guid)
+                    if not ordinary(st) or not bound(panel,guid,st) then return fail("group cleanup participant changed",guid) end
+                    expected[guid]=st;patches[#patches+1]={guid=guid,[role=="attacker" and "in_assault" or "assault_target"]=false}
+                end
+            end
+        end
+    elseif status.multi_unit then
         local participants=status.participants
         if not participants or #participants.attacker<2 or #participants.attacker>3 then return fail("multi-round cleanup participants missing") end
         for _,guid in ipairs(participants.attacker) do

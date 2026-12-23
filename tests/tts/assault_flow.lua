@@ -459,6 +459,14 @@ local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targ
 local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
 local units={[ux]=x,[uy]=y,[uz]=z}
 local extra="multi-extra-reserve"
+local groupDef="multi-defender-reserve"
+local groupContact=LAB.coords.neighbor(reserveContact,"NW",grid)
+if variant=="groups" then
+    z.facing={edge="NE",front={"NW","NE","E"}}
+    local origin=LAB.coords.neighbor(groupContact,"NW",grid)
+    positions[groupDef]=origin;units[groupDef]=unit(groupDef,"RU",origin);units[groupDef].facing="SE"
+    multiObjects[groupDef]={position=world(origin)}
+end
 if variant=="reaction" then
     local src="multi-advance-reaction"
     local h=LAB.coords.neighbor(firstContact,"NE",grid)
@@ -526,7 +534,13 @@ if more then
         and #done.result.failed==((more=="pass" or more=="three") and 0 or 1) and not done.result.declined,done.reason)
     confirm("Blue",done)
 end
-confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
+if variant=="groups" then
+    local joined=LAB.presentAssaultReserveCommit("Red",{id=ma,guid=groupDef,role="defender",dice=66,context_reviewed=true,
+        evidence="fictional defender reserve",charge_zone_clear=true,path={groupContact},zones={},modifiers={},map=retreatMap})
+    assert(joined.ok,joined.reason);confirm("Red",joined)
+    assert(ad.positions[groupDef]==groupContact and LAB.assaultStatus(ma).stage=="round2_multi_unit_pending")
+    return multiObjects
+else confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"})) end
 local ms=LAB.assaultStatus(ma)
 if more=="pass" then
     assert(ms.ok and ms.stage=="round2_multi_unit_pending" and ms.committed_reserves==2,ms.reason)
@@ -859,6 +873,68 @@ for _,guid in ipairs({ux,uz,"multi-extra-reserve"}) do assert(not ad.ruleUnits[g
 assert(not ad.ruleUnits[uy].assault_target)
 print("PASS three real frontal attackers against column, three locked checks, 48 combined fire, one melee and all cleanup")
 print("PASS sequential reserve attempts locked across save, explicit finish of each side, failed candidate cannot reroll, multiple successes not silently omitted")
+local groupedId="two-legal-independent-melees"
+setupMulti(groupedId,false,nil,"groups")
+local w="multi-defender-reserve"
+local gp={id=groupedId,context_reviewed=true,evidence="fictional actual legal group plan",
+    groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}
+assert(not LAB.presentAssaultGroupPlan("Red",gp).ok)
+local bad={id=groupedId,context_reviewed=true,evidence="fictional omitted/duplicate",groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={ux},defender={w}}}}
+assert(not LAB.presentAssaultGroupPlan("Blue",bad).ok)
+confirm("Blue",LAB.presentAssaultGroupPlan("Blue",gp))
+assert(LAB.assaultStatus(groupedId).multi_group and LAB.assaultStatus(groupedId).stage=="resistance")
+assert(onLoad(onSave()).ok and LAB.presentAssaultGroupPlan("Blue",gp).duplicate)
+local checks={id=groupedId,step="resistance",context_reviewed=true,evidence="fictional per-stack checks",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3},[w]={dice=66,general_morale_modifier=0,resistance_die=6}}}
+confirm("Red",LAB.presentAssaultMultiCheck("Red",checks))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=groupedId,step="approach",context_reviewed=true,evidence="fictional per-stack checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+local rollA={id=groupedId,role="attacker",context_reviewed=true,evidence="fictional per-group attack fire",
+    rolls={first={fire=true,target_guid=uy,dice=11},second={fire=true,target_guid=w,dice=11}}}
+local rollD={id=groupedId,role="defender",context_reviewed=true,evidence="fictional per-group defense fire",
+    rolls={first={fire=true,target_guid=ux,dice=11},second={fire=true,target_guid=uz,dice=11}}}
+assert(not LAB.presentAssaultMultiFireRoll("Red",rollA).ok)
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",rollA));confirm("Red",LAB.presentAssaultMultiFireRoll("Red",rollD))
+local gex=LAB.presentAssaultMultiExchange("Blue",{id=groupedId,context_reviewed=true,evidence="fictional simultaneous four shots",map=retreatMap})
+assert(gex.ok,gex.reason)
+assert(#gex.result.exchange.results==4 and #gex.result.exchange.melee_groups==2)
+confirm("Blue",gex)
+local groupSaved=onSave()
+local groupRolls={}
+local shifts={first=0,second=2}
+for _,group in ipairs(gex.result.exchange.melee_groups) do
+    local chosen
+    for t=1,6 do for o=1,6 do
+        local dice=t*10+o
+        local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=dice,
+            dice_modifier=gex.result.exchange.group_modifiers[group.id],defense_shifts=shifts[group.id]})
+        if cell.code=="blank" then chosen=dice end
+    end end
+    assert(chosen,group.id)
+    groupRolls[group.id]={dice=chosen,commander_dice_modifier=0}
+end
+local meleeReq={id=groupedId,context_reviewed=true,evidence="fictional separate dice and shifts",rolls=groupRolls}
+local groupedMelee=LAB.presentAssaultMultiMelee("Blue",meleeReq);assert(groupedMelee.ok and groupedMelee.result.all_blank,groupedMelee.reason)
+confirm("Blue",groupedMelee)
+assert(LAB.presentAssaultMultiMelee("Blue",meleeReq).duplicate)
+confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=groupedId,context_reviewed=true,evidence="fictional all independent blank"}))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=groupedId}))
+assert(LAB.assaultStatus(groupedId).stage=="complete")
+assert(not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[uy].assault_target and not ad.ruleUnits[w].assault_target)
+assert(onLoad(groupSaved).ok and LAB.assaultStatus(groupedId).stage=="melee")
+local alternate
+for t=1,6 do for o=1,6 do
+    local dice=t*10+o;local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},gex.result.exchange.melee_groups[1],{
+        dice=dice,dice_modifier=gex.result.exchange.group_modifiers.first,defense_shifts=0})
+    if type(cell.code)=="string" and cell.code~="blank" then alternate=dice end
+end end
+assert(alternate)
+meleeReq.rolls.first.dice=alternate
+local nonblank=LAB.presentAssaultMultiMelee("Blue",meleeReq)
+assert(nonblank.ok and not nonblank.result.all_blank,nonblank.reason);confirm("Blue",nonblank)
+assert(LAB.assaultStatus(groupedId).stage=="round2_group_results_pending")
+assert(not LAB.presentAssaultCleanup("Blue",{id=groupedId}).ok)
+print("PASS disjoint legal groups, independent checks and four simultaneous fire attacks, separate melee and all-blank cleanup; nonblank batch explicitly pending")
 
 
 
