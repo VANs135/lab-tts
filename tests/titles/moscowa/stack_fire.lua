@@ -89,9 +89,27 @@ displacement.to=choose.detail.next_hex or choose.detail.options[1].next_hex
 displacement.zones={{guid=a,hex=h2}}
 local reaction=LAB.presentFireDisplacement("Red",displacement)
 assert(not reaction.ok and reaction.reason=="displacement_opportunity_resolution_pending")
+-- The moving side commits the proposed path, and only the opposite
+-- side can decline the actual opportunity sources. Deleting zones is not
+-- a substitute for the checked reaction receipt.
+displacement.propose_opportunity=true
+local proposal=LAB.presentFireDisplacement("Red",displacement)
+assert(proposal.ok and proposal.result.status=="pending",proposal.reason)
+assert(labPanelClick("Red",proposal.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.positions[c]==h2)
+assert(not LAB.presentFireDisplacement("Red",displacement).ok)
 displacement.zones={}
+assert(LAB.presentFireDisplacement("Red",displacement).reason=="displacement_proposal_conflict")
+displacement.zones={{guid=a,hex=h2}}
+local decline={event_id=event.event_id,guid=c,decline=true,evidence="fictional Blue declines all checked reactions"}
+assert(not LAB.presentFireDisplacementDecline("Red",decline).ok)
+local answer=LAB.presentFireDisplacementDecline("Blue",decline)
+assert(answer.ok,answer.reason)
+assert(not labPanelClick("Red",answer.action_id.."|option:apply","labBtn1").ok)
+assert(labPanelClick("Blue",answer.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(LAB.presentFireDisplacementDecline("Blue",decline).duplicate)
 local planned=LAB.presentFireDisplacement("Red",displacement)
-assert(planned.ok,planned.reason)
+assert(planned.ok and planned.result.opportunity_declined,planned.reason)
 assert(ad.positions[c]==h2 and ad.ruleUnits[c].strength==3)
 assert(not labPanelClick("Blue",planned.action_id.."|option:apply","labBtn1").ok)
 failedPlace=c
@@ -113,4 +131,4 @@ assert(onLoad(save2).ok)
 assert(ad.positions[c]==displacement.to)
 assert(LAB.presentFireDisplacement("Red",displacement).duplicate)
 assert(LAB.beginFirePhase(nextSpec).reason~="fire_followups_pending")
-print("PASS ordinary infantry stack actual casualty order; one morale roll, mixed actual displacement, opportunity block, retry/save/undo")
+print("PASS ordinary infantry stack actual casualty order; one morale roll, mixed actual displacement, exact proposal/defender decline receipt, retry/save/undo")
