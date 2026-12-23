@@ -573,7 +573,9 @@ function M.attack(shooting,panel,player,shot,artillery,artilleryChain)
                    and (chain.steps.losses.components.counter_battery~=nil or chain.steps.losses.components.explosion~=nil) then
                 return fail("counter_battery_complex_chain_requires_actual_combined_ledger",chain)
             end
-            cb=chain.steps and chain.steps.counter_battery
+            cb=chain.steps and copy(chain.steps.counter_battery)
+            -- The chain step reports the table result; bind its target from the actual frozen attack.
+            if cb then cb.target=copy(target) end
         else cb=artillery.counterBattery(counter) end
         if not cb or cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
     end
