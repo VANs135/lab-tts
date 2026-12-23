@@ -454,6 +454,7 @@ end
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
 if weak and more=="three" then x.printed_fire=1;z.printed_fire=1 end
+if variant=="momentum-kill" then y.points=2;y.strength=2;y.base=2;x.printed_fire=4;z.printed_fire=4 end
 local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
 local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
 local units={[ux]=x,[uy]=y,[uz]=z}
@@ -550,7 +551,7 @@ confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=ma,role="defender",targe
 local secondEx=LAB.presentAssaultMultiExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional frozen group",map=retreatMap})
 assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==(more=="three" and 3 or 2),secondEx.reason)
 local combined=secondEx.result.exchange.results[1].resolution
-assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(more=="three" and (weak and 6 or 48) or 32))
+assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(variant=="momentum-kill" and 16 or (more=="three" and (weak and 6 or 48) or 32)))
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
 return multiObjects,secondGroup,onSave()
@@ -785,9 +786,28 @@ local function defenderLoss(code,three,advance,variant)
         assert(ad.positions[ux]==targetHex)
         if variant=="legal" then assert(ad.positions[uz]==targetHex) end
         assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
-        req.sequence=req.sequence+1;req.momentum_die=code=="DD2" and 1 or 4
+        req.sequence=req.sequence+1;req.momentum_die=variant=="momentum-kill" and 2 or (code=="DD2" or variant=="free") and 1 or 4
+        if variant=="free" then req.momentum_path={LAB.coords.neighbor(targetHex,"NE",grid)} end
         local m=LAB.presentAssaultMultiAdvance("Blue",req);assert(m.ok,m.reason);confirm("Blue",m)
-        if code=="DD2" then
+        if variant=="free" then
+            req.sequence=req.sequence+1;req.momentum_facing={edge="NE"}
+            local f=LAB.presentAssaultMultiAdvance("Blue",req);assert(f.ok,f.reason);confirm("Blue",f)
+            assert(ad.positions[ux]==req.momentum_path[1] and ad.ruleUnits[ux].facing.edge=="NE")
+        elseif variant=="momentum-kill" then
+            assert(ad.ruleUnits[uy].strength==1)
+            req.sequence=req.sequence+1
+            local k=LAB.presentAssaultMultiAdvance("Blue",req);assert(k.ok,k.reason);confirm("Blue",k)
+            local from=ad.positions[ux]
+            assert(ad.ruleUnits[uy].strength==0 and LAB.assaultStatus(id).stage=="surrender_removal")
+            assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+            objects[uy].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",uy))
+            assert(LAB.assaultStatus(id).stage=="multi_advance_pending")
+            req.sequence=req.sequence+1;req.momentum_path={LAB.coords.neighbor(from,"SE",grid)}
+            local path=LAB.presentAssaultMultiAdvance("Blue",req);assert(path.ok,path.reason);confirm("Blue",path)
+            req.sequence=req.sequence+1
+            local f=LAB.presentAssaultMultiAdvance("Blue",req);assert(f.ok,f.reason);confirm("Blue",f)
+            assert(ad.positions[ux]==req.momentum_path[1])
+        elseif code=="DD2" then
             local strength=ad.ruleUnits[uy].strength
             req.sequence=req.sequence+1
             local nextStep=LAB.presentAssaultMultiAdvance("Blue",req);assert(nextStep.ok,nextStep.reason)
@@ -812,6 +832,8 @@ defenderLoss("DD2",false,true)
 defenderLoss("DS",true,true)
 defenderLoss("DS",false,true,"legal")
 defenderLoss("DS",false,true,"reaction")
+defenderLoss("DS",false,true,"free")
+defenderLoss("DD2",false,true,"momentum-kill")
 print("PASS staged collective actual entry, newest displacement, momentum and undo/cleanup")
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
