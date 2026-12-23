@@ -443,10 +443,14 @@ local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
 local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
-local function setupMulti(ma,weak,more)
+local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
+if variant=="legal" then
+    x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
+    x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
+end
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
 if weak and more=="three" then x.printed_fire=1;z.printed_fire=1 end
@@ -454,6 +458,12 @@ local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targ
 local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
 local units={[ux]=x,[uy]=y,[uz]=z}
 local extra="multi-extra-reserve"
+if variant=="reaction" then
+    local src="multi-advance-reaction"
+    local h=LAB.coords.neighbor(firstContact,"NE",grid)
+    positions[src]=h;units[src]=unit(src,"RU",h);units[src].facing="SW"
+    multiObjects[src]={position=world(h)}
+end
 local extraDir=more=="three" and "SW" or "NE"
 if more=="three" then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}} end
 local extraContact=LAB.coords.neighbor(targetHex,extraDir,grid)
@@ -688,9 +698,9 @@ print("PASS multi-round AR/AS both independent PGD paths or both actual surrende
 -- Separate high-odds fictional setup, genuine table cells for ordinary
 -- defender DD/DR/DS. Neither winning attacker can vanish from the group
 -- when the target retreats; shared advance remains a strict pending gate.
-local function defenderLoss(code,three,advance)
-    local id="multi-defender-"..code..(three and "-three" or "")..(advance and "-advance" or "")
-    local objects,group=setupMulti(id,"strong",three and "three" or nil)
+local function defenderLoss(code,three,advance,variant)
+    local id="multi-defender-"..code..(three and "-three" or "")..(advance and "-advance" or "")..(variant and "-"..variant or "")
+    local objects,group=setupMulti(id,"strong",three and "three" or nil,variant)
     local extra="multi-extra-reserve"
     local die
     for t=1,6 do for o=1,6 do
@@ -745,22 +755,35 @@ local function defenderLoss(code,three,advance)
     if advance then
         local order={ux,uz};if three then order[#order+1]=extra end
         local req={id=id,sequence=0,order=order,context_reviewed=true,evidence="fictional coordinated advance",zones={},charge_zone_clear=true,map=retreatMap}
+        if variant=="reaction" then req.zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="infantry"}} end
         assert(not LAB.presentAssaultMultiAdvance("Red",req).ok)
         local plan=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",plan)
         for _,guid in ipairs(order) do assert(ad.ruleUnits[guid].state=="disorder") end
         for index,guid in ipairs(order) do
             req.sequence=index
             local proposed=LAB.presentAssaultMultiAdvance("Blue",req);assert(proposed.ok,proposed.reason);confirm("Blue",proposed)
+            if variant=="reaction" and index==1 then
+                assert(proposed.result.status=="pending" and ad.positions[guid]==firstContact)
+                assert(not LAB.presentOpportunityDecline("Blue").ok)
+                local shot=LAB.presentOpportunityFire("Red",{shooters={{guid="multi-advance-reaction",target_facing="flank"}},
+                    dice=11,context_reviewed=true,evidence="fictional actual special opportunity fire",additional_dice_shift=0,decline_others=true,map=retreatMap})
+                assert(shot.ok,shot.reason);confirm("Red",shot)
+                assert(not shot.result.morale_required,"fixture should be no-loss shot")
+                assert(onLoad(onSave()).ok)
+                local resumed=LAB.presentAssaultMultiAdvance("Blue",req);assert(resumed.ok,resumed.reason);confirm("Blue",resumed)
+                assert(p.ruleReceipts[shot.action_id].used,"opportunity receipt must be consumed")
+            end
             assert(ad.positions[guid]==targetHex)
-            assert(LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
+            local dup=LAB.presentAssaultMultiAdvance("Blue",req);assert(dup.duplicate,dup.reason)
             assert(onLoad(onSave()).ok)
         end
-        for n=#order,2,-1 do
+        for n=#order,variant=="legal" and #order+1 or 2,-1 do
             req.sequence=req.sequence+1
             local moved=LAB.presentAssaultMultiAdvance("Blue",req);assert(moved.ok,moved.reason);confirm("Blue",moved)
             assert(ad.positions[order[n]]==(order[n]==uz and reserveContact or LAB.coords.neighbor(targetHex,"SW",grid)))
         end
         assert(ad.positions[ux]==targetHex)
+        if variant=="legal" then assert(ad.positions[uz]==targetHex) end
         assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
         req.sequence=req.sequence+1;req.momentum_die=code=="DD2" and 1 or 4
         local m=LAB.presentAssaultMultiAdvance("Blue",req);assert(m.ok,m.reason);confirm("Blue",m)
@@ -787,6 +810,8 @@ defenderLoss("DR",true)
 defenderLoss("DS",true)
 defenderLoss("DD2",false,true)
 defenderLoss("DS",true,true)
+defenderLoss("DS",false,true,"legal")
+defenderLoss("DS",false,true,"reaction")
 print("PASS staged collective actual entry, newest displacement, momentum and undo/cleanup")
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")

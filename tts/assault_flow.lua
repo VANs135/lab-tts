@@ -117,7 +117,9 @@ local function declaration(panel,id)
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and bound(panel,guid,st))
         end
-        return ordinary(st) and st[flag]==true and bound(panel,guid,st)
+        local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
+        local positioned=st and (staged and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st))
+        return ordinary(st) and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
         or (not applied and b.hex~=d.result.target_hex) then
@@ -1752,7 +1754,9 @@ function M.presentCleanup(api,panel,player,spec)
                 else
                     local routed=result.routed_guids and result.routed_guids[guid]
                     local valid=ordinary(st) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0)
-                    if not valid or not bound(panel,guid,st) or st.in_assault~=true or st.side~=a.side then return fail("multi-round cleanup stack changed",guid) end
+                    local staged=multiAdvanceProgress(panel,spec.id)
+                    local positioned=staged and staged.progress.complete and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st)
+                    if not valid or not positioned or st.in_assault~=true or st.side~=a.side then return fail("multi-round cleanup stack changed",guid) end
                     expected[guid]=st;patches[#patches+1]={guid=guid,in_assault=false}
                 end
             end
