@@ -29,7 +29,7 @@ LUA_KEYWORDS = {
 }
 RESERVED_LOCALS = {
     "dice", "fire", "night", "policy", "morale", "casualty", "opportunity",
-    "shooting", "artillery", "session", "panel", "coords", "adapter",
+    "shooting", "artillery", "cavalry", "cavalryFlow", "session", "panel", "coords", "adapter",
     "bindings", "compose", "JSON_NULL", "files", "documents", "bundle",
     "assault", "scenario", "assembly", "moraleLevel", "moraleTracks", "reformFactory",
     "shootingFactory", "assaultCombatFactory", "assaultMeleeFactory", "assaultUnitModifiers",
@@ -431,6 +431,7 @@ def build(title):
         "local reformFactory = " + module(core / "rules/reform.lua"),
         "local casualty = " + module(core / "rules/casualty.lua"),
         "local opportunity = " + module(core / "rules/opportunity.lua") + "(morale)",
+        "local cavalry = " + module(core / "rules/cavalry.lua"),
         "local shootingFactory = " + module(core / "rules/shooting.lua"),
         "local shooting = shootingFactory({ fire = fire, casualty = casualty, morale = morale })",
         "local assault = " + module(core / "rules/assault.lua"),
@@ -457,6 +458,7 @@ def build(title):
         "local adapter = " + module(ROOT / "tts/adapter.lua"),
         "local moveFlow = " + module(ROOT / "tts/move_flow.lua"),
         "local fireFlow = " + module(ROOT / "tts/fire_flow.lua"),
+        "local cavalryFlow = " + module(ROOT / "tts/cavalry_flow.lua"),
         "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
     for name, path in modules.items():
@@ -504,6 +506,8 @@ def build(title):
         "adapter = adapter",
         "moveFlow = moveFlow",
         "fireFlow = fireFlow",
+        "cavalry = cavalry",
+        "cavalryFlow = cavalryFlow",
         "bindings = bindings",
         "action = action",
         "command = command",

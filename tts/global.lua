@@ -419,6 +419,10 @@ return function(dice, night, policy, tts, bundle)
         return api.createPanelRuntime(opts)
     end
 
+    function api.presentCavalryComplete(player,spec)
+        return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
+    end
+
     function api.beginTitleFirePhase(spec)
         local prepared=api.title_fire_tables.recipe(api,api.panelRuntime,spec)
         if not prepared.ok then return prepared end

@@ -135,3 +135,7 @@ lua tests/run.lua
 ## 射击后士气交接
 
 同时射击损失面板完成后，普通单算子步兵的伤亡士气事件可通过 `LAB.presentFireMorale(playerColor, {event_id=..., dice=..., context_reviewed=true, evidence=..., modifiers={{source=...,value=...}}})` 提交。检定事件来自 `LAB.presentFirePhase().followups.morale`；调用方必须核实除伤亡与当前混乱/PGD状态外适用的其他士气修正，明确没有额外修正时传空列表并记录依据。掷骰、检查结果与修正被锁定，只有该方确认面板才回写士气状态；重复提交、存档、重试及撤销不重掷。缺少资料、算子状态变化、非空射击结果位移/变阵、已消灭算子和多算子堆叠不自动结算。未完成的必要士气或非空射击结果移位记录阻止开启新的射击环节。兵力为零的步炮算子不得执行规则移动；实体移除、特殊结果位移、整堆叠检定与环境修正自动获取尚待接入。
+
+## 骑兵通规与冲锋结束
+
+生成包暴露合并后的原作者通规 `LAB.cavalry`（19.1–19.19），未改变核心源码。已完成并由玩家核对的冲锋阶段，可按阵营在 `LAB.presentCavalryComplete(playerColor,{phase_id=...,side=...,units={{guid=...,melee=true,charge_kind={cavalry=true},steps_completed=true,marker_flipped=true,evidence="..."}}})` 登记一次：每个算子需要真实绑定和已知备战度、强度、冲锋标记状态。核心 `completeCharges` 计算结果，面板确认才回写；阶段 ID 必须在同一局唯一，存读、冲突、重试与撤销受保护。玩家实际翻转冲锋标记后才提交明确凭证，程序记录 `charge_flipped` 而不盲目旋转实体。此入口不是冲锋流程的自动替代：宣告、移动、反应、近战、集结及重整移除仍待逐步连接，不能用该凭证伪造完成。
