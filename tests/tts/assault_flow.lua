@@ -218,26 +218,32 @@ for _=1,8 do
     assert(wr.detail and wr.detail.options and #wr.detail.options>0,wr.reason)
     local choices={}
     for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
-    choices[#choices+1]=wr.detail.options[1].next_hex
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
     rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
 end
 confirm("Red",wr)
 assert(LAB.assaultStatus(win).stage=="post_advance")
 local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance and no other opportunity zones",zones={},
-    charge_zone_clear=true,momentum_die=4,map=retreatMap}
+    charge_zone_clear=true,momentum_die=1,map=retreatMap}
 assert(not LAB.presentAssaultAdvance("Red",adv).ok)
 assert(not LAB.presentAssaultCleanup("Blue",{id=win}).ok)
 local moving=LAB.presentAssaultAdvance("Blue",adv)
 assert(moving.ok,moving.reason)
-assert(moving.result.applied.momentum[1].spaces==0)
+assert(moving.result.applied.momentum[1].spaces==1 and moving.result.defender_losses==1)
 assert(ad.positions[a]==contact and ad.ruleUnits[a].state=="good")
 confirm("Blue",moving)
-assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].remaining_mp==2)
+assert(ad.positions[a]==wr.result.path.path[2] and ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].remaining_mp==2)
+assert(ad.ruleUnits[b].strength==2)
 assert(LAB.assaultStatus(win).stage=="cleanup")
-assert(p:undoLast().ok and ad.positions[a]==contact and ad.ruleUnits[a].state=="good")
+assert(p:undoLast().ok and ad.positions[a]==contact and ad.ruleUnits[a].state=="good" and ad.ruleUnits[b].strength==3)
 confirm("Blue",moving)
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
 assert(LAB.assaultStatus(win).stage=="complete")
+print("PASS ordinary defender DD flinch, actual assault advance and 1-hex momentum damage, no MP cost, undo and cleanup")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
