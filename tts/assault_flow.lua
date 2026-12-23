@@ -1551,14 +1551,14 @@ function M.presentGroupPlan(api,panel,player,spec)
         if not as or not ds or #ds~=1 then return fail("one defender stack, complete ordered stacks required",g.id) end
         local def=ds[1][1]
         local special=def==d.result.defender and d.result.special_building==true
-        -- 16.2.7.2: complete joined column plus independent frontal
-        -- singles. A joined line needs a different combined-fire source
-        -- allocation; special-building joined attacks remain explicit.
+        -- 16.2.7.2: a complete joined ordinary column/line plus
+        -- independent frontal singles. Special-building joined attacks
+        -- and multiple joined stacks still require separate verification.
         if #as>1 then
             local joined=0
             for _,stack in ipairs(as) do if #stack>1 then
                 joined=joined+1
-                if special or joined>1 or board[stack[1]].formation~="column" then
+                if special or joined>1 or (board[stack[1]].formation~="column" and board[stack[1]].formation~="line") then
                     return fail("mixed advancing joined formation requires dedicated resolver")
                 end
             end end
@@ -1748,6 +1748,7 @@ function M.presentMultiExchange(api,panel,player,spec)
     local map=spec.map or api.newTitleMap();if not map then return fail("multi-round map missing") end
     local values={id="proofread-multi-assault-values",rows={}}
     local shooters,targets,combat,attacks={},{},{},{}
+    local eligibleByGuid={}
     local targetByHex,maxDensity={},0
     local defense=copy(tables.defense);local disorderAlias=false
     for _,terrain in pairs(plan.special_buildings or {}) do
@@ -1804,30 +1805,35 @@ function M.presentMultiExchange(api,panel,player,spec)
                 shoot.firing_points=math.min(value.firing_points,remaining)
                 eligible=shoot.firing_points>0
             end
-            values.rows[guid]=row;if eligible then shooters[#shooters+1]=shoot end
+            values.rows[guid]=row;if eligible then shooters[#shooters+1]=shoot;eligibleByGuid[guid]=true end
         end
         local function appendAttack(ids,target,dice,groupId)
-            local lineStack=false
-            if plan.stack_orders then
-                local tops={};for _,guid in ipairs(ids) do if plan.stack_orders[plan.states[guid].hex][1]==guid then tops[#tops+1]=guid end end
-                ids=tops
-                lineStack=#ids==1 and plan.states[ids[1]].formation=="line" and #plan.stack_orders[plan.states[ids[1]].hex]>1
-            end
+            local actual,hexes={},{}
+            local repeated,distinct=false,0
+            for _,guid in ipairs(ids) do if eligibleByGuid[guid] then
+                actual[#actual+1]=guid
+                local hex=plan.states[guid].hex
+                if hexes[hex] then repeated=true else distinct=distinct+1;hexes[hex]=true end
+            end end
+            if #actual==0 then return false end
             local sources
-            if #ids>1 then
-                sources={};for _,guid in ipairs(ids) do sources[#sources+1]={hex=plan.states[guid].hex,unit=guid} end
+            if distinct>1 then
+                sources={}
+                for _,guid in ipairs(actual) do sources[#sources+1]={hex=plan.states[guid].hex,unit=guid} end
             end
-            local first=ids[1]
-            attacks[#attacks+1]={shooter_hex=plan.states[first].hex,shooter_side=role,shooter_unit=not sources and not lineStack and first or nil,shooter_sources=sources,
+            local first=actual[1]
+            attacks[#attacks+1]={shooter_hex=plan.states[first].hex,shooter_side=role,shooter_unit=not sources and not repeated and first or nil,shooter_sources=sources,
+                assault_line_sources=sources and repeated or nil,
                 target_hex=plan.states[target].hex,target_side=role=="attacker" and "defender" or "attacker",dice=dice,
                 target_kind="infantry",target_band="short",event_id=id.."|"..role.."|"..groupId,rule="16.1.1"}
+            return true
         end
         if plan.groups then
             for _,g in ipairs(plan.groups) do
                 local roll=rolls[role].rolls[g.id]
-                if roll.fire then appendAttack(g[role],roll.target_guid,roll.dice,g.id) end
+                if roll.fire and not appendAttack(g[role],roll.target_guid,roll.dice,g.id) then return fail("group fire source missing",g.id) end
             end
-        else appendAttack(plan[role],rolls[role].target_guid,rolls[role].dice,"single") end
+        elseif not appendAttack(plan[role],rolls[role].target_guid,rolls[role].dice,"single") then return fail("multi-round fire source missing") end
     end
     for _,target in ipairs(targets) do
         local order=plan.stack_orders and plan.stack_orders[target.hex]
@@ -2310,11 +2316,11 @@ function M.presentMultiAdvance(api,panel,player,spec)
     if not staged then
         local count=0;for _ in pairs(stackMembers) do count=count+1 end
         if spec.sequence~=0 or #spec.order~=count or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("first confirm entry order only") end
-        -- The joined column enters first; any over-limit return therefore
+        -- The joined stack enters first; any over-limit return therefore
         -- displaces the latest separately entering singleton, not an
         -- entire joined stack when only one counter must be displaced.
         if count>1 then for top,members in pairs(stackMembers) do
-            if #members>1 and spec.order[1]~=top then return fail("joined column must enter before independent stacks") end
+            if #members>1 and spec.order[1]~=top then return fail("joined stack must enter before independent stacks") end
         end end
         local seen={};origins={}
         for _,guid in ipairs(spec.order) do
