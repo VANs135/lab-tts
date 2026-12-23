@@ -185,6 +185,8 @@ function M.begin(shooting,panel,spec)
             or not groupBound(panel,group,st.hex) or not nonempty(d.fire_row) or not nonempty(d.facing)
             or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"
             or not targetByHex[d.target_hex] or declared[d.guid] then return fail("shooter_data_missing_or_duplicate",d.guid) end
+        if d.volley and (gun or d.stack or d.ricochet or type(d.volley)~="table" or #d.volley<2 or not includes(d.volley,d.guid)
+            or d.volley_reviewed~=true or not nonempty(d.volley_evidence)) then return fail("reviewed_adjacent_infantry_volley_required") end
         if d.stack and (#group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
             return fail("short_artillery_stack_context_required")
         end
@@ -200,7 +202,7 @@ function M.begin(shooting,panel,spec)
         seenShootHex[st.hex]=copy(group)
         expected[d.guid]=st
         if d.stack then bindingGroups[d.guid]=copy(group) end
-        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),group=d.stack and copy(group) or nil}
+        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),group=d.stack and copy(group) or nil,volley=d.volley and copy(d.volley) or nil,volley_evidence=d.volley_evidence}
         if gun then
             local source=panel:unitState(d.artillery.source_guid)
             local supplyGroup=d.artillery.source_guid==d.guid and group or {d.artillery.source_guid}
@@ -232,10 +234,9 @@ function M.begin(shooting,panel,spec)
             end
         end
         if not d.ricochet then
-            local firingGroup=d.stack and group[1] or d.guid
-            if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup
-                and (#targetByHex[d.target_hex].guids>1 or targetByHex[d.target_hex].counter_battery) then
-                return fail("multiple_attacks_on_stack_require_ordered_followups",d.target_hex)
+            local firingGroup=d.volley and d.volley[1] or d.stack and group[1] or d.guid
+            if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup then
+                return fail("one_target_requires_combined_attack",d.target_hex)
             end
             normalTargets[d.target_hex]=firingGroup
         end
@@ -246,6 +247,16 @@ function M.begin(shooting,panel,spec)
             firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
     end
     for guid,d in pairs(declared) do
+        if d.volley then
+            local seenHex={}
+            for _,source in ipairs(d.volley) do
+                local member=declared[source]
+                if not member or member.artillery or member.group or member.side~=d.side or member.target_hex~=d.target_hex
+                    or not equal(member.volley,d.volley) or member.volley_evidence~=d.volley_evidence or seenHex[member.hex]
+                    or not panel.adapter.coords.adjacent(member.hex,d.target_hex,panel.adapter.grid) then return fail("infantry_volley_declaration_incomplete",guid) end
+                seenHex[member.hex]=true
+            end
+        end
         if d.group then
             local top=declared[d.group[1]]
             if not top or not top.artillery then return fail("artillery_stack_top_gun_required") end
@@ -286,6 +297,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     if not d or d.target_hex~=shot.target_hex then return fail("shot_not_declared_in_snapshot") end
     if d.ricochet then return fail("use_ricochet_attack_for_trajectory") end
     if d.group and shot.guid~=d.group[1] then return fail("artillery_stack_shot_requires_top_guid") end
+    if d.volley and shot.guid~=d.volley[1] then return fail("infantry_volley_requires_anchor_guid") end
     for _,r in ipairs(batch.ricochetShots or {}) do if r.id==shot.id then return fail("shot_id_conflicting_request") end end
     if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
     local stable,guid=unchanged(panel,batch)
@@ -304,7 +316,12 @@ function M.attack(shooting,panel,player,shot,artillery)
         if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
         columnShift=shift
     end
-    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and shot.guid or nil,
+    local sources
+    if d.volley then
+        sources={}
+        for _,guid in ipairs(d.volley) do sources[#sources+1]={hex=batch.declared[guid].hex,unit=guid} end
+    end
+    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and not d.volley and shot.guid or nil,shooter_sources=sources,
         target_hex=d.target_hex,dice=shot.dice,target_kind=d.artillery and "artillery" or "infantry",target_band=range.band,
         event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=columnShift,dice_shift=shot.dice_shift}
     local phase,results=replay(shooting,batch)
@@ -348,6 +365,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     local res=shooting.resolveAttack(phase,request)
     if not accepted(res) then return fail("shot_unresolved",res) end
     if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
+    if d.volley and #(res.shooters or {})~=#d.volley then return fail("infantry_volley_incomplete_shot") end
     local cb
     if batch.targets[d.target_hex].counter_battery then
         -- The ordinary fire table already rejected ratios below 1:3.
@@ -355,7 +373,7 @@ function M.attack(shooting,panel,player,shot,artillery)
         cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
         if cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
     end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=d.group and copy(d.group) or nil,counter_battery=copy(cb)}
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley) and copy(d.group or d.volley) or nil,counter_battery=copy(cb)}
     return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
 end
 -- A trajectory is one fire attack, calculated independently of ordinary

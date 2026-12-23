@@ -211,6 +211,43 @@ function M.recipe(api,panel,spec)
         values.rows[d.guid]=v.row
         out.shooters[#out.shooters+1]=rec
     end
+    -- 15.4.2: distinct ordinary infantry firing hexes may make one
+    -- coordinated attack. Here every source must be adjacent, actually
+    -- frontal to its target, and a flank shot must use the flank defense.
+    local targetByHex={}
+    for _,t in ipairs(out.targets) do local st=panel:unitState(t.guid);targetByHex[st.hex]=t end
+    local checkedGroups={}
+    for _,d in ipairs(out.shooters) do
+        if d.volley then
+            if type(d.volley)~="table" or #d.volley<2 or d.volley_reviewed~=true or type(d.volley_evidence)~="string" or d.volley_evidence=="" then
+                return fail("reviewed_infantry_volley_required",d.guid)
+            end
+            if not checkedGroups[d.volley[1]] then
+                checkedGroups[d.volley[1]]=true
+                local target=targetByHex[d.target_hex];local targetState=target and panel:unitState(target.guid)
+                if not targetState then return fail("volley_target_missing") end
+                local flank=false
+                for _,guid in ipairs(d.volley) do
+                    local u=panel:unitState(guid)
+                    if not u or not panel.adapter.coords.adjacent(u.hex,d.target_hex,panel.adapter.grid) then return fail("volley_adjacent_only",guid) end
+                    local forward,reverse
+                    for _,direction in ipairs({"E","SE","SW","W","NW","NE"}) do
+                        if panel.adapter.coords.neighbor(u.hex,direction,panel.adapter.grid)==d.target_hex then forward=direction end
+                        if panel.adapter.coords.neighbor(d.target_hex,direction,panel.adapter.grid)==u.hex then reverse=direction end
+                    end
+                    if not forward or api.move.edgeRelation(u.facing,forward)~="front" or not reverse then return fail("volley_source_outside_actual_front",guid) end
+                    if targetState.formation=="line" then
+                        local relation=api.move.edgeRelation(targetState.facing,reverse)
+                        if not relation then return fail("volley_target_facing_unverified",guid) end
+                        if relation=="flank" then flank=true end
+                    end
+                end
+                if targetState.formation=="line" and ((flank and target.facing~="flank") or (not flank and target.facing=="flank")) then
+                    return fail("volley_target_flank_defense_mismatch")
+                end
+            end
+        end
+    end
     local density=M.density(api.table("anxxx.fire_roll_mods"),maxTarget)
     if not density.ok then return density end
     out.inject={fire_table=combat,fire_defense=defense,fire_value=values,density=density}
