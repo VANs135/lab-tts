@@ -238,3 +238,7 @@ AS/DS 之外，普通单算子 AR/DR，或原本混乱且结果要求畏缩时�
 ## 实际预备队投入后的普通两攻一守第二轮
 
 限定攻方一个预备队成功进入独立相邻空格、守方未实际投入，两个攻击者各自独立单格且都与一个普通良好防御方互为正面，符合16.2.7.2。此形状由核心分组，第二轮 `LAB.presentAssaultMultiCheck` 先守后攻，给 `rolls={[GUID]={dice=...,general_morale_modifier=...,resistance_die=...}}` 分堆独立骰；`LAB.presentAssaultMultiFireRoll` 两方独立目标/骰（攻方两格合一骰，守方选择其中一个正面目标）、`presentAssaultMultiExchange` 同时落实（不加伤亡士气检定）、`presentAssaultMultiMelee` 联合赔率而非火战栏、`presentAssaultMultiBlank` 空白无第三轮并由原清理入口清除三个旗标。部分失败混乱火力、非空近战结果下两个攻方实体联合推进/撤退、守方也成功投入、多格、多组、不同接触朝向等仍显式待办；不允许旧单对单入口漏掉预备队。实际合成回归不等于实机验证。
+
+## 骑兵近战空白后的普通弹回
+
+19.9.3 空白结果后，`LAB.presentCavalryBounceMove` 确认普通可用路线及影响区、无骚扰；印刷移动力可整除3时按1/3实际非自愿撤退、离影响区扣损，不触发机会反应。实体放置后独立 `LAB.presentCavalryBounceMorale(playerColor,{id=...,dice=...,context_reviewed=true,evidence=...,modifiers={...}})` 锁定真实士气骰、调用作者 bounce；通过后混乱、禁止重新集结并进入备战度收尾。失败锁定并保留 `bounce_rout_pending`，不可重投或跳过严重混乱溃退；作者返回的剩余溃退MP与译文1.5倍减已花MP需独立复核，不能默默改作者模块。印刷MP非整除3的舍入例亦明确阻断，未实机验证。

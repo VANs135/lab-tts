@@ -507,6 +507,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCavalryMelee(player,spec)
         return api.cavalryFlow.presentMelee(api,api.panelRuntime,player,spec)
     end
+    function api.presentCavalryBounceMove(player,spec)
+        return api.cavalryFlow.presentBounceMove(api,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryBounceMorale(player,spec)
+        return api.cavalryFlow.presentBounceMorale(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryOutcome(player,spec)
         return api.cavalryFlow.presentOutcome(api,api.panelRuntime,player,spec)
     end
