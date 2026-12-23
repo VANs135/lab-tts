@@ -505,6 +505,15 @@ return function(dice, night, policy, tts, bundle)
         return api.eliminationFlow.present(api.panelRuntime,player,guid)
     end
 
+    function api.presentGrandCavalryCharge(player,spec)
+        return api.cavalryFlow.declareGrandCharge(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeStep(player,spec)
+        return api.cavalryFlow.presentGrandChargeStep(api,api.panelRuntime,player,spec)
+    end
+    function api.grandCavalryChargeStatus(chargeId)
+        return api.cavalryFlow.grandChargeStatus(api,api.panelRuntime,chargeId)
+    end
     function api.presentCavalryCharge(player,spec)
         return api.cavalryFlow.declareCharge(api,api.panelRuntime,player,spec)
     end
