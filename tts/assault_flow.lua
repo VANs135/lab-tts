@@ -125,28 +125,60 @@ local function declaration(panel,id)
     end
     return d,a,b
 end
--- Narrow 16.2.7.2 group: two separate attacker stacks versus one
--- ordinary defender; all contacts mutually frontal. Other reserve layouts
--- keep the explicit multi-unit pending gate.
+-- 16.2.7.2: separate attacker stacks versus one ordinary defender.
+-- A single-hex line has only two fronts (12.6.3); a column has three
+-- consecutive fronts (12.4.1). Other layouts remain explicitly pending.
 local function multiPlan(api,panel,id,d,a,b)
     local attack=panel.ruleReceipts[key(id,"reserves-attacker")]
     local defend=panel.ruleReceipts[key(id,"reserves-defender")]
-    if not attack or not defend or #(attack.result.committed or {})~=1 or #(defend.result.committed or {})~=0 then return nil end
-    local extra=attack.result.committed[1].id
-    local unit=panel:unitState(extra)
-    if not ordinary(unit) or unit.side~=a.side or unit.in_assault~=true or not bound(panel,extra,unit)
-        or unit.hex==a.hex or not ordinary(a) or not ordinary(b) then return nil end
+    if not attack or not defend or #(defend.result.committed or {})~=0 then return nil end
+    local committed=attack.result.committed or {}
+    if #committed<1 or #committed>2 or not ordinary(a) or not ordinary(b) then return nil end
+    local dirs={"E","SE","SW","W","NW","NE"}
     local function frontal(from,to)
         if not panel.adapter.coords.adjacent(from.hex,to.hex,panel.adapter.grid) then return false end
-        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+        for _,dir in ipairs(dirs) do
             if panel.adapter.coords.neighbor(from.hex,dir,panel.adapter.grid)==to.hex then
                 return api.move.edgeRelation(from.facing,dir)=="front"
             end
         end
         return false
     end
-    if not frontal(a,b) or not frontal(unit,b) or not frontal(b,a) or not frontal(b,unit) then return nil end
-    return {attacker={d.result.attacker,extra},defender={d.result.defender},states={[d.result.attacker]=a,[extra]=unit,[d.result.defender]=b}}
+    if #committed==2 then
+        if b.formation~="column" or type(b.facing)~="table" then return nil end
+        local center=b.facing.edge or b.facing.front_edge
+        local valid=false
+        for i,dir in ipairs(dirs) do
+            if dir==center then
+                local fronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
+                valid=true
+                for _,edge in ipairs(dirs) do
+                    if (api.move.edgeRelation(b.facing,edge)=="front")~=(fronts[edge]==true) then valid=false end
+                end
+            end
+        end
+        if not valid then return nil end
+    end
+    local plan={attacker={d.result.attacker},defender={d.result.defender},states={[d.result.attacker]=a,[d.result.defender]=b}}
+    if a.hex==b.hex or not frontal(a,b) or not frontal(b,a) then return nil end
+    local occupied={[a.hex]=d.result.attacker,[b.hex]=d.result.defender}
+    for _,entry in ipairs(committed) do
+        local guid=entry.id
+        if not token(guid) or plan.states[guid] then return nil end
+        local unit=panel:unitState(guid)
+        if not ordinary(unit) or unit.side~=a.side or unit.in_assault~=true or not bound(panel,guid,unit)
+            or occupied[unit.hex] or not frontal(unit,b) or not frontal(b,unit) then return nil end
+        occupied[unit.hex]=guid
+        plan.attacker[#plan.attacker+1]=guid
+        plan.states[guid]=unit
+    end
+    if #committed==2 then
+        -- Never treat a larger stack as if its other counters did not exist.
+        for guid,hex in pairs(panel.adapter.positions) do
+            if occupied[hex] and occupied[hex]~=guid then return nil end
+        end
+    end
+    return plan
 end
 local function pendingChoice(name)
     return {status="pending",reason=name.."_pending",pending_choice={decision_id=name,options={}}}
@@ -158,7 +190,7 @@ function M.status(api,panel,id)
     local d,a,b,err=declaration(panel,id)
     if not d then return err end
     local round=phaseRound(panel,id)
-    -- A confirmed two-stack attacker flinch has broken the frontal contact
+    -- A confirmed multi-stack attacker flinch has broken the frontal contact
     -- geometry. Replay its frozen participants instead of rebuilding contact.
     local multiRetreat=panel.ruleReceipts[roundKey(id,"outcome",2)]
     if multiRetreat and multiRetreat.kind=="assault_multi_retreat" then
@@ -166,7 +198,7 @@ function M.status(api,panel,id)
         local surrendered=multiRetreat.result.surrender_guids or {}
         local routed=multiRetreat.result.routed_guids or {}
         local pending={}
-        if not participants or #participants.attacker~=2 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-retreat participants missing") end
+        if not participants or #participants.attacker<2 or #participants.attacker>3 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-retreat participants missing") end
         for guid,st in pairs(multiRetreat.postExpected) do
             local now=panel:unitState(guid)
             if surrendered[guid] and now and now.removed then
@@ -191,7 +223,7 @@ function M.status(api,panel,id)
     end
     if multiRetreat and multiRetreat.kind=="assault_multi_defender_result" then
         local participants=multiRetreat.result.participants
-        if not participants or #participants.attacker~=2 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-defender participants missing") end
+        if not participants or #participants.attacker<2 or #participants.attacker>3 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-defender participants missing") end
         local surrender=multiRetreat.result.surrender_guid
         local removed=false
         for guid,st in pairs(multiRetreat.postExpected) do
@@ -210,7 +242,7 @@ function M.status(api,panel,id)
             if not ordinary(st) or st.in_assault~=true or st.side~=a.side or not bound(panel,guid,st) then return fail("multi-defender attacker changed",guid) end
         end
         if surrender and not removed then return {ok=true,assault_id=id,round=2,stage="surrender_removal",guid=surrender,multi_unit=true,participants=copy(participants)} end
-        -- Both attacking stacks must advance under 16.9. We have not
+        -- All attacking stacks must advance under 16.9. We have not
         -- resolved common-hex capacity, formation/order, or reactions yet.
         -- Never fall back to the single-counter advance or cleanup.
         return {ok=true,assault_id=id,round=2,stage="multi_advance_pending",multi_unit=true,participants=copy(participants),target_hex=d.result.target_hex}
@@ -761,9 +793,11 @@ function M.presentResult(api,panel,player,spec)
     local group={id="ordinary",attacker={combatUnit(d.result.attacker,a,"attacker")},defender={combatUnit(d.result.defender,b,"defender")}}
     if not group.attacker[1] or not group.defender[1] then return fail("printed combat data missing") end
     if multi then
-        local second=multi.attacker[2]
-        group.attacker[2]=combatUnit(second,multi.states[second],"attacker")
-        if not group.attacker[2] then return fail("printed second attacker data missing",second) end
+        for i=2,#multi.attacker do
+            local guid=multi.attacker[i]
+            group.attacker[i]=combatUnit(guid,multi.states[guid],"attacker")
+            if not group.attacker[i] then return fail("printed additional attacker data missing",guid) end
+        end
     end
     if guid and not surrender then
         if (losing.state~="good" and losing.state~="disorder") or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then
@@ -963,7 +997,7 @@ function M.presentAdvance(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
--- 16.2.7.2/16.1.1 round two, narrow two-attacker frontal group.
+-- 16.2.7.2/16.1.1 round two, ordinary mutually frontal group.
 -- Each stack checks independently, each source's actual fire value is
 -- frozen, and combined offensive fire receives one die, not two.
 local function multiContext(api,panel,player,spec,stage,role)
@@ -972,7 +1006,7 @@ local function multiContext(api,panel,player,spec,stage,role)
     end
     local d,a,b,err=declaration(panel,spec.id);if not d then return nil,nil,err end
     local plan=multiPlan(api,panel,spec.id,d,a,b)
-    if not plan then return nil,nil,fail("supported frontal two-attacker group required") end
+    if not plan then return nil,nil,fail("supported mutually frontal attacker group required") end
     local side=role=="defender" and b.side or a.side
     if panel:resolvePlayerSide(player,{})~=side then return nil,nil,fail("wrong multi-round player") end
     local status=M.status(api,panel,spec.id)
@@ -1120,14 +1154,14 @@ function M.presentMultiExchange(api,panel,player,spec)
             groups[role][#groups[role]+1]=unit
         end
     end
-    exchange.melee_groups={{id="two-attacker-one-defender",attacker=groups.attacker,defender=groups.defender,
+    exchange.melee_groups={{id=#groups.attacker==2 and "two-attacker-one-defender" or "three-attacker-one-defender",attacker=groups.attacker,defender=groups.defender,
         attacker_context={target_direction="front"},target_hex=plan.states[plan.defender[1]].hex}}
     local result={status="ok",exchange=exchange,casualty_morale_suppressed="16.1.1 5c / 3b",
         attacker_losses=exchange.attacker_losses,defender_losses=exchange.defender_losses}
     local action=panel.session.newAction({id=id,step="assault_multi_exchange",side=side,
-        options={{id="apply",label="同时落实两攻一守火力损失"}},
+        options={{id="apply",label="同时落实多攻一守火力损失"}},
         rule_commit={kind="assault_multi_exchange",request=request,result=result,expected=plan.states},
-        effects={units=patches,log="二轮两攻一守火力交换 "..spec.id}})
+        effects={units=patches,log="二轮多攻一守火力交换 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -1148,9 +1182,9 @@ function M.presentMultiMelee(api,panel,player,spec)
     local code=resolved.code or resolved.kind or resolved.result
     local result={status="ok",code=code,core={status="ok",code=code,detail=resolved},table_result=resolved}
     local action=panel.session.newAction({id=id,step="assault_multi_melee",side=side,
-        options={{id="apply",label="记录两攻一守近战结果"}},
+        options={{id="apply",label="记录多攻一守近战结果"}},
         rule_commit={kind="assault_multi_melee",request=request,result=result,expected=plan.states},
-        effects={log="二轮两攻一守近战 "..spec.id.." "..code}})
+        effects={log="二轮多攻一守近战 "..spec.id.." "..code}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -1176,12 +1210,12 @@ function M.presentMultiBlank(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
--- 16.7.1/10.5: two different hexes are two independent stacks.
+-- 16.7.1/10.5: different hexes are independent stacks.
 -- A single recorded AD result applies once to each stack; never pool losses.
 -- This slice accepts only good-order attackers, disjoint empty retreat paths.
 function M.presentMultiRetreat(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
-        or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed two-stack retreat required") end
+        or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed multi-stack retreat required") end
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     local side=a.side
     if panel:resolvePlayerSide(player,{})~=side then return fail("wrong multi-round retreat player") end
@@ -1194,10 +1228,11 @@ function M.presentMultiRetreat(api,panel,player,spec)
     local code=melee and melee.result.code
     local spaces=type(code)=="string" and tonumber(code:match("^AD([1-9]%d*)$"))
     local surrender=code=="AS"
-    if not spaces and code~="AR" and not surrender then return fail("ordinary two-stack attacker loss required",code) end
+    if not spaces and code~="AR" and not surrender then return fail("ordinary multi-stack attacker loss required",code) end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     for guid in pairs(spec.choices) do
-        if guid~=plan.attacker[1] and guid~=plan.attacker[2] then return fail("unexpected retreat choice stack",guid) end
+        local found=false;for _,wanted in ipairs(plan.attacker) do if wanted==guid then found=true end end
+        if not found then return fail("unexpected retreat choice stack",guid) end
     end
     local enemies={}
     for guid,st in pairs(expected) do
@@ -1281,7 +1316,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
         end,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,
         resolve_opportunity=unsupported,commander_injury=function()return {status="ok",not_applicable=true}end})
     local applied=resolver.applyMeleeResults({id=spec.id,round=2,state={}},outcomes)
-    if applied.status~="ok" or #applied.applied~=2 then return fail("multi-retreat rule unresolved",applied) end
+    if applied.status~="ok" or #applied.applied~=#plan.attacker then return fail("multi-retreat rule unresolved",applied) end
     local patches,moves={},{}
     local verified={}
     for _,guid in ipairs(plan.attacker) do
@@ -1298,9 +1333,9 @@ function M.presentMultiRetreat(api,panel,player,spec)
         end
     end
     local result={status="ok",applied=applied,code=code,paths=verified,routed_guids=routed,surrender_guids=surrendered,participants={attacker=copy(plan.attacker),defender=copy(plan.defender)}}
-    local action=panel.session.newAction({id=id,step="assault_multi_retreat",side=side,options={{id="apply",label=surrender and "分别落实两堆投降，等待实体移除" or code=="AR" and "分别落实两堆溃退" or "分别落实两堆撤退"}},
+    local action=panel.session.newAction({id=id,step="assault_multi_retreat",side=side,options={{id="apply",label=surrender and "分别落实各堆投降，等待实体移除" or code=="AR" and "分别落实各堆溃退" or "分别落实各堆撤退"}},
         rule_commit={kind="assault_multi_retreat",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves},
-        effects={units=patches,log="二轮两堆畏缩 "..spec.id.." "..code}})
+        effects={units=patches,log="二轮各堆畏缩 "..spec.id.." "..code}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -1323,7 +1358,7 @@ function M.presentCleanup(api,panel,player,spec)
     if not b.removed then expected[d.result.defender]=b;patches[#patches+1]={guid=d.result.defender,assault_target=false} end
     if status.multi_unit then
         local participants=status.participants
-        if not participants or #participants.attacker~=2 then return fail("multi-round cleanup participants missing") end
+        if not participants or #participants.attacker<2 or #participants.attacker>3 then return fail("multi-round cleanup participants missing") end
         for _,guid in ipairs(participants.attacker) do
             if guid~=d.result.attacker then
                 local st=panel:unitState(guid)
