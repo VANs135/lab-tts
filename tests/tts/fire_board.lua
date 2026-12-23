@@ -77,4 +77,81 @@ clearable:designate("FR", "g1", "hex-1")
 local cleared = clearable:onClick("Blue", "fire|clear:FR")
 assert(cleared and cleared.ok and clearable:count("FR") == 0, "clear removes the pending shot")
 
-print("PASS fire board: two-side designation, confirm gate, simultaneous payload, render and callbacks")
+-- 快照转玩家层声明：15.4.1 / 15.5.1 / 18.5 三条硬校验
+local function payloadOf(pairsBySide, order)
+    local payload = { mode = "phase", sides = {}, order = order or { "FR", "RU" } }
+    for side, list in pairs(pairsBySide) do
+        payload.sides[side] = {}
+        for _, item in ipairs(list) do
+            payload.sides[side][#payload.sides[side] + 1] = { shooter = item[1], target = item[2], side = side }
+        end
+    end
+    return payload
+end
+
+local function ctx(overrides)
+    local base = {
+        id = "phase-1",
+        finish_side = "FR",
+        mode = "phase",
+        resolveShooter = function(guid)
+            return ({ g1 = { hex = "h1", side = "FR" }, g2 = { hex = "h2", side = "FR" },
+                g3 = { hex = "h1", side = "FR" } })[guid]
+        end,
+        resolveTarget = function(hex) return { guid = "u-" .. hex } end,
+        adjacent = function(a, b) return (a == "h1" and b == "h2") or (a == "h2" and b == "h1") end,
+        adjacentEnemy = function() return false end,
+        seenTargets = {},
+    }
+    for key, value in pairs(overrides or {}) do
+        base[key] = value
+    end
+    return base
+end
+
+local okSpec = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }), ctx())
+assert(okSpec.ok, "plain designation converts")
+assert(#okSpec.spec.shooters == 1 and okSpec.spec.shooters[1].target_hex == "h2", "shooter keeps target hex")
+assert(#okSpec.spec.targets == 1 and okSpec.spec.targets[1].guid == "u-h2", "target resolved to unit guid")
+
+-- 15.5.1：有相邻敌格时不能挑远处目标
+local blocked = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h9" } } }), ctx({ adjacentEnemy = function() return true end }))
+assert(not blocked.ok and blocked.reason == "adjacent_target_required", "adjacent enemy forces adjacent target")
+assert(board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }),
+    ctx({ adjacentEnemy = function() return true end })).ok, "adjacent target still allowed")
+
+-- 15.4.1：射击环节一格只能被有意选一次，且跨方也约束
+local twice = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } }, RU = { { "r1", "h2" } } }), ctx({
+    resolveShooter = function(guid)
+        return ({ g1 = { hex = "h1", side = "FR" }, r1 = { hex = "hr", side = "RU" } })[guid]
+    end,
+}))
+assert(not twice.ok and twice.reason == "target_already_fired_this_phase", "same target rejected twice in one phase")
+assert(board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }), ctx({ seenTargets = { h2 = true } })).ok == false,
+    "target already fired earlier in phase is rejected")
+
+-- 炮兵签不受 15.4.1 / 15.5.1 约束
+local chit = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" }, { "g2", "h2" } }, RU = { { "r1", "h2" } } }), ctx({
+    mode = "chit",
+    resolveShooter = function(guid)
+        return ({ g1 = { hex = "h1", side = "FR" }, g2 = { hex = "h2", side = "FR" }, r1 = { hex = "hr", side = "RU" } })[guid]
+    end,
+    adjacentEnemy = function() return true end,
+}))
+assert(chit.ok, "artillery chit allows repeat targets and non-adjacent fire")
+
+-- 18.5：同一格的炮兵必须打同一目标
+local split = board.toPhaseSpec(payloadOf({ FR = { { "g1", "h1" }, { "g3", "h5" } } }), ctx({
+    resolveShooter = function(guid)
+        return ({ g1 = { hex = "h1", side = "FR" }, g3 = { hex = "h1", side = "FR" } })[guid]
+    end,
+}))
+assert(not split.ok and split.reason == "same_hex_artillery_same_target_required", "same-hex artillery must share target")
+
+-- 阵营不符与未知位置
+assert(not board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }),
+    ctx({ resolveShooter = function() return { hex = "h1", side = "RU" } end })).ok, "side mismatch rejected")
+assert(not board.toPhaseSpec(payloadOf({ FR = { { "nope", "h2" } } }), ctx()).ok, "unknown shooter rejected")
+assert(not board.toPhaseSpec(payloadOf({}), ctx()).ok, "empty payload rejected")
+
+print("PASS fire board: two-side designation, confirm gate, simultaneous payload, rules-to-phase-spec and render")

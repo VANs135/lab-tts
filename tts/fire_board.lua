@@ -71,6 +71,95 @@ function M.isSide(side)
     return VALID_SIDE[side] == true
 end
 
+-- 把面板快照转成 beginTitleFirePhase 的玩家层声明，并在此处落三条硬校验：
+--   15.4.1 射击环节一格只能被有意选为目标一次（炮兵签不适用）；
+--   15.5.1 射程内有相邻敌格时必须打相邻格（炮兵签无此规定）；
+--   18.5   同一格内的炮兵必须打同一目标。
+-- ctx: {id, finish_side, mode, resolveTarget(hex)->{guid,stack,...},
+--       resolveShooter(guid)->{hex}, adjacent(a,b), adjacentEnemy(hex),
+--       seenTargets={hex=true}（本环节已被选过的目标格）}
+function M.toPhaseSpec(payload, ctx)
+    if type(payload) ~= "table" or type(payload.sides) ~= "table" then
+        return fail("fire_board_payload_missing")
+    end
+    if type(ctx) ~= "table" or type(ctx.id) ~= "string" or ctx.id == "" then
+        return fail("fire_phase_id_missing")
+    end
+    local mode = ctx.mode or payload.mode or "phase"
+    local seen = {}
+    for hex in pairs(ctx.seenTargets or {}) do
+        seen[hex] = true
+    end
+    local targets, targetByHex, shooters, shooterByGuid = {}, {}, {}, {}
+    local sameHexTarget = {}
+    for _, side in ipairs(payload.order or {}) do
+        for _, shot in ipairs(payload.sides[side] or {}) do
+            local shooter = ctx.resolveShooter and ctx.resolveShooter(shot.shooter) or nil
+            if not shooter or not shooter.hex then
+                return fail("fire_board_shooter_position_unknown", { shooter = shot.shooter })
+            end
+            if shooter.side and shooter.side ~= side then
+                return fail("fire_board_shooter_side_mismatch", { shooter = shot.shooter })
+            end
+            -- 18.5：同格炮兵必须打同一目标
+            local previous = sameHexTarget[shooter.hex]
+            if previous and previous ~= shot.target then
+                return fail("same_hex_artillery_same_target_required", { hex = shooter.hex })
+            end
+            sameHexTarget[shooter.hex] = shot.target
+            -- 15.5.1：有相邻敌格时不得挑远处目标（仅射击环节）
+            if mode ~= "chit" and ctx.adjacentEnemy and ctx.adjacentEnemy(shooter.hex) then
+                if not (ctx.adjacent and ctx.adjacent(shooter.hex, shot.target)) then
+                    return fail("adjacent_target_required", { shooter = shot.shooter })
+                end
+            end
+            -- 15.4.1：一格一环节只被有意选一次（仅射击环节）
+            if mode ~= "chit" and seen[shot.target] then
+                return fail("target_already_fired_this_phase", { hex = shot.target })
+            end
+            seen[shot.target] = true
+            if shooterByGuid[shot.shooter] then
+                return fail("duplicate_shooter_declaration", { shooter = shot.shooter })
+            end
+            shooterByGuid[shot.shooter] = true
+            shooters[#shooters + 1] = { guid = shot.shooter, target_hex = shot.target }
+            if not targetByHex[shot.target] then
+                local target = ctx.resolveTarget and ctx.resolveTarget(shot.target) or nil
+                if not target or not target.guid then
+                    return fail("fire_board_target_unit_unknown", { hex = shot.target })
+                end
+                targetByHex[shot.target] = target
+                local entry = { guid = target.guid }
+                if target.stack then
+                    entry.stack = target.stack
+                    entry.stack_order_reviewed = target.stack_order_reviewed
+                    entry.stack_evidence = target.stack_evidence
+                end
+                if target.mixed then
+                    entry.mixed = true
+                end
+                targets[#targets + 1] = entry
+            end
+        end
+    end
+    if #shooters == 0 then
+        return fail("fire_board_no_designation")
+    end
+    return {
+        ok = true,
+        spec = {
+            id = ctx.id,
+            finish_side = ctx.finish_side,
+            targets = targets,
+            shooters = shooters,
+            opts = ctx.opts,
+            coordination = ctx.coordination,
+            inject = ctx.inject or {},
+            map = ctx.map,
+        },
+    }
+end
+
 -- 两击序列的第一步：选中自己的射击单位。
 function runtime:selectShooter(side, shooter)
     if self.settled then
