@@ -281,7 +281,15 @@ return function(dice, night, policy, tts, bundle)
         local handler = api.handlers[key]
 
         if key == "labPanelClick" then
-            local panelResult = panel and panel:onButtonClick(...) or nil
+            local playerColor, value, buttonId = ...
+            local board = api.fireBoardRuntime
+            if board and type(value) == "string" and value:sub(1, 5) == "fire|" then
+                local boardResult = board:onClick(playerColor, value)
+                if boardResult ~= nil then
+                    return boardResult
+                end
+            end
+            local panelResult = panel and panel:onButtonClick(playerColor, value, buttonId) or nil
             local handlerResult = type(handler) == "function" and handler(...) or nil
             if panelResult ~= nil then
                 return panelResult
@@ -546,6 +554,43 @@ return function(dice, night, policy, tts, bundle)
     end
     function api.presentCavalryComplete(player,spec)
         return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
+    end
+
+    -- 炮兵签 / 射击环节：两方各自指定，双方确认后同时结算（8.9「视为同时」+ 15.5）。
+    function api.openFireBoard(opts)
+        opts = type(opts) == "table" and opts or {}
+        local merged = {
+            ui = api.ui,
+            mode = opts.mode or "phase",
+            labels = opts.labels,
+            order = opts.order,
+            validator = opts.validator,
+            onSettle = opts.onSettle,
+        }
+        local board = api.fireBoard.new(merged)
+        api.fireBoardRuntime = board
+        board:render()
+        return { ok = true, board = board }
+    end
+    function api.closeFireBoard()
+        local board = api.fireBoardRuntime
+        api.fireBoardRuntime = nil
+        if board then
+            board:hide()
+        end
+        return { ok = true }
+    end
+    -- 桌面点选：先点己方单位（记为射手），再点敌方堆叠即完成一次指定。
+    function api.designateByPick(playerColor, guid, hexOf, isFriendly)
+        local board = api.fireBoardRuntime
+        if not board then
+            return { ok = false, reason = "fire_board_not_open" }
+        end
+        local side = api.panelRuntime and api.panelRuntime:resolvePlayerSide(playerColor) or nil
+        if not side then
+            return { ok = false, reason = "unknown player color " .. tostring(playerColor) }
+        end
+        return board:objectPicked(side, guid, hexOf, isFriendly)
     end
 
     function api.beginTitleFirePhase(spec)

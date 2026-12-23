@@ -478,6 +478,7 @@ def build(title):
         "local eliminationFlow = " + module(ROOT / "tts/elimination_flow.lua"),
         "local reactionFlow = " + module(ROOT / "tts/reaction_flow.lua"),
         "local assaultFlow = " + module(ROOT / "tts/assault_flow.lua"),
+        "local fireBoard = " + module(ROOT / "tts/fire_board.lua"),
         "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
     for name, path in modules.items():
@@ -525,6 +526,7 @@ def build(title):
         "adapter = adapter",
         "moveFlow = moveFlow",
         "fireFlow = fireFlow",
+        "fireBoard = fireBoard",
         "cavalry = cavalry",
         "cavalryFlow = cavalryFlow",
         "eliminationFlow = eliminationFlow",
