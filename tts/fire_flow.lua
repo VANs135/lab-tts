@@ -1537,7 +1537,7 @@ function M.presentHowitzerEmptyResult(api,panel,player,spec)
         local place=point and panel.adapter:_hexFromWorld(point)
         if not obj or not place or not place.ok or place.hex~=hex then return fail("actual fire marker must be at scattered hex",hex) end
         local marker=copy(result.marker);marker.id="howitzer-fire:"..hex;marker.guid=guid;marker.kind="fire"
-        markers.add={marker};result.actual_marker=copy(marker)
+        markers.add={marker};result.actual_marker=copy(marker);result.marker_key=marker.id.."|"..guid
     elseif spec.marker_guid~=nil then return fail("no extra fire marker without new ignition") end
     result.target_hex=hex;result.ammo_spent=0;result.ordinary_casualties=0
     local action=panel.session.newAction({id=id,step="howitzer_empty_result",side=plan.request.side,
