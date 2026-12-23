@@ -12,6 +12,7 @@
 | `莫斯科瓦专规.index.json` | 目录索引（条号、标题、页码、层级、父条号、字数） |
 | `莫斯科瓦专规.md` | 带原书目录锚点与 `原文页码` 的阅读稿 |
 | `night.lua` | 专规 6.8 夜间系数；其余规则实现见 `docs/rules.md` |
+| `leader_facts.lua` | 将领事实：印面 `artilleryMod`（18.5.1 骰点修正）与专规 5.3.8/5.4.11 的炮兵军官名单（18.5 第 3 项）。由 `tools/export_moscowa_leaders.py` 从 `units/units.csv` 生成，请勿手改 |
 
 三处副本保持字节一致：本目录、本地 `E:\拿破仑兵棋\LAB\db\` 与交付 `01_规则数据库\`（后两者 Markdown 名为 `莫斯科瓦专规_中文.md`）。
 

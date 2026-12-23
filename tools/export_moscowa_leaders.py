@@ -1,8 +1,9 @@
-"""从 titles/moscowa/units/units.csv 导出将领事实表（18.5.1 用）。
+"""从 titles/moscowa/units/units.csv 导出将领事实表（18.5 / 18.5.1 用）。
 
-只转录印面已核定的字段：kind=将领 且 artilleryMod 非空的条目。
-artilleryMod 即印面"炮兵加成"，用于 18.5.1 的骰点修正；本脚本不做任何推断或补值。
-"具有特殊能力的炮兵将领"名单专规未给出，脚本不生成该字段，运行期由 leader_facts 明确报缺。
+两个印面/专规事实：
+1. artilleryMod＝印面"炮兵加成"，用于 18.5.1 的骰点修正；只转录，不推断。
+2. 专规 5.3.8 / 5.4.11 列出的"具有特殊能力的炮兵将领"（炮兵军官）名单，
+   用于 18.5 第 3 项的三堆叠合并。名单是专规原文，不在名单里的将领一律不是。
 """
 from __future__ import annotations
 
@@ -14,55 +15,93 @@ ROOT = Path(__file__).resolve().parents[1]
 CSV_PATH = ROOT / "titles" / "moscowa" / "units" / "units.csv"
 OUT_PATH = ROOT / "titles" / "moscowa" / "rules" / "leader_facts.lua"
 
+# 专规 5.3.8（法军）/ 5.4.11（俄军）"指挥官特殊能力"里的炮兵军官原文。
+SPECIAL_LEADERS = {
+    "FR": ["拿破仑", "德鲁奥", "索尔比耶", "洛里斯东"],
+    "RU": ["叶尔莫洛夫", "库泰索夫", "欧拉", "勒文施特恩"],
+}
+
 
 def lua_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
 def main() -> int:
-    rows = []
+    rows = {}
     with CSV_PATH.open(encoding="utf-8-sig", newline="") as handle:
         for row in csv.DictReader(handle):
             if row.get("kind") != "将领":
                 continue
-            raw = (row.get("artilleryMod") or "").strip()
-            if raw in ("", "-"):
-                # 表内 "-" 是"无该修正"的记号（如朱诺三项修正全为 "-"），不是数值。
-                continue
-            try:
-                bonus = int(raw)
-            except ValueError:
-                print(f"artilleryMod 不是整数：{row.get('unitId')} = {raw!r}", file=sys.stderr)
-                return 2
-            if bonus <= 0:
-                print(f"artilleryMod 必须为正：{row.get('unitId')} = {bonus}", file=sys.stderr)
-                return 2
+            unit_id = (row.get("unitId") or "").strip()
             side = (row.get("side") or "").strip()
-            if side not in ("FR", "RU"):
-                print(f"阵营不明：{row.get('unitId')} = {side!r}", file=sys.stderr)
+            name = (row.get("name") or "").strip()
+            if not unit_id or side not in ("FR", "RU"):
+                print(f"将领条目缺 unitId/阵营：{unit_id!r} / {side!r}", file=sys.stderr)
                 return 2
-            rows.append((row["unitId"].strip(), side, (row.get("name") or "").strip(), bonus))
+            raw = (row.get("artilleryMod") or "").strip()
+            bonus = None
+            if raw not in ("", "-"):
+                # 表内 "-" 是"无该修正"的记号（如朱诺三项修正全为 "-"），不是数值。
+                try:
+                    bonus = int(raw)
+                except ValueError:
+                    print(f"artilleryMod 不是整数：{unit_id} = {raw!r}", file=sys.stderr)
+                    return 2
+                if bonus <= 0:
+                    print(f"artilleryMod 必须为正：{unit_id} = {bonus}", file=sys.stderr)
+                    return 2
+            rows[unit_id] = {"side": side, "name": name, "artillery_bonus": bonus}
 
-    rows.sort(key=lambda item: (item[1], item[0]))
+    # 专规名单落位：按姓名关键字精确匹配到棋子；匹配不到的要显式记下来，不能静默丢掉。
+    missing = []
+    for side, names in SPECIAL_LEADERS.items():
+        for name in names:
+            hits = [uid for uid, item in rows.items()
+                    if item["side"] == side and name in item["name"]]
+            if len(hits) == 0:
+                missing.append((side, name))
+                continue
+            if len(hits) > 1:
+                print(f"专规名单“{name}”命中多个棋子：{hits}", file=sys.stderr)
+                return 2
+            rows[hits[0]]["special_artillery"] = True
+
+    # 只输出“印面有炮兵加成”或“在专规特殊能力名单里”的将领。
+    picked = [(uid, item) for uid, item in rows.items()
+              if item["artillery_bonus"] is not None or item.get("special_artillery")]
+    picked.sort(key=lambda pair: (pair[1]["side"], pair[0]))
+
     lines = [
-        "-- 莫斯科瓦将领事实（18.5.1 炮兵将领协调射击）。",
+        "-- 莫斯科瓦将领事实（18.5 炮兵将领合射 / 18.5.1 骰点修正）。",
         f"-- 由 tools/export_moscowa_leaders.py 从 {CSV_PATH.relative_to(ROOT).as_posix()} 生成，请勿手改。",
-        "-- 只收录 kind=将领 且印面 artilleryMod 非空的条目；artillery_bonus 为印面原值。",
-        "-- “具有特殊能力的炮兵将领”名单专规未给出，故本表不含该字段，运行期按缺失阻断（18.5 第 3 点）。",
+        "-- artillery_bonus：印面 artilleryMod 原值，仅转录；“-”是“无该修正”，不写该字段而不是记 0。",
+        "-- special_artillery：专规 5.3.8（法）/ 5.4.11（俄）“炮兵军官”名单，用于 18.5 第 3 项。",
         "local M = {}",
         "",
         'M.SOURCE = "titles/moscowa/units/units.csv"',
+        'M.SPECIAL_RULE = "5.3.8 / 5.4.11"',
         "",
         "M.leaders = {",
     ]
-    for unit_id, side, name, bonus in rows:
-        lines.append(
-            f"    [{lua_string(unit_id)}] = {{ side = {lua_string(side)}, name = {lua_string(name)}, artillery_bonus = {bonus} }},"
-        )
+    for unit_id, item in picked:
+        fields = [f"side = {lua_string(item['side'])}", f"name = {lua_string(item['name'])}"]
+        if item["artillery_bonus"] is not None:
+            fields.append(f"artillery_bonus = {item['artillery_bonus']}")
+        if item.get("special_artillery"):
+            fields.append("special_artillery = true")
+        lines.append(f"    [{lua_string(unit_id)}] = {{ {', '.join(fields)} }},")
+    lines += ["}", ""]
+    if missing:
+        lines.append("-- 专规名单里在本作棋子表中找不到的将领（剧本无该棋子，不是数据缺失）：")
+        lines.append("M.SPECIAL_NOT_IN_UNITS = {")
+        for side, name in missing:
+            lines.append(f"    {{ side = {lua_string(side)}, name = {lua_string(name)} }},")
+        lines.append("}")
+    else:
+        lines.append("M.SPECIAL_NOT_IN_UNITS = {}")
     lines += [
-        "}",
         "",
-        "-- 依据单位 ID 取将领事实；未知 ID 或该将领没有炮兵加成时返回 nil。",
+        "-- 依据单位 ID 取将领事实；未知 ID 返回 nil。",
         "function M.byUnitId(unitId)",
         "    if type(unitId) ~= \"string\" then",
         "        return nil",
@@ -76,21 +115,25 @@ def main() -> int:
         "    return facts and facts.artillery_bonus or nil",
         "end",
         "",
-        "-- 18.5 第 3 点要求“具有特殊能力的炮兵将领”，专规未指定名单：",
-        "-- 一律按缺失返回，绝不由代码推断某位将领具有该能力。",
+        "-- 18.5 第 3 项：是否“具有特殊能力的炮兵将领”；只认专规名单。",
         "function M.specialArtilleryLeader(unitId)",
         "    local facts = M.byUnitId(unitId)",
         "    if not facts then",
         "        return nil, \"unknown_leader\"",
         "    end",
-        "    return nil, \"title_special_artillery_leader_list_missing\"",
+        "    if facts.special_artillery then",
+        "        return true",
+        "    end",
+        "    return false",
         "end",
         "",
         "return M",
         "",
     ]
     OUT_PATH.write_text("\n".join(lines), encoding="utf-8", newline="\n")
-    print(f"{OUT_PATH.relative_to(ROOT).as_posix()}: {len(rows)} 名将领")
+    special = sum(1 for _, item in picked if item.get("special_artillery"))
+    print(f"{OUT_PATH.relative_to(ROOT).as_posix()}: {len(picked)} 名将领，其中特殊能力炮兵将领 {special} 名"
+          + (f"，名单未落位 {len(missing)} 名" if missing else ""))
     return 0
 
 

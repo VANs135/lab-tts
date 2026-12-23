@@ -60,6 +60,11 @@ assert(not LAB.resolveRicochetAttack("Red",shot).ok)
 shot.dice_by_hex[h[5]]=11
 assert(not LAB.resolveRicochetAttack("Blue",shot).ok)
 shot.dice_by_hex[h[5]]=nil
+-- 18.5.1：跳弹火力不享受炮兵将领的加成；申报了必须拒绝，不能静默忽略。
+local bonusShot={id="ray-bonus",guid=gun,dice_by_hex=shot.dice_by_hex,dice_shift=4}
+local bonusRejected=LAB.resolveRicochetAttack("Blue",bonusShot)
+assert(not bonusRejected.ok and bonusRejected.reason=="ricochet_ignores_leader_bonus",
+    tostring(bonusRejected.reason))
 local ordinary=LAB.resolveFireAttack("Red",{id="ordinary",guid=s,target_hex=hz,dice=51,distance=1})
 assert(ordinary.ok,ordinary.reason)
 local ray=LAB.resolveRicochetAttack("Blue",shot)

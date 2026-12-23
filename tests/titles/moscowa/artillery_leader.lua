@@ -8,12 +8,14 @@ local drouot="mos-FR-2423b2d99cb3"
 assert(facts.artilleryBonus(drouot)==4,"Drouot artillery bonus transcribed as printed")
 LAB.setLeaderFacts(facts)
 
-local g1,g2,rg,ld="al-g1","al-g2","al-ru","al-ld"
+local g1,g2,g3,rg,ld="al-g1","al-g2","al-g3","al-ru","al-ld"
 local hc="020.020"
 local grid=LAB.titleBindings.grid
 local h1=LAB.coords.neighbor(hc,"NW",grid)
 local h2=LAB.coords.neighbor(hc,"W",grid)
+local h3=LAB.coords.neighbor(h2,"NW",grid)
 assert(h1 and h2 and h1~=h2,"fictional adjacent firing hexes")
+assert(h3 and h3~=h1 and h3~=h2,"third hex must be distinct")
 local function facing(from,to)
     for _,d in ipairs({"E","SE","SW","W","NW","NE"}) do if LAB.coords.neighbor(from,d,grid)==to then return d end end
 end
@@ -30,8 +32,8 @@ local function infantry(id,side,hex)
         fire_group="俄国",fire_class="火枪兵",printed_fire=8,first_fire_used=false,
         in_assault=false,assault_target=false}
 end
-local positions={[g1]=h1,[g2]=h2,[rg]=hc,[ld]=h1}
-local units={[g1]=gun(g1,h1),[g2]=gun(g2,h2),[rg]=infantry(rg,"RU",hc),
+local positions={[g1]=h1,[g2]=h2,[g3]=h3,[rg]=hc,[ld]=h1}
+local units={[g1]=gun(g1,h1),[g2]=gun(g2,h2),[g3]=gun(g3,h3),[rg]=infantry(rg,"RU",hc),
     [ld]={id=ld,arm="leader",side="FR",hex=h1,formation="line",facing="NW",strength=0,points=0,base=0,
         echelon="leader",morale=33,state="good",in_assault=false,assault_target=false}}
 local function install(opts)
@@ -112,5 +114,39 @@ local enemyLeader=LAB.beginTitleFirePhase(beginSpec("al-enemy",{{unit_id=raevsky
 assert(enemyLeader.ok,"declaring a foreign leader id is not itself an error")
 local enemy=LAB.resolveFireAttack("Blue",{id="al-shot5",guid=g1,target_hex=hc,dice=51,dice_shift=3})
 assert(not enemy.ok and enemy.reason=="artillery_leader_bonus_unqualified",tostring(enemy.reason))
+
+-- 8) 18.5 第 3 项：中央堆叠有专规名单里的炮兵军官（索尔比耶）时，三格可并成一次攻击。
+local sorbier="mos-FR-ba15df7a0ce0"
+local roguet="mos-FR-723751cb0fa4"
+assert(facts.specialArtilleryLeader(sorbier)==true,"Sorbier is a special artillery leader (5.3.8)")
+assert(facts.specialArtilleryLeader(roguet)==false,"Roguet is not on the special list")
+assert(facts.specialArtilleryLeader(drouot)==true,"Drouot is a special artillery leader (5.3.8)")
+local function threeSpec(id,generals)
+    local function declared(guid)
+        return {guid=guid,target_hex=hc,facing="front",direction="front",arc={"front"},
+            supply={source="inherent",context_reviewed=true,evidence="fictional inherent magazine"},
+            coordinated={g1,g2,g3}}
+    end
+    return {id=id,finish_side="FR",map=map,shooters={declared(g1),declared(g2),declared(g3)},
+        targets={{guid=rg,facing="front"}},
+        coordination={reviewed=true,evidence="fictional three batteries, leader in the central hex",
+            generals=generals}}
+end
+local ad5,p5=install()
+local three=LAB.beginTitleFirePhase(threeSpec("al-three",{{unit_id=sorbier,hex=h2}}))
+assert(three.ok,three.reason)
+assert(p5.fireBatch.coordination.generals[1].special_artillery==true,"special flag comes from the title list")
+local threeShot=LAB.resolveFireAttack("Blue",{id="al-shot6",guid=g1,target_hex=hc,dice=51,dice_shift=6})
+assert(threeShot.ok,tostring(threeShot.reason).."|"..tostring(threeShot.detail and threeShot.detail.reason))
+assert(#threeShot.result.shooters==3,"three batteries form one attack")
+assert(p5.fireBatch.shots[1].request.dice_shift==6,"Sorbier's printed +6 rides the same die")
+
+-- 9) 三格齐射但中央只是一位普通炮兵加成将领（罗盖，不在名单）→ 不得三格合并。
+local ad6,p6=install()
+local threeNoSpecial=LAB.beginTitleFirePhase(threeSpec("al-three-plain",{{unit_id=roguet,hex=h2}}))
+assert(threeNoSpecial.ok,threeNoSpecial.reason)
+assert(p6.fireBatch.coordination.generals[1].special_artillery==false,"plain leader is not special")
+local rejected=LAB.resolveFireAttack("Blue",{id="al-shot7",guid=g1,target_hex=hc,dice=51})
+assert(not rejected.ok and rejected.reason=="cross_hex_artillery_coordination_unqualified",tostring(rejected.reason))
 
 print("PASS artillery leader bonus (18.5.1): printed facts only, missing table blocked, forged or wrong bonus rejected, single die carries the bonus")

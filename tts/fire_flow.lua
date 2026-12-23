@@ -368,6 +368,8 @@ function M.begin(shooting,panel,spec)
                 local entry=copy(commander)
                 entry.side=known.side
                 entry.artillery_bonus=known.artillery_bonus
+                -- 18.5 第 3 项只认专规名单（5.3.8 / 5.4.11）里的炮兵军官。
+                entry.special_artillery=known.special_artillery==true
                 reviewedGenerals[#reviewedGenerals+1]=entry
             end
             coordination.generals=reviewedGenerals
@@ -574,6 +576,8 @@ function M.ricochet(api,panel,player,shot)
     local stable,guid=unchanged(panel,batch)
     if not stable then return fail("unit_state_changed_since_fire_snapshot",guid) end
     local request={guid=shot.guid,dice_by_hex=copy(shot.dice_by_hex)}
+    -- 18.5.1：最初目标之后的跳弹火力不享受将领的炮兵加成；传了就该拒绝，不能静默忽略。
+    if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("ricochet_ignores_leader_bonus") end
     local available=batch.expected[d.artillery.source_guid].ammo
     batch.ricochetShots=batch.ricochetShots or {}
     for _,record in ipairs(batch.ricochetShots) do
