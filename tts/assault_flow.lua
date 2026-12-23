@@ -321,7 +321,7 @@ function M.presentExchange(api,panel,player,spec)
     local receipt={kind="assault_fire_exchange",request=request,result=result,expected=expected}
     local action=panel.session.newAction({id=id,step="assault_fire_exchange",side=a.side,
         options={{id="apply",label="同时落实攻防火力伤亡"}},
-        rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 双方同时火力伤亡"})
+        rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 双方同时火力伤亡"}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
     return {ok=true,result=copy(result),action_id=id,panel=shown}
