@@ -1719,3 +1719,55 @@ mixedAttackerLoss("AD1")
 mixedAttackerLoss("AR")
 mixedAttackerLoss("AS")
 print("PASS mixed joined column and separate frontal attacker AD/AR/AS: two stack paths or all three real removals, one ZOI loss per stack, save/undo and cleanup")
+
+-- 12.6.5/16.2.7.2 actual joined line plus independent frontal column:
+-- allocate at most four firing points across the first hex, not one
+-- synthetic source (and not a second roll for the bottom counter).
+do
+    local id="joined-line-and-independent-attack"
+    local objects=setupMulti(id,"strong","three","join-line")
+    local extra="multi-extra-reserve";local extraContact=ad.positions[extra]
+    assert(ad.ruleUnits[ux].formation=="line" and ad.ruleUnits[uz].formation=="line" and ad.positions[ux]==ad.positions[uz])
+    local plan=LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional complete line and separate column",
+        groups={{id="combined",attacker={ux,uz,extra},defender={uy}}}})
+    assert(plan.ok,plan.reason);confirm("Blue",plan)
+    confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional defender",
+        rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+    confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional two actual tops",
+        rolls={[ux]={dice=66,general_morale_modifier=0},[extra]={dice=66,general_morale_modifier=0}}}))
+    confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional single combined shot",
+        rolls={combined={fire=true,target_guid=uy,dice=11}}}))
+    confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional line top target",
+        rolls={combined={fire=true,target_guid=ux,dice=11}}}))
+    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional real line and independent sources",map=retreatMap})
+    assert(ex.ok,tostring(ex.reason).." / "..tostring(ex.detail and ex.detail.reason))
+    local shot=ex.result.exchange.results[1].resolution
+    assert(#shot.shooters==3 and #ex.result.exchange.melee_groups[1].attacker==3)
+    local pts,all=0,{}
+    for _,r in ipairs(shot.shooters) do all[r.unit]=true;if r.unit==ux or r.unit==uz then pts=pts+r.firing_points end end
+    assert(pts==4 and all[ux] and all[uz] and all[extra])
+    confirm("Blue",ex)
+    assert(ad.ruleUnits[ux].first_fire_used and ad.ruleUnits[uz].first_fire_used and ad.ruleUnits[extra].first_fire_used)
+    local die
+    for h=1,6 do for l=1,6 do local dice=h*10+l
+        local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},ex.result.exchange.melee_groups[1],{
+            dice=dice,dice_modifier=ex.result.exchange.group_modifiers.combined,defense_shifts=0})
+        if r.code=="DS" then die=dice end
+    end end
+    assert(die,"actual mixed line high-odds DS cell")
+    confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional actual table result",rolls={combined={dice=die,commander_dice_modifier=0}}}))
+    confirm("Blue",LAB.presentAssaultGroupResults("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional attack result",choices={},zones={},harassment_clear=true,map=retreatMap}))
+    confirm("Red",LAB.presentAssaultGroupResults("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional surrender",choices={[uy]={}},zones={},harassment_clear=true,map=retreatMap}))
+    objects[uy].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",uy))
+    local move={id=id,group_id="combined",sequence=0,order={ux,extra},context_reviewed=true,evidence="fictional real group advance",zones={},charge_zone_clear=true,map=retreatMap}
+    confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+    move.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+    move.sequence=2;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+    move.sequence=3;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+    assert(ad.positions[ux]==targetHex and ad.positions[uz]==targetHex and ad.positions[extra]==extraContact)
+    move.sequence=4;move.momentum_die=4;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",move))
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete")
+end
+print("PASS joined line and distinct column: two checks, per-hex four firing points, three authentic shooters in one attack, same three melee participants and real advance")

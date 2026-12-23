@@ -931,3 +931,36 @@ assert(shooting.fireDefense(suffixTable, { personnel = { "artillery" }, formatio
     == "row_suffix_must_be_a_non_empty_string")
 
 print("PASS: T07/T02/T21 shooting flow -- 15.1 range and arc, 15.2 fire defense lookup, 15.3 fire value, 15.3.1 optional first fire (both gated states), 15.4 combine/column caps, 15.5 simultaneous snapshot and order independence, 15.7 dense target and fire-defense cells, explicit missing/invalid instead of zero")
+
+-- Optional reviewed assault-line aggregate: three real shooters, two actual
+-- hexes. Never relax the default duplicate-hex guard for ordinary shooting.
+do
+    local function make(pointsB,omit)
+        local a=lineShooter("mixed-a","h1");a.firing_points=2
+        local b=lineShooter("mixed-b","h1");b.firing_points=pointsB
+        local c=lineShooter("mixed-c","h2");c.firing_points=5
+        local list={a,b,c}
+        if omit then local d=lineShooter("mixed-d","h1");d.firing_points=1;list[#list+1]=d end
+        local p=shooting.create({phase_id="mixed-line",shooters=list,targets={{hex="t1",kind="infantry",formation="line",
+            terrain="open",facing="front",strength=11,stack={{id="d1",kind="infantry",strength=5,base=6,echelon="battalion",morale=20}}}},
+            inject=inject()})
+        assert(p.status=="ok",p.reason);return p.phase
+    end
+    local req={shooter_hex="h1",shooter_side="FR",target_hex="t1",dice=43,target_kind="infantry",target_band="short",rule="16.1.1",
+        shooter_sources={{hex="h1",unit="mixed-a"},{hex="h1",unit="mixed-b"},{hex="h2",unit="mixed-c"}}}
+    local p=make(2,false)
+    assert(shooting.resolveAttack(p,req).reason=="combined_source_duplicate_or_invalid")
+    req.assault_line_sources=true;req.rule="15.4.2"
+    assert(shooting.resolveAttack(p,req).reason=="assault_line_sources_require_assault_context")
+    req.rule="16.1.1"
+    local over=shooting.resolveAttack(make(3,false),req)
+    assert(over.reason=="assault_line_hex_firing_points_exceeded",over.reason)
+    assert(shooting.resolveAttack(make(2,true),req).reason=="assault_line_source_omitted")
+    local dupe=req.shooter_sources[2].unit;req.shooter_sources[2].unit="mixed-a"
+    assert(shooting.resolveAttack(p,req).reason=="combined_source_duplicate_or_invalid")
+    req.shooter_sources[2].unit=dupe
+    local shot=shooting.resolveAttack(p,req)
+    assert(shot.status=="result" and shot.firepower==18 and #shot.shooters==3,shot.reason)
+    assert(p.shooters_by_hex["FR@h1"][1].fired_hexes.h1 and p.shooters_by_hex["FR@h1"][2].fired_hexes.h1 and p.shooters_by_hex["FR@h2"][1].fired_hexes.h2)
+end
+print("PASS explicit assault line sources cap four per joined hex; default still rejects repeated hex, three authentic shooters combine one shot")
