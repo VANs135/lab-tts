@@ -51,6 +51,9 @@ def apply_reviews(tables, directory):
     require(len(ids) == len(tables), "duplicate table ID")
     require(set(sources) == ids, "review manifest must list each table's source")
     require(set(reviews) <= ids, "review manifest has unknown table IDs")
+    # The manifest order matches the committed index, including later additions.
+    by_id = {table["id"]: table for table in tables}
+    tables[:] = [by_id[table_id] for table_id in sources]
     actual_hashes = {}
     for table in tables:
         table_id = table["id"]

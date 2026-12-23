@@ -818,75 +818,637 @@ add(
     ],
 )
 
-add(
-    "anxxx.assault_melee_matrix", "突击近战结果矩阵", "ratio_dice_matrix",
-    src("MK-146_战斗结算表D.png", marker="MK-146", card="战斗结算表 ~6~", rules=["16.1.1", "16.6"], note="矩阵逐格转录自用户提供的第 4 张突击近战表图片；需独立复核。"),
-    columns=["1:3","1:2","1:1.5","1:1","1.5:1","2:1","3:1","4:1","5:1"],
-    title_en="Assault Melee Results Matrix",
-    edition=EDITION_30,
-    rows=[
-        {"dice": "11", "fire_fight": "AD3", "cells": { "1:3": "AS", "1:2": "AR", "1:1.5": "AR", "1:1": "AR", "1.5:1": "AD3", "2:1": "AD2", "3:1": "AD2", "4:1": "AD1", "5:1": "blank" }},
-        {"dice": "12", "fire_fight": "AD2", "cells": { "1:3": "AS", "1:2": "AR", "1:1.5": "AR", "1:1": "AR", "1.5:1": "AD3", "2:1": "AD2", "3:1": "AD1", "4:1": "blank", "5:1": "blank" }},
-        {"dice": "13", "fire_fight": "AD2", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AR", "1:1": "AR", "1.5:1": "AD2", "2:1": "AD2", "3:1": "AD1", "4:1": "blank", "5:1": "DD1" }},
-        {"dice": "14", "fire_fight": "AD2", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AR", "1:1": "AD3", "1.5:1": "AD2", "2:1": "AD1", "3:1": "blank", "4:1": "blank", "5:1": "DD1" }},
-        {"dice": "15", "fire_fight": "AD2", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AD3", "1:1": "AD3", "1.5:1": "AD2", "2:1": "AD1", "3:1": "blank", "4:1": "blank", "5:1": "DD2" }},
-        {"dice": "16", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AD3", "1:1": "AD3", "1.5:1": "AD1", "2:1": "blank", "3:1": "blank", "4:1": "blank", "5:1": "DD2" }},
-        {"dice": "21", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AR", "1:1.5": "AD3", "1:1": "AD2", "1.5:1": "AD1", "2:1": "blank", "3:1": "blank", "4:1": "blank", "5:1": "DD3" }},
-        {"dice": "22", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD2", "1:1": "AD2", "1.5:1": "AD1", "2:1": "blank", "3:1": "blank", "4:1": "DD1", "5:1": "DD3" }},
-        {"dice": "23", "fire_fight": "AD1", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD2", "1:1": "AD1", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD1", "5:1": "DD3" }},
-        {"dice": "24", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD2", "1:1": "AD1", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD2", "5:1": "DR" }},
-        {"dice": "25", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD1", "1:1": "AD1", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD2", "5:1": "DR" }},
-        {"dice": "26", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD3", "1:1.5": "AD1", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD2", "5:1": "DR" }},
-        {"dice": "31", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD2", "1:1.5": "AD1", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "blank", "4:1": "DD3", "5:1": "DR" }},
-        {"dice": "32", "fire_fight": "blank", "cells": { "1:3": "AR", "1:2": "AD2", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD1", "4:1": "DD3", "5:1": "DR" }},
-        {"dice": "33", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "AD1", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD1", "4:1": "DD3", "5:1": "DR" }},
-        {"dice": "34", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "AD1", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD1", "4:1": "DD3", "5:1": "DR" }},
-        {"dice": "35", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD2", "4:1": "DD3", "5:1": "DR" }},
-        {"dice": "36", "fire_fight": "blank", "cells": { "1:3": "AD3", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD2", "4:1": "DD3", "5:1": "DR" }},
-        {"dice": "41", "fire_fight": "blank", "cells": { "1:3": "AD2", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD2", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "42", "fire_fight": "blank", "cells": { "1:3": "AD2", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "blank", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "43", "fire_fight": "blank", "cells": { "1:3": "AD2", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "DD1", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "44", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "DD1", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "45", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "blank", "2:1": "DD1", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "46", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD1", "2:1": "DD2", "3:1": "DD3", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "51", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD1", "2:1": "DD2", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "52", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD1", "2:1": "DD2", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "53", "fire_fight": "blank", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "blank", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "54", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "DD1", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "55", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "blank", "1:1": "DD1", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "56", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "DD1", "1:1": "DD1", "1.5:1": "DD2", "2:1": "DD3", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "61", "fire_fight": "DD1", "cells": { "1:3": "blank", "1:2": "blank", "1:1.5": "DD1", "1:1": "DD2", "1.5:1": "DD3", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DR" }},
-        {"dice": "62", "fire_fight": "DD2", "cells": { "1:3": "blank", "1:2": "DD1", "1:1.5": "DD1", "1:1": "DD2", "1.5:1": "DD3", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DS" }},
-        {"dice": "63", "fire_fight": "DD2", "cells": { "1:3": "blank", "1:2": "DD1", "1:1.5": "DD2", "1:1": "DD2", "1.5:1": "DD3", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DS" }},
-        {"dice": "64", "fire_fight": "DD2", "cells": { "1:3": "DD1", "1:2": "DD1", "1:1.5": "DD2", "1:1": "DD3", "1.5:1": "DR", "2:1": "DR", "3:1": "DR", "4:1": "DR", "5:1": "DS" }},
-        {"dice": "65", "fire_fight": "DD2", "cells": { "1:3": "DD1", "1:2": "DD2", "1:1.5": "DD2", "1:1": "DD3", "1.5:1": "DR", "2:1": "DR", "3:1": "DR", "4:1": "DS", "5:1": "DS" }},
-        {"dice": "66", "fire_fight": "DD3", "cells": { "1:3": "DD2", "1:2": "DD2", "1:1.5": "DD3", "1:1": "DR", "1.5:1": "DR", "2:1": "DR", "3:1": "DR", "4:1": "DS", "5:1": "DS" }},
+# Keep the separate user-scan matrix's committed provenance and values intact.
+TABLES.append(json.loads(r'''{
+  "id": "anxxx.assault_melee_matrix",
+  "title": "突击近战结果矩阵",
+  "title_en": "Assault Melee Results Matrix",
+  "edition": "30年规则（Réglement des Marie-Louise）· 用户提供的中文战斗结算表",
+  "kind": "ratio_dice_matrix",
+  "status": "transcribed_needs_proofread",
+  "source": {
+    "raw": "raw/MK-146_战斗结算表D.png",
+    "card": "战斗结算表 ~6~",
+    "marker": "MK-146",
+    "rules": [
+      "16.1.1",
+      "16.6"
     ],
-    notes=[
-        "Cells marked blank are printed blank cells, not missing data.",
-        "The Fire-Fight column is used when neither side commits reserves (16.1.1).",
-        "Use the ratio columns after applying defensive shifts and Huzzah shifts; odds are capped from 1:3 to 5:1 (16.6)."
-    ],
-    footnotes=[
-        "Original unmodified roll 11 or 12: attacking commander wounded; original roll 64, 65 or 66: defending commander wounded (8.2).",
-        "Limbered artillery that routs or flinches is eliminated (18.4, 18.10.4).",
-        "Each enemy ZOI hex exited during rout/flinch causes one strength loss per stack (10.5).",
-        "Defenders in special buildings do not retreat due to flinch (16.5.4).",
-        "First-round infantry Fire-Fight blank leads to round 2; a second blank ends the assault."
-    ],
-    extra={"status": "transcribed_needs_proofread", "ratio_columns": [
-        {"id":"1:3","numerator":1,"denominator":3},
-        {"id":"1:2","numerator":1,"denominator":2},
-        {"id":"1:1.5","numerator":2,"denominator":3},
-        {"id":"1:1","numerator":1,"denominator":1},
-        {"id":"1.5:1","numerator":3,"denominator":2},
-        {"id":"2:1","numerator":2,"denominator":1},
-        {"id":"3:1","numerator":3,"denominator":1},
-        {"id":"4:1","numerator":4,"denominator":1},
-        {"id":"5:1","numerator":5,"denominator":1}
-    ]},
-)
-
+    "note": "矩阵逐格转录自用户在本次对话上传的第 4 张表格图片；需独立复核。"
+  },
+  "columns": [
+    "1:3",
+    "1:2",
+    "1:1.5",
+    "1:1",
+    "1.5:1",
+    "2:1",
+    "3:1",
+    "4:1",
+    "5:1"
+  ],
+  "ratio_columns": [
+    {
+      "id": "1:3",
+      "numerator": 1,
+      "denominator": 3
+    },
+    {
+      "id": "1:2",
+      "numerator": 1,
+      "denominator": 2
+    },
+    {
+      "id": "1:1.5",
+      "numerator": 2,
+      "denominator": 3
+    },
+    {
+      "id": "1:1",
+      "numerator": 1,
+      "denominator": 1
+    },
+    {
+      "id": "1.5:1",
+      "numerator": 3,
+      "denominator": 2
+    },
+    {
+      "id": "2:1",
+      "numerator": 2,
+      "denominator": 1
+    },
+    {
+      "id": "3:1",
+      "numerator": 3,
+      "denominator": 1
+    },
+    {
+      "id": "4:1",
+      "numerator": 4,
+      "denominator": 1
+    },
+    {
+      "id": "5:1",
+      "numerator": 5,
+      "denominator": 1
+    }
+  ],
+  "rows": [
+    {
+      "dice": "11",
+      "fire_fight": "AD3",
+      "cells": {
+        "1:3": "AS",
+        "1:2": "AR",
+        "1:1.5": "AR",
+        "1:1": "AR",
+        "1.5:1": "AD3",
+        "2:1": "AD2",
+        "3:1": "AD2",
+        "4:1": "AD1",
+        "5:1": "blank"
+      }
+    },
+    {
+      "dice": "12",
+      "fire_fight": "AD2",
+      "cells": {
+        "1:3": "AS",
+        "1:2": "AR",
+        "1:1.5": "AR",
+        "1:1": "AR",
+        "1.5:1": "AD3",
+        "2:1": "AD2",
+        "3:1": "AD1",
+        "4:1": "blank",
+        "5:1": "blank"
+      }
+    },
+    {
+      "dice": "13",
+      "fire_fight": "AD2",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AR",
+        "1:1.5": "AR",
+        "1:1": "AR",
+        "1.5:1": "AD2",
+        "2:1": "AD2",
+        "3:1": "AD1",
+        "4:1": "blank",
+        "5:1": "DD1"
+      }
+    },
+    {
+      "dice": "14",
+      "fire_fight": "AD2",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AR",
+        "1:1.5": "AR",
+        "1:1": "AD3",
+        "1.5:1": "AD2",
+        "2:1": "AD1",
+        "3:1": "blank",
+        "4:1": "blank",
+        "5:1": "DD1"
+      }
+    },
+    {
+      "dice": "15",
+      "fire_fight": "AD2",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AR",
+        "1:1.5": "AD3",
+        "1:1": "AD3",
+        "1.5:1": "AD2",
+        "2:1": "AD1",
+        "3:1": "blank",
+        "4:1": "blank",
+        "5:1": "DD2"
+      }
+    },
+    {
+      "dice": "16",
+      "fire_fight": "AD1",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AR",
+        "1:1.5": "AD3",
+        "1:1": "AD3",
+        "1.5:1": "AD1",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "blank",
+        "5:1": "DD2"
+      }
+    },
+    {
+      "dice": "21",
+      "fire_fight": "AD1",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AR",
+        "1:1.5": "AD3",
+        "1:1": "AD2",
+        "1.5:1": "AD1",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "blank",
+        "5:1": "DD3"
+      }
+    },
+    {
+      "dice": "22",
+      "fire_fight": "AD1",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD3",
+        "1:1.5": "AD2",
+        "1:1": "AD2",
+        "1.5:1": "AD1",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "DD1",
+        "5:1": "DD3"
+      }
+    },
+    {
+      "dice": "23",
+      "fire_fight": "AD1",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD3",
+        "1:1.5": "AD2",
+        "1:1": "AD1",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "DD1",
+        "5:1": "DD3"
+      }
+    },
+    {
+      "dice": "24",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD3",
+        "1:1.5": "AD2",
+        "1:1": "AD1",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "DD2",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "25",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD3",
+        "1:1.5": "AD1",
+        "1:1": "AD1",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "DD2",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "26",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD3",
+        "1:1.5": "AD1",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "DD2",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "31",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD2",
+        "1:1.5": "AD1",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "blank",
+        "4:1": "DD3",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "32",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AR",
+        "1:2": "AD2",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD1",
+        "4:1": "DD3",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "33",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD3",
+        "1:2": "AD1",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD1",
+        "4:1": "DD3",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "34",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD3",
+        "1:2": "AD1",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD1",
+        "4:1": "DD3",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "35",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD3",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD2",
+        "4:1": "DD3",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "36",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD3",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD2",
+        "4:1": "DD3",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "41",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD2",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD2",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "42",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD2",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "blank",
+        "3:1": "DD3",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "43",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "AD2",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "DD1",
+        "3:1": "DD3",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "44",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "DD1",
+        "3:1": "DD3",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "45",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "blank",
+        "2:1": "DD1",
+        "3:1": "DD3",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "46",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "DD1",
+        "2:1": "DD2",
+        "3:1": "DD3",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "51",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "DD1",
+        "2:1": "DD2",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "52",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "DD1",
+        "2:1": "DD2",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "53",
+      "fire_fight": "blank",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "blank",
+        "1.5:1": "DD2",
+        "2:1": "DD3",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "54",
+      "fire_fight": "DD1",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "DD1",
+        "1.5:1": "DD2",
+        "2:1": "DD3",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "55",
+      "fire_fight": "DD1",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "blank",
+        "1:1": "DD1",
+        "1.5:1": "DD2",
+        "2:1": "DD3",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "56",
+      "fire_fight": "DD1",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "DD1",
+        "1:1": "DD1",
+        "1.5:1": "DD2",
+        "2:1": "DD3",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "61",
+      "fire_fight": "DD1",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "blank",
+        "1:1.5": "DD1",
+        "1:1": "DD2",
+        "1.5:1": "DD3",
+        "2:1": "DR",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DR"
+      }
+    },
+    {
+      "dice": "62",
+      "fire_fight": "DD2",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "DD1",
+        "1:1.5": "DD1",
+        "1:1": "DD2",
+        "1.5:1": "DD3",
+        "2:1": "DR",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DS"
+      }
+    },
+    {
+      "dice": "63",
+      "fire_fight": "DD2",
+      "cells": {
+        "1:3": "blank",
+        "1:2": "DD1",
+        "1:1.5": "DD2",
+        "1:1": "DD2",
+        "1.5:1": "DD3",
+        "2:1": "DR",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DS"
+      }
+    },
+    {
+      "dice": "64",
+      "fire_fight": "DD2",
+      "cells": {
+        "1:3": "DD1",
+        "1:2": "DD1",
+        "1:1.5": "DD2",
+        "1:1": "DD3",
+        "1.5:1": "DR",
+        "2:1": "DR",
+        "3:1": "DR",
+        "4:1": "DR",
+        "5:1": "DS"
+      }
+    },
+    {
+      "dice": "65",
+      "fire_fight": "DD2",
+      "cells": {
+        "1:3": "DD1",
+        "1:2": "DD2",
+        "1:1.5": "DD2",
+        "1:1": "DD3",
+        "1.5:1": "DR",
+        "2:1": "DR",
+        "3:1": "DR",
+        "4:1": "DS",
+        "5:1": "DS"
+      }
+    },
+    {
+      "dice": "66",
+      "fire_fight": "DD3",
+      "cells": {
+        "1:3": "DD2",
+        "1:2": "DD2",
+        "1:1.5": "DD3",
+        "1:1": "DR",
+        "1.5:1": "DR",
+        "2:1": "DR",
+        "3:1": "DR",
+        "4:1": "DS",
+        "5:1": "DS"
+      }
+    }
+  ],
+  "notes": [
+    "标记为 blank 的单元格是原表明确空白，不是缺失数据。",
+    "双方均未投入预备队时使用 Fire-Fight 栏（16.1.1）。",
+    "赔率经防御偏移与 Huzzah 偏移后查表，范围限制为 1:3 至 5:1（16.6）。"
+  ],
+  "footnotes": [
+    "原始未修正掷骰为 11 或 12：进攻方指挥官受伤；原始掷骰为 64、65 或 66：防御方指挥官受伤（8.2）。",
+    "卸下状态的炮兵单位发生溃退或畏缩时直接被消灭（18.4、18.10.4）。",
+    "溃退/畏缩每离开一个敌方 ZOI 格，每堆叠损失 1 点军力（10.5）。",
+    "特殊建筑中的防御单位不会因畏缩而撤退（16.5.4）。",
+    "第一轮步兵互射结果为空白时进入第二轮；第二轮仍为空白则结束，不进行第三轮。"
+  ]
+}'''))
 
 add(
     "anxxx.infantry_artillery_melee_mods", "步兵和炮兵近战修正表", "modifier_list",

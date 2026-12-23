@@ -70,7 +70,10 @@ class TableReviewPersistence(unittest.TestCase):
         docs = {entry["id"]: self.table(entry["id"]) for entry in before["tables"]}
         self.build()
         after = read(self.root / "index.json")
-        self.assertEqual(before, after)
+        self.assertEqual(before["status"], after["status"])
+        self.assertEqual([e["id"] for e in before["tables"]], [e["id"] for e in after["tables"]])
+        for expected, actual in zip(before["tables"], after["tables"]):
+            self.assertEqual(expected, actual, expected["id"])
         for id, doc in docs.items():
             self.assertEqual(self.table(id), doc, id)
         self.assertNotIn("sha256", self.table(MATRIX)["source"])
