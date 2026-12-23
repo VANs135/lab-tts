@@ -36,7 +36,7 @@ local started=LAB.beginTitleFirePhase(spec);assert(started.ok,started.reason)
 local shot=LAB.resolveFireAttack("Blue",{id="hit",guid=a,target_hex=hb,dice=dice})
 assert(shot.ok and shot.result.defense==6 and shot.result.effects.losses==2,shot.reason)
 local done=LAB.presentFirePhase()
-assert(done.ok and done.losses==2)
+assert(done.ok and done.losses==2,done.reason)
 assert(labPanelClick("Blue","fire-mixed-target|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[b].strength==5 and ad.ruleUnits[g].strength==1)
 local event=done.followups.morale[1]

@@ -57,7 +57,7 @@ local ARTILLERY_STATES = { deployed = true, limbered = true }
 -- 18.7：短程（相邻或两格）、中程（3 至 5 格）、长程（6 格至最大射程）。
 local BANDS = { short = true, medium = true, long = true }
 -- 17.3.3、17.3.4 的 -6 只作用于营级与团级，中队与连不受影响。
-local ECHELONS = { battalion = true, regiment = true, squadron = true, company = true }
+local ECHELONS = { battalion = true, regiment = true, squadron = true, company = true, battery = true }
 local MAJOR_LOSS_ECHELONS = { battalion = true, regiment = true }
 
 -- 17.1.1：自上而下依次承担，兵力不足时继续向下。
@@ -239,7 +239,7 @@ function M.allocate(input)
         if unit.echelon == nil then
             return result("missing", "unit_echelon_missing", trace)
         end
-        if type(unit.echelon) ~= "string" or not ECHELONS[unit.echelon] then
+        if type(unit.echelon) ~= "string" or not ECHELONS[unit.echelon] or (unit.echelon=="battery" and unit.kind~="artillery") then
             return result("invalid", "unknown_unit_echelon", trace)
         end
         -- 战斗单位的 state 是士气状态（good/disorder/pgd）；炮兵部署状态单独使用
