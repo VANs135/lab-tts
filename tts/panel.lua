@@ -114,6 +114,10 @@ function M.render(result, opts)
     if result.kind == "missing" or (result.kind == "choice" and result.violation) then
         xml[#xml + 1] = '<InputField id="labInput" width="380" height="32" fontSize="14" />'
     end
+    -- 附加说明行（如本轮由哪位炮兵将领协调、加成为多少），不改变按钮与作答语义。
+    for index, note in ipairs(result.notes or {}) do
+        xml[#xml + 1] = textLine("labNote" .. tostring(index), note)
+    end
     for i, button in ipairs(buttons) do
         xml[#xml + 1] = buttonXml(i, actionId .. "|" .. button.kind .. ":" .. button.value,
             button.label, accent)

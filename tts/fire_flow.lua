@@ -368,6 +368,7 @@ function M.begin(shooting,panel,spec)
                 local entry=copy(commander)
                 entry.side=known.side
                 entry.artillery_bonus=known.artillery_bonus
+                entry.name=known.name
                 -- 18.5 第 3 项只认专规名单（5.3.8 / 5.4.11）里的炮兵军官。
                 entry.special_artillery=known.special_artillery==true
                 reviewedGenerals[#reviewedGenerals+1]=entry

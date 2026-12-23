@@ -1012,6 +1012,25 @@ function M:renderCurrent()
     if not result then
         return fail("no panel result")
     end
+    -- 18.5 / 18.5.1：把本轮确认的炮兵将领显示在面板上（协调者与印面加成），
+    -- 不改动作答语义；将领由宣布射击时的 coordination.generals 指定。
+    local batch = self.fireBatch
+    if type(result) == "table" and type(batch) == "table" and batch.stage == "open"
+            and type(batch.coordination) == "table"
+            and type(batch.coordination.generals) == "table" and #batch.coordination.generals > 0 then
+        local parts = {}
+        for _, commander in ipairs(batch.coordination.generals) do
+            local label = tostring(commander.name or commander.unit_id or "将领")
+            if commander.artillery_bonus ~= nil then
+                label = label .. " +" .. tostring(commander.artillery_bonus)
+            end
+            if commander.special_artillery == true then
+                label = label .. "（炮兵军官）"
+            end
+            parts[#parts + 1] = label
+        end
+        result.notes = { "炮兵将领：" .. table.concat(parts, "、") }
+    end
     local color = self:colorForSide(result.side)
     local opts = { color = color, panelId = M.PANEL_ID }
     local rendered = self.panel.render(result, opts)
