@@ -95,7 +95,7 @@ assert(not LAB.presentHowitzerEmptyResult("Blue",resultReq).ok);physical[markerG
 local ignition=LAB.presentHowitzerEmptyResult("Blue",resultReq)
 assert(ignition.ok and ignition.result.marker_added and ignition.result.empty_hex_marked and ignition.result.ammo_spent==0,ignition.reason)
 assert(labPanelClick("Blue",ignition.action_id.."|option:apply","labBtn1").writeback.ok)
-local id=ignition.result.actual_marker.id
+local id=ignition.result.marker_key
 assert(p:markerState(id).present and p:markerState(id).hex==landing and physical[markerGuid].present and onLoad(onSave()).ok)
 assert(LAB.presentHowitzerEmptyResult("Blue",resultReq).duplicate)
 resultReq.dice=66;assert(not LAB.presentHowitzerEmptyResult("Blue",resultReq).ok)
