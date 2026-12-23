@@ -60,3 +60,33 @@ assert(labPanelClick("Blue","fire-gun-stack|option:apply","labBtn1").writeback.o
 assert(ad.ruleUnits[w].ammo==0 and ad.ruleUnits[a].first_fire_used and ad.ruleUnits[b].first_fire_used)
 assert(p:undoLast().ok and ad.ruleUnits[w].ammo==2 and not ad.ruleUnits[a].first_fire_used and not ad.ruleUnits[b].first_fire_used)
 print("PASS same-hex artillery short combined 18.5, both shells and same frozen single attack, save/undo")
+
+-- 18.5.2: gun top and ordinary French line infantry below. The proofread
+-- 4-point cap leaves 2 firing infantry points for a 2-point gun, not 4 or 6.
+local function mixedInstall()
+    local inf={id=b,arm="infantry",side="FR",hex=ha,formation="line",facing="SE",state="good",
+        strength=6,points=6,base=6,echelon="battalion",morale=33,fire_group="法国",fire_class="线列步兵、工兵",
+        printed_fire=8,first_fire_used=false,in_assault=false,assault_target=false}
+    local ad=LAB.installAdapter({ruleUnits={[a]=gun(a,2,2,14),[b]=inf,[w]={id=w,arm="caisson",side="FR",hex=hwa,nationality="FR",caliber="12",ammo=1},
+        [t]={id=t,arm="infantry",side="RU",hex=ht,formation="line",facing="NW",state="good",points=5,strength=5,base=5,
+        echelon="battalion",morale=33,in_assault=false,assault_target=false}},positions={[a]=ha,[b]=ha,[w]=hwa,[t]=ht},validateObjects=false})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    return ad,p
+end
+ad,p=mixedInstall()
+local mix=spec("mixed-gun-infantry");mix.shooters[2].supply=nil
+mix.shooters[1].stack={b,a};mix.shooters[2].stack={b,a}
+assert(not LAB.beginTitleFirePhase(mix).ok)
+mix.shooters[1].stack={a,b};mix.shooters[2].stack={a,b}
+local begunMix=LAB.beginTitleFirePhase(mix)
+assert(begunMix.ok,begunMix.reason)
+local mixShot=LAB.resolveFireAttack("Blue",{id="mixed-shot",guid=a,target_hex=ht,dice=11})
+assert(mixShot.ok,mixShot.reason)
+assert(mixShot.result.firepower==20 and #mixShot.result.shooters==2 and #mixShot.ammo_items==1 and mixShot.result.attack.column_shift==2)
+local doneMix=LAB.presentFirePhase()
+assert(doneMix.ok and doneMix.ammo_spent[w]==1)
+assert(labPanelClick("Blue","fire-mixed-gun-infantry|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[w].ammo==0 and ad.ruleUnits[a].first_fire_used and ad.ruleUnits[b].first_fire_used)
+assert(p:undoLast().ok and ad.ruleUnits[w].ammo==1)
+print("PASS mixed 18.5.2 gun top line infantry two firing points, 20 combined firepower, one shell and undo")

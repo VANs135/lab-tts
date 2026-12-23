@@ -175,7 +175,7 @@ function M.begin(shooting,panel,spec)
             or not groupBound(panel,group,st.hex) or not nonempty(d.fire_row) or not nonempty(d.facing)
             or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"
             or not targetByHex[d.target_hex] or declared[d.guid] then return fail("shooter_data_missing_or_duplicate",d.guid) end
-        if d.stack and (not gun or #group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
+        if d.stack and (#group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
             return fail("short_artillery_stack_context_required")
         end
         if seenShootHex[st.hex] and (not d.stack or not equal(seenShootHex[st.hex],group)) then return fail("shooter_stack_conflict",d.guid) end
@@ -232,10 +232,15 @@ function M.begin(shooting,panel,spec)
     end
     for guid,d in pairs(declared) do
         if d.group then
-            for _,id in ipairs(d.group) do
+            local top=declared[d.group[1]]
+            if not top or not top.artillery then return fail("artillery_stack_top_gun_required") end
+            for index,id in ipairs(d.group) do
                 local member=declared[id]
-                if not member or not member.artillery or not equal(member.group,d.group) or member.hex~=d.hex or member.target_hex~=d.target_hex
-                    or not equal(member.ranges,d.ranges) then return fail("artillery_stack_declaration_incomplete",guid) end
+                if not member or not equal(member.group,d.group) or member.hex~=d.hex or member.side~=d.side or member.target_hex~=d.target_hex
+                    or (member.artillery and not equal(member.ranges,top.ranges)) then return fail("artillery_stack_declaration_incomplete",guid) end
+                if not member.artillery and (#d.group~=2 or index~=2 or not panel.adapter.coords.adjacent(d.hex,d.target_hex,panel.adapter.grid)) then
+                    return fail("mixed_stack_adjacent_top_gun_required")
+                end
             end
         end
     end
@@ -301,6 +306,7 @@ function M.attack(shooting,panel,player,shot,artillery)
         for _,guid in ipairs(d.group or {shot.guid}) do
             local declaration=batch.declared[guid]
             local gun=batch.expected[guid]
+            if declaration.artillery then
             local source=batch.expected[declaration.artillery.source_guid]
             local available=source.ammo
             for _,previous in ipairs(batch.shots) do
@@ -319,6 +325,7 @@ function M.attack(shooting,panel,player,shot,artillery)
             if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
                 or plan.plan.band~="short" or plan.plan.column_shift~=columnShift then return fail("artillery_attack_or_ammo_unresolved",plan) end
             items[#items+1]={source_guid=declaration.artillery.source_guid,spent=plan.plan.ammo_spent}
+            end
         end
         if not d.group then ammo=items[1];items=nil end
     end
