@@ -524,6 +524,12 @@ return function(dice, night, policy, tts, bundle)
     function api.grandCavalryChargeStatus(chargeId)
         return api.cavalryFlow.grandChargeStatus(api,api.panelRuntime,chargeId)
     end
+    function api.presentEmptyFireExtinguish(player,spec)
+        return api.fireFlow.presentEmptyFireExtinguish(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerEmptyResult(player,spec)
+        return api.fireFlow.presentHowitzerEmptyResult(api,api.panelRuntime,player,spec)
+    end
     function api.presentHowitzerPlan(player,spec)
         return api.fireFlow.presentHowitzerPlan(api,api.panelRuntime,player,spec)
     end
