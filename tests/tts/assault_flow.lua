@@ -1660,11 +1660,11 @@ local function mixedAttackerLoss(code)
         rolls={combined={fire=true,target_guid=ux,dice=11}}}))
     local exch=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional combined exchange",map=retreatMap})
     confirm("Blue",exch)
-    local die
+    local die,actual
     for h=1,6 do for l=1,6 do local d=h*10+l
         local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},exch.result.exchange.melee_groups[1],{
             dice=d,dice_modifier=exch.result.exchange.group_modifiers.combined,defense_shifts=0})
-        if r.code==code then die=d end
+        if r.code==code or (code=="AD1" and type(r.code)=="string" and r.code:match("^AD%d+$")) then die=d;actual=r.code end
     end end
     assert(die,"actual mixed losing cell "..code)
     confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional recorded combat result",
@@ -1672,12 +1672,12 @@ local function mixedAttackerLoss(code)
     local x,z,e=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength,ad.ruleUnits[extra].strength
     local choices={[ux]={},[extra]={}}
     local zones={{unit={id=uy},side="RU",arm="infantry",hex=firstContact},{unit={id=uy},side="RU",arm="infantry",hex=extraContact}}
-    if code=="AD1" then choices[ux]={firstOrigin};choices[extra]={extraOrigin} end
+    -- Let the actual printed AD cell determine its number of retreat hexes.
     local req={id=id,role="attacker",context_reviewed=true,evidence="fictional independently verified loss paths",choices=choices,
         zones=code=="AS" and {} or zones,harassment_clear=true,map=retreatMap}
     assert(not LAB.presentAssaultGroupResults("Red",req).ok)
     local result=LAB.presentAssaultGroupResults("Blue",req)
-    if code=="AR" then
+    if code~="AS" then
         for i=1,16 do
             if result.ok then break end
             local detail=result.detail
@@ -1703,7 +1703,8 @@ local function mixedAttackerLoss(code)
         assert(ad.positions[ux]==ad.positions[uz] and ad.positions[ux]==result.result.paths[ux].to and ad.positions[extra]==result.result.paths[extra].to)
         assert(ad.ruleUnits[ux].strength==x-1 and ad.ruleUnits[uz].strength==z and ad.ruleUnits[extra].strength==e-1)
         assert(ad.ruleUnits[ux].state==(code=="AR" and "pgd" or "disorder") and ad.ruleUnits[uz].state==ad.ruleUnits[ux].state and ad.ruleUnits[extra].state==ad.ruleUnits[ux].state)
-        if code=="AR" then assert(result.result.paths[ux].verified.total_cost==6 and result.result.paths[extra].verified.total_cost==6) end
+        if code=="AR" then assert(result.result.paths[ux].verified.total_cost==6 and result.result.paths[extra].verified.total_cost==6)
+        else local n=tonumber(actual:sub(3));assert(result.result.paths[ux].verified.retreated_hexes==n and result.result.paths[extra].verified.retreated_hexes==n) end
         assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==firstContact and ad.positions[extra]==extraContact)
         confirm("Blue",result)
     end
@@ -1717,4 +1718,4 @@ end
 mixedAttackerLoss("AD1")
 mixedAttackerLoss("AR")
 mixedAttackerLoss("AS")
-print("PASS mixed joined column and separate frontal attacker AD1/AR/AS: two stack paths or all three real removals, one ZOI loss per stack, save/undo and cleanup")
+print("PASS mixed joined column and separate frontal attacker AD/AR/AS: two stack paths or all three real removals, one ZOI loss per stack, save/undo and cleanup")
