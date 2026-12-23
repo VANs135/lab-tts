@@ -688,8 +688,8 @@ print("PASS multi-round AR/AS both independent PGD paths or both actual surrende
 -- Separate high-odds fictional setup, genuine table cells for ordinary
 -- defender DD/DR/DS. Neither winning attacker can vanish from the group
 -- when the target retreats; shared advance remains a strict pending gate.
-local function defenderLoss(code,three)
-    local id="multi-defender-"..code..(three and "-three" or "")
+local function defenderLoss(code,three,advance)
+    local id="multi-defender-"..code..(three and "-three" or "")..(advance and "-advance" or "")
     local objects,group=setupMulti(id,"strong",three and "three" or nil)
     local extra="multi-extra-reserve"
     local die
@@ -742,6 +742,42 @@ local function defenderLoss(code,three)
     assert(status.ok and status.stage=="multi_advance_pending" and #status.participants.attacker==(three and 3 or 2),status.reason)
     assert(not LAB.presentAssaultAdvance("Blue",{id=id,round=2,context_reviewed=true,evidence="fictional attempt to bypass group",zones={},charge_zone_clear=true,momentum_die=1,map=retreatMap}).ok)
     assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+    if advance then
+        local order={ux,uz};if three then order[#order+1]=extra end
+        local req={id=id,sequence=0,order=order,context_reviewed=true,evidence="fictional coordinated advance",zones={},charge_zone_clear=true,map=retreatMap}
+        assert(not LAB.presentAssaultMultiAdvance("Red",req).ok)
+        local plan=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",plan)
+        for _,guid in ipairs(order) do assert(ad.ruleUnits[guid].state=="disorder") end
+        for index,guid in ipairs(order) do
+            req.sequence=index
+            local proposed=LAB.presentAssaultMultiAdvance("Blue",req);assert(proposed.ok,proposed.reason);confirm("Blue",proposed)
+            assert(ad.positions[guid]==targetHex)
+            assert(LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
+            assert(onLoad(onSave()).ok)
+        end
+        for n=#order,2,-1 do
+            req.sequence=req.sequence+1
+            local moved=LAB.presentAssaultMultiAdvance("Blue",req);assert(moved.ok,moved.reason);confirm("Blue",moved)
+            assert(ad.positions[order[n]]==(order[n]==uz and reserveContact or LAB.coords.neighbor(targetHex,"SW",grid)))
+        end
+        assert(ad.positions[ux]==targetHex)
+        assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        req.sequence=req.sequence+1;req.momentum_die=code=="DD2" and 1 or 4
+        local m=LAB.presentAssaultMultiAdvance("Blue",req);assert(m.ok,m.reason);confirm("Blue",m)
+        if code=="DD2" then
+            local strength=ad.ruleUnits[uy].strength
+            req.sequence=req.sequence+1
+            local nextStep=LAB.presentAssaultMultiAdvance("Blue",req);assert(nextStep.ok,nextStep.reason)
+            confirm("Blue",nextStep)
+            assert(ad.positions[ux]==result.result.path.path[2] and ad.ruleUnits[uy].strength==strength-1)
+            assert(p:undoLast().ok and ad.positions[ux]==targetHex and ad.ruleUnits[uy].strength==strength)
+            confirm("Blue",nextStep)
+        end
+        assert(LAB.assaultStatus(id).stage=="cleanup")
+        confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+        assert(LAB.assaultStatus(id).stage=="complete")
+        for _,guid in ipairs(order) do assert(not ad.ruleUnits[guid].in_assault) end
+    end
 end
 defenderLoss("DD2")
 defenderLoss("DR")
@@ -749,6 +785,9 @@ defenderLoss("DS")
 defenderLoss("DD2",true)
 defenderLoss("DR",true)
 defenderLoss("DS",true)
+defenderLoss("DD2",false,true)
+defenderLoss("DS",true,true)
+print("PASS staged collective actual entry, newest displacement, momentum and undo/cleanup")
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
 assert(mg and #mg.attacker==2 and #mg.defender==1)

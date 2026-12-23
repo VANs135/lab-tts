@@ -472,6 +472,10 @@ return function(dice, night, policy, tts, bundle)
         return api.assaultFlow.presentMultiRetreat(api,api.panelRuntime,player,spec)
     end
 
+    function api.presentAssaultMultiAdvance(player,spec)
+        return api.assaultFlow.presentMultiAdvance(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentAssaultCleanup(player,spec)
         return api.assaultFlow.presentCleanup(api,api.panelRuntime,player,spec)
     end
