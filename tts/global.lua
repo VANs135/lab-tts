@@ -419,6 +419,11 @@ return function(dice, night, policy, tts, bundle)
         return api.createPanelRuntime(opts)
     end
 
+    function api.beginTitleFirePhase(spec)
+        local prepared=api.title_fire_tables.recipe(api,api.panelRuntime,spec)
+        if not prepared.ok then return prepared end
+        return api.beginFirePhase(prepared.spec)
+    end
     function api.beginFirePhase(spec)
         return api.fireFlow.begin(api.shooting,api.panelRuntime,spec)
     end
