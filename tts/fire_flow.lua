@@ -58,6 +58,7 @@ local function singleBound(panel,guid,st)
     return true
 end
 local function unchanged(panel,batch)
+    if batch.positionSnapshot and not equal(batch.positionSnapshot,panel.adapter.positions) then return false,"trajectory_occupancy" end
     for guid,st in pairs(batch.expected) do
         if not equal(panel:unitState(guid),st) or not singleBound(panel,guid,st) then return false,guid end
     end
@@ -111,6 +112,7 @@ function M.begin(shooting,panel,spec)
     local recipe={phase_id=spec.id,shooters={},targets={},opts=spec.opts,inject={}}
     for _,key in ipairs({"fire_table","fire_value","fire_defense","density"}) do recipe.inject[key]=spec.inject[key] end
     local expected,declared,targetByHex,seenShootHex={},{},{},{}
+    local trajectoryTargets,normalTargets,hasTrajectory={},{},false
     for _,t in ipairs(spec.targets) do
         if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
         local st=panel:unitState(t.guid)
@@ -152,17 +154,34 @@ function M.begin(shooting,panel,spec)
             end
             expected[d.artillery.source_guid]=source
             declared[d.guid].artillery=copy(d.artillery)
+            if d.ricochet then
+                if type(d.ricochet)~="table" or type(d.ricochet.trajectory)~="table" or #d.ricochet.trajectory==0
+                    or type(d.ricochet.values)~="table" then return fail("ricochet_recipe_invalid") end
+                hasTrajectory=true
+                declared[d.guid].ricochet=copy(d.ricochet)
+                for _,entry in ipairs(d.ricochet.trajectory) do
+                    if entry.target_guid then
+                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid then
+                            return fail("ricochet_intersection_or_target_invalid",entry.hex)
+                        end
+                        trajectoryTargets[entry.hex]=true
+                    end
+                end
+            end
         end
+        if not d.ricochet then normalTargets[d.target_hex]=true end
         recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind=gun and "artillery" or "infantry",
             artillery_state=gun and st.artillery_state or nil,has_ammo=gun and true or nil,
             formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
             strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used,
             firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
     end
+    for hex in pairs(trajectoryTargets) do if normalTargets[hex] then return fail("ricochet_and_regular_target_overlap",hex) end end
     local valid,packed=pcall(pack,recipe)
     if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
     local nextBatch={id=spec.id,finish_side=spec.finish_side,stage="open",recipe=packed,
-        expected=expected,declared=declared,targets=targetByHex,shots={}}
+        expected=expected,declared=declared,targets=targetByHex,shots={},ricochetShots={},
+        positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil}
     local phase,err=replay(shooting,nextBatch)
     if not phase then return err end
     if batch then panel.fireHistory[batch.id]=copy(batch) end
@@ -175,6 +194,8 @@ function M.attack(shooting,panel,player,shot,artillery)
     if not shot or not nonempty(shot.id) then return fail("shot_id_required") end
     local d=batch.declared[shot.guid]
     if not d or d.target_hex~=shot.target_hex then return fail("shot_not_declared_in_snapshot") end
+    if d.ricochet then return fail("use_ricochet_attack_for_trajectory") end
+    for _,r in ipairs(batch.ricochetShots or {}) do if r.id==shot.id then return fail("shot_id_conflicting_request") end end
     if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
     local stable,guid=unchanged(panel,batch)
     if not stable then return fail("unit_state_changed_since_fire_snapshot",guid) end
@@ -213,6 +234,10 @@ function M.attack(shooting,panel,player,shot,artillery)
             if previous.request.shooter_unit==shot.guid then return fail("artillery_already_fired_this_phase") end
             if previous.ammo and previous.ammo.source_guid==d.artillery.source_guid then available=available-previous.ammo.spent end
         end
+        for _,previous in ipairs(batch.ricochetShots or {}) do
+            if previous.guid==shot.guid then return fail("artillery_already_fired_this_phase") end
+            if previous.ammo.source_guid==d.artillery.source_guid then available=available-previous.ammo.spent end
+        end
         local plan=artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
             ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
             target={hex=d.target_hex,kind="infantry",adjacent=route.steps==1},ranges=d.ranges,
@@ -228,9 +253,91 @@ function M.attack(shooting,panel,player,shot,artillery)
     batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo}
     return {ok=true,result=res,ammo=copy(ammo)}
 end
+-- A trajectory is one fire attack, calculated independently of ordinary
+-- shooting's per-hex quota, but all losses stay frozen until the common panel.
+function M.ricochet(api,panel,player,shot)
+    local batch=current(panel)
+    if not batch or batch.stage~="open" or not shot or not nonempty(shot.id) or type(shot.dice_by_hex)~="table" then return fail("ricochet_shot_data_missing") end
+    local d=batch.declared[shot.guid]
+    if not d or not d.ricochet or not d.artillery then return fail("ricochet_not_declared_in_snapshot") end
+    if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
+    local stable,guid=unchanged(panel,batch)
+    if not stable then return fail("unit_state_changed_since_fire_snapshot",guid) end
+    local request={guid=shot.guid,dice_by_hex=copy(shot.dice_by_hex)}
+    local available=batch.expected[d.artillery.source_guid].ammo
+    batch.ricochetShots=batch.ricochetShots or {}
+    for _,record in ipairs(batch.ricochetShots) do
+        if record.id==shot.id then
+            if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
+            return {ok=true,duplicate=true,result=copy(record.result),ammo=copy(record.ammo)}
+        end
+        if record.guid==shot.guid then return fail("artillery_already_fired_this_phase") end
+        if record.ammo.source_guid==d.artillery.source_guid then available=available-record.ammo.spent end
+    end
+    for _,record in ipairs(batch.shots) do
+        if record.id==shot.id or record.request.shooter_unit==shot.guid then return fail("artillery_shot_conflict") end
+        if record.ammo and record.ammo.source_guid==d.artillery.source_guid then available=available-record.ammo.spent end
+    end
+    local gun=batch.expected[shot.guid]
+    local plan=api.artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
+        ammo_remaining=available,distance=d.ricochet.distance_start,nationality=gun.nationality,caliber=gun.caliber},
+        target={hex=d.target_hex,kind="infantry",adjacent=false},ranges=d.ranges,fire_kind="offensive",supply=d.artillery.supply,track_remaining=true})
+    if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1 or plan.plan.band=="short" then return fail("ricochet_supply_or_range_unresolved",plan) end
+    local recipe=unpackValue(batch.recipe)
+    local targets={}
+    for _,target in ipairs(recipe.targets) do targets[target.hex]=target end
+    local diceUsed={}
+    for _,entry in ipairs(d.ricochet.trajectory) do
+        if entry.target_guid and not entry.shadow then
+            if shot.dice_by_hex[entry.hex]==nil then return fail("ricochet_target_dice_missing",entry.hex) end
+            diceUsed[entry.hex]=true
+        end
+    end
+    for h in pairs(shot.dice_by_hex) do if not diceUsed[h] then return fail("unexpected_ricochet_dice",h) end end
+    local rolled=api.artillery.ricochet({trajectory=copy(d.ricochet.trajectory),distance_start=d.ricochet.distance_start,
+        ranges=d.ranges,guns={{unit=shot.guid,state=gun.artillery_state,has_ammo=true}},has_ammo=true,
+        recompute=function(entry,index,ctx)
+            if entry.shadow then return {status="ok",shadow_hex=true,no_effect=true,losses=0,rule="title_shadow"} end
+            if not entry.target_guid then return api.artillery.ricochetRecompute(entry,index,ctx) end
+            local target=targets[entry.hex]
+            local st=batch.expected[entry.target_guid]
+            if not target or not st or type(d.ricochet.values[ctx.band])~="number" then return {status="missing",reason="ricochet_target_or_band_missing"} end
+            if st.strength>9 or (st.formation=="line" and st.strength>6) then return {status="missing",reason="dense_ricochet_defense_required"} end
+            local defense=api.shooting.fireDefense(recipe.inject.fire_defense,{personnel={target.kind},formation=target.formation,
+                terrain=target.terrain,facing=target.facing})
+            local density=api.shooting.density({strength=st.strength},recipe.inject.density)
+            if defense.status~="ok" or density.status~="ok" then return {status="missing",reason="ricochet_defense_or_density_missing"} end
+            entry.target={firepower=d.ricochet.values[ctx.band],defense=defense.defense,dice=shot.dice_by_hex[entry.hex],
+                table=recipe.inject.fire_table,dice_shift=density.modifier,stack=copy(target.stack)}
+            entry.attack={event=batch.id.."|"..shot.id.."|"..entry.target_guid,kind="artillery",band=ctx.band}
+            return api.artillery.ricochetRecompute(entry,index,ctx)
+        end})
+    if rolled.status~="ok" or rolled.ammo_deducted~=1 then return fail("ricochet_trajectory_unresolved",rolled) end
+    local losses,ledger,followups=0,{},{}
+    for _,target in ipairs(rolled.targets) do
+        if target.casualty and #(target.casualty.losses or {})>0 then
+            local entry=d.ricochet.trajectory[target.index]
+            for _,loss in ipairs(target.casualty.losses) do
+                if not entry or loss.id~=entry.target_guid or ledger[loss.id]~=nil then return fail("ricochet_loss_ledger_invalid",loss.id) end
+                ledger[loss.id]=loss.strength_after;losses=losses+loss.taken
+            end
+            local m=target.casualty.morale
+            if m and m.required then
+                local eventId=batch.id.."|"..shot.id.."|"..entry.target_guid
+                local event=api.morale.newEvent({id=eventId,cause="fire_combat"})
+                for _,reason in ipairs(m.reasons or {}) do if not api.morale.addReason(event,reason).ok then return fail("ricochet_morale_reason_invalid") end end
+                followups[#followups+1]={event_id=eventId,check_units=copy(m.check_units),trigger_units=copy(m.trigger_units),required=true,event=event}
+            end
+        end
+    end
+    local record={id=shot.id,guid=shot.guid,request=request,result=rolled,losses=losses,ledger=ledger,followups=followups,
+        ammo={source_guid=d.artillery.source_guid,spent=1}}
+    batch.ricochetShots[#batch.ricochetShots+1]=record
+    return {ok=true,result=copy(rolled),losses=losses,ammo=copy(record.ammo)}
+end
 function M.present(shooting,panel)
     local batch=current(panel)
-    if not batch or batch.stage~="open" or #batch.shots==0 then return fail("no_fire_results_to_present") end
+    if not batch or batch.stage~="open" or (#batch.shots==0 and #(batch.ricochetShots or {})==0) then return fail("no_fire_results_to_present") end
     if panel.pendingWriteback then return fail("panel_writeback_pending") end
     if panel.current and panel.result and panel.result.kind~="done" then return fail("other_panel_choice_pending") end
     local stable,guid=unchanged(panel,batch)
@@ -261,7 +368,25 @@ function M.present(shooting,panel)
             followups.shifts[#followups.shifts+1]={target_hex=record.request.target_hex,shifts=copy(res.shifts)}
         end
     end
+    local totalLosses=final.losses_total
+    local ricochetSeen={}
+    for _,shot in ipairs(batch.ricochetShots or {}) do
+        totalLosses=totalLosses+shot.losses
+        for guid,n in pairs(shot.ledger) do
+            if ricochetSeen[guid] or not batch.expected[guid] or n<0 or n>batch.expected[guid].strength
+                or (patches[guid] and patches[guid].strength~=nil and patches[guid].strength~=batch.expected[guid].strength) then
+                return fail("ricochet_combined_ledger_invalid",guid)
+            end
+            ricochetSeen[guid]=true
+            patches[guid]=patches[guid] or {guid=guid};patches[guid].strength=n
+        end
+        patches[shot.guid]=patches[shot.guid] or {guid=shot.guid};patches[shot.guid].first_fire_used=true
+        for _,event in ipairs(shot.followups) do followups.morale[#followups.morale+1]=copy(event) end
+    end
     local ammoSpent,ammoExhausted={},{}
+    for _,shot in ipairs(batch.ricochetShots or {}) do
+        local source=shot.ammo.source_guid;ammoSpent[source]=(ammoSpent[source] or 0)+shot.ammo.spent
+    end
     for _,shot in ipairs(batch.shots) do
         if shot.ammo then
             local source=shot.ammo.source_guid
@@ -278,12 +403,12 @@ function M.present(shooting,panel)
     local act=panel.session.newAction({id="fire-"..batch.id,step="simultaneous_fire_end",side=batch.finish_side,
         options={{id="apply",label="落实本环节伤亡、弹药与首发记录"}},
         fire_phase_id=batch.id,fire_followups=followups,
-        effects={units=patches,log="同时射击环节 "..batch.id.."：伤亡 "..tostring(final.losses_total)}})
+        effects={units=patches,log="同时射击环节 "..batch.id.."：伤亡 "..tostring(totalLosses)}})
     local shown=panel:present(act)
     if not shown.ok then return shown end
     batch.stage="presented"
-    batch.final={losses=final.losses_total,followups=followups,ammo_spent=ammoSpent,ammo_exhausted=ammoExhausted}
-    return {ok=true,stage=batch.stage,losses=final.losses_total,followups=copy(followups),ammo_spent=copy(ammoSpent),
+    batch.final={losses=totalLosses,followups=followups,ammo_spent=ammoSpent,ammo_exhausted=ammoExhausted}
+    return {ok=true,stage=batch.stage,losses=totalLosses,followups=copy(followups),ammo_spent=copy(ammoSpent),
         ammo_exhausted=copy(ammoExhausted),panel=shown}
 end
 -- Resolve one required single-counter morale event, after simultaneous
