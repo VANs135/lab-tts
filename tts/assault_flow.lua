@@ -16,6 +16,11 @@ end
 local function fail(reason,detail)return {ok=false,reason=reason,detail=detail}end
 local function token(v)return type(v)=="string" and v~="" and not v:find("|",1,true)end
 local function key(id,step)return "assault-"..#id..":"..id..":"..step end
+local function roundKey(id,step,round)return key(id,round==2 and "r2-"..step or step) end
+local function phaseRound(panel,id)
+    if panel.ruleReceipts[key(id,"reserves-attacker")] and panel.ruleReceipts[key(id,"reserves-defender")] then return 2 end
+    return 1
+end
 local function bound(panel,guid,st)
     if not panel.adapter or panel.adapter.positions[guid]~=st.hex then return false end
     for other,hex in pairs(panel.adapter.positions) do if other~=guid and hex==st.hex then return false end end
@@ -85,7 +90,7 @@ local function declaration(panel,id)
     local d=panel.ruleReceipts[key(id,"declare")]
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
     local a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
-    local applied=panel.ruleReceipts[key(id,"outcome")]
+    local applied=panel.ruleReceipts[roundKey(id,"outcome",phaseRound(panel,id))] or panel.ruleReceipts[key(id,"outcome")]
     local surrendered=applied and applied.result.surrender_guid
     local routed=applied and applied.result.rout_guid
     local function valid(guid,st,flag)
@@ -111,16 +116,14 @@ end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
-    if cleaned then return {ok=true,assault_id=id,stage="complete",round=1} end
+    if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
     local d,a,b,err=declaration(panel,id)
     if not d then return err end
-    local approach=panel.ruleReceipts[key(id,"approach")]
-    local resistance=panel.ruleReceipts[key(id,"resistance")]
-    local exchange=panel.ruleReceipts[key(id,"fire-exchange")]
-    local melee=panel.ruleReceipts[key(id,"melee")]
-    local applied=panel.ruleReceipts[key(id,"outcome")]
-    local advance=panel.ruleReceipts[key(id,"advance")]
-    local latest=advance or applied or melee or exchange or resistance or approach
+    local round=phaseRound(panel,id)
+    local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
+    local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
+    local latest=advance or applied or melee or exchange or (round==2 and (approach or resistance) or (resistance or approach))
+        or panel.ruleReceipts[key(id,"reserves-defender")] or panel.ruleReceipts[key(id,"reserves-attacker")] or receipt("outcome",1)
     local surrender=applied and applied.result.surrender_guid
     local removed
     if surrender then
@@ -137,21 +140,30 @@ function M.status(api,panel,id)
             if not (guid==surrender and removed) and not equal(panel:unitState(guid),st) then return fail("assault check snapshot changed",guid) end
         end
     end
-    if surrender and not removed then return {ok=true,assault_id=id,round=1,stage="surrender_removal",guid=surrender} end
+    if surrender and not removed then return {ok=true,assault_id=id,round=round,stage="surrender_removal",guid=surrender} end
     local route=panel.adapter.coords.route(a.hex,b.hex,panel.adapter.grid)
+    local function replay(ctx,step,field)
+        local r=receipt(step,ctx.round)
+        return r and copy(r.result[field]) or pendingChoice(step=="fire-exchange" and "fire_exchange" or step=="outcome" and "apply_results" or step)
+    end
     local deps={
         declare=function()return {status="ok",distance=d.result.approach_distance}end,
-        auto_advance=function()if approach or (route.ok and route.steps==1) then return {status="ok",contact=true} end return pendingChoice("approach_movement") end,
+        auto_advance=function()if receipt("approach",1) or (route.ok and route.steps==1) then return {status="ok",contact=true} end return pendingChoice("approach_movement") end,
         pre_assault_retreat=function()return {status="ok",formed_single_infantry_not_eligible=true}end,
-        approach=function()return approach and copy(approach.result.checked) or pendingChoice("approach") end,
-        resistance=function()return resistance and copy(resistance.result.checked) or pendingChoice("resistance") end,
-        fire_exchange=function()return exchange and copy(exchange.result.exchange) or pendingChoice("fire_exchange")end,
-        melee=function()return melee and copy(melee.result.core) or pendingChoice("melee")end,
-        commit_reserves=function()return pendingChoice("commit_reserves")end,
-        apply_results=function()return applied and copy(applied.result.applied) or pendingChoice("apply_results")end,
-        post_advance=function()
-            if advance then return copy(advance.result.applied) end
-            if applied and b.hex==d.result.target_hex and not b.removed then return {status="ok",not_required=true,target_occupied=true} end
+        approach=function(ctx)return replay(ctx,"approach","checked") end,
+        resistance=function(ctx)return replay(ctx,"resistance","checked") end,
+        fire_exchange=function(ctx)return replay(ctx,"fire-exchange","exchange")end,
+        melee=function(ctx)return replay(ctx,"melee","core")end,
+        commit_reserves=function(_,side)
+            local r=panel.ruleReceipts[key(id,"reserves-"..side)]
+            return r and {status="ok",committed={}} or pendingChoice("commit_reserves_"..side)
+        end,
+        apply_results=function(ctx)return replay(ctx,"outcome","applied")end,
+        post_advance=function(ctx)
+            local adv=receipt("advance",ctx.round)
+            local out=receipt("outcome",ctx.round)
+            if adv then return copy(adv.result.applied) end
+            if out and b.hex==d.result.target_hex and not b.removed then return {status="ok",not_required=true,target_occupied=true} end
             return pendingChoice("post_advance")
         end,
         cleanup=function()return pendingChoice("cleanup")end
@@ -159,39 +171,68 @@ function M.status(api,panel,id)
     local made=api.assault.new(deps,{id=id,target_hex=b.hex,attacker={a},defender={b}})
     if made.status~="ok" then return fail("assault state machine unavailable",made) end
     local resolved=api.assault.resolve(made.assault)
+    if resolved.status=="ok" and resolved.next_round==2 then resolved=api.assault.resolve(made.assault) end
     if resolved.status~="pending" then return fail("assault state machine blocked",resolved.reason) end
     return {ok=true,assault_id=id,round=made.assault.round,stage=resolved.pending_choice.decision_id,
         approach_distance=d.result.approach_distance,history=copy(resolved.history or made.assault.history),
-        melee_modifier=made.assault.modifiers.melee,defensive_shift=resistance and resistance.result.defensive_shift or nil}
+        melee_modifier=made.assault.modifiers.melee,defensive_shift=resistance and resistance.result.defensive_shift or nil,use_fire_fight=made.assault.use_fire_fight==true}
 end
 local function elite(st)
     return st.morale==11 or st.morale==12 or st.morale==13 or st.morale=="-" or st.morale=="~"
+end
+-- 16.8: both sides must decide in order; this slice only supports
+-- explicitly declining reserves. No implicit guess that no reserves exist.
+function M.presentReserveDecline(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or (spec.role~="attacker" and spec.role~="defender") or spec.decline~=true then
+        return fail("explicit reviewed reserve decline required")
+    end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local st=spec.role=="attacker" and a or b
+    if panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong reserve decision player") end
+    local id=key(spec.id,"reserves-"..spec.role)
+    local request={id=spec.id,role=spec.role,decline=true,context_reviewed=true,evidence=spec.evidence}
+    local duplicate=existing(panel,id,request,st.side,player);if duplicate then return duplicate end
+    local status=M.status(api,panel,spec.id)
+    if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve decision order required",status) end
+    local result={status="ok",committed={},declined=true}
+    local receipt={kind="assault_reserve_decline",request=request,result=result,expected={[d.result.attacker]=a,[d.result.defender]=b}}
+    local action=panel.session.newAction({id=id,step="assault_reserve_decline",side=st.side,
+        options={{id="apply",label="确认本方不投入预备队"}},rule_commit=receipt,effects={log="突击 "..spec.id.." 放弃预备队 "..spec.role}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.presentCheck(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or (spec.step~="approach" and spec.step~="resistance")
         or spec.context_reviewed~=true or not token(spec.evidence) or type(spec.general_morale_modifier)~="number"
         or spec.general_morale_modifier%1~=0 then return fail("reviewed assault check inputs required") end
+    local round=spec.round or 1
+    if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local d,a,b,err=declaration(panel,spec.id)
     if not d then return err end
     local attackerCheck=spec.step=="approach"
     local st=attackerCheck and a or b
     local guid=attackerCheck and d.result.attacker or d.result.defender
     if panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong or unmapped assault player") end
-    local request={id=spec.id,step=spec.step,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
+    local request={id=spec.id,round=spec.round,step=spec.step,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
         general_morale_modifier=spec.general_morale_modifier,target_higher_terrain=spec.target_higher_terrain,
         frontal_contact_confirmed=spec.frontal_contact_confirmed,target_facing=spec.target_facing,resistance_die=spec.resistance_die}
-    local id=key(spec.id,spec.step)
+    local id=roundKey(spec.id,spec.step,round)
     local duplicate=existing(panel,id,request,st.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~=spec.step then return fail("assault check order or contact pending",status) end
+    if not status.ok or status.round~=round or status.stage~=spec.step then return fail("assault check order or contact pending",status) end
     if st.state~="good" then return fail("disordered approach or resistance requires retreat resolver") end
-    local mods={round=1,elite=elite(st),general_morale_modifier=spec.general_morale_modifier}
+    local mods={round=round,elite=elite(st),general_morale_modifier=spec.general_morale_modifier}
     local suppress=false
     if attackerCheck then
         if spec.frontal_contact_confirmed~=true or type(spec.target_higher_terrain)~="boolean"
             or not token(st.assault_style) then return fail("attacker contact terrain and army style required") end
-        mods.distance=d.result.approach_distance;mods.army_style=st.assault_style
+        if round==1 then mods.distance=d.result.approach_distance;mods.army_style=st.assault_style end
+        if round==2 then
+            local prior=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
+            suppress=not prior.result.passed
+        end
         mods.british_prussian_column=a.formation=="column" and (st.assault_style=="british" or st.assault_style=="prussian")
         mods.target_higher_terrain=spec.target_higher_terrain
         mods.target_infantry_lt2_no_artillery_assault_strength_ge4=b.strength<2 and a.strength>=4
@@ -203,8 +244,10 @@ function M.presentCheck(api,panel,player,spec)
         mods.target_not_line_or_kgl_huzzah=b.formation~="line"
         mods.target_flank_assault=spec.target_facing=="flank";mods.target_rear_assault=spec.target_facing=="rear"
         mods.assaulting_hexes=1;mods.defending_hexes=1
-        local prior=panel.ruleReceipts[key(spec.id,"approach")]
-        suppress=not prior.result.passed
+        if round==1 then
+            local prior=panel.ruleReceipts[roundKey(spec.id,"approach",round)]
+            suppress=not prior.result.passed
+        end
     end
     local fn=attackerCheck and api.assaultCombat.approachCheck or api.assaultCombat.resistanceCheck
     local checked=fn({event_id=id,dice=spec.dice,stack={{id=guid,morale=st.morale,state=st.state}},
@@ -235,17 +278,19 @@ end
 function M.presentFireRoll(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.fire)~="boolean"
         or (spec.role~="attacker" and spec.role~="defender") then return fail("assault fire roll data required") end
+    local round=spec.round or 1
+    if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local d,a,b,err=declaration(panel,spec.id)
     if not d then return err end
     local shooter=spec.role=="attacker" and a or b
-    local id=key(spec.id,"fire-roll-"..spec.role)
+    local id=roundKey(spec.id,"fire-roll-"..spec.role,round)
     if panel:resolvePlayerSide(player,{})~=shooter.side then return fail("wrong or unmapped assault firing player") end
-    local duplicate=existing(panel,id,{id=spec.id,role=spec.role,fire=spec.fire,dice=spec.dice},shooter.side,player)
+    local duplicate=existing(panel,id,{id=spec.id,round=spec.round,role=spec.role,fire=spec.fire,dice=spec.dice},shooter.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~="fire_exchange" then return fail("assault fire exchange not pending") end
+    if not status.ok or status.round~=round or status.stage~="fire_exchange" then return fail("assault fire exchange not pending") end
     if a.state~="good" or b.state~="good" then return fail("disorder fire defense/value adapter required") end
-    local resistance=panel.ruleReceipts[key(spec.id,"resistance")]
+    local resistance=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
     local eligible=spec.role=="attacker" or resistance.request.target_facing=="front"
     if eligible~=spec.fire then return fail("assault fire eligibility mismatch") end
     if spec.fire then
@@ -253,7 +298,7 @@ function M.presentFireRoll(api,panel,player,spec)
         if type(die)~="number" or die%1~=0 or die<11 or die>66 or die%10<1 or die%10>6 then return fail("ordered assault fire dice required") end
     elseif spec.dice~=nil then return fail("ineligible assault shooter cannot roll") end
     local result={status="recorded",role=spec.role,fire=spec.fire,dice=spec.dice}
-    local request={id=spec.id,role=spec.role,fire=spec.fire,dice=spec.dice}
+    local request={id=spec.id,round=spec.round,role=spec.role,fire=spec.fire,dice=spec.dice}
     local receipt={kind="assault_fire_roll",request=request,result=result,expected={[d.result.attacker]=a,[d.result.defender]=b}}
     local action=panel.session.newAction({id=id,step="assault_fire_roll",side=shooter.side,
         options={{id="apply",label=spec.fire and "记录本方火力骰点" or "确认无正面防御火力"}},
@@ -273,16 +318,18 @@ end
 function M.presentExchange(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true
         or not token(spec.evidence) or spec.additional_dice_shift~=0 then return fail("reviewed ordinary assault fire context required") end
+    local round=spec.round or 1
+    if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local d,a,b,err=declaration(panel,spec.id)
     if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault player") end
-    local id=key(spec.id,"fire-exchange")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,additional_dice_shift=0}
+    local id=roundKey(spec.id,"fire-exchange",round)
+    local request={id=spec.id,round=spec.round,context_reviewed=true,evidence=spec.evidence,additional_dice_shift=0}
     local duplicate=existing(panel,id,request,a.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~="fire_exchange" or a.state~="good" or b.state~="good" then return fail("ordinary assault fire exchange not pending") end
-    local rolls={attacker=panel.ruleReceipts[key(spec.id,"fire-roll-attacker")],defender=panel.ruleReceipts[key(spec.id,"fire-roll-defender")]}
+    if not status.ok or status.round~=round or status.stage~="fire_exchange" or a.state~="good" or b.state~="good" then return fail("ordinary assault fire exchange not pending") end
+    local rolls={attacker=panel.ruleReceipts[roundKey(spec.id,"fire-roll-attacker",round)],defender=panel.ruleReceipts[roundKey(spec.id,"fire-roll-defender",round)]}
     local expected={[d.result.attacker]=a,[d.result.defender]=b}
     for _,role in ipairs({"attacker","defender"}) do
         if not rolls[role] or not equal(rolls[role].postExpected or rolls[role].expected,expected) then return fail("both unchanged assault fire roll receipts required") end
@@ -293,8 +340,8 @@ function M.presentExchange(api,panel,player,spec)
     if a.strength>9 or b.strength>9 then return fail("dense assault requires special fire defense") end
     local map=spec.map or api.newTitleMap()
     if not map or type(map.terrain)~="function" then return fail("assault map unavailable") end
-    local resistance=panel.ruleReceipts[key(spec.id,"resistance")]
-    local approach=panel.ruleReceipts[key(spec.id,"approach")]
+    local resistance=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
+    local approach=panel.ruleReceipts[roundKey(spec.id,"approach",round)]
     local sides={{role="attacker",guid=d.result.attacker,state=a,facing="front",check=approach.result},
         {role="defender",guid=d.result.defender,state=b,facing=resistance.request.target_facing,check=resistance.result}}
     local values={id="proofread-assault-values",version="proofread",rows={}}
@@ -365,18 +412,20 @@ function M.presentMelee(api,panel,player,spec)
         or type(spec.commander_dice_modifier)~="number" or spec.commander_dice_modifier%1~=0 then
         return fail("reviewed ordinary assault melee context required")
     end
+    local round=spec.round or 1
+    if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local d,a,b,err=declaration(panel,spec.id)
     if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault melee player") end
-    local id=key(spec.id,"melee")
-    local request={id=spec.id,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,commander_dice_modifier=spec.commander_dice_modifier}
+    local id=roundKey(spec.id,"melee",round)
+    local request={id=spec.id,round=spec.round,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,commander_dice_modifier=spec.commander_dice_modifier}
     local duplicate=existing(panel,id,request,a.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~="melee" then return fail("assault melee not pending",status) end
-    local exchange=panel.ruleReceipts[key(spec.id,"fire-exchange")]
+    if not status.ok or status.round~=round or status.stage~="melee" then return fail("assault melee not pending",status) end
+    local exchange=panel.ruleReceipts[roundKey(spec.id,"fire-exchange",round)]
     local group=exchange.result.exchange.melee_groups[1]
-    local resolved=api.assaultCombat.meleeForAssault({use_fire_fight=false},copy(group),{
+    local resolved=api.assaultCombat.meleeForAssault({use_fire_fight=status.use_fire_fight==true},copy(group),{
         dice=spec.dice,dice_modifier=status.melee_modifier+spec.commander_dice_modifier,defense_shifts=status.defensive_shift,
         huzzah_shifts=0,attacker_modifier=0,defender_modifier=0})
     if resolved.status~="result" and resolved.status~="blank" and resolved.status~="ok" then return fail("assault melee table unresolved",resolved) end
@@ -430,9 +479,11 @@ function M.presentResult(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
         return fail("reviewed assault result inputs required")
     end
+    local round=spec.round or 1
+    if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local d,a,b,err=declaration(panel,spec.id)
     if not d then return err end
-    local melee=panel.ruleReceipts[key(spec.id,"melee")]
+    local melee=panel.ruleReceipts[roundKey(spec.id,"melee",round)]
     if not melee then return fail("confirmed melee result required") end
     local code=melee.result.code
     local surrender=code=="AS" or code=="DS"
@@ -443,12 +494,12 @@ function M.presentResult(api,panel,player,spec)
     local losing=attackerLost and a or defenderLost and b or a
     local rout=code=="AR" or code=="DR" or (not surrender and guid~=nil and losing.state=="disorder")
     if panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong or unmapped melee result player") end
-    local id=key(spec.id,"outcome")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=spec.harassment_clear}
+    local id=roundKey(spec.id,"outcome",round)
+    local request={id=spec.id,round=spec.round,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=spec.harassment_clear}
     local duplicate=existing(panel,id,request,losing.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~="apply_results" then return fail("melee result application not pending",status) end
+    if not status.ok or status.round~=round or status.stage~="apply_results" then return fail("melee result application not pending",status) end
     local expected=positionSnapshot(panel)
     if not expected then return fail("complete board occupancy required") end
     local pathPlan
@@ -529,7 +580,7 @@ function M.presentResult(api,panel,player,spec)
         end,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,
         resolve_opportunity=unsupported,
         commander_injury=function()return {status="ok",not_applicable=true,reason="no leader in either single-counter stack"}end})
-    local applied=resolver.applyMeleeResults({id=spec.id,state={}},{{code=code,group=group,detail=melee.result.table_result}})
+    local applied=resolver.applyMeleeResults({id=spec.id,round=spec.round,state={}},{{code=code,group=group,detail=melee.result.table_result}})
     if applied.status~="ok" then return fail("melee result rule unresolved",applied) end
     local patches,moves={},{}
     if guid then
@@ -551,7 +602,7 @@ function M.presentResult(api,panel,player,spec)
     local receipt={kind="assault_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves=moves}
     local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
-        options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and (rout and "落实溃退至 " or "落实畏缩至 ")..pathPlan.to or "确认空白进入预备队阶段"}},
+        options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and (rout and "落实溃退至 " or "落实畏缩至 ")..pathPlan.to or (round==1 and "确认空白进入预备队阶段" or "确认第二轮空白，进入清理")}},
         rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 结果 "..code}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
@@ -561,15 +612,17 @@ end
 function M.presentAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed post-assault advance context required") end
+    local round=spec.round or 1
+    if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped advance player") end
-    local id=key(spec.id,"advance")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),
+    local id=roundKey(spec.id,"advance",round)
+    local request={id=spec.id,round=spec.round,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),
         charge_zone_clear=true,momentum_die=spec.momentum_die}
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.stage~="post_advance" then return fail("post assault advance not pending",status) end
-    local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
+    if not status.ok or status.round~=round or status.stage~="post_advance" then return fail("post assault advance not pending",status) end
+    local outcome=panel.ruleReceipts[roundKey(spec.id,"outcome",round)]
     local retreat=outcome and outcome.result.path
     local surrendered=outcome and outcome.result.code=="DS" and b.removed==true
     if not surrendered and (not outcome or (not outcome.result.code:match("^DD[1-9]%d*$") and outcome.result.code~="DR") or not retreat or #retreat.path<2
@@ -635,7 +688,7 @@ function M.presentAdvance(api,panel,player,spec)
             end
             return {status="ok",segments=segments}
         end,resolve_opportunity=unsupported})
-    local applied=resolver.postAdvance({id=spec.id,state={}},{{code=outcome.result.code}})
+    local applied=resolver.postAdvance({id=spec.id,round=spec.round,state={}},{{code=outcome.result.code}})
     if applied.status~="ok" then return fail("post assault advance unresolved",applied) end
     local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=defender and b.strength-defender.strength or 0,
         momentum_die=spec.momentum_die}
@@ -666,7 +719,7 @@ function M.presentCleanup(api,panel,player,spec)
     local expected,patches={},{}
     if not a.removed then expected[d.result.attacker]=a;patches[#patches+1]={guid=d.result.attacker,in_assault=false} end
     if not b.removed then expected[d.result.defender]=b;patches[#patches+1]={guid=d.result.defender,assault_target=false} end
-    local receipt={kind="assault_cleanup",request=request,result={status="ok"},expected=expected}
+    local receipt={kind="assault_cleanup",request=request,result={status="ok",round=status.round},expected=expected}
     local action=panel.session.newAction({id=id,step="assault_cleanup",side=a.side,options={{id="apply",label="清理突击及目标标记"}},
         rule_commit=receipt,effects={units=patches,
         log="突击完成 "..spec.id}})

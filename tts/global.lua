@@ -429,6 +429,9 @@ return function(dice, night, policy, tts, bundle)
     function api.assaultStatus(assaultId)
         return api.assaultFlow.status(api,api.panelRuntime,assaultId)
     end
+    function api.presentAssaultReserveDecline(player,spec)
+        return api.assaultFlow.presentReserveDecline(api,api.panelRuntime,player,spec)
+    end
     function api.presentAssaultCheck(player,spec)
         return api.assaultFlow.presentCheck(api,api.panelRuntime,player,spec)
     end

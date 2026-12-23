@@ -341,6 +341,52 @@ assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="disorder")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=dr}))
 assert(LAB.assaultStatus(dr).stage=="complete")
 print("PASS ordinary AR/DR actual PGD full printed allowance, retreat loss, formation and facing, undo, cleanup/advance")
+-- Round-one blank: each side explicitly declines reserves; round 2
+-- checks reverse order, no distance modifier, uses the Fire-Fight column,
+-- and a second blank closes the fight without a third round.
+objects[a].position=world(ha);objects[b].position=world(hb)
+ad,p=install()
+local two="assault-two-rounds"
+begin(two)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(two,"approach",66)))
+local firstRes=request(two,"resistance",66);firstRes.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",firstRes))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=two,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=two,role="defender",fire=true,dice=oneLoss}))
+confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=two,context_reviewed=true,evidence="fictional clear",additional_dice_shift=0,map=exchangeSpec.map}))
+local blank=LAB.presentAssaultMelee("Blue",{id=two,dice=51,context_reviewed=true,evidence="fictional",commander_dice_modifier=0})
+assert(blank.ok and blank.result.code=="blank",blank.reason or blank.result.code)
+confirm("Blue",blank)
+confirm("Blue",LAB.presentAssaultResult("Blue",{id=two,context_reviewed=true,evidence="fictional first blank"}))
+assert(LAB.assaultStatus(two).stage=="commit_reserves_attacker")
+local pa={id=two,role="attacker",decline=true,context_reviewed=true,evidence="fictional player declines reserves"}
+local pb={id=two,role="defender",decline=true,context_reviewed=true,evidence="fictional player declines reserves"}
+assert(not LAB.presentAssaultReserveDecline("Red",pb).ok)
+confirm("Blue",LAB.presentAssaultReserveDecline("Blue",pa))
+assert(LAB.assaultStatus(two).stage=="commit_reserves_defender")
+confirm("Red",LAB.presentAssaultReserveDecline("Red",pb))
+assert(LAB.assaultStatus(two).round==2 and LAB.assaultStatus(two).stage=="resistance")
+local approach2=request(two,"approach",66);approach2.round=2
+assert(not LAB.presentAssaultCheck("Blue",approach2).ok)
+local res2=request(two,"resistance",66);res2.round=2;res2.resistance_die=3
+local second=LAB.presentAssaultCheck("Red",res2);confirm("Red",second)
+assert(LAB.assaultStatus(two).stage=="approach")
+confirm("Blue",LAB.presentAssaultCheck("Blue",approach2))
+assert(LAB.assaultStatus(two).round==2 and LAB.assaultStatus(two).stage=="fire_exchange")
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=two,round=2,role="attacker",fire=true,dice=11}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=two,round=2,role="defender",fire=true,dice=11}))
+confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=two,round=2,context_reviewed=true,evidence="fictional clear second exchange",additional_dice_shift=0,map=exchangeSpec.map}))
+local fireFight=LAB.presentAssaultMelee("Blue",{id=two,round=2,dice=31,context_reviewed=true,evidence="fictional fire fight",commander_dice_modifier=0})
+assert(fireFight.ok and fireFight.result.code=="blank" and fireFight.result.table_result.trace.fire_fight==true,fireFight.reason)
+confirm("Blue",fireFight)
+confirm("Blue",LAB.presentAssaultResult("Blue",{id=two,round=2,context_reviewed=true,evidence="fictional second blank"}))
+assert(LAB.assaultStatus(two).stage=="cleanup" and LAB.assaultStatus(two).round==2)
+assert(p:undoLast().ok)
+assert(LAB.assaultStatus(two).stage=="apply_results")
+confirm("Blue",LAB.presentAssaultResult("Blue",{id=two,round=2,context_reviewed=true,evidence="fictional second blank"}))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=two}))
+assert(LAB.assaultStatus(two).stage=="complete" and LAB.assaultStatus(two).round==2)
+print("PASS two-round assault, both reserve declines ordered, reversed checks, fire-fight second round and no third round")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
