@@ -71,15 +71,66 @@ function M.defense(doc)
     if not line or not col then return fail("proofread_fire_defense_missing")end
     local mixed=find(doc,function(r)return r.group=="炮兵" and r.formation=="伴随步兵"end)
     local gun=find(doc,function(r)return r.group=="炮兵" and r.formation=="架设状态"end)
-    local rows={["infantry|line"]={cells={}},["infantry|column"]={cells={}}}
+    local rows={["infantry|line"]={cells={}},["infantry|column"]={cells={}},
+        ["infantry|square"]={cells={}},["infantry|skirmish"]={cells={}},["infantry|general"]={cells={}},
+        ["infantry|general|disorder"]={cells={}},["infantry|general|pgd"]={cells={}},
+        ["cavalry|line"]={cells={}},["cavalry|column"]={cells={}},
+        ["cavalry|skirmish"]={cells={}},["cavalry|general"]={cells={}},
+        ["cavalry|general|disorder"]={cells={}},["cavalry|general|pgd"]={cells={}},
+        ["artillery|general|deployed"]={cells={}},["artillery|general|limbered"]={cells={}}}
     if gun then rows["artillery|line"]={cells={}};rows["artillery|column"]={cells={}} end
     if mixed then rows["infantry+artillery|line"]={cells={}};rows["infantry+artillery|column"]={cells={}} end
+    local function terrainValue(r)
+        if not r then return nil end
+        local cells={}
+        for code,label in pairs(terrainCols)do
+            local raw=r.cells[label]
+            if type(raw)~="string" then return nil end
+            local n=tonumber((raw:gsub("%^%d[%d,]*$","")))
+            if not n or n<1 then return nil end
+            cells[code]=n
+        end
+        return cells
+    end
+    local infSquare=terrainValue(find(doc,function(r)return r.group=="步兵" and r.formation=="方阵"end))
+    local infSkirmish=terrainValue(find(doc,function(r)return r.group=="步兵" and r.formation=="散兵状态"end))
+    local infGeneral=terrainValue(find(doc,function(r)return r.group=="步兵" and r.formation=="通用阵型"end))
+    local infDis=terrainValue(find(doc,function(r)return r.group=="步兵" and r.formation=="混乱"end))
+    local infPgd=terrainValue(find(doc,function(r)return r.group=="步兵" and r.formation=="大混乱PGD"end))
+    local cavLine=terrainValue(find(doc,function(r)return r.group=="骑兵" and r.formation=="横队"end))
+    local cavCol=terrainValue(find(doc,function(r)return r.group=="骑兵" and r.formation=="纵队"end))
+    local cavSkirmish=terrainValue(find(doc,function(r)return r.group=="骑兵" and r.formation=="散兵状态"end))
+    local cavGeneral=terrainValue(find(doc,function(r)return r.group=="骑兵" and r.formation=="通用阵型"end))
+    local cavDis=terrainValue(find(doc,function(r)return r.group=="骑兵" and r.formation=="混乱"end))
+    local cavPgd=terrainValue(find(doc,function(r)return r.group=="骑兵" and r.formation=="大混乱PGD"end))
+    local gunDep=terrainValue(find(doc,function(r)return r.group=="炮兵" and r.formation=="架设状态"end))
+    local gunLim=terrainValue(find(doc,function(r)return r.group=="炮兵" and r.formation=="牵引状态"end))
+    if not infSquare or not infSkirmish or not infDis or not infPgd
+        or not cavLine or not cavCol or not cavSkirmish or not cavDis or not cavPgd
+        or not gunDep or not gunLim then
+        return fail("ordinary_fire_defense_missing")
+    end
+    if not infGeneral then rows["infantry|general"]=nil end
+    if not cavGeneral then rows["cavalry|general"]=nil end
     for code,label in pairs(terrainCols)do
         local l,c=tonumber(line.cells[label]),tonumber(col.cells[label])
         if not l or not c or l<1 or c<1 then return fail("ordinary_fire_defense_missing",code)end
         for _,facing in ipairs({"front","flank","rear"})do
             rows["infantry|line"].cells[code.."|"..facing]={defense=(facing=="flank" and code~="Village") and c or l}
             rows["infantry|column"].cells[code.."|"..facing]={defense=c}
+            rows["infantry|square"].cells[code.."|"..facing]={defense=infSquare[code]}
+            rows["infantry|skirmish"].cells[code.."|"..facing]={defense=infSkirmish[code]}
+            if infGeneral then rows["infantry|general"].cells[code.."|"..facing]={defense=infGeneral[code]} end
+            rows["infantry|general|disorder"].cells[code.."|"..facing]={defense=infDis[code]}
+            rows["infantry|general|pgd"].cells[code.."|"..facing]={defense=infPgd[code]}
+            rows["cavalry|line"].cells[code.."|"..facing]={defense=(facing=="flank" and code~="Village") and cavCol[code] or cavLine[code]}
+            rows["cavalry|column"].cells[code.."|"..facing]={defense=cavCol[code]}
+            rows["cavalry|skirmish"].cells[code.."|"..facing]={defense=cavSkirmish[code]}
+            if cavGeneral then rows["cavalry|general"].cells[code.."|"..facing]={defense=cavGeneral[code]} end
+            rows["cavalry|general|disorder"].cells[code.."|"..facing]={defense=cavDis[code]}
+            rows["cavalry|general|pgd"].cells[code.."|"..facing]={defense=cavPgd[code]}
+            rows["artillery|general|deployed"].cells[code.."|"..facing]={defense=gunDep[code]}
+            rows["artillery|general|limbered"].cells[code.."|"..facing]={defense=gunLim[code]}
             if gun then
                 local n=tonumber(gun.cells[label])
                 if not n or n<1 then return fail("ordinary_artillery_fire_defense_missing",code) end
@@ -139,18 +190,44 @@ function M.recipe(api,panel,spec)
     local out={id=spec.id,finish_side=spec.finish_side,opts=spec.opts,shooters={},targets={}}
     local maxTarget=0
     local counterBattery=false
+    local opportunity=spec.opportunity_fire==true
+    local oppFormations={line=true,column=true,general=true,square=true,skirmish=true}
     for _,t in ipairs(spec.targets)do
         local st=panel:unitState(t.guid)
-        if not st or st.state~="good"or not formations[st.formation]or st.in_assault~=false or st.assault_target~=false then
+        local arm=st and (st.arm or st.kind)
+        local stateOk=st and (st.state=="good" or st.state=="disorder" or st.state=="pgd")
+        local defenseFormation=st and st.formation
+        local rowSuffix=nil
+        if opportunity and st then
+            if st.state=="disorder" or st.state=="pgd" then
+                defenseFormation="general";rowSuffix=st.state
+            elseif arm=="artillery" and (st.artillery_state=="deployed" or st.artillery_state=="limbered") then
+                defenseFormation="general";rowSuffix=st.artillery_state
+            end
+        end
+        local validFormation=opportunity and oppFormations[defenseFormation] or formations[defenseFormation]
+        -- 16.2.5.3 bars assault participants from *firing* opportunity shots;
+        -- 16.9.4 permits them to be targets during verified post-assault moves.
+        -- Do not exempt ordinary fire or unbound declarations.
+        local proposal=opportunity and spec.special_proposal_id and panel.ruleReceipts
+            and panel.ruleReceipts[spec.special_proposal_id]
+        local assaultMover=st and proposal and proposal.kind=="assault_advance_proposal" and proposal.used~=true
+            and proposal.guid==t.guid and proposal.result and proposal.result.from==st.hex
+            and proposal.result.opportunity and proposal.result.opportunity.opportunity_fire==true
+            and proposal.position_snapshot and proposal.position_snapshot[t.guid]==st.hex
+            and st.in_assault==true and st.assault_target==false
+        if not st or not stateOk or (not opportunity and st.state~="good") or not validFormation
+            or (not assaultMover and (st.in_assault~=false or st.assault_target~=false)) then
             return fail("title_target_state_or_assault_status_missing",t.guid)end
         local terrain=map.terrain(st.hex)
         if type(terrain)~="table"or not terrainCols[terrain.terrain]or (terrain.sub~=nil and terrain.sub~="")then
             return fail("title_special_terrain_fire_required",t.guid)end
-        if not defense.rows["infantry|"..st.formation]then return fail("title_formation_defense_missing",t.guid)end
+        local defenseKey=(arm or "infantry").."|"..defenseFormation..(rowSuffix and ("|"..rowSuffix) or "")
+        if not defense.rows[defenseKey]then return fail("title_formation_defense_missing",t.guid)end
         if type(st.strength)~="number"then return fail("target_strength_missing",t.guid)end
         local total=st.strength
         local ordered,mixed=nil,false
-        local gun=(st.arm or st.kind)=="artillery" and t.stack==nil
+        local gun=arm=="artillery" and t.stack==nil and not opportunity
         if gun then
             if st.artillery_state~="deployed" or st.echelon~="battery" or terrain.terrain~="Clear" or not defense.rows["artillery|"..st.formation]
                 or t.counter_battery_reviewed~=true or type(t.counter_battery_evidence)~="string" or t.counter_battery_evidence=="" then

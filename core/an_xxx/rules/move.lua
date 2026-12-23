@@ -908,10 +908,108 @@ function M.retreatPath(spec)
     local ended = nil
     local totalCost = 0
     local finalResult = nil
+    local coverRoute, coverPos = nil, 0
+
+    -- 13.2.6: after reaching the 15-hex threshold a routing PGD unit uses its
+    -- remaining movement to seek the nearest eligible cover. Search the map
+    -- itself (never inventing terrain); unreachable/unknown edges are skipped,
+    -- and absence of any cover leaves the unit at the 15-hex stopping hex.
+    local function findCoverRoute(fromHex, budget, targetHex)
+        local threshold = spec.stop_at_distance
+        if type(threshold) ~= "number" or type(spec.is_cover) ~= "function" then return nil end
+        if type(fromHex) ~= "string" or type(map.neighbour) ~= "function" then return nil end
+        local sides = map.sides or { "E", "SE", "SW", "W", "NW", "NE" }
+        local maxBudget = type(budget) == "number" and budget or math.huge
+        local enemyCombat = enemyCombatMap(spec)
+        local dist, prev = { [fromHex] = 0 }, {}
+        local queue = { { hex = fromHex, cost = 0 } }
+        local goal = nil
+        while #queue > 0 do
+            local bestIndex = 1
+            for i = 2, #queue do
+                if queue[i].cost < queue[bestIndex].cost then bestIndex = i end
+            end
+            local item = table.remove(queue, bestIndex)
+            if item.cost == dist[item.hex] then
+                local isGoal = item.hex ~= fromHex and (targetHex and item.hex == targetHex
+                    or (not targetHex and spec.is_cover(item.hex)))
+                if isGoal then
+                    local nd = nearestDistance(spec, item.hex)
+                    if nd and nd >= threshold then goal = item.hex; break end
+                end
+                for _, side in ipairs(sides) do
+                    local nxt = map.neighbour(item.hex, side)
+                    if nxt ~= nil and boardHas(map, nxt) and not visited[nxt] and not enemyCombat[nxt] then
+                        local info = M.edgeInfo(map, item.hex, nxt)
+                        if info then
+                            local sc = M.stepCost({
+                                unit = unit, map = map, from = item.hex, to = nxt,
+                                terrain = spec.terrain, terrains = spec.terrains,
+                                terrain_for = spec.terrain_for,
+                                chart = spec.chart or spec.movement_chart,
+                                voluntary = false, ignore_facing = true
+                            })
+                            if sc.status == "ok" and type(sc.cost) == "number" and sc.cost >= 0 then
+                                local cost = item.cost + sc.cost
+                                if cost <= maxBudget and (dist[nxt] == nil or cost < dist[nxt]) then
+                                    dist[nxt] = cost
+                                    prev[nxt] = item.hex
+                                    queue[#queue + 1] = { hex = nxt, cost = cost }
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        if not goal then return nil end
+        local reversed = { goal }
+        local cursor = goal
+        while cursor ~= fromHex do
+            cursor = prev[cursor]
+            if not cursor then return nil end
+            reversed[#reversed + 1] = cursor
+        end
+        local route = {}
+        for i = #reversed, 1, -1 do route[#route + 1] = reversed[i] end
+        -- 调用方从 coverPos=0 起步取 route[coverPos+1]，所以 route 只装「往后要走的路」，
+        -- 起点自身必须去掉；否则第一步会退化成 cur→cur 的零长边（M.edgeInfo 报 unknown_edge），
+        -- 13.2.6 的「到 15 格后寻掩蔽」就永远走不通。
+        if route[1] == fromHex then table.remove(route, 1) end
+        return route
+    end
 
     local function loopLimit() return maxSteps or math.huge end
     while stepIndex < loopLimit() do
-        -- 溃退/弹跳按 MP 撤退；MP 已耗尽即停止，不能把普通撤退当成无路可退而投降（13.2.4）。
+        local hereForStop = path[#path]
+        local hereDistStop, hereErrStop = nearestDistance(spec, hereForStop)
+        if hereDistStop == nil then return missing(hereErrStop or "distance_unavailable") end
+        if type(spec.stop_at_distance) == "number" and hereDistStop >= spec.stop_at_distance then
+            local cover = type(spec.is_cover) == "function" and spec.is_cover(hereForStop)
+            local named = nonEmpty(spec.cover_hex) and spec.cover_hex == hereForStop
+            if cover or named then
+                ended = "cover_reached"; break
+            end
+            local nextChoice = type(spec.choices) == "table" and spec.choices[stepIndex + 1] ~= nil
+            if coverRoute and coverPos < #coverRoute then
+                -- follow the already selected cover route below
+            elseif nextChoice then
+                -- player/retreat choices continue toward cover; stop check will
+                -- re-evaluate each reached hex
+            else
+                local targetHex = nonEmpty(spec.cover_hex) and spec.cover_hex or nil
+                -- 走完或被选择步打断的旧路线已与当前位置脱节，必须从当前格重算；
+                -- 重放旧路线首步会落到非相邻格，13.2.6 会以 cover_edge_unverified 整条退出。
+                if coverRoute and coverPos >= #coverRoute then coverRoute = nil end
+                if not coverRoute then coverRoute = findCoverRoute(hereForStop, remaining, targetHex) end
+                if coverRoute and #coverRoute >= 1 then
+                    coverPos = 0
+                else
+                    ended = "distance_15"; break
+                end
+            end
+        end
+        -- 13.2.4 溃退/弹跳按 MP 撤退；MP 已耗尽即停止。
         if mode ~= "flinch" and remaining <= 0 then
             ended = "mp_exhausted"
             break
@@ -920,7 +1018,43 @@ function M.retreatPath(spec)
         local cur = path[#path]
         local stepSpec = deepcopy(spec)
         stepSpec._step_index = stepIndex
-        local sr = retreatStepInternal(stepSpec, cur, visited, remaining)
+        local sr
+        local forcedCover = coverRoute and coverPos < #coverRoute
+        if forcedCover then
+            local nxt = coverRoute[coverPos + 1]
+            local info, edgeErr = M.edgeInfo(map, cur, nxt)
+            if not info then
+                return result("missing", edgeErr or "cover_edge_unverified", {
+                    path = path, steps = deepcopy(stepDetails), step_index = stepIndex,
+                    at = cur, partial_cost = totalCost, remaining_mp = remaining
+                })
+            end
+            local sc = M.stepCost({
+                unit = unit, map = map, from = cur, to = nxt,
+                terrain = spec.terrain, terrains = spec.terrains,
+                terrain_for = spec.terrain_for, chart = spec.chart or spec.movement_chart,
+                voluntary = false, ignore_facing = true
+            })
+            if sc.status ~= "ok" then
+                ended = "distance_15"; break
+            end
+            -- 强制走向掩蔽同样守住已访问格与移动力（对齐 retreatStepInternal 的 affordable 判定），
+            -- 否则 13.2.6 会用「剩余部分」之外的移动力继续前进。
+            if visited[nxt] then ended = "distance_15"; break end
+            if mode ~= "flinch" and type(remaining) == "number" and (sc.cost or 0) > remaining then
+                ended = "mp_exhausted"; break
+            end
+            local nd = nearestDistance(spec, nxt)
+            local curDist = nearestDistance(spec, cur)
+            sr = {
+                status = "ok", next_hex = nxt, cost = sc.cost or 0,
+                next_dist = nd, dist_before = curDist,
+                farther = (nd ~= nil and curDist ~= nil and nd == curDist + 1),
+                chooser = "cover", no_farther_option = true
+            }
+        else
+            sr = retreatStepInternal(stepSpec, cur, visited, remaining)
+        end
         if sr.status == "missing" or sr.status == "invalid" then
             return result(sr.status, sr.reason, {
                 path = path, steps = deepcopy(stepDetails), step_index = stepIndex,
@@ -962,6 +1096,7 @@ function M.retreatPath(spec)
         departed[#departed + 1] = cur
         path[#path + 1] = sr.next_hex
         visited[sr.next_hex] = true
+        if forcedCover then coverPos = coverPos + 1 end
         stepDetails[#stepDetails + 1] = {
             index = stepIndex, from = cur, to = sr.next_hex, side = sr.side,
             cost = cost, remaining_mp = remaining,
@@ -983,7 +1118,7 @@ function M.retreatPath(spec)
     end
     local finalHex = path[#path]
     local finalDist = nil
-    if ended == nil then
+    if not finalResult then
         local d, derr = nearestDistance(spec, finalHex)
         if derr then return missing(derr) end
         finalDist = d

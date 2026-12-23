@@ -453,6 +453,10 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultAdvance(player,spec)
         return api.assaultFlow.presentAdvance(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultGroupPlan(player,spec)
+        return api.assaultFlow.presentGroupPlan(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentAssaultMultiCheck(player,spec)
         return api.assaultFlow.presentMultiCheck(api,api.panelRuntime,player,spec)
     end
@@ -468,8 +472,16 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultMultiBlank(player,spec)
         return api.assaultFlow.presentMultiBlank(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultGroupResults(player,spec)
+        return api.assaultFlow.presentGroupResults(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentAssaultMultiRetreat(player,spec)
         return api.assaultFlow.presentMultiRetreat(api,api.panelRuntime,player,spec)
+    end
+
+    function api.presentAssaultMultiAdvance(player,spec)
+        return api.assaultFlow.presentMultiAdvance(api,api.panelRuntime,player,spec)
     end
 
     function api.presentAssaultCleanup(player,spec)
