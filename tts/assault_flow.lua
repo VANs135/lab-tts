@@ -41,6 +41,41 @@ local function bound(panel,guid,st)
     for other,hex in pairs(panel.adapter.positions) do if other~=guid and hex==st.hex then return false end end
     return true
 end
+-- A cohex is supported only by an exact confirmed 16.8.2/11.2
+-- receipt order, not by an arbitrary list of nearby counters.
+local function assaultStackOrder(panel,id,hex)
+    local actual={}
+    for guid,pos in pairs(panel.adapter.positions) do if pos==hex then actual[#actual+1]=guid end end
+    if #actual==1 then return actual end
+    local match
+    for _,receipt in pairs(panel.ruleReceipts) do
+        if receipt.request and receipt.request.id==id and (receipt.kind=="assault_reserve_attempt" or receipt.kind=="assault_reserve_commit" or receipt.kind=="assault_reserve_decline") then
+            for _,u in ipairs(receipt.result.committed or {}) do
+                local ordered=u.joined_order
+                if type(ordered)=="table" then
+                    local current={}
+                    for _,guid in ipairs(ordered) do if panel.adapter.positions[guid]==hex then current[#current+1]=guid end end
+                    if #current==#actual then
+                        local seen={};for _,guid in ipairs(current) do seen[guid]=true end
+                        local ok=true;for _,guid in ipairs(actual) do if not seen[guid] then ok=false end end
+                        if ok then
+                            if match and not equal(match,current) then return nil end
+                            match=copy(current)
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return match
+end
+local function assaultBound(panel,id,guid,st)
+    if not st or panel.adapter.positions[guid]~=st.hex then return false end
+    local order=assaultStackOrder(panel,id,st.hex)
+    if not order then return false end
+    for _,g in ipairs(order) do if g==guid then return true end end
+    return false
+end
 local function ordinary(st)
     return st and (st.arm or st.kind)=="infantry" and (st.formation=="line" or st.formation=="column")
         and (st.echelon=="battalion" or st.echelon=="regiment") and not st.multi_hex and not st.removed
@@ -133,16 +168,16 @@ local function declaration(panel,id)
     if momentumRemoval then surrendered=d.result.defender end
     local function valid(guid,st,flag)
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
-            local position=st and (bound(panel,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
+            local position=st and (assaultBound(panel,id,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and position)
         end
         if routed==guid or groupRouted[guid] or (applied and applied.result.routed_guids and applied.result.routed_guids[guid]) then
             return st and st.strength>0 and st.points==st.strength and st.state=="pgd" and st.formation=="pgd"
-                and st[flag]==true and bound(panel,guid,st)
+                and st[flag]==true and assaultBound(panel,id,guid,st)
         end
         local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
-        local positioned=st and ((staged or groupAdvancing[guid]) and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st))
+        local positioned=st and ((staged or groupAdvancing[guid]) and panel.adapter.positions[guid]==st.hex or assaultBound(panel,id,guid,st))
         return ordinary(st) and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
@@ -796,7 +831,7 @@ function M.presentReserveCommit(api,panel,player,spec)
     local intermediate=spec.more==true
     local id=key(spec.id,intermediate and ("reserve-attempt-"..spec.role..":"..#spec.guid..":"..spec.guid) or "reserves-"..spec.role)
     local request={id=spec.id,guid=spec.guid,role=spec.role,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
-        charge_zone_clear=true,path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers)}
+        charge_zone_clear=true,path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers),stack_order_reviewed=spec.stack_order_reviewed,stack_evidence=spec.stack_evidence}
     if intermediate then request.more=true end
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
@@ -847,8 +882,9 @@ function M.presentReserveCommit(api,panel,player,spec)
         return false
     end
     local from,spent,steps=st.hex,0,{}
+    local joinedOrder,joinedFormation,joinedFacing,arrivedSeq
     local seen={[from]=true}
-    for _,to in ipairs(spec.path) do
+    for index,to in ipairs(spec.path) do
         if not token(to) or seen[to] or not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) or not commitment(to) then
             return fail("reserve path leaves valid front commitment zone",to)
         end
@@ -856,10 +892,34 @@ function M.presentReserveCommit(api,panel,player,spec)
         if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
             return fail("reserve path special terrain requires dedicated resolver",to)
         end
-        for _,u in pairs(expected) do if u.hex==to then return fail("reserve occupied path requires stack resolver",to) end end
-        local title=api.title_movement.context(api,{from=from,to=to},st,{map=map,existing_units={},zones={},enemy_combat_hexes={}})
+        local occupants={}
+        for guid,u in pairs(expected) do if u.hex==to then occupants[#occupants+1]=u end end
+        local arrival=copy(st)
+        if #occupants>0 then
+            local original=spec.role=="attacker" and d.result.attacker or d.result.defender
+            if index~=#spec.path or spec.stack_order_reviewed~=true or not token(spec.stack_evidence)
+                or panel.adapter.positions[original]~=to then return fail("reserve must join reviewed friendly first-round stack",to) end
+            joinedOrder=assaultStackOrder(panel,spec.id,to)
+            if not joinedOrder or joinedOrder[1]~=original then return fail("reserve stack order unresolved",to) end
+            local top=expected[original]
+            -- Ordinary column stack uses precisely the top counter's defensive
+            -- and offensive fire; line stack and special formations stay pending.
+            if top.formation~="column" then return fail("ordinary column reserve join supported; line stack pending") end
+            joinedFormation=top.formation;joinedFacing=copy(top.facing);arrivedSeq=0
+            for _,u in ipairs(occupants) do
+                if not ordinary(u) or u.state~="good" or u.side~=side or u.formation~=joinedFormation
+                    or not equal(u.facing,joinedFacing) or u[spec.role=="attacker" and "in_assault" or "assault_target"]~=true then
+                    return fail("reserve target stack incompatible",to)
+                end
+                arrivedSeq=math.max(arrivedSeq,u.arrived_seq or 0)
+            end
+            joinedOrder[#joinedOrder+1]=spec.guid
+            arrival.formation=joinedFormation;arrival.facing=joinedFacing
+        end
+        local title=api.title_movement.context(api,{from=from,to=to},arrival,{map=map,existing_units=occupants,zones={},enemy_combat_hexes={}})
         if not title.stacking then return fail("reserve stack capacity missing",title) end
-        local checkedStack=api.stacking.checkStack({units={st},terrain="Clear",chart=title.stacking.chart})
+        local all={arrival};for _,u in ipairs(occupants) do all[#all+1]=u end
+        local checkedStack=api.stacking.checkStack({units=all,terrain="Clear",chart=title.stacking.chart})
         if checkedStack.status~="ok" then return fail("reserve destination stack illegal",checkedStack) end
         local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=st,from=from,to=to,voluntary=true})
         if cost.status~="ok" then return fail("reserve movement cost unresolved",cost) end
@@ -873,7 +933,7 @@ function M.presentReserveCommit(api,panel,player,spec)
             enemy_influence=influence(to),adjacent_to_round1=adjacentRound1(to),adjacent_to_committed=adjacentCommitted(to),cost=cost.cost}
         from=to;seen[to]=true
     end
-    if not adjacentRound1(from) then return fail("reserve destination must adjoin a first-round participant") end
+    if not joinedOrder and not adjacentRound1(from) then return fail("reserve destination must adjoin a first-round participant") end
     local reasons,known={},{}
     for _,mod in ipairs(spec.modifiers) do
         if type(mod)~="table" or not token(mod.source) or known[mod.source] or type(mod.value)~="number" or mod.value%1~=0 then
@@ -882,7 +942,7 @@ function M.presentReserveCommit(api,panel,player,spec)
         known[mod.source]=true;reasons[#reasons+1]={unit=spec.guid,source=mod.source,value=mod.value}
     end
     local candidate={id=spec.guid,kind="infantry",formation=st.formation,in_enemy_influence=false,in_commitment_zone=true,
-        printed_mp=printed,path_cost=spent,path=steps,destination={hex=from,empty=true,stack_legal=true},
+        printed_mp=printed,path_cost=spent,path=steps,destination={hex=from,empty=joinedOrder==nil,friendly_round1_stack=joinedOrder~=nil,stack_legal=true},
         stack={{id=spec.guid,kind="infantry",state=st.state,morale=st.morale}},morale_reasons=reasons}
     local result=api.assaultReserves.make({morale=api.morale,move=function(c,path)
         return {status="ok",from=st.hex,to=c.destination.hex,path=copy(path),physically_pending=true}
@@ -892,6 +952,7 @@ function M.presentReserveCommit(api,panel,player,spec)
     local patches,moves={},{}
     if moved then
         local patch={guid=spec.guid,hex=from}
+        if joinedOrder then patch.formation=joinedFormation;patch.facing=joinedFacing;patch.arrived_seq=arrivedSeq+1;result.committed[1].joined_order=copy(joinedOrder) end
         patch[spec.role=="attacker" and "in_assault" or "assault_target"]=true
         patches[1]=patch;moves[spec.guid]={from=st.hex,to=from}
     end
@@ -1297,7 +1358,7 @@ end
 -- remain explicit pending rather than silently losing counters.
 function M.presentGroupPlan(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
-        or not list(spec.groups) or #spec.groups<2 then return fail("reviewed separate melee group choices required") end
+        or not list(spec.groups) or #spec.groups<1 then return fail("reviewed separate melee group choices required") end
     local d,a,b,err=declaration(panel,spec.id);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong group planning player") end
     local id=key(spec.id,"group-plan")
@@ -1312,14 +1373,15 @@ function M.presentGroupPlan(api,panel,player,spec)
         for _,u in ipairs(receipt.result.committed or {}) do participants[role][#participants[role]+1]=u.id end
     end
     local board=positionSnapshot(panel);if not board then return fail("group board missing") end
-    local wanted,occupied={},{}
+    local wanted,occupied,stackOrders={},{},{}
     for _,role in ipairs({"attacker","defender"}) do
         for _,guid in ipairs(participants[role]) do
             local st=board[guid]
-            if wanted[guid] or not ordinary(st) or st.state~="good" or not bound(panel,guid,st) or occupied[st.hex]
+            if wanted[guid] or not ordinary(st) or st.state~="good" or not assaultBound(panel,spec.id,guid,st) or (occupied[st.hex] and occupied[st.hex]~=role)
                 or st.side~=(role=="attacker" and a.side or b.side)
-                or st[role=="attacker" and "in_assault" or "assault_target"]~=true then return fail("invalid distinct group participant",guid) end
-            wanted[guid]=role;occupied[st.hex]=guid
+                or st[role=="attacker" and "in_assault" or "assault_target"]~=true then return fail("invalid group participant",guid) end
+            wanted[guid]=role;occupied[st.hex]=role
+            stackOrders[st.hex]=assaultStackOrder(panel,spec.id,st.hex)
         end
     end
     local function relation(from,to)
@@ -1328,28 +1390,55 @@ function M.presentGroupPlan(api,panel,player,spec)
         end
     end
     local seen,ids,groups,directions={},{},{},{}
+    local hasJoin=false
+    for hex,order in pairs(stackOrders) do
+        if #order>1 then
+            hasJoin=true
+            local top=board[order[1]]
+            if top.formation~="column" then return fail("cohex line stack fire pending") end
+            for _,guid in ipairs(order) do
+                local u=board[guid]
+                if wanted[guid]~=occupied[hex] or u.formation~=top.formation or not equal(u.facing,top.facing) then return fail("joined stack incompatible",guid) end
+            end
+        end
+    end
+    if #spec.groups<2 and not hasJoin then return fail("single distinct-hex group uses ordinary multi-round resolver") end
+    local function verifyWholeStacks(members,role)
+        local stacks,seenHex={},{}
+        for _,guid in ipairs(members) do
+            if wanted[guid]~=role or seen[guid] then return nil end
+            seen[guid]=true
+            local hex=board[guid].hex
+            if not seenHex[hex] then stacks[#stacks+1]=stackOrders[hex];seenHex[hex]=true end
+        end
+        local flat={}
+        for _,stack in ipairs(stacks) do for _,guid in ipairs(stack) do flat[#flat+1]=guid end end
+        if not equal(flat,members) then return nil end
+        return stacks
+    end
     for _,g in ipairs(spec.groups) do
         if type(g)~="table" or not token(g.id) or ids[g.id] or not list(g.attacker) or #g.attacker<1
-            or not list(g.defender) or #g.defender~=1 then return fail("16.2.7 one defender per group required") end
+            or not list(g.defender) or #g.defender<1 then return fail("16.2.7 legal group required") end
         ids[g.id]=true
-        local def=g.defender[1]
-        if wanted[def]~="defender" or seen[def] then return fail("duplicate or invalid defender",def) end
-        seen[def]=true
+        local as,ds=verifyWholeStacks(g.attacker,"attacker"),verifyWholeStacks(g.defender,"defender")
+        if not as or not ds or #ds~=1 then return fail("one defender stack, complete ordered stacks required",g.id) end
+        if #as>1 then for _,st in ipairs(as) do if #st>1 then return fail("multiple advancing stacks with a joined stack pending") end end end
+        local def=ds[1][1]
         local dir
-        for _,guid in ipairs(g.attacker) do
-            if wanted[guid]~="attacker" or seen[guid] then return fail("duplicate or invalid attacker",guid) end
-            seen[guid]=true
+        for _,stack in ipairs(as) do
+            local guid=stack[1]
             if relation(board[guid],board[def])~="front" then return fail("attacker not frontal or adjacent",guid) end
             local reverse=relation(board[def],board[guid])
             if reverse~="front" and reverse~="flank" and reverse~="rear" then return fail("defender contact direction missing",guid) end
-            if #g.attacker>1 and reverse~="front" then return fail("mixed-direction combined group requires dedicated resolver") end
-            dir=reverse;directions[guid]="front"
+            if #as>1 and reverse~="front" then return fail("mixed-direction combined group requires dedicated resolver") end
+            dir=reverse
+            for _,member in ipairs(stack) do directions[member]="front" end
         end
-        directions[def]=dir
-        groups[#groups+1]={id=g.id,attacker=copy(g.attacker),defender=copy(g.defender),target_direction=dir}
+        for _,member in ipairs(ds[1]) do directions[member]=dir end
+        groups[#groups+1]={id=g.id,attacker=copy(g.attacker),defender=copy(g.defender),target_direction=dir,attacker_stacks=as,defender_stacks=ds}
     end
     for guid in pairs(wanted) do if not seen[guid] then return fail("group plan omitted participant",guid) end end
-    local result={status="ok",groups=groups,participants=participants,directions=directions}
+    local result={status="ok",groups=groups,participants=participants,directions=directions,stack_orders=stackOrders}
     local action=panel.session.newAction({id=id,step="assault_group_plan",side=a.side,
         options={{id="apply",label="确认全部参战堆叠的合法独立近战组"}},
         rule_commit={kind="assault_group_plan",request=request,result=result,expected=board,position_snapshot=copy(panel.adapter.positions)},
@@ -1365,11 +1454,11 @@ local function multiContext(api,panel,player,spec,stage,role)
     local grouped=panel.ruleReceipts[key(spec.id,"group-plan")]
     local plan
     if grouped then
-        plan=copy(grouped.result.participants);plan.groups=copy(grouped.result.groups);plan.directions=copy(grouped.result.directions);plan.states={}
+        plan=copy(grouped.result.participants);plan.groups=copy(grouped.result.groups);plan.directions=copy(grouped.result.directions);plan.stack_orders=copy(grouped.result.stack_orders);plan.states={}
         for _,role0 in ipairs({"attacker","defender"}) do
             for _,guid in ipairs(plan[role0]) do
                 local st=panel:unitState(guid)
-                if not ordinary(st) or not bound(panel,guid,st) then return nil,nil,fail("group participant no longer ordinary",guid) end
+                if not ordinary(st) or not assaultBound(panel,spec.id,guid,st) then return nil,nil,fail("group participant no longer ordinary",guid) end
                 plan.states[guid]=st
             end
         end
@@ -1400,7 +1489,11 @@ function M.presentMultiCheck(api,panel,player,spec)
         if not prior then return fail("multi-round resistance receipt missing") end
         suppress=#prior.result.checked.passed==0
     end
-    local ids=plan[role]
+    local ids,stackFor={},{}
+    for _,guid in ipairs(plan[role]) do
+        local order=plan.stack_orders and plan.stack_orders[plan.states[guid].hex] or {guid}
+        if order[1]==guid then ids[#ids+1]=guid;stackFor[guid]=order end
+    end
     for guid in pairs(spec.rolls) do
         local found=false;for _,wanted in ipairs(ids) do if guid==wanted then found=true end end
         if not found then return fail("extra multi-round check roll",guid) end
@@ -1417,15 +1510,20 @@ function M.presentMultiCheck(api,panel,player,spec)
         if result.status~="ok" or not result.results or #result.results~=1 then return fail("multi-round check unresolved",result) end
         local one=result.results[1];local pass=one.outcome=="pass"
         results[#results+1]=one
-        local dest=pass and passed or failed;dest[#dest+1]=guid
-        byGuid[guid]={checked=result,passed=pass,fire_multiplier=pass and 2 or 1}
+        local dest=pass and passed or failed
+        for _,member in ipairs(stackFor[guid]) do
+            if plan.states[member].state~="good" then return fail("disordered stack check pending",member) end
+            dest[#dest+1]=member
+            byGuid[member]={checked=result,passed=pass,fire_multiplier=pass and 2 or 1,top=guid}
+            patches[#patches+1]={guid=member,state=suppress and plan.states[member].state or one.next_state or plan.states[member].state}
+        end
         if role=="defender" and pass then
             local die=roll.resistance_die
             if type(die)~="number" or die%1~=0 or die<1 or die>6 then return fail("defensive shift d6 required") end
             shift=die==6 and 2 or die>=4 and 1 or 0
             byGuid[guid].defensive_shift=shift
         end
-        patches[#patches+1]={guid=guid,state=suppress and unit.state or one.next_state or unit.state}
+        -- Lower units automatically share their top counter’s assault check.
     end
     local result={status="ok",checked=checked,by_guid=byGuid,defensive_shift=shift,suppressed=suppress}
     local action=panel.session.newAction({id=id,step="assault_multi_check",side=side,
@@ -1458,7 +1556,8 @@ function M.presentMultiFireRoll(api,panel,player,spec)
             else
                 local targets=spec.role=="attacker" and g.defender or g.attacker
                 local eligible=false;for _,guid in ipairs(targets) do if roll.target_guid==guid then eligible=true end end
-                if not eligible or not validDice(roll.dice) or roll.fire~=true then return fail("valid group fire target and dice required",g.id) end
+                if not eligible or (plan.stack_orders and plan.stack_orders[plan.states[roll.target_guid].hex][1]~=roll.target_guid)
+                    or not validDice(roll.dice) or roll.fire~=true then return fail("valid group fire target top and dice required",g.id) end
             end
             rolls[g.id]=copy(roll)
         end
@@ -1494,6 +1593,7 @@ function M.presentMultiExchange(api,panel,player,spec)
     local map=spec.map or api.newTitleMap();if not map then return fail("multi-round map missing") end
     local values={id="proofread-multi-assault-values",rows={}}
     local shooters,targets,combat,attacks={},{},{},{}
+    local targetByHex,maxDensity={},0
     for _,role in ipairs({"attacker","defender"}) do
         local check=panel.ruleReceipts[roundKey(spec.id,role=="attacker" and "approach" or "resistance",2)]
         if not check or not check.result.by_guid then return fail("multi-round check receipt missing") end
@@ -1505,8 +1605,14 @@ function M.presentMultiExchange(api,panel,player,spec)
             end
             local cu=combatUnit(guid,st,role);if not cu then return fail("multi-round printed combat state missing",guid) end
             combat[guid]=cu
-            targets[#targets+1]={hex=st.hex,side=role,personnel={"infantry"},formation=st.formation,
-                terrain=terrain.terrain,facing=plan.directions and plan.directions[guid] or "front",strength=st.strength,stack={cu}}
+            local order=plan.stack_orders and plan.stack_orders[st.hex] or {guid}
+            if not targetByHex[st.hex] then
+                targetByHex[st.hex]={hex=st.hex,side=role,personnel={"infantry"},formation=st.formation,
+                    terrain=terrain.terrain,facing=plan.directions and plan.directions[guid] or "front",strength=0,stack={}}
+                targets[#targets+1]=targetByHex[st.hex]
+            end
+            targetByHex[st.hex].strength=targetByHex[st.hex].strength+st.strength
+            maxDensity=math.max(maxDensity,targetByHex[st.hex].strength)
             local value=tables.values[guid]
             local row=copy(value.row)
             local shoot=copy(cu)
@@ -1515,9 +1621,13 @@ function M.presentMultiExchange(api,panel,player,spec)
             elseif row.mode=="printed" then shoot.printed_fire=value.printed_fire*multiplier
             else return fail("multi-round fire value mode unresolved") end
             shoot.firing_points=value.firing_points
-            values.rows[guid]=row;shooters[#shooters+1]=shoot
+            values.rows[guid]=row;if order[1]==guid then shooters[#shooters+1]=shoot end
         end
         local function appendAttack(ids,target,dice,groupId)
+            if plan.stack_orders then
+                local tops={};for _,guid in ipairs(ids) do if plan.stack_orders[plan.states[guid].hex][1]==guid then tops[#tops+1]=guid end end
+                ids=tops
+            end
             local sources
             if #ids>1 then
                 sources={};for _,guid in ipairs(ids) do sources[#sources+1]={hex=plan.states[guid].hex,unit=guid} end
@@ -1534,8 +1644,15 @@ function M.presentMultiExchange(api,panel,player,spec)
             end
         else appendAttack(plan[role],rolls[role].target_guid,rolls[role].dice,"single") end
     end
+    for _,target in ipairs(targets) do
+        local order=plan.stack_orders and plan.stack_orders[target.hex]
+        if order then for _,guid in ipairs(order) do target.stack[#target.stack+1]=combat[guid] end
+        else for _,u in pairs(combat) do if u.hex==target.hex then target.stack[#target.stack+1]=u end end end
+    end
+    local density=api.title_fire_tables.density(api.table("anxxx.fire_roll_mods"),maxDensity)
+    if not density.ok then return density end
     local exchange=api.assaultCombat.fireExchange({phase_id=id,shooters=shooters,targets=targets,attacks=attacks,
-        inject={fire_value=values,fire_defense=tables.defense,density=tables.density,fire_table=tables.combat}})
+        inject={fire_value=values,fire_defense=tables.defense,density=density,fire_table=tables.combat}})
     if exchange.status~="ok" or type(exchange.strength_ledger)~="table" or #(exchange.casualty_detail.unallocated or {})>0 then
         return fail("multi-round fire ledger unresolved",exchange)
     end
@@ -1664,6 +1781,8 @@ function M.presentGroupResults(api,panel,player,spec)
     local status=M.status(api,panel,spec.id)
     local wanted=spec.role=="attacker" and "round2_group_results_pending" or "group_defender_results"
     if not status.ok or not status.multi_group or status.stage~=wanted then return fail("group result ordering required",status) end
+    local groupPlan=panel.ruleReceipts[key(spec.id,"group-plan")]
+
     local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
     local expected=positionSnapshot(panel);if not expected then return fail("group result board missing") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
@@ -1675,7 +1794,7 @@ function M.presentGroupResults(api,panel,player,spec)
             if st.strength>0 then enemies[#enemies+1]={id=guid,hex=st.hex,kind=arm} end
         end
     end
-    local paths,losers,groups,outcomes,routed,surrendered,seen,winning={},{},{},{},{},{},{},{}
+    local paths,losers,groups,outcomes,routed,surrendered,seen,winning,members={},{},{},{},{},{},{},{},{}
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
     for _,outcome in ipairs(melee.result.outcomes) do
         local code=outcome.code
@@ -1685,13 +1804,23 @@ function M.presentGroupResults(api,panel,player,spec)
             if losing=="defender" then winning[#winning+1]=outcome.group.id end
             for _,entry in ipairs(outcome.group[losing]) do
                 local guid=entry.id;local st=expected[guid]
+                local order=groupPlan.result.stack_orders and groupPlan.result.stack_orders[entry.hex] or {guid}
+                if order[1]==guid then
                 if losers[guid] or not ordinary(st) or st.side~=side or not list(spec.choices[guid]) then return fail("missing independent losing stack choice",guid) end
-                losers[guid]=true
+                losers[guid]=true;members[guid]=copy(order)
+                local total=0
+                for _,member in ipairs(order) do
+                    local u=expected[member]
+                    if not ordinary(u) or u.hex~=st.hex or u.side~=side or u.state~=st.state or u.formation~=st.formation or not equal(u.facing,st.facing) then
+                        return fail("losing stack membership or formation changed",member)
+                    end
+                    total=total+u.strength
+                end
                 local surrender=code=="AS" or code=="DS"
                 local route=code=="AR" or code=="DR" or (not surrender and st.state=="disorder")
                 if surrender then
                     if #spec.choices[guid]~=0 then return fail("surrender has no retreat path",guid) end
-                    surrendered[guid]=true
+                    for _,member in ipairs(order) do surrendered[member]=true end
                 else
                     local mover=copy(st);local allowance
                     if route then
@@ -1699,7 +1828,12 @@ function M.presentGroupResults(api,panel,player,spec)
                         if type(printed)~="number" or printed<=0 or (st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp) then return fail("verified printed movement required",guid) end
                         allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
                         if allowance.status~="ok" then return fail("group rout allowance missing",guid) end
-                        mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true};routed[guid]=true
+                        mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
+                        for _,member in ipairs(order) do
+                            local u=expected[member]
+                            if (u.printed_movement or u.printed_mp)~=printed then return fail("mixed movement allowance joined rout pending",member) end
+                            routed[member]=true
+                        end
                     end
                     local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("group retreat influence wrong",guid) end
                     local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
@@ -1723,9 +1857,14 @@ function M.presentGroupResults(api,panel,player,spec)
                     paths[guid]={status="ok",verified=p,path=copy(p.path),left=copy(p.departed),through_friendly={},zones=zones,
                         from=st.hex,to=p.final_hex,mover={id=guid,side=side,kind="infantry",state=mover.state,formation=mover.formation}}
                 end
-                local g=copy(outcome.group);g.id=g.id..":"..guid;g[losing]={combatUnit(guid,st,losing)}
-                if not g[losing][1] then return fail("group combat unit unavailable",guid) end
+                local g=copy(outcome.group);g.id=g.id..":"..guid;g[losing]={}
+                for _,member in ipairs(order) do
+                    local cu=combatUnit(member,expected[member],losing)
+                    if not cu then return fail("group combat unit unavailable",member) end
+                    g[losing][#g[losing]+1]=cu
+                end
                 groups[guid]=g;outcomes[#outcomes+1]={code=code,group=g,detail=outcome.detail}
+                end
             end
         end
     end
@@ -1733,36 +1872,45 @@ function M.presentGroupResults(api,panel,player,spec)
     local function unsupported()return {status="missing",reason="group special result pending"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=function(_,stack,opts)
-            local guid=#stack==1 and stack[1].id
-            if not guid or not paths[guid] or opts.mode~=(routed[guid] and "rout" or "flinch") then return unsupported() end
+            local guid=stack[1] and stack[1].id
+            if not guid or not paths[guid] or #stack~=#members[guid] or opts.mode~=(routed[guid] and "rout" or "flinch") then return unsupported() end
+            for index,u in ipairs(stack) do if u.id~=members[guid][index] then return unsupported() end end
             return copy(paths[guid])
         end,
         apply_retreat=function(_,stack,p)
-            local guid=stack[1].id;stack[1].hex=p.to
-            if routed[guid] then stack[1].state="pgd";stack[1].formation="pgd";stack[1].facing={all_around=true} end
+            for _,u in ipairs(stack) do
+                u.hex=p.to
+                if routed[u.id] then u.state="pgd";u.formation="pgd";u.facing={all_around=true} end
+            end
             return {status="ok",moved_to=p.to}
         end,
         remove_stack=function(_,stack,reason)
-            if #stack~=1 or not surrendered[stack[1].id] or reason~="surrender" then return unsupported() end
-            stack[1].strength=0;return {status="ok",surrendered=true,physical_removal_pending=true}
+            if reason~="surrender" then return unsupported() end
+            for _,u in ipairs(stack) do if not surrendered[u.id] then return unsupported() end;u.strength=0 end
+            return {status="ok",surrendered=true,physical_removal_pending=true}
         end,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,resolve_opportunity=unsupported,
         commander_injury=function()return {status="ok",not_applicable=true}end})
     local applied=resolver.applyMeleeResults({id=spec.id,round=2,state={}},outcomes)
     if applied.status~="ok" or #applied.applied~=#outcomes then return fail("group result rule unresolved",applied) end
     local patches,moves={},{}
-    for guid,g in pairs(groups) do
-        local after=g[spec.role][1];local p=paths[guid];local st=expected[guid]
-        if surrendered[guid] then
-            if after.strength~=0 then return fail("group surrender strength mismatch",guid) end
-            patches[#patches+1]={guid=guid,strength=0,[spec.role=="attacker" and "in_assault" or "assault_target"]=false}
-        else
-            if not p or after.strength~=st.strength-p.verified.retreat_loss or after.hex~=p.to or after.state~=(routed[guid] and "pgd" or "disorder") then
-                return fail("group retreat damage or position mismatch",guid)
+    for top,g in pairs(groups) do
+        local p=paths[top];local losses=0
+        for _,after in ipairs(g[spec.role]) do
+            local guid=after.id;local st=expected[guid]
+            if surrendered[guid] then
+                if after.strength~=0 then return fail("group surrender strength mismatch",guid) end
+                patches[#patches+1]={guid=guid,strength=0,[spec.role=="attacker" and "in_assault" or "assault_target"]=false}
+            else
+                if not p or after.strength<=0 or after.strength>st.strength or after.hex~=p.to or after.state~=(routed[guid] and "pgd" or "disorder") then
+                    return fail("group stack retreat damage or position mismatch",guid)
+                end
+                losses=losses+st.strength-after.strength
+                local patch={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+                if routed[guid] then patch.facing=after.facing;patch.formation=after.formation;patch.remaining_mp=0 end
+                patches[#patches+1]=patch;moves[guid]={from=st.hex,to=after.hex}
             end
-            local patch={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
-            if routed[guid] then patch.facing=after.facing;patch.formation=after.formation;patch.remaining_mp=0 end
-            patches[#patches+1]=patch;moves[guid]={from=st.hex,to=after.hex}
         end
+        if p and losses~=p.verified.retreat_loss then return fail("one loss per stack not preserved",top) end
     end
     local result={status="ok",applied=applied,routed_guids=routed,surrender_guids=surrendered,winning_groups=winning,paths=paths}
     local action=panel.session.newAction({id=id,step="assault_group_results",side=side,options={{id="apply",label="批量落实 "..spec.role.." 各组已锁定近战结果"}},
@@ -1917,7 +2065,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or not status.multi_unit then return fail("multi-advance not pending",status) end
-    local outcome
+    local outcome,stackMembers
     if spec.group_id then
         if status.stage~="group_advances_pending" or status.current_group~=spec.group_id then return fail("winning group advance order required",status) end
         local plan=panel.ruleReceipts[key(spec.id,"group-plan")]
@@ -1930,6 +2078,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
         local guid=g.defender[1]
         local p=defeat.result.paths[guid]
         outcome={result={participants={attacker=copy(g.attacker),defender=copy(g.defender)},path=p and p.verified or nil,code=actual.code}}
+        stackMembers={}
+        for _,stack in ipairs(g.attacker_stacks or {}) do stackMembers[stack[1]]=copy(stack) end
         d={result={attacker=g.attacker[1],defender=guid,target_hex=actual.group.target_hex}}
         a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
     else
@@ -1938,6 +2088,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
         if not outcome or outcome.kind~="assault_multi_defender_result" then return fail("confirmed multi-defender outcome required") end
     end
     local participants=outcome.result.participants
+    if not stackMembers or next(stackMembers)==nil then stackMembers={};for _,guid in ipairs(participants.attacker) do stackMembers[guid]={guid} end end
     local target=d.result.target_hex
     local map=spec.map or api.newTitleMap(spec.edge_review)
     local expected=positionSnapshot(panel);if not expected then return fail("complete multi-advance board required") end
@@ -1946,16 +2097,21 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local patches,moves,consumed={},{},{}
     local label
     if not staged then
-        if spec.sequence~=0 or #spec.order~=#participants.attacker or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("first confirm entry order only") end
+        local count=0;for _ in pairs(stackMembers) do count=count+1 end
+        if spec.sequence~=0 or #spec.order~=count or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("first confirm entry order only") end
         local seen={};origins={}
         for _,guid in ipairs(spec.order) do
-            local found=false;for _,wanted in ipairs(participants.attacker) do if wanted==guid then found=true end end
+            local stack=stackMembers[guid]
             local st=expected[guid]
-            if not found or seen[guid] or not ordinary(st) or not panel.adapter.coords.adjacent(st.hex,target,panel.adapter.grid) then
-                return fail("every attacker must appear exactly once in entry order",guid)
+            if not stack or seen[guid] or not ordinary(st) or not panel.adapter.coords.adjacent(st.hex,target,panel.adapter.grid) then
+                return fail("every attacker stack top must appear exactly once in entry order",guid)
             end
             seen[guid]=true;origins[guid]=st.hex
-            patches[#patches+1]={guid=guid,state="disorder"}
+            for _,member in ipairs(stack) do
+                local u=expected[member]
+                if not ordinary(u) or u.hex~=st.hex then return fail("advance stack member changed",member) end
+                patches[#patches+1]={guid=member,state="disorder"}
+            end
         end
         for guid,st in pairs(expected) do
             if st.hex==target then return fail("target hex not empty before collective advance",guid) end
@@ -1965,7 +2121,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
     else
         if spec.sequence~=staged.next_sequence or not equal(spec.order,staged.plan.request.order)
             or not equal(spec.zones,staged.plan.request.zones) then return fail("multi-advance order, zones or sequence changed") end
-        progress=staged.progress;origins=staged.plan.result.origins
+        progress=staged.progress;origins=staged.plan.result.origins;stackMembers=staged.plan.result.stack_members or stackMembers
         local effectiveZones={}
         for _,z in ipairs(spec.zones) do
             local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
@@ -2084,16 +2240,18 @@ function M.presentMultiAdvance(api,panel,player,spec)
         if progress.entered<#spec.order then
             if spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("complete initial entries before momentum") end
             local guid=spec.order[progress.entered+1]
-            local stop=move({guid},origins[guid],target,"entry");if stop then return stop end
+            local stop=move(stackMembers[guid],origins[guid],target,"entry");if stop then return stop end
             progress.entered=progress.entered+1
             label="落实攻堆进入原守方格"
         else
             local retained={}
             for _,guid in ipairs(spec.order) do if not progress.displaced[guid] then retained[#retained+1]=guid end end
-            local units={}
-            for _,guid in ipairs(retained) do
-                local st=expected[guid];if not ordinary(st) or st.hex~=progress.current then return fail("retained attacker position changed",guid) end
-                units[#units+1]=st
+            local units,retainedMembers={},{}
+            for _,top in ipairs(retained) do
+                for _,guid in ipairs(stackMembers[top]) do
+                    local st=expected[guid];if not ordinary(st) or st.hex~=progress.current then return fail("retained attacker position changed",guid) end
+                    units[#units+1]=st;retainedMembers[#retainedMembers+1]=guid
+                end
             end
             local legal,why=verifyStack(units,progress.current)
             if legal==nil then return fail("retained stack not verified",why) end
@@ -2101,7 +2259,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if #retained<2 or progress.momentum_steps>0 or spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("stack capacity requires prior displacement",why) end
                 local guid=retained[#retained]
                 if #unitsAt(origins[guid])>0 then return fail("displacement origin occupied; dedicated resolver pending",guid) end
-                local stop=move({guid},target,origins[guid],"displacement");if stop then return stop end
+                local stop=move(stackMembers[guid],target,origins[guid],"displacement");if stop then return stop end
                 progress.displaced[guid]=true
                 label="按最新进入顺序位移回原格"
             elseif influence(progress.current) then
@@ -2160,7 +2318,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
                         else
                             local visited=progress.visited or {[target]=true}
                             if visited[nextHex] then return fail("momentum path may not revisit a hex") end
-                            local stop=move(retained,progress.current,nextHex,"momentum",spec.momentum_facing);if stop then return stop end
+                            if #participants.defender>1 and not b.removed then return fail("momentum damage to joined defender stack pending") end
+                            local stop=move(retainedMembers,progress.current,nextHex,"momentum",spec.momentum_facing);if stop then return stop end
                             if not free then
                                 local current=expected[d.result.defender]
                                 if not current or current.strength<=0 then return fail("momentum target strength changed") end
@@ -2183,7 +2342,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             end
         end
     end
-    local result={status="ok",participants=copy(participants),origins=copy(origins),progress=progress}
+    local result={status="ok",participants=copy(participants),origins=copy(origins),stack_members=copy(stackMembers),progress=progress}
     local receipt={kind=spec.sequence==0 and "assault_multi_advance_plan" or "assault_multi_advance_step",
         request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves,consumed_receipts=consumed}
     local action=panel.session.newAction({id=id,step=receipt.kind,side=a.side,options={{id="apply",label=label}},rule_commit=receipt,
