@@ -680,6 +680,141 @@ return function(dice, night, policy, tts, bundle)
         return begun
     end
 
+    -- 机会射击／火力战的几何可射击性：射程与射界自动判，LOS 归玩家。
+    -- 模块本身挂在 api.reactionReach（reach/eligible/highlight/clear），这里只做取面板的包装。
+    function api.fireReachFor(guid, hex)
+        local panel = api.panelRuntime
+        if not panel then
+            return { ok = false, reason = "panel_missing" }
+        end
+        return api.reactionReach.reach(api, panel, guid, hex)
+    end
+    function api.fireEligible(sources, hex)
+        local panel = api.panelRuntime
+        if not panel then
+            return { can = {}, cannot = {} }
+        end
+        return api.reactionReach.eligible(api, panel, sources, hex)
+    end
+    -- 高亮出能打的炮；玩家看着盘面点炮即可，不必自己算射程射界。
+    function api.highlightShooters(guids, color)
+        local panel = api.panelRuntime
+        if not panel then
+            return { ok = false, reason = "panel_missing", marked = {} }
+        end
+        return api.reactionReach.highlight(panel, guids, color)
+    end
+    function api.clearShooters(guids)
+        local panel = api.panelRuntime
+        if not panel then
+            return { ok = false, reason = "panel_missing", cleared = {} }
+        end
+        return api.reactionReach.clear(panel, guids)
+    end
+
+    -- 机会射击窗口：算出现下真能打的那几门炮并高亮，给每门炮挂一个"机会射击"
+    -- 右键项。玩家点（右键）哪门炮，就等于指定哪门炮射击；不点就是不打算射击。
+    function api.armReactionPick()
+        local panel = api.panelRuntime
+        if not panel then
+            return { ok = false, reason = "panel_missing" }
+        end
+        local step, plan = api.reactionFlow.pendingWindow(panel)
+        if not step or type(plan) ~= "table" then
+            return { ok = false, reason = "reaction_window_missing" }
+        end
+        local sources = {}
+        local opportunity = plan.opportunity or {}
+        for _, event in ipairs(opportunity.events or {}) do
+            for _, source in ipairs(event.fire_sources or {}) do
+                sources[#sources + 1] = source
+            end
+        end
+        if #sources == 0 then
+            for _, source in ipairs(opportunity.fire_sources or {}) do
+                sources[#sources + 1] = source
+            end
+        end
+        local eligible = api.reactionReach.eligible(api, panel, sources, step.from)
+        local guids = {}
+        for _, entry in ipairs(eligible.can) do
+            guids[#guids + 1] = entry.guid
+        end
+        api.highlightShooters(guids)
+        api.reactionPickState = {
+            target = step.from, side = step.side, can = eligible.can, cannot = eligible.cannot,
+            picks = {}, highlighted = guids,
+        }
+        local runtime = panel.adapter and panel.adapter.runtime
+        for _, guid in ipairs(guids) do
+            local obj = runtime and type(runtime.getObject) == "function" and runtime.getObject(guid) or nil
+            if obj and type(obj.addContextMenu) == "function" then
+                pcall(obj.addContextMenu, obj, "机会射击", function(player_color)
+                    api.reactionPick(guid, player_color)
+                end)
+            end
+        end
+        return { ok = true, target = step.from, can = eligible.can, cannot = eligible.cannot, highlighted = guids }
+    end
+
+    -- 玩家点了某门炮：记入本次机会射击的射手清单。
+    function api.reactionPick(guid, player)
+        local panel = api.panelRuntime
+        local state = api.reactionPickState
+        if not state then
+            return { ok = false, reason = "reaction_pick_not_armed" }
+        end
+        local st = panel and panel:unitState(guid)
+        if not st then
+            return { ok = false, reason = "unit_missing" }
+        end
+        local allowed = false
+        for _, entry in ipairs(state.can) do
+            if entry.guid == guid then
+                allowed = true
+            end
+        end
+        if not allowed then
+            return { ok = false, reason = "shooter_not_eligible" }
+        end
+        if panel:resolvePlayerSide(player, {}) ~= st.side then
+            return { ok = false, reason = "wrong_side_player" }
+        end
+        for index, pick in ipairs(state.picks) do
+            if pick.guid == guid then
+                return { ok = true, shots = state.picks, already = true }
+            end
+        end
+        state.picks[#state.picks + 1] = { guid = guid, side = st.side, player = player, target = state.target }
+        return { ok = true, shots = state.picks }
+    end
+
+    -- 反悔：撤掉已点的炮，并把高亮收回去。
+    function api.reactionUnpick(guid)
+        local state = api.reactionPickState
+        if not state then
+            return { ok = false, reason = "reaction_pick_not_armed" }
+        end
+        for index, pick in ipairs(state.picks) do
+            if pick.guid == guid then
+                table.remove(state.picks, index)
+                return { ok = true, shots = state.picks }
+            end
+        end
+        return { ok = false, reason = "shooter_not_picked" }
+    end
+
+    -- 收尾：清高亮并交回本次点选结果，交给 presentFire 的 shooters。
+    function api.closeReactionPick()
+        local state = api.reactionPickState
+        if not state then
+            return { ok = false, reason = "reaction_pick_not_armed" }
+        end
+        api.clearShooters(state.highlighted)
+        api.reactionPickState = nil
+        return { ok = true, shots = state.picks, target = state.target, side = state.side }
+    end
+
     function api.beginTitleFirePhase(spec)
         local prepared=api.title_fire_tables.recipeWithArtillery(api,api.panelRuntime,spec)
         if not prepared.ok then return prepared end

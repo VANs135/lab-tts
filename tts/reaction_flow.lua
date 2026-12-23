@@ -641,4 +641,6 @@ end
 function M.consume(panel,ids)
     for _,key in ipairs(ids or {}) do if panel.ruleReceipts[key] then panel.ruleReceipts[key].used=true end end
 end
+-- 供上层（射程/射界筛选、盘面高亮点选）取当前待决机会射击窗口，不改动任何状态。
+M.pendingWindow = pending
 return M

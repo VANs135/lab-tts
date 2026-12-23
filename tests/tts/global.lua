@@ -148,4 +148,67 @@ assert(calls.p2.units[1].after.ammo == 1)
 local savedAgain = LAB3.onGlobalEvent("onSave")
 assert(type(savedAgain) == "string" and savedAgain:find("lab-panel-runtime", 1, true))
 
+-- 机会射击"点炮即指定"：先筛出真能打的炮并高亮，玩家点哪门就记哪门。
+local reachModule = dofile("tts/reaction_reach.lua")
+local pickHits = { highlighted = 0, cleared = 0, menus = 0 }
+local pickObject = {
+    highlightOn = function() pickHits.highlighted = pickHits.highlighted + 1 end,
+    highlightOff = function() pickHits.cleared = pickHits.cleared + 1 end,
+    addContextMenu = function() pickHits.menus = pickHits.menus + 1 end,
+}
+local pickPanel = {
+    adapter = {
+        positions = { gun = "a" },
+        coords = {
+            neighbor = function(from, side)
+                if from == "a" and side == "E" then return "b" end
+                return nil
+            end,
+            route = function(from, to)
+                if from == "a" and to == "b" then return { ok = true, steps = 1 } end
+                return { ok = false }
+            end,
+        },
+        grid = nil,
+        runtime = { getObject = function() return pickObject end },
+    },
+    units = { gun = { side = "FR", arm = "artillery", facing = "E", ranges = { short = 2, medium = 3, long = 4 } } },
+}
+function pickPanel:unitState(guid) return self.units[guid] end
+function pickPanel:resolvePlayerSide(player)
+    if player == "FR_player" then return "FR" end
+    return "RU"
+end
+local pickModules = {
+    shooting = { range = function() return { status = "ok", band = "short" } end },
+    move = { edgeRelation = function(facing, side) if facing == side then return "front" end end },
+    reactionReach = reachModule,
+    reactionFlow = {
+        pendingWindow = function()
+            return { from = "b", side = "RU" },
+                { opportunity = { fire_sources = { { unit = { id = "gun" }, side = "FR", arm = "artillery", hex = "a" } } } }
+        end,
+    },
+}
+local PICK = compose(dice, night, policy, pickModules, bundle)
+PICK.panelRuntime = pickPanel
+
+local armed = PICK.armReactionPick()
+assert(armed.ok and #armed.can == 1 and armed.can[1].guid == "gun", "arm keeps only the shootable gun")
+assert(pickHits.highlighted == 1, "arm highlights the gun")
+assert(pickHits.menus == 1, "arm wires the click entry")
+
+assert(not PICK.reactionPick("unknown", "FR_player").ok, "unknown gun cannot be picked")
+assert(not PICK.reactionPick("gun", "RU_player").ok and PICK.reactionPick("gun", "RU_player").reason == "wrong_side_player",
+    "only the shooting side may pick")
+local picked = PICK.reactionPick("gun", "FR_player")
+assert(picked.ok and #picked.shots == 1, "clicking the gun records one shot")
+assert(PICK.reactionPick("gun", "FR_player").already, "clicking twice does not double-count")
+assert(PICK.reactionUnpick("gun").ok and #PICK.reactionPickState.picks == 0, "unpick removes the shot")
+PICK.reactionPick("gun", "FR_player")
+local closed = PICK.closeReactionPick()
+assert(closed.ok and #closed.shots == 1 and closed.target == "b", "close hands back the picked shooters")
+assert(pickHits.cleared == 1, "close clears the highlight")
+assert(not PICK.reactionPick("gun", "FR_player").ok, "picking after close is refused")
+
 print("PASS: T21/#28 LAB data entry -- text/json/csv, title-relative path, cache, table id collision, module aliases, event dispatch, adapter install and panel runtime")

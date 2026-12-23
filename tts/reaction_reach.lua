@@ -1,0 +1,137 @@
+-- 机会射击／火力战的可射击性：自动判射程与射界，LOS 不判（归玩家）。
+-- 15.5.1 只允许通过正面朝向射击；18.x 炮兵射程按印表分档。
+-- 这里只回答"这门炮在几何上够不够得着、朝向对不对"，不替玩家判视线遮挡，
+-- 也不决定打谁。
+local M = {}
+
+local DIRECTIONS = { "E", "SE", "SW", "W", "NW", "NE" }
+
+local function directionOf(panel, from, to)
+    local coords = panel.adapter and panel.adapter.coords
+    if not coords or not coords.neighbor then
+        return nil
+    end
+    for _, direction in ipairs(DIRECTIONS) do
+        if coords.neighbor(from, direction, panel.adapter.grid) == to then
+            return direction
+        end
+    end
+    return nil
+end
+
+local function rangesOf(st)
+    if type(st) ~= "table" then
+        return nil
+    end
+    local ranges = st.ranges or st.fire_ranges
+    if type(ranges) == "table" then
+        return ranges
+    end
+    return nil
+end
+
+-- 返回 {ok=true, distance, band, direction} 或 {ok=false, reason, ...}
+function M.reach(api, panel, guid, targetHex)
+    if not panel or not panel.adapter or type(targetHex) ~= "string" then
+        return { ok = false, reason = "invalid_arguments" }
+    end
+    local st = panel:unitState(guid)
+    if type(st) ~= "table" then
+        return { ok = false, reason = "unit_missing" }
+    end
+    if st.removed == true then
+        return { ok = false, reason = "unit_removed" }
+    end
+    local from = panel.adapter.positions[guid]
+    if not from then
+        return { ok = false, reason = "position_missing" }
+    end
+    local coords = panel.adapter.coords
+    local route = coords.route(from, targetHex, panel.adapter.grid)
+    if not route or route.ok ~= true then
+        return { ok = false, reason = "unreachable_hex" }
+    end
+    local distance = route.steps
+
+    -- 射程：印表分档，缺表就明确报缺，不当作够得着。
+    local ranges = rangesOf(st)
+    if not ranges then
+        return { ok = false, reason = "ranges_missing", distance = distance }
+    end
+    local ranged = api.shooting.range({ ranges = ranges, distance = distance })
+    if ranged.status ~= "ok" then
+        return { ok = false, reason = ranged.reason or "out_of_range", distance = distance }
+    end
+
+    -- 射界：只能打正面弧（15.5.1）。朝向缺失同样报缺。
+    local direction = directionOf(panel, from, targetHex)
+    if not direction then
+        return { ok = false, reason = "direction_unresolved", distance = distance }
+    end
+    if not st.facing then
+        return { ok = false, reason = "facing_missing", distance = distance }
+    end
+    local relation = api.move.edgeRelation(st.facing, direction)
+    if relation ~= "front" then
+        return { ok = false, reason = "outside_front_arc", distance = distance, band = ranged.band, direction = direction }
+    end
+    return { ok = true, distance = distance, band = ranged.band, direction = direction }
+end
+
+-- 过滤一份机会射击源清单，保留几何上真能射击的，其余连原因一起带回。
+-- sources: { {unit={id=guid}|guid, side, arm, hex}, ... }
+function M.eligible(api, panel, sources, targetHex)
+    local can, cannot = {}, {}
+    for _, source in ipairs(sources or {}) do
+        local guid = type(source.unit) == "table" and (source.unit.guid or source.unit.id) or source.unit
+        local reach = guid and M.reach(api, panel, guid, targetHex) or { ok = false, reason = "unit_missing" }
+        if reach.ok then
+            can[#can + 1] = { guid = guid, side = source.side, arm = source.arm, hex = source.hex,
+                distance = reach.distance, band = reach.band }
+        else
+            cannot[#cannot + 1] = { guid = guid, side = source.side, arm = source.arm, reason = reach.reason }
+        end
+    end
+    return { can = can, cannot = cannot }
+end
+
+local function objectOf(panel, guid)
+    local runtime = panel.adapter and panel.adapter.runtime
+    if not runtime or type(runtime.getObject) ~= "function" then
+        return nil
+    end
+    local ok, obj = pcall(runtime.getObject, guid)
+    if ok and type(obj) == "table" then
+        return obj
+    end
+    return nil
+end
+
+-- 高亮可反应的炮，让玩家直接看见哪些炮能打。
+function M.highlight(panel, guids, color)
+    local marked = {}
+    for _, guid in ipairs(guids or {}) do
+        local obj = objectOf(panel, guid)
+        if obj and type(obj.highlightOn) == "function" then
+            local ok = pcall(obj.highlightOn, obj, color or { 1, 0.55, 0 })
+            if ok then
+                marked[#marked + 1] = guid
+            end
+        end
+    end
+    return { ok = true, marked = marked }
+end
+
+function M.clear(panel, guids)
+    local cleared = {}
+    for _, guid in ipairs(guids or {}) do
+        local obj = objectOf(panel, guid)
+        if obj and type(obj.highlightOff) == "function" then
+            pcall(obj.highlightOff, obj)
+            cleared[#cleared + 1] = guid
+        end
+    end
+    return { ok = true, cleared = cleared }
+end
+
+return M
