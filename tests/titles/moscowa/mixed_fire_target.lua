@@ -13,7 +13,8 @@ local function install()
     local gun={id=g,arm="artillery",side="RU",hex=hb,formation="line",facing="SE",state="good",artillery_state="deployed",
         strength=2,points=2,base=2,echelon="battery",morale=33,nationality="RU",corps="I",old_guard=false,caliber="12",
         in_assault=false,assault_target=false}
-    local ad=LAB.installAdapter({ruleUnits={[a]=infantry(a,"FR",ha,4),[b]=infantry(b,"RU",hb,6),[g]=gun},
+    local attacker=infantry(a,"FR",ha,4);attacker.formation="column";attacker.printed_fire=18
+    local ad=LAB.installAdapter({ruleUnits={[a]=attacker,[b]=infantry(b,"RU",hb,6),[g]=gun},
         positions={[a]=ha,[b]=hb,[g]=hb},validateObjects=false})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
         setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
@@ -27,7 +28,7 @@ local normalized=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
 local dice
 for t=1,6 do for o=1,6 do
     local die=t*10+o
-    local r=LAB.fire.resolve({firepower=12,defense=6,dice=die,table=normalized})
+    local r=LAB.fire.resolve({firepower=18,defense=6,dice=die,table=normalized})
     if r.effects and r.effects.losses==2 then dice=die end
 end end
 assert(dice)
