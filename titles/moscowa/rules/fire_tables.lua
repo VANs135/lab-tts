@@ -404,6 +404,14 @@ end
 -- Optional howitzer detachments are three actual deployed batteries.
 -- Long printed fire applies even at medium range; existing supply proof
 -- is checked but the detachment does not spend the battery's ammunition.
+-- 18.15.5: only town/village can ignite. The title's map code
+-- Village includes this category; unknown subterrain requires review.
+function M.howitzerFlammable(api,t)
+    local title=api.title_terrain
+    if type(t)~="table" or (t.sub~=nil and t.sub~="") or not title or not title.hexes or not title.hexes[t.terrain]
+        or title.hexes[t.terrain].column_policy=="undetermined" then return nil end
+    return t.terrain=="Village"
+end
 function M.howitzerParticipant(api,panel,d)
     local st=panel:unitState(d.guid)
     if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false

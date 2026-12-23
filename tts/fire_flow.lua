@@ -1482,4 +1482,124 @@ function M.presentHowitzerPlan(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 
+
+-- 18.15.3/5 empty scatter hex: no casualties, but still a natural
+-- fire roll and a real marker when a verified town/village ignites.
+function M.presentHowitzerEmptyResult(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not nonempty(spec.plan_id)
+        or spec.context_reviewed~=true or not nonempty(spec.evidence) then return fail("reviewed howitzer empty-result inputs required") end
+    local planId="howitzer-plan-"..#spec.plan_id..":"..spec.plan_id
+    local plan=panel.ruleReceipts[planId]
+    if not plan or plan.kind~="howitzer_plan" or panel:resolvePlayerSide(player,{})~=plan.request.side then
+        return fail("confirmed howitzer plan and correct player required")
+    end
+    local id="howitzer-result-"..#spec.plan_id..":"..spec.plan_id
+    local request={plan_id=spec.plan_id,dice=spec.dice,marker_guid=spec.marker_guid,marker_reviewed=spec.marker_reviewed,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(request,prior.request) then return fail("howitzer result receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    if plan.result.status~="scatter_resolved_fire_pending" or #(plan.result.occupants or {})~=0 then
+        return fail("occupied scatter target requires combined real fire casualties")
+    end
+    local expected={}
+    local hex=plan.result.target_hex
+    for guid,pos in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=pos or pos==hex then return fail("scatter target occupancy changed",guid) end
+        expected[guid]=st
+    end
+    if not equal(expected,plan.postExpected or plan.expected) then return fail("howitzer plan board snapshot changed") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local terrain=map and map.terrain(hex)
+    if not equal(terrain,plan.result.terrain) then return fail("howitzer landing terrain changed") end
+    local flammable=api.title_fire_tables.howitzerFlammable(api,terrain)
+    if flammable==nil then return fail("howitzer landing flammability not verified") end
+    local burning
+    for _,marker in pairs(panel.markers or {}) do
+        if marker.kind=="fire" and marker.hex==hex and marker.present~=false and marker.state=="burning" then
+            if burning then return fail("duplicate physical fire markers") end
+            burning=marker
+        end
+    end
+    local result=api.howitzerFire.ignition({opts={optional=plan.result.optional},attack="howitzer",turn=plan.request.turn,
+        target={hex=hex,terrain=terrain.terrain,terrain_flammable=flammable,already_lit=burning~=nil,units={}},dice=spec.dice})
+    if result.status~="result" and result.status~="ok" and result.status~="none" then return fail("howitzer ignition unresolved",result) end
+    local markers={}
+    if result.marker_added then
+        local guid=spec.marker_guid
+        if spec.marker_reviewed~=true or not nonempty(guid) or panel.adapter.positions[guid] then return fail("reviewed actual separate fire marker GUID required") end
+        for _,marker in pairs(panel.markers or {}) do if marker.guid==guid and marker.present~=false then return fail("fire marker already used") end end
+        local _,obj,point=panel.adapter:_object(guid)
+        local place=point and panel.adapter:_hexFromWorld(point)
+        if not obj or not place or not place.ok or place.hex~=hex then return fail("actual fire marker must be at scattered hex",hex) end
+        local marker=copy(result.marker);marker.id="howitzer-fire:"..hex;marker.guid=guid;marker.kind="fire"
+        markers.add={marker};result.actual_marker=copy(marker);result.marker_key=marker.id.."|"..guid
+    elseif spec.marker_guid~=nil then return fail("no extra fire marker without new ignition") end
+    result.target_hex=hex;result.ammo_spent=0;result.ordinary_casualties=0
+    local action=panel.session.newAction({id=id,step="howitzer_empty_result",side=plan.request.side,
+        options={{id="apply",label=result.marker_added and "落实空格起火标记" or "落实空格榴弹炮结果"}},
+        rule_commit={kind="howitzer_empty_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+        effects={markers=markers,log="榴弹炮空格结算 "..hex.." / "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+
+-- 7.5.6/18.15.5 empty burning hex in the actual reorganization
+-- phase. Occupied hexes must first resolve actual stack morale/retreat;
+-- no caller booleans may replace that event.
+function M.presentEmptyFireExtinguish(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not nonempty(spec.marker_id) or not nonempty(spec.side)
+        or panel:resolvePlayerSide(player,{})~=spec.side or spec.context_reviewed~=true or not nonempty(spec.evidence) then
+        return fail("reviewed fire extinguish inputs required")
+    end
+    local command=spec.command_state
+    if type(command)~="table" or command.phase~="reorganization" or type(command.turn)~="number" or command.turn%1~=0 then
+        return fail("actual reorganization turn required")
+    end
+    local markerToken=spec.marker_id:gsub(".",function(c)return string.format("%02x",string.byte(c))end)
+    local id="fire-extinguish-"..markerToken..":"..command.turn
+    local request={marker_id=spec.marker_id,side=spec.side,turn=command.turn,die=spec.die,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("fire hex already checked for this turn") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local marker=panel:markerState(spec.marker_id)
+    if not marker or marker.kind~="fire" or marker.present==false or marker.state~="burning" or not nonempty(marker.guid) or not nonempty(marker.hex)
+        or type(marker.lit_turn)~="number" or marker.lit_turn>command.turn then return fail("confirmed actual burning marker required") end
+    local _,obj,point=panel.adapter:_object(marker.guid);local place=point and panel.adapter:_hexFromWorld(point)
+    if not obj or not place or not place.ok or place.hex~=marker.hex then return fail("actual burning marker location changed") end
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex then return fail("complete actual fire occupancy required") end
+        if hex==marker.hex then return fail("occupied burning hex requires actual morale before extinction dice",guid) end
+        expected[guid]=st
+    end
+    local check=api.howitzerFire.fireCheck({fire=marker,turn=command.turn})
+    if check.status~="ok" or not check.due then return fail("fire hex check not due",check) end
+    local result=api.howitzerFire.extinguish({fire={hex=marker.hex,die=spec.die},morale_failed=false,turn=command.turn})
+    if result.status~="ok" and result.status~="result" then return fail("fire extinction unresolved",result) end
+    local hexes=result.hexes or result.fires
+    local effect=hexes and hexes[1]
+    if not effect or effect.hex~=marker.hex or type(effect.extinguished)~="boolean" or not effect.rolled then
+        return fail("fire extinction table result unresolved",result)
+    end
+    local markers={}
+    if effect.extinguished then markers.remove={marker} end
+    local action=panel.session.newAction({id=id,step="empty_fire_extinguish",side=spec.side,
+        options={{id="apply",label=effect.extinguished and "落实灭火" or "火仍燃烧，本回合已检定"}},
+        rule_commit={kind="empty_fire_extinguish",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+        effects={markers=markers,log="空格灭火 "..marker.hex.." / "..tostring(spec.die)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
 return M

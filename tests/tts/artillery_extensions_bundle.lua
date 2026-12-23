@@ -19,7 +19,7 @@ print("PASS packaged #94/#95 artillery extension APIs retain explicit data block
 -- The packaged title leader facts are now available without a fixture-only
 -- setLeaderFacts call. Actual detached howitzer declarations use them.
 assert(LAB.leaderFacts==LAB.title_leader_facts and LAB.leaderFacts.byUnitId("mos-FR-2423b2d99cb3").special_artillery)
-local function howitzerFixture(nearEnemy)
+local function howitzerFixture(nearEnemy,emptyLanding)
     local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
         radius=70.14805770653952,half=60.75,colMin=1,colMax=68,rowMin=0,rowMax=120,edgeTolerance=0.75}
     local function world(hex)local p=LAB.coords.hexCenter(hex,grid);return {x=p.x,z=p.y,y=1} end
@@ -36,23 +36,28 @@ local function howitzerFixture(nearEnemy)
     end
     local leader="fiction-artillery-officer"
     positions[leader]=positions[decl[1].guid];units[leader]={id=leader,unitId="mos-FR-2423b2d99cb3",arm="general",side="FR",hex=positions[leader],state="good",strength=0,points=0}
-    positions["fiction-friendly-drift"]=landing
-    units["fiction-friendly-drift"]={id="fiction-friendly-drift",arm="infantry",side="FR",hex=landing,formation="line",facing="E",state="good",strength=4,points=4,base=4}
+    if not emptyLanding then
+        positions["fiction-friendly-drift"]=landing
+        units["fiction-friendly-drift"]={id="fiction-friendly-drift",arm="infantry",side="FR",hex=landing,formation="line",facing="E",state="good",strength=4,points=4,base=4}
+    end
     if nearEnemy then
         local hex=LAB.coords.neighbor(positions[decl[2].guid],"NE",grid)
         positions["fiction-short-enemy"]=hex;units["fiction-short-enemy"]={id="fiction-short-enemy",arm="infantry",side="RU",hex=hex,formation="line",state="good",strength=4,points=4,base=4}
     end
     for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+    local fireMarker="fiction-fire-marker";objects[fireMarker]={position=world(landing),present=false}
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        addMarker=function(rec)assert(rec.guid==fireMarker);objects[fireMarker].position=world(rec.hex);objects[fireMarker].present=true;return {ok=true}end,
+        removeMarker=function(rec)assert(rec.guid==fireMarker);objects[fireMarker].position={x=-100000,y=1,z=-100000};objects[fireMarker].present=false;return {ok=true}end,
         setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
     local state=LAB.command.newState({turn=4,hour=9,minute=0});state.phase="fire";state.phase_index=3
     local req={id="fictional-howitzer-plan",side="FR",guns=decl,target_hex=target,context_reviewed=true,marker_reviewed=true,
         evidence="fictional physical marker orientation and individual LOS decisions",marker_one_edge="E",directions={"E","SE","SW","W","NW","NE"},
         direction_die=1,distance_die=4,opts={optional={howitzer=true}},command_state=state,
         map={exists=function(h)return LAB.coords.parseHex(h)~=nil end,terrain=function(h)return {terrain=h==landing and "Village" or "Clear",sub=""} end}}
-    return ad,p,req,landing
+    return ad,p,req,landing,objects,fireMarker
 end
 local ad,p,near=howitzerFixture(true)
 local rejected=LAB.presentHowitzerPlan("Blue",near)
@@ -72,3 +77,42 @@ assert(onLoad(onSave()).ok and LAB.presentHowitzerPlan("Blue",req).duplicate)
 for _,d in ipairs(req.guns) do assert(ad.ruleUnits[d.guid].ammo==2 and not ad.ruleUnits[d.guid].first_fire_used) end
 req.id="another-this-turn";assert(not LAB.presentHowitzerPlan("Blue",req).ok)
 print("PASS actual detached howitzer declaration: whole hour, three supplied deployed guns, no enemy short range, title leader, real drift dice and friendly actual landing, no ammo spent")
+
+-- The prior scatter landed on a real friendly unit: cannot use an empty
+-- hex shortcut. A separate authentic empty Village can burn even with
+-- no counter present, using one actual reviewed marker and natural dice.
+assert(not LAB.presentHowitzerEmptyResult("Blue",{plan_id="fictional-howitzer-plan",dice=65,context_reviewed=true,evidence="fictional occupied rejection"}).ok)
+local ad,p,req,landing,physical,markerGuid=howitzerFixture(false,true)
+local empty=LAB.presentHowitzerPlan("Blue",req);assert(empty.ok and #empty.result.occupants==0,empty.reason)
+assert(labPanelClick("Blue",empty.action_id.."|option:apply","labBtn1").writeback.ok)
+local resultReq={plan_id=req.id,dice=65,context_reviewed=true,evidence="fictional physical fire marker on scattered empty Village",map=req.map}
+assert(not LAB.presentHowitzerEmptyResult("Blue",resultReq).ok)
+resultReq.marker_reviewed=true;resultReq.marker_guid=req.guns[1].guid
+assert(not LAB.presentHowitzerEmptyResult("Blue",resultReq).ok)
+resultReq.marker_guid=markerGuid
+local wrong=physical[markerGuid].position;physical[markerGuid].position=physical[req.guns[1].guid].position
+assert(not LAB.presentHowitzerEmptyResult("Blue",resultReq).ok);physical[markerGuid].position=wrong
+local ignition=LAB.presentHowitzerEmptyResult("Blue",resultReq)
+assert(ignition.ok and ignition.result.marker_added and ignition.result.empty_hex_marked and ignition.result.ammo_spent==0,ignition.reason)
+assert(labPanelClick("Blue",ignition.action_id.."|option:apply","labBtn1").writeback.ok)
+local id=ignition.result.marker_key
+assert(p:markerState(id).present and p:markerState(id).hex==landing and physical[markerGuid].present and onLoad(onSave()).ok)
+assert(LAB.presentHowitzerEmptyResult("Blue",resultReq).duplicate)
+resultReq.dice=66;assert(not LAB.presentHowitzerEmptyResult("Blue",resultReq).ok)
+-- Actual empty reorganization phase: a failed die isn't rerolled, later
+-- successful die removes the existing marker; undo restores it.
+local cmd=LAB.command.newState({turn=req.command_state.turn,hour=9,minute=0})
+cmd.phase="reorganization";cmd.phase_index=5
+local extinguish={marker_id=id,side="FR",die=4,context_reviewed=true,evidence="fictional actual empty reorganization fire check",command_state=cmd}
+local failed=LAB.presentEmptyFireExtinguish("Blue",extinguish)
+assert(failed.ok and failed.result.still_burning,failed.reason)
+assert(labPanelClick("Blue",failed.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(physical[markerGuid].present and p:markerState(id).present)
+extinguish.die=5;assert(not LAB.presentEmptyFireExtinguish("Blue",extinguish).ok)
+cmd.turn=cmd.turn+1
+local done=LAB.presentEmptyFireExtinguish("Blue",extinguish);assert(done.ok and done.result.hexes[1].extinguished,done.reason)
+assert(labPanelClick("Blue",done.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(not physical[markerGuid].present and not p:markerState(id).present)
+assert(p:undoLast().ok and physical[markerGuid].present and p:markerState(id).present)
+assert(onLoad(onSave()).ok)
+print("PASS actual empty Village howitzer ignition, bound marker at real hex, natural roll lock, empty reorganization fail/save/no redo, later extinction and physical restoration")
