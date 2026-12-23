@@ -453,10 +453,12 @@ local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targ
 local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
 local units={[ux]=x,[uy]=y,[uz]=z}
 local extra="multi-extra-reserve"
-local extraContact=LAB.coords.neighbor(targetHex,"NE",grid)
-local extraOrigin=LAB.coords.neighbor(extraContact,"NE",grid)
+local extraDir=more=="three" and "SW" or "NE"
+if more=="three" then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}} end
+local extraContact=LAB.coords.neighbor(targetHex,extraDir,grid)
+local extraOrigin=LAB.coords.neighbor(extraContact,extraDir,grid)
 if more then
-    positions[extra]=extraOrigin;units[extra]=unit(extra,"FR",extraOrigin);units[extra].facing="SW"
+    positions[extra]=extraOrigin;units[extra]=unit(extra,"FR",extraOrigin);units[extra].facing=more=="three" and "NE" or "SW"
     multiObjects[extra]={position=world(extraOrigin)}
 end
 ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,
@@ -486,12 +488,12 @@ assert(firstBlank)
 confirm("Blue",LAB.presentAssaultMelee("Blue",{id=ma,dice=firstBlank,context_reviewed=true,evidence="fictional first blank",commander_dice_modifier=0}))
 confirm("Blue",LAB.presentAssaultResult("Blue",{id=ma,context_reviewed=true,evidence="fictional first blank result"}))
 if more then
-    local first={id=ma,guid=extra,role="attacker",dice=more=="pass" and 66 or 11,context_reviewed=true,evidence="fictional additional reserve",
+    local first={id=ma,guid=extra,role="attacker",dice=(more=="pass" or more=="three") and 66 or 11,context_reviewed=true,evidence="fictional additional reserve",
         charge_zone_clear=true,path={extraContact},zones={},modifiers={},map=retreatMap,more=true}
     assert(not LAB.presentAssaultReserveCommit("Red",first).ok)
     local attempted=LAB.presentAssaultReserveCommit("Blue",first);confirm("Blue",attempted)
     assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker" and LAB.assaultStatus(ma).round==1)
-    assert(ad.positions[extra]==(more=="pass" and extraContact or extraOrigin))
+    assert(ad.positions[extra]==((more=="pass" or more=="three") and extraContact or extraOrigin))
     local saved=onSave();assert(onLoad(saved).ok)
     assert(LAB.presentAssaultReserveCommit("Blue",first).duplicate)
     first.dice=first.dice==66 and 11 or 66
@@ -506,8 +508,8 @@ assert(ad.positions[uz]==reserveContact)
 if more then
     assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker")
     local done=LAB.presentAssaultReserveDecline("Blue",{id=ma,role="attacker",decline=true,context_reviewed=true,evidence="fictional no more attacker reserves"})
-    assert(done.ok and done.result.attempts==2 and #done.result.committed==(more=="pass" and 2 or 1)
-        and #done.result.failed==(more=="pass" and 0 or 1) and not done.result.declined,done.reason)
+    assert(done.ok and done.result.attempts==2 and #done.result.committed==((more=="pass" or more=="three") and 2 or 1)
+        and #done.result.failed==((more=="pass" or more=="three") and 0 or 1) and not done.result.declined,done.reason)
     confirm("Blue",done)
 end
 confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
@@ -518,18 +520,24 @@ if more=="pass" then
     return multiObjects
 end
 assert(ms.ok and ms.round==2 and ms.multi_unit and ms.stage=="resistance",ms.reason)
+assert(#ms.participants.attacker==(more=="three" and 3 or 2))
 local ordinaryCheck=request(ma,"resistance",66);ordinaryCheck.round=2
 assert(not LAB.presentAssaultCheck("Red",ordinaryCheck).ok)
 confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=ma,step="resistance",context_reviewed=true,evidence="fictional independent stack checks",
     rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
-confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=ma,step="approach",context_reviewed=true,evidence="fictional two independent attacker checks",
-    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+local approach={id=ma,step="approach",context_reviewed=true,evidence="fictional independent attacker checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}
+if more=="three" then
+    assert(not LAB.presentAssaultMultiCheck("Blue",approach).ok)
+    approach.rolls[extra]={dice=66,general_morale_modifier=0}
+end
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",approach))
 confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=ma,role="attacker",target_guid=uy,dice=11,context_reviewed=true,evidence="fictional combined fire"}))
 confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=ma,role="defender",target_guid=ux,dice=11,context_reviewed=true,evidence="fictional selected target"}))
 local secondEx=LAB.presentAssaultMultiExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional frozen group",map=retreatMap})
-assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==2,secondEx.reason)
+assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==(more=="three" and 3 or 2),secondEx.reason)
 local combined=secondEx.result.exchange.results[1].resolution
-assert(#combined.shooters==2 and combined.firepower==32)
+assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(more=="three" and 48 or 32))
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
 return multiObjects,secondGroup,onSave()
@@ -726,6 +734,25 @@ print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both 
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
 assert(mg and #mg.attacker==2 and #mg.defender==1)
 setupMulti("reserve-multiple-pass",false,"pass")
+local triple="reserve-three-frontal"
+local tripleObjects,tripleGroup,tripleSaved=setupMulti(triple,false,"three")
+assert(#tripleGroup.attacker==3 and #tripleGroup.defender==1)
+assert(onLoad(tripleSaved).ok and LAB.assaultStatus(triple).stage=="melee")
+local dice
+for t=1,6 do for o=1,6 do
+    local n=t*10+o
+    local result=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},tripleGroup,{dice=n,dice_modifier=LAB.assaultStatus(triple).melee_modifier,defense_shifts=0})
+    if result.code=="blank" then dice=n end
+end end
+assert(dice,"three-attacker blank cell")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=triple,dice=dice,context_reviewed=true,evidence="fictional legal triple odds",commander_dice_modifier=0}))
+confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=triple,context_reviewed=true,evidence="fictional legal triple blank"}))
+assert(LAB.assaultStatus(triple).stage=="cleanup" and #LAB.assaultStatus(triple).participants.attacker==3)
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=triple}))
+assert(LAB.assaultStatus(triple).stage=="complete")
+for _,guid in ipairs({ux,uz,"multi-extra-reserve"}) do assert(not ad.ruleUnits[guid].in_assault) end
+assert(not ad.ruleUnits[uy].assault_target)
+print("PASS three real frontal attackers against column, three locked checks, 48 combined fire, one melee and all cleanup")
 print("PASS sequential reserve attempts locked across save, explicit finish of each side, failed candidate cannot reroll, multiple successes not silently omitted")
 
 
