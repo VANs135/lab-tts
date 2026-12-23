@@ -445,7 +445,13 @@ def build(title):
         "local artillery = " + module(core / "rules/artillery.lua")
         + "({ fire = fire, shooting = shooting, casualty = casualty, morale = morale,"
         " opportunity = opportunity })",
-        "local session = " + module(ROOT / "tts/session.lua"),
+        "local action = " + module(core / "engine/action.lua"),
+        "local command = " + module(core / "rules/command.lua"),
+        "local formation = " + module(core / "rules/formation.lua"),
+        "local stacking = " + module(core / "rules/stacking.lua"),
+        "local leader = " + module(core / "rules/leader.lua") + "(morale)",
+        "local move = " + module(core / "rules/move.lua") + "(formation, stacking, morale, opportunity)",
+        "local session = " + module(ROOT / "tts/session.lua") + ".setActionEngine(action)",
         "local panel = " + module(ROOT / "tts/panel.lua"),
         "local coords = " + module(ROOT / "tts/coords.lua"),
         "local adapter = " + module(ROOT / "tts/adapter.lua"),
@@ -495,6 +501,12 @@ def build(title):
         "coords = coords",
         "adapter = adapter",
         "bindings = bindings",
+        "action = action",
+        "command = command",
+        "formation = formation",
+        "stacking = stacking",
+        "leader = leader",
+        "move = move",
     ]
     for name in sorted(modules):
         tts_fields.append(name + " = " + name)
