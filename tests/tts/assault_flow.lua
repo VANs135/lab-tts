@@ -1455,10 +1455,10 @@ print("PASS verified Church auto resistance, actual capped six-point melee, no-f
 -- calculation. Six participating points are shared, not six per counter.
 local function churchGroup(id,strong)
     local x,y,z="group-church-attacker","group-church-defender","group-church-reserve"
-    local u=unit(x,"FR",firstContact);u.facing={edge="SE",front={"E","SE","SW"}};u.printed_fire=1;u.printed_melee=16
-    local v=unit(y,"RU",targetHex);v.points=8;v.strength=8;v.base=8;v.printed_melee=16;v.printed_fire=1;v.formation="general"
+    local u=unit(x,"FR",firstContact);u.facing={edge="SE",front={"E","SE","SW"}};u.printed_fire=8;u.printed_melee=16
+    local v=unit(y,"RU",targetHex);v.points=8;v.strength=8;v.base=8;v.printed_melee=16;v.printed_fire=8;v.formation="general"
     v.facing={edge="W",front={"SW","W","NW","NE","SE"},rear={"E"}}
-    local w=unit(z,"FR",reserveOrigin);w.facing={edge="E",front={"NE","E","SE"}};w.printed_fire=1;w.printed_melee=strong and 80 or 16
+    local w=unit(z,"FR",reserveOrigin);w.facing={edge="E",front={"NE","E","SE"}};w.printed_fire=8;w.printed_melee=strong and 80 or 16
     local o={[x]={position=world(firstContact)},[y]={position=world(targetHex)},[z]={position=world(reserveOrigin)}}
     local churchMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
         terrain=function(h)return {terrain=h==targetHex and "Church" or "Clear",sub=""}end}
@@ -1471,7 +1471,7 @@ local function churchGroup(id,strong)
     confirm("Red",LAB.presentAssaultCheck("Red",request(id,"resistance",11)))
     confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=11}))
     confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=11}))
-    local first=LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional first fire",additional_dice_shift=0,map=churchMap});confirm("Blue",first)
+    local first=LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional first fire",additional_dice_shift=0,map=churchMap});assert(first.ok,tostring(first.reason).." / "..tostring(first.detail and first.detail.reason));confirm("Blue",first)
     local blank
     for a1=1,6 do for b1=1,6 do local d1=a1*10+b1
         local c=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},first.result.exchange.melee_groups[1],{dice=d1,dice_modifier=LAB.assaultStatus(id).melee_modifier,defense_shifts=0})
@@ -1498,7 +1498,7 @@ local function churchGroup(id,strong)
     confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional building fire",
         rolls={church={fire=true,target_guid=x,dice=11}}}))
     local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional special building exchange",map=churchMap})
-    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    assert(ex.ok,tostring(ex.reason).." / "..tostring(ex.detail and ex.detail.reason));confirm("Blue",ex)
     local g=ex.result.exchange.melee_groups[1]
     assert(g.special_building and #g.attacker==2 and g.attacker[1].strength+g.attacker[2].strength==6 and g.defender[1].strength==6)
     assert(ad.ruleUnits[x].strength+ad.ruleUnits[z].strength>6 and ad.ruleUnits[y].strength>6)
