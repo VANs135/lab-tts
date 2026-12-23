@@ -156,7 +156,7 @@ function M.status(api,panel,id)
         melee=function(ctx)return replay(ctx,"melee","core")end,
         commit_reserves=function(_,side)
             local r=panel.ruleReceipts[key(id,"reserves-"..side)]
-            return r and {status="ok",committed={}} or pendingChoice("commit_reserves_"..side)
+            return r and {status="ok",committed=copy(r.result.committed)} or pendingChoice("commit_reserves_"..side)
         end,
         apply_results=function(ctx)return replay(ctx,"outcome","applied")end,
         post_advance=function(ctx)
@@ -171,7 +171,15 @@ function M.status(api,panel,id)
     local made=api.assault.new(deps,{id=id,target_hex=b.hex,attacker={a},defender={b}})
     if made.status~="ok" then return fail("assault state machine unavailable",made) end
     local resolved=api.assault.resolve(made.assault)
-    if resolved.status=="ok" and resolved.next_round==2 then resolved=api.assault.resolve(made.assault) end
+    if resolved.status=="ok" and resolved.next_round==2 then
+        if (made.assault.committed_reserves or 0)>0 then
+            -- Actual reserve movements are committed. Never run the original
+            -- one-on-one round-2 resolver over a newly multi-unit assault.
+            return {ok=true,assault_id=id,round=2,stage="round2_multi_unit_pending",
+                committed_reserves=made.assault.committed_reserves,use_fire_fight=false,history=copy(made.assault.history)}
+        end
+        resolved=api.assault.resolve(made.assault)
+    end
     if resolved.status~="pending" then return fail("assault state machine blocked",resolved.reason) end
     return {ok=true,assault_id=id,round=made.assault.round,stage=resolved.pending_choice.decision_id,
         approach_distance=d.result.approach_distance,history=copy(resolved.history or made.assault.history),
@@ -474,6 +482,109 @@ local function zonesFor(panel,st,zones)
         out[#out+1]={unit={id=found},side=u.side,arm=z.arm,hex=z.hex}
     end
     return out
+end
+-- 16.8 ordinary one-counter reserve, advancing into a vacant clear hex
+-- next to a round-one combatant. Full path, half printed MP, all reviewed
+-- influence zones and one locked morale die precede any actual placement.
+function M.presentReserveCommit(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.guid)
+        or (spec.role~="attacker" and spec.role~="defender") or spec.context_reviewed~=true or not token(spec.evidence)
+        or spec.charge_zone_clear~=true or not list(spec.path) or #spec.path<1 or #spec.path>2
+        or not list(spec.zones) or not list(spec.modifiers) then return fail("reviewed ordinary reserve path and die required") end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local side=spec.role=="attacker" and a.side or b.side
+    local st=panel:unitState(spec.guid)
+    if not st or st.side~=side or panel:resolvePlayerSide(player,{})~=side then return fail("wrong or unmapped reserve player") end
+    local id=key(spec.id,"reserves-"..spec.role)
+    local request={id=spec.id,guid=spec.guid,role=spec.role,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
+        charge_zone_clear=true,path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers)}
+    local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
+    local status=M.status(api,panel,spec.id)
+    if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve commitment order required",status) end
+    if not ordinary(st) or st.state~="good" or st.in_assault~=false or st.assault_target~=false or st.charge_targeted==true or st.charge_active==true or not bound(panel,spec.guid,st) then
+        return fail("ordinary eligible reserve counter required")
+    end
+    local printed=st.printed_movement or st.printed_mp
+    if type(printed)~="number" or printed<=0 or (st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp) then
+        return fail("reserve printed movement missing")
+    end
+    local expected=positionSnapshot(panel);if not expected then return fail("complete reserve board occupancy required") end
+    local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("reserve influence source invalid") end
+    local function influence(hex)for _,zone in ipairs(zones) do if zone.hex==hex then return true end end;return false end
+    if influence(st.hex) then return fail("reserve starts in enemy influence") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
+    local function adjacentRound1(hex)
+        return panel.adapter.coords.adjacent(hex,a.hex,panel.adapter.grid) or panel.adapter.coords.adjacent(hex,b.hex,panel.adapter.grid)
+    end
+    local function commitment(hex)
+        local route=panel.adapter.coords.route(st.hex,hex,panel.adapter.grid)
+        if not route.ok or route.steps<1 or route.steps>2 then return false end
+        for _,direction in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if api.move.edgeRelation(st.facing,direction)=="front" then
+                local near=panel.adapter.coords.neighbor(st.hex,direction,panel.adapter.grid)
+                local onward=near and panel.adapter.coords.route(near,hex,panel.adapter.grid)
+                if onward and onward.ok and onward.steps==route.steps-1 then return true end
+            end
+        end
+        return false
+    end
+    local from,spent,steps=st.hex,0,{}
+    local seen={[from]=true}
+    for _,to in ipairs(spec.path) do
+        if not token(to) or seen[to] or not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) or not commitment(to) then
+            return fail("reserve path leaves valid front commitment zone",to)
+        end
+        local terrain=map.terrain(to)
+        if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub~=nil and terrain.sub~="") then
+            return fail("reserve path special terrain requires dedicated resolver",to)
+        end
+        for _,u in pairs(expected) do if u.hex==to then return fail("reserve occupied path requires stack resolver",to) end end
+        local title=api.title_movement.context(api,{from=from,to=to},st,{map=map,existing_units={},zones={},enemy_combat_hexes={}})
+        if not title.stacking then return fail("reserve stack capacity missing",title) end
+        local checkedStack=api.stacking.checkStack({units={st},terrain="Clear",chart=title.stacking.chart})
+        if checkedStack.status~="ok" then return fail("reserve destination stack illegal",checkedStack) end
+        local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=st,from=from,to=to,voluntary=true})
+        if cost.status~="ok" then return fail("reserve movement cost unresolved",cost) end
+        local reaction=api.opportunity.check({mover={id=spec.guid,side=side,kind="infantry",state=st.state,formation=st.formation},
+            action="leave",from=from,to=to,zones=zones})
+        if reaction.status~="ok" or reaction.opportunity_fire or reaction.opportunity_reactions then
+            return fail("reserve opportunity reaction pending",reaction)
+        end
+        spent=spent+cost.cost
+        steps[#steps+1]={hex=to,enemy_occupied=false,generic_formation_terrain=false,in_commitment_zone=true,
+            enemy_influence=influence(to),adjacent_to_round1=adjacentRound1(to),cost=cost.cost}
+        from=to;seen[to]=true
+    end
+    if not adjacentRound1(from) then return fail("reserve destination must adjoin a first-round participant") end
+    local reasons,known={},{}
+    for _,mod in ipairs(spec.modifiers) do
+        if type(mod)~="table" or not token(mod.source) or known[mod.source] or type(mod.value)~="number" or mod.value%1~=0 then
+            return fail("reserve morale modifier invalid or duplicate")
+        end
+        known[mod.source]=true;reasons[#reasons+1]={unit=spec.guid,source=mod.source,value=mod.value}
+    end
+    local candidate={id=spec.guid,kind="infantry",formation=st.formation,in_enemy_influence=false,in_commitment_zone=true,
+        printed_mp=printed,path_cost=spent,path=steps,destination={hex=from,empty=true,stack_legal=true},
+        stack={{id=spec.guid,kind="infantry",state=st.state,morale=st.morale}},morale_reasons=reasons}
+    local result=api.assaultReserves.make({morale=api.morale,move=function(c,path)
+        return {status="ok",from=st.hex,to=c.destination.hex,path=copy(path),physically_pending=true}
+    end}).commit({side=side,candidates={candidate},choices={spec.guid},dice_by_id={[spec.guid]=spec.dice},event_id=id})
+    if result.status~="ok" or #result.committed+#result.failed~=1 then return fail("reserve rule unresolved",result) end
+    local moved=#result.committed==1
+    local patches,moves={},{}
+    if moved then
+        local patch={guid=spec.guid,hex=from}
+        patch[spec.role=="attacker" and "in_assault" or "assault_target"]=true
+        patches[1]=patch;moves[spec.guid]={from=st.hex,to=from}
+    end
+    local receipt={kind="assault_reserve_commit",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="assault_reserve_commit",side=side,
+        options={{id="apply",label=moved and "投入预备队至 "..from or "投入检定失败，留在原地"}},
+        rule_commit=receipt,effects={units=patches,log="预备队投入检定 "..spec.guid.." "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 function M.presentResult(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then

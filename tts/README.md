@@ -226,3 +226,7 @@ AS/DS 之外，普通单算子 AR/DR，或原本混乱且结果要求畏缩时�
 ## 普通单炮反炮兵（18.6.1）
 
 单个良好放列炮连、普通平地、无其他堆叠对象可按目标 `{guid=...,facing="front",counter_battery_reviewed=true,counter_battery_evidence=...}` 声明。只接受单炮短程射击；采用已校读放列炮兵火力防御行，比例≥1:3 且自然双骰65/66时按通规直接消灭该炮连，并与通常伤亡合并、不重复扣损或弹药。自然64或以下不触发。火力环节落实零兵力后，失利方须实际移出并确认 `LAB.presentElimination`，否则阻断下一批；同时普通全灭也登记必须实际移除。混堆炮兵、弹药车箱爆炸及相关相邻士气/将领伤亡、挂车炮兵、跳弹中的反炮兵仍不得借此入口绕过，未实机验证。
+
+## 普通单算子预备队实际投入
+
+`LAB.presentAssaultReserveCommit(playerColor,{id=...,guid=预备队GUID,role="attacker"/"defender",dice=...,path={...},zones={...},modifiers={...},charge_zone_clear=true,context_reviewed=true,evidence=...,edge_review=...})` 按攻防顺序，从真实良好步兵、初始无敌影响区、正面两格投入区、校读普通平地逐格路径/半印刷MP及相邻一轮参战单位的空目的格核验资格。核心 16.8.2 独立检定失败保持良好且留原格，成功经面板真实移动、标参与身份，锁骰、可撤销。双方实际无成功投入则走原第二轮火战入口；任一成功后明确进入 `round2_multi_unit_pending`，**新增多单位近战适配尚未完成**，阻止旧的单对单流程忽略成功加入者。加入已有堆叠、复杂占位及触发机会反应的路线仍待专门解析。未实机验证。

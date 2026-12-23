@@ -26,11 +26,13 @@ local function context()
         stacking={existing_units={},chart={terrains={clear={max_points=6}}}}}
 end
 local failPlace
-local function install(attackerMelee)
+local function install(attackerMelee,reserveFacing)
     local first=unit(a,"FR",ha)
+    local reserve=unit(e,"RU",he)
+    if reserveFacing then reserve.facing=reserveFacing end
     if attackerMelee then first.printed_melee=attackerMelee end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=ha,[b]=hb,[e]=he},
-        ruleUnits={[a]=first,[b]=unit(b,"RU",hb),[e]=unit(e,"RU",he)},moveContext=context,validateObjects=false,
+        ruleUnits={[a]=first,[b]=unit(b,"RU",hb),[e]=reserve},moveContext=context,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)if guid==failPlace then return false end objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
         applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
@@ -387,6 +389,52 @@ confirm("Blue",LAB.presentAssaultResult("Blue",{id=two,round=2,context_reviewed=
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=two}))
 assert(LAB.assaultStatus(two).stage=="complete" and LAB.assaultStatus(two).round==2)
 print("PASS two-round assault, both reserve declines ordered, reversed checks, fire-fight second round and no third round")
+-- Real ordinary reserve attempt: valid empty square adjacent to a round-one
+-- combatant, half-MP limit, failure stays good; success moves actual entity
+-- and blocks the single-counter second-round adapter rather than omitting it.
+local function reserveBattle(id,dice)
+    local direction
+    for _,dir in ipairs({"E","SE","SW","W","NW","NE"})do if LAB.coords.neighbor(he,dir,grid)==ha then direction=dir end end
+    assert(direction)
+    objects[a].position=world(ha);objects[b].position=world(hb);objects[e].position=world(he)
+    ad,p=install(nil,direction);begin(id)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+    local res=request(id,"resistance",66);res.resistance_die=3
+    confirm("Red",LAB.presentAssaultCheck("Red",res))
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=oneLoss}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=oneLoss}))
+    confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional clear",additional_dice_shift=0,map=exchangeSpec.map}))
+    local blank=LAB.presentAssaultMelee("Blue",{id=id,dice=51,context_reviewed=true,evidence="fictional",commander_dice_modifier=0})
+    assert(blank.ok and blank.result.code=="blank",blank.reason);confirm("Blue",blank)
+    confirm("Blue",LAB.presentAssaultResult("Blue",{id=id,context_reviewed=true,evidence="fictional first blank"}))
+    local attempt={id=id,guid=e,role="defender",dice=dice,context_reviewed=true,evidence="fictional verified path no active influence",
+        charge_zone_clear=true,path={ha},zones={},modifiers={},map=retreatMap}
+    assert(not LAB.presentAssaultReserveCommit("Red",attempt).ok)
+    confirm("Blue",LAB.presentAssaultReserveDecline("Blue",{id=id,role="attacker",decline=true,context_reviewed=true,evidence="fictional no reserves"}))
+    assert(not LAB.presentAssaultReserveCommit("Blue",attempt).ok)
+    attempt.path={hb};assert(not LAB.presentAssaultReserveCommit("Red",attempt).ok)
+    attempt.path={ha}
+    local selected=LAB.presentAssaultReserveCommit("Red",attempt)
+    assert(selected.ok,selected.reason)
+    assert(ad.positions[e]==he and ad.ruleUnits[e].state=="good")
+    confirm("Red",selected)
+    assert(LAB.presentAssaultReserveCommit("Red",attempt).duplicate)
+    attempt.dice=dice==11 and 66 or 11
+    assert(not LAB.presentAssaultReserveCommit("Red",attempt).ok)
+    return selected
+end
+local failReserve=reserveBattle("reserve-fail",11)
+assert(#failReserve.result.failed==1 and ad.positions[e]==he and ad.ruleUnits[e].state=="good")
+assert(LAB.assaultStatus("reserve-fail").round==2 and LAB.assaultStatus("reserve-fail").stage=="resistance")
+local passReserve=reserveBattle("reserve-pass",66)
+assert(#passReserve.result.committed==1 and ad.positions[e]==ha and ad.ruleUnits[e].assault_target==true)
+assert(LAB.assaultStatus("reserve-pass").stage=="round2_multi_unit_pending")
+local checkNew=request("reserve-pass","resistance",66);checkNew.round=2
+assert(not LAB.presentAssaultCheck("Red",checkNew).ok)
+assert(p:undoLast().ok and ad.positions[e]==he and not ad.ruleUnits[e].assault_target)
+confirm("Red",passReserve)
+assert(LAB.assaultStatus("reserve-pass").stage=="round2_multi_unit_pending")
+print("PASS actual reserve candidate, front path half MP, failed die no disorder, successful physical commit and guarded multi-unit round")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
