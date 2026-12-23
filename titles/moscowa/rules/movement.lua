@@ -230,6 +230,23 @@ function M.caissonReturnRule(unit,spec,map)
 end
 function M.displacementStackChart(api,terrainName,units)
     local doc=api.table("moscowa.stacking")
+    -- Proofread special-building column: any one battalion OR six
+    -- general-formation infantry points. Disorder retains its old formation
+    -- on entry (12.7); the same physical stacking limit still applies.
+    if terrainName=="Church" then
+        if type(doc)~="table" or doc.status~="proofread" then return nil end
+        for _,u in ipairs(units) do
+            if (u.arm or u.kind)~="infantry" or (u.formation~="general" and u.state~="disorder") then return nil end
+        end
+        for _,row in ipairs(doc.rows or {}) do
+            if row.unit_type=="步兵" then
+                local cell=row.cells and row.cells["特殊建筑"]
+                local n=type(cell)=="string" and tonumber(cell:match("^任意1个营或(%d+)点通用阵型%^7$"))
+                if n then return {terrains={[terrainName]={max_points=n,max_battalions=1}}} end
+            end
+        end
+        return nil
+    end
     local key=(terrainName=="Clear" or terrainName=="Brush" or terrainName=="Orchard"
         or terrainName=="Cultivated" or terrainName=="Village") and "平地、耕地、城镇、果园、灌木"
         or ((terrainName=="Forest" or terrainName=="Marsh") and "森林、沼泽" or nil)
