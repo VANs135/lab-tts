@@ -199,8 +199,10 @@ local function charge(panel,id)
     local rider,target=panel:unitState(d.request.guid),panel:unitState(d.request.target)
     local outcome=panel.ruleReceipts[key(id,"outcome")]
     local bounce=panel.ruleReceipts[key(id,"bounce-morale")]
+    local bounceMove=panel.ruleReceipts[key(id,"bounce-move")]
     local bounceRout=panel.ruleReceipts[key(id,"bounce-rout")]
-    local surrendered=outcome and outcome.result.surrender_guid
+    local surrendered=outcome and (outcome.result.surrender_guid or outcome.result.retreat_eliminated and outcome.result.retreat_guid)
+        or bounceRout and bounceRout.result.eliminated_guid or bounceMove and bounceMove.result.eliminated_guid
     local pursuit=panel.ruleReceipts[key(id,"pursuit")]
     local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
     -- 19.11.1: if the last actual pursuit step itself eliminates the
@@ -319,7 +321,7 @@ function M.chargeStatus(api,panel,id)
         local latest=regroup or pursuit or recall or advance or outcome
         local post=latest.postExpected or latest.expected
         local pursuitEliminated=pursuit and pursuit.result.eliminated_guid
-        local surrendered=outcome.result.surrender_guid or pursuitEliminated
+        local surrendered=outcome.result.surrender_guid or (outcome.result.retreat_eliminated and outcome.result.retreat_guid) or pursuitEliminated
         local removalSource=pursuitEliminated and pursuit or outcome
         local removed=false
         if surrendered then
@@ -335,8 +337,8 @@ function M.chargeStatus(api,panel,id)
         if not (removed and surrendered==d.request.target) and not equal(target,post[d.request.target]) then return fail("charge result snapshot changed") end
         if surrendered and not removed then return {ok=true,stage=pursuitEliminated and "pursuit_removal" or "surrender_removal",guid=surrendered,result=copy(removalSource.result)} end
         local stage
-        if outcome.result.code=="AS" then stage="finish"
-        elseif outcome.result.code=="DS" then stage=regroup and "finish" or advance and "regroup" or "advance"
+        if surrendered==d.request.guid then stage="finish"
+        elseif surrendered==d.request.target and not pursuitEliminated then stage=regroup and "finish" or advance and "regroup" or "advance"
         else stage=(outcome.result.code:match("^AD") or outcome.result.code=="AR") and "finish" or (regroup and "finish" or (pursuit or recall and recall.result.recalled) and "regroup" or recall and "pursuit" or advance and "recall" or "advance") end
         return {ok=true,stage=stage,result=copy(latest.result)}
     end
@@ -346,8 +348,19 @@ function M.chargeStatus(api,panel,id)
         local bounceRout=panel.ruleReceipts[key(id,"bounce-rout")]
         local latest=bounceRout or bounceMorale or bounceMove
         local post=latest.postExpected or latest.expected
-        if not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge bounce snapshot changed") end
-        return {ok=true,stage=bounceRout and "finish" or bounceMorale and (bounceMorale.result.passed and "finish" or "bounce_rout_pending") or "bounce_morale",result=copy(latest.result)}
+        local bounceRemoval=bounceRout and bounceRout.result.eliminated_guid and bounceRout or bounceMove.result.eliminated_guid and bounceMove
+        if bounceRemoval then
+            if not equal(target,post[d.request.target]) then return fail("charge bounce target snapshot changed") end
+            if rider.removed then
+                local removed=panel.ruleReceipts["eliminate-"..d.request.guid]
+                if not removed or removed.kind~="elimination" or not equal(removed.expected[d.request.guid],post[d.request.guid])
+                    or not equal(removed.postExpected[d.request.guid],rider) then return fail("bounce removal receipt missing") end
+            else
+                if not equal(rider,post[d.request.guid]) then return fail("bounce defeated rider snapshot changed") end
+                return {ok=true,stage="bounce_removal",guid=d.request.guid,result=copy(bounceRemoval.result)}
+            end
+        elseif not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge bounce snapshot changed") end
+        return {ok=true,stage=(bounceRemoval or bounceRout) and "finish" or bounceMorale and (bounceMorale.result.passed and "finish" or "bounce_rout_pending") or "bounce_morale",result=copy(latest.result)}
     end
     local moved=panel.ruleReceipts[key(id,"move")]
     if not moved then return {ok=true,stage="charge_movement",stages=copy(d.result.stages)} end
@@ -545,6 +558,27 @@ end
 -- every adjusted MP to the nearest integer (half up). The printed-11
 -- example's formula 11/3=4 and 17-4=13 agrees; its solitary "3 MP"
 -- wording conflicts. Keep the author floor as diagnostic only.
+-- A lost point occurs on leaving its ZOI hex (10.5). If the final
+-- point is lost before the planned route ends, stop at that actual
+-- departure, not at a later fictitious destination.
+local function eliminatedRetreatPrefix(planned,strength)
+    if not planned or type(strength)~="number" or strength%1~=0 or strength<=0 then return nil end
+    if planned.retreat_loss>=strength then
+        local killed=planned.lost_hexes and planned.lost_hexes[strength]
+        if not killed then return nil end
+        for index,hex in ipairs(planned.path or {}) do
+            if hex==killed then
+                local last=math.min(index+1,#planned.path)
+                local prefix={};for n=1,last do prefix[n]=planned.path[n] end
+                return {path=prefix,final_hex=prefix[#prefix],reason="retreat_loss_elimination"}
+            end
+        end
+        return nil
+    elseif planned.removed then
+        return {path=copy(planned.path),final_hex=planned.final_hex,reason=planned.ended=="off_map" and "off_map" or "no_legal_retreat"}
+    end
+    return nil
+end
 local function bounceBudget(printed)
     if type(printed)~="number" or printed<=0 or printed%1~=0 then return nil end
     return math.floor(printed/3+0.5)
@@ -584,23 +618,31 @@ function M.presentBounceMove(api,panel,player,spec)
         use_all_mp=true,remaining_mp=budget,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},
         distance=function(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end})
     if planned.status~="ok" then return fail(planned.reason or "bounce path unresolved",planned) end
-    if planned.removed or planned.remaining_mp~=0 or planned.retreated_hexes==0 or planned.retreat_loss>=rider.strength then
-        return fail("bounce removal or incomplete movement budget requires dedicated resolver",planned)
-    end
+    local eliminated=planned.removed==true or planned.retreat_loss>=rider.strength
+    local removal=eliminated and eliminatedRetreatPrefix(planned,rider.strength)
+    if eliminated and not removal then return fail("fatal bounce prefix unresolved",planned) end
+    if not eliminated and (planned.remaining_mp~=0 or planned.retreated_hexes==0) then return fail("bounce incomplete movement budget",planned) end
+    local actualPath=removal and removal.path or planned.path
+    local finalHex=removal and removal.final_hex or planned.final_hex
     for index,choice in ipairs(spec.choices) do if planned.path[index+1]~=choice then return fail("bounce choice mismatch") end end
-    for index=2,#planned.path do
-        for guid,u in pairs(expected) do if guid~=d.request.guid and u.hex==planned.path[index] then return fail("bounce occupied hex requires stack resolver",planned.path[index]) end end
+    for index=2,#actualPath do
+        for guid,u in pairs(expected) do if guid~=d.request.guid and u.hex==actualPath[index] then return fail("bounce occupied hex requires stack resolver",actualPath[index]) end end
     end
-    local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
-        stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
-    if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce loss allocation unresolved",allocated) end
-    local result={status="ok",code="blank",budget=budget,printed=printed,budget_basis="13.1.1.1/19.9.3",author_floor=math.floor(printed/3),path=planned,allocation=allocated}
-    local receipt={kind="cavalry_bounce_move",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
-        position_moves={[d.request.guid]={from=rider.hex,to=planned.final_hex}}}
+    local allocated
+    if not eliminated then
+        allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
+            stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
+        if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce loss allocation unresolved",allocated) end
+    end
+    local result={status="ok",code="blank",budget=budget,printed=printed,budget_basis="13.1.1.1/19.9.3",author_floor=math.floor(printed/3),path=planned,allocation=allocated,
+        eliminated_guid=eliminated and d.request.guid or nil,retreat_reason=removal and removal.reason or nil,actual_path=copy(actualPath),actual_final_hex=finalHex}
+    local patch={guid=d.request.guid,hex=finalHex,strength=eliminated and 0 or rider.strength-planned.retreat_loss}
+    if eliminated then patch.charge_active=false;patch.charge_contact=false end
+    local moves={};if finalHex~=rider.hex then moves[d.request.guid]={from=rider.hex,to=finalHex} end
+    local receipt={kind="cavalry_bounce_move",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="cavalry_bounce_move",side=rider.side,
-        options={{id="apply",label="落实弹回 "..tostring(budget).." MP 后检定士气"}},
-        rule_commit=receipt,effects={units={{guid=d.request.guid,hex=planned.final_hex,strength=rider.strength-planned.retreat_loss}},
-            log="骑兵弹回 "..spec.id}})
+        options={{id="apply",label=eliminated and "落实弹回消灭并等待实体退场" or "落实弹回 "..tostring(budget).." MP 后检定士气"}},
+        rule_commit=receipt,effects={units={patch},log="骑兵弹回 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -680,37 +722,56 @@ function M.presentBounceRout(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    local ctx=api.title_movement.retreatContext(api,map,rider);if not ctx.ok then return ctx end
+    local ctx=api.title_movement.retreatContext(api,map,rider,{cover_ok=true});if not ctx.ok then return ctx end
     local mover=copy(rider);mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
-    local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=rider.hex,mode="rout",use_all_mp=true,
-        remaining_mp=budget,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance})
-    if planned.status~="ok" then return fail(planned.reason or "bounce rout unresolved",planned) end
-    if planned.removed or planned.remaining_mp~=0 or planned.retreated_hexes==0 or planned.retreat_loss>=rider.strength then
-        return fail("bounce rout removal or incomplete budget requires dedicated resolver",planned)
+    local function isCover(hex)
+        local t=map.terrain(hex);local name=type(t)=="table" and t.terrain or t
+        name=tostring(name or ""):lower()
+        return name=="forest" or name=="marsh" or name=="orchard" or name=="cultivated" or name=="village"
+            or name=="church" or name=="town" or name=="building" or name=="woods" or name=="swamp"
     end
-    for _,hex in ipairs(planned.path) do
-        local nearest
+    local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=rider.hex,mode="rout",use_all_mp=true,
+        remaining_mp=budget,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance,
+        stop_at_distance=15,is_cover=isCover})
+    if planned.status~="ok" then return fail(planned.reason or "bounce rout unresolved",planned) end
+    local eliminated=planned.removed==true or planned.retreat_loss>=rider.strength
+    local removal=eliminated and eliminatedRetreatPrefix(planned,rider.strength)
+    if eliminated and not removal then return fail("fatal retreat prefix unresolved",planned) end
+    local actualPath=removal and removal.path or planned.path
+    local finalHex=removal and removal.final_hex or planned.final_hex
+    local cover=not eliminated and planned.ended=="cover_reached"
+    if not eliminated and not cover and (planned.remaining_mp~=0 or planned.retreated_hexes==0) then
+        return fail("bounce rout remaining movement or nearest cover unresolved",planned)
+    end
+    if cover then
+        if not isCover(planned.final_hex) then return fail("cover terrain not verified") end
         for _,enemy in ipairs(enemies) do
-            local n=distance(hex,enemy.hex);if not n then return fail("bounce rout distance missing") end
-            nearest=not nearest and n or math.min(nearest,n)
+            local n=distance(planned.final_hex,enemy.hex);if not n or n<15 then return fail("cover not 15 hexes from every enemy") end
         end
-        if not nearest or nearest>=15 then return fail("bounce rout seeking cover requires dedicated resolver",hex) end
     end
     for index,choice in ipairs(spec.choices) do if planned.path[index+1]~=choice then return fail("bounce rout choice mismatch") end end
-    for index=2,#planned.path do
-        for guid,u in pairs(expected) do if guid~=d.request.guid and u.hex==planned.path[index] then return fail("bounce rout occupied hex requires stack resolver",planned.path[index]) end end
+    for index=2,#actualPath do
+        for guid,u in pairs(expected) do if guid~=d.request.guid and u.hex==actualPath[index] then return fail("bounce rout occupied hex requires stack resolver",actualPath[index]) end end
     end
-    local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
-        stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
-    if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce rout loss allocation unresolved",allocated) end
+    local allocated
+    if not eliminated then
+        allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
+            stack={{id=d.request.guid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,morale=rider.morale}}})
+        if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce rout loss allocation unresolved",allocated) end
+    end
     local result={status="ok",budget=budget,printed=printed,bounce_spent=spent,full_allowance=allowance,author_rout_mp=morale.result.rule.rout_mp,
-        budget_basis="12.12.2/13.1.1.1/19.9.3/24.0",path=planned,allocation=allocated}
-    local action=panel.session.newAction({id=id,step="cavalry_bounce_rout",side=rider.side,options={{id="apply",label="落实失败弹回后的PGD溃退"}},
-        rule_commit={kind="cavalry_bounce_rout",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
-            position_moves={[d.request.guid]={from=rider.hex,to=planned.final_hex}}},
-        effects={units={{guid=d.request.guid,hex=planned.final_hex,strength=rider.strength-planned.retreat_loss,
-            state="pgd",formation="pgd",facing={all_around=true},remaining_mp=0}},log="骑兵弹回失败溃退 "..spec.id}})
+        budget_basis="12.12.2/13.1.1.1/19.9.3/24.0",path=planned,allocation=allocated,cover_reached=cover,
+        eliminated_guid=eliminated and d.request.guid or nil,
+        retreat_reason=removal and removal.reason or nil,actual_path=copy(actualPath),actual_final_hex=finalHex}
+    local patch={guid=d.request.guid,hex=finalHex,strength=eliminated and 0 or rider.strength-planned.retreat_loss,
+        state="pgd",formation="pgd",facing={all_around=true},remaining_mp=0}
+    if eliminated then patch.charge_active=false;patch.charge_contact=false end
+    local moves={};if finalHex~=rider.hex then moves[d.request.guid]={from=rider.hex,to=finalHex} end
+    local action=panel.session.newAction({id=id,step="cavalry_bounce_rout",side=rider.side,
+        options={{id="apply",label=eliminated and "落实撤退消灭，等待实体退场" or cover and "落实 PGD 寻掩蔽" or "落实失败弹回后的PGD溃退"}},
+        rule_commit={kind="cavalry_bounce_rout",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves},
+        effects={units={patch},log="骑兵失败弹回后溃退 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -783,7 +844,7 @@ function M.presentOutcome(api,panel,player,spec)
     if (losing.arm or losing.kind)=="artillery"
         and (losing.artillery_state=="unlimbered" or losing.artillery_state=="deployed" or losing.formation=="unlimbered") then
         local reason="deployed_artillery_forced_displacement"
-        local patch={guid=guid,strength=0,removed=true}
+        local patch={guid=guid,strength=0}
         if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
         if collapse then patch.cells={startHex};patch.multi_hex=false end
         local result={status="ok",code=code,retreat_eliminated=true,retreat_reason=reason,retreat_guid=guid,path=nil}
@@ -800,15 +861,25 @@ function M.presentOutcome(api,panel,player,spec)
         choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance,
         stop_at_distance=rout and 15 or nil,is_cover=rout and isCover or nil,cover_hex=rout and spec.cover_hex or nil})
     if planned.status~="ok" then return fail(planned.reason or "charge retreat unresolved",planned) end
-    if planned.removed or (not rout and planned.retreated_hexes~=spaces) or planned.retreat_loss>=losing.strength then
-        local reason=planned.removed and (planned.off_map and "off_map_elimination" or "no_legal_retreat_elimination")
+    if not rout and not planned.removed and planned.retreated_hexes~=spaces and planned.retreat_loss<losing.strength then return fail("charge retreat incomplete",planned) end
+    if planned.removed or planned.retreat_loss>=losing.strength then
+        local reason=planned.removed and (planned.ended=="off_map" and "off_map_elimination" or "no_legal_retreat_elimination")
             or "retreat_loss_elimination"
-        local patch={guid=guid,strength=0,removed=true}
+        local patch={guid=guid,strength=0}
         if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
         if collapse then patch.cells={startHex};patch.multi_hex=false end
-        local result={status="ok",code=code,retreat_eliminated=true,retreat_reason=reason,retreat_guid=guid,path=nil}
+        local moves={}
+        local removal=eliminatedRetreatPrefix(planned,losing.strength)
+        if not removal then return fail("fatal retreat prefix unresolved",planned) end
+        for index=2,#removal.path do
+            for other,u in pairs(expected) do if other~=guid and u.hex==removal.path[index] then return fail("charge eliminated retreat occupied hex requires stack resolver",removal.path[index]) end end
+        end
+        if removal.final_hex~=losing.hex then patch.hex=removal.final_hex;moves[guid]={from=losing.hex,to=removal.final_hex} end
+        if removal.reason=="retreat_loss_elimination" then reason=removal.reason end
+        local result={status="ok",code=code,retreat_eliminated=true,retreat_reason=reason,retreat_guid=guid,path=planned,
+            actual_path=removal.path,actual_final_hex=removal.final_hex}
         local receipt={kind="cavalry_charge_outcome",request=request,result=result,expected=expected,
-            position_snapshot=copy(panel.adapter.positions)}
+            position_snapshot=copy(panel.adapter.positions),position_moves=moves}
         local action=panel.session.newAction({id=id,step="cavalry_charge_outcome",side=losing.side,
             options={{id="apply",label="确认骑兵近战撤退消灭并等待实体移除"}},rule_commit=receipt,
             effects={units={patch},log="骑兵近战结果 "..spec.id.." "..code.."："..reason}})
@@ -991,7 +1062,7 @@ function M.presentAdvance(api,panel,player,spec)
     local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
     local status=M.chargeStatus(api,panel,spec.id)
     local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
-    local surrendered=outcome and outcome.result.code=="DS" and target.removed==true
+    local surrendered=outcome and (outcome.result.code=="DS" or (outcome.result.retreat_eliminated and outcome.result.retreat_guid==d.request.target)) and target.removed==true
     if not status.ok or status.stage~="advance" or not outcome or (not surrendered and ((not outcome.result.code:match("^DD[1-9]%d*$") and outcome.result.code~="DR")
         or not outcome.result.path or outcome.result.path.path[1]~=d.result.target_hex or target.hex==d.result.target_hex)) then
         return fail("ordinary defender flinch or confirmed surrender advance not pending")
@@ -1204,9 +1275,12 @@ function M.presentFinish(api,panel,player,spec)
     if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong charge player") end
     local id=key(spec.id,"finish")
     local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
-    local attackerSurrender=outcome and outcome.result.code=="AS"
+    local bouncedRout=panel.ruleReceipts[key(spec.id,"bounce-rout")]
+    local bouncedMove=panel.ruleReceipts[key(spec.id,"bounce-move")]
+    local attackerSurrender=outcome and (outcome.result.code=="AS" or outcome.result.retreat_eliminated and outcome.result.retreat_guid==d.request.guid)
+        or bouncedRout and bouncedRout.result.eliminated_guid==d.request.guid or bouncedMove and bouncedMove.result.eliminated_guid==d.request.guid
     local pursuit=panel.ruleReceipts[key(spec.id,"pursuit")]
-    local defenderSurrender=(outcome and outcome.result.code=="DS") or (pursuit and pursuit.result.eliminated_guid==d.request.target)
+    local defenderSurrender=(outcome and (outcome.result.code=="DS" or outcome.result.retreat_eliminated and outcome.result.retreat_guid==d.request.target)) or (pursuit and pursuit.result.eliminated_guid==d.request.target)
     if (attackerSurrender and spec.marker_flipped) or (not attackerSurrender and not spec.marker_flipped) then
         return fail("actual marker required for surviving rider; no marker for removed rider")
     end
@@ -1242,7 +1316,7 @@ function M.presentFinish(api,panel,player,spec)
     end
     local receipt={kind="cavalry_charge_finish",request=request,result=result,expected=expected}
     local action=panel.session.newAction({id=id,step="cavalry_charge_finish",side=rider.side,
-        options={{id="apply",label=attackerSurrender and "确认投降退场，清理冲锋目标标记" or "完成冲锋及备战度标记"}},
+        options={{id="apply",label=attackerSurrender and "确认败方骑兵退场，清理冲锋目标标记" or "完成冲锋及备战度标记"}},
         rule_commit=receipt,effects={units=patches,log="骑兵冲锋实际完成 "..spec.id}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
