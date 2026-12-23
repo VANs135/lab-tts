@@ -1247,9 +1247,14 @@ assert(LAB.assaultStatus(dm).stage=="complete" and ad.ruleUnits[uy].removed and 
 print("PASS joined defender retreat one top loss, separate momentum top elimination/true removal and next lower counter loss")
 print("PASS disjoint legal groups, independent checks and four simultaneous fire attacks, separate melee and all-blank cleanup; nonblank batch explicitly pending")
 local joinId="column-reserve-joins-bottom"
-setupMulti(joinId,false,nil,"join")
-local joinedPlan={id=joinId,context_reviewed=true,evidence="fictional top to bottom",groups={{id="joined",attacker={ux,uz},defender={uy}}}}
+local joinObjects=setupMulti(joinId,false,nil,"join")
+local joinedPlan={id=joinId,context_reviewed=true,evidence="fictional top to bottom",require_physical_order=true,groups={{id="joined",attacker={ux,uz},defender={uy}}}}
+assert(not LAB.presentAssaultGroupPlan("Blue",joinedPlan).ok,"same-height physical stack must not pass")
+joinObjects[ux].position.y=3;joinObjects[uz].position.y=2
 confirm("Blue",LAB.presentAssaultGroupPlan("Blue",joinedPlan))
+joinObjects[ux].position.y=1
+assert(not LAB.assaultStatus(joinId).ok,"swapped physical top must block actual checks")
+joinObjects[ux].position.y=3
 assert(onLoad(onSave()).ok and LAB.assaultStatus(joinId).stage=="resistance")
 confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=joinId,step="resistance",context_reviewed=true,evidence="fictional defender top",
     rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
@@ -1285,6 +1290,8 @@ confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=joinId}))
 assert(LAB.assaultStatus(joinId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and ad.positions[ux]==ad.positions[uz])
 print("PASS actual column reserve joins bottom, one top morale and fire, combined melee, full stack cleanup")
 local function joinedOutcome(code)
+    joinObjects[ux].position=world(firstContact);joinObjects[uz].position=world(firstContact)
+    joinObjects[ux].position.y=3;joinObjects[uz].position.y=2
     assert(onLoad(joinedSaved).ok and LAB.assaultStatus(joinId).stage=="melee")
     local chosen
     for t=1,6 do for o=1,6 do
@@ -1303,6 +1310,7 @@ local ja={id=joinId,role="attacker",context_reviewed=true,evidence="fictional on
 local xbefore,zbefore=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength
 local ar=chooseGroupPath("Blue",ja,firstOrigin)
 confirm("Blue",ar)
+joinObjects[ux].position.y=3;joinObjects[uz].position.y=2
 assert(ad.positions[ux]==ad.positions[uz] and ad.positions[ux]==ar.result.paths[ux].to)
 assert(ad.ruleUnits[ux].strength==xbefore-1 and ad.ruleUnits[uz].strength==zbefore,"one 10.5 loss to top only")
 confirm("Red",LAB.presentAssaultGroupResults("Red",{id=joinId,role="defender",context_reviewed=true,evidence="fictional no losing defenders",harassment_clear=true,choices={},zones={},map=retreatMap}))
@@ -1319,6 +1327,7 @@ local jadv={id=joinId,group_id="joined",sequence=0,order={ux},context_reviewed=t
     zones={},charge_zone_clear=true,map=retreatMap}
 confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",jadv))
 jadv.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",jadv))
+joinObjects[ux].position.y=3;joinObjects[uz].position.y=2
 assert(ad.positions[ux]==targetHex and ad.positions[uz]==targetHex)
 jadv.sequence=2;jadv.momentum_die=4;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",jadv))
 assert(LAB.assaultStatus(joinId).stage=="cleanup")
