@@ -206,8 +206,18 @@ function M.recipe(api,panel,spec)
             end
         end
         local validFormation=opportunity and oppFormations[defenseFormation] or formations[defenseFormation]
+        -- 16.2.5.3 bars assault participants from *firing* opportunity shots;
+        -- 16.9.4 permits them to be targets during verified post-assault moves.
+        -- Do not exempt ordinary fire or unbound declarations.
+        local proposal=opportunity and spec.special_proposal_id and panel.ruleReceipts
+            and panel.ruleReceipts[spec.special_proposal_id]
+        local assaultMover=st and proposal and proposal.kind=="assault_advance_proposal" and proposal.used~=true
+            and proposal.guid==t.guid and proposal.result and proposal.result.from==st.hex
+            and proposal.result.opportunity and proposal.result.opportunity.opportunity_fire==true
+            and proposal.position_snapshot and proposal.position_snapshot[t.guid]==st.hex
+            and st.in_assault==true and st.assault_target==false
         if not st or not stateOk or (not opportunity and st.state~="good") or not validFormation
-            or st.in_assault~=false or st.assault_target~=false then
+            or (not assaultMover and (st.in_assault~=false or st.assault_target~=false)) then
             return fail("title_target_state_or_assault_status_missing",t.guid)end
         local terrain=map.terrain(st.hex)
         if type(terrain)~="table"or not terrainCols[terrain.terrain]or (terrain.sub~=nil and terrain.sub~="")then

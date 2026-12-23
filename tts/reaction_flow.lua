@@ -312,7 +312,8 @@ function M.presentFire(api,panel,player,spec)
     local map=spec.map
     if not map and spec.edge_review then map=api.newTitleMap(spec.edge_review) end
     local prepared=api.title_fire_tables.recipe(api,panel,{id=id(step,"opportunity"),finish_side=window.defender,
-        map=map,shooters=shooters,targets={{guid=step.guid,facing=facing}},opportunity_fire=true})
+        map=map,shooters=shooters,targets={{guid=step.guid,facing=facing}},opportunity_fire=true,
+        special_proposal_id=window.special and plan.special.proposal_id or nil})
     if not prepared.ok then return prepared end
     local recipe=prepared.spec
     local supplyProofs={}

@@ -117,7 +117,9 @@ local function declaration(panel,id)
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and bound(panel,guid,st))
         end
-        return ordinary(st) and st[flag]==true and bound(panel,guid,st)
+        local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
+        local positioned=st and (staged and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st))
+        return ordinary(st) and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
         or (not applied and b.hex~=d.result.target_hex) then
@@ -183,6 +185,22 @@ end
 local function pendingChoice(name)
     return {status="pending",reason=name.."_pending",pending_choice={decision_id=name,options={}}}
 end
+-- Durable staged advance: the initial entry and any mandatory displacement
+-- are separately committed physical moves. A pending reaction may be resolved
+-- only against its original proposal, never by editing the earlier outcome.
+local positionSnapshot
+local function multiAdvanceProgress(panel,id)
+    local plan=panel.ruleReceipts[key(id,"multi-advance-plan")]
+    if not plan then return nil end
+    local latest=plan
+    local nextSeq=1
+    while panel.ruleReceipts[key(id,"multi-advance-step-"..nextSeq)] do
+        latest=panel.ruleReceipts[key(id,"multi-advance-step-"..nextSeq)]
+        nextSeq=nextSeq+1
+        if nextSeq>30 then return nil end
+    end
+    return {plan=plan,latest=latest,next_sequence=nextSeq,progress=copy(latest.result.progress)}
+end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
@@ -224,6 +242,24 @@ function M.status(api,panel,id)
     if multiRetreat and multiRetreat.kind=="assault_multi_defender_result" then
         local participants=multiRetreat.result.participants
         if not participants or #participants.attacker<2 or #participants.attacker>3 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-defender participants missing") end
+        local staged=multiAdvanceProgress(panel,id)
+        if staged then
+            local progress=staged.progress
+            if not progress or not equal(staged.plan.result.participants,participants) then return fail("multi-advance participants changed") end
+            local nextId=key(id,"multi-advance-step-"..staged.next_sequence).."-proposal"
+            local pending=panel.ruleReceipts[nextId]
+            if not pending then
+                local now=positionSnapshot(panel)
+                if not now or not equal(now,staged.latest.postExpected) then return fail("multi-advance board changed") end
+            elseif pending.used or pending.kind~="assault_advance_proposal" then return fail("multi-advance proposal invalid") end
+            for _,guid in ipairs(participants.attacker) do
+                local st=panel:unitState(guid)
+                if not st or st.side~=a.side or st.in_assault~=true then return fail("multi-advance attacker changed",guid) end
+            end
+            return {ok=true,assault_id=id,round=2,stage=progress.complete and "cleanup" or "multi_advance_pending",
+                multi_unit=true,participants=copy(participants),target_hex=d.result.target_hex,
+                next_sequence=staged.next_sequence,advance_progress=progress}
+        end
         local surrender=multiRetreat.result.surrender_guid
         local removed=false
         for guid,st in pairs(multiRetreat.postExpected) do
@@ -599,7 +635,7 @@ end
 -- Actual 16.7 flinch path resolution: the owning player supplies choices
 -- only where the move core finds a tie. Every candidate edge is reviewed;
 -- no occupied destination or unverified harassment is silently accepted.
-local function positionSnapshot(panel)
+positionSnapshot=function(panel)
     local expected={}
     for guid,hex in pairs(panel.adapter.positions) do
         local st=panel:unitState(guid)
@@ -1481,6 +1517,213 @@ function M.presentMultiRetreat(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
+-- 16.9 / 16.9.2, 11.1.5: all attack stacks actually enter, then
+-- the most recent arrivals must return to their original hexes until the
+-- target hex has a legal stack. Each move has its own durable receipt.
+-- The player chooses entry order before seeing any opportunity dice.
+function M.presentMultiAdvance(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true
+        or not token(spec.evidence) or not list(spec.order) or not list(spec.zones)
+        or spec.charge_zone_clear~=true or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<0 then
+        return fail("reviewed multi-advance sequence, order and zones required")
+    end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong multi-advance player") end
+    local id=key(spec.id,spec.sequence==0 and "multi-advance-plan" or "multi-advance-step-"..spec.sequence)
+    local request={id=spec.id,sequence=spec.sequence,context_reviewed=true,evidence=spec.evidence,order=copy(spec.order),
+        zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path)}
+    local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
+    local status=M.status(api,panel,spec.id)
+    if not status.ok or status.stage~="multi_advance_pending" or not status.multi_unit then return fail("multi-advance not pending",status) end
+    local outcome=panel.ruleReceipts[roundKey(spec.id,"outcome",2)]
+    if not outcome or outcome.kind~="assault_multi_defender_result" then return fail("confirmed multi-defender outcome required") end
+    local participants=outcome.result.participants
+    local target=d.result.target_hex
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local expected=positionSnapshot(panel);if not expected then return fail("complete multi-advance board required") end
+    local staged=multiAdvanceProgress(panel,spec.id)
+    local progress,origins
+    local patches,moves,consumed={},{},{}
+    local label
+    if not staged then
+        if spec.sequence~=0 or #spec.order~=#participants.attacker or spec.momentum_die~=nil or spec.momentum_path~=nil then return fail("first confirm entry order only") end
+        local seen={};origins={}
+        for _,guid in ipairs(spec.order) do
+            local found=false;for _,wanted in ipairs(participants.attacker) do if wanted==guid then found=true end end
+            local st=expected[guid]
+            if not found or seen[guid] or not ordinary(st) or not panel.adapter.coords.adjacent(st.hex,target,panel.adapter.grid) then
+                return fail("every attacker must appear exactly once in entry order",guid)
+            end
+            seen[guid]=true;origins[guid]=st.hex
+            patches[#patches+1]={guid=guid,state="disorder"}
+        end
+        for guid,st in pairs(expected) do
+            if st.hex==target then return fail("target hex not empty before collective advance",guid) end
+        end
+        progress={entered=0,displaced={},momentum_steps=0,current=target}
+        label="确认共同推进顺序，各攻堆先陷入混乱"
+    else
+        if spec.sequence~=staged.next_sequence or not equal(spec.order,staged.plan.request.order)
+            or not equal(spec.zones,staged.plan.request.zones) then return fail("multi-advance order, zones or sequence changed") end
+        progress=staged.progress;origins=staged.plan.result.origins
+        local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("invalid multi-advance influence sources") end
+        local function influence(hex)
+            for _,z in ipairs(zones) do if z.hex==hex then return true end end
+            return false
+        end
+        local function unitsAt(hex,excluding)
+            local out={}
+            for guid,st in pairs(expected) do if st.hex==hex and not (excluding and excluding[guid]) then out[#out+1]=st end end
+            return out
+        end
+        local function verifyStack(units,hex)
+            if #units==0 then return true end
+            local first=units[1]
+            for _,st in ipairs(units) do
+                if not ordinary(st) or st.side~=a.side then return nil,"unresolved stack occupant" end
+                if st.formation~=first.formation or not equal(st.facing,first.facing) then return false,"incompatible formations or facings" end
+            end
+            local terrain=map.terrain(hex);local name=type(terrain)=="table" and terrain.terrain or terrain
+            local chart=api.title_movement.displacementStackChart(api,name,units)
+            if not chart then return nil,"missing stack chart" end
+            local checked=api.stacking.checkStack({units=units,terrain=name,chart=chart,voluntary=false,hex=hex})
+            if checked.status=="ok" then return true end
+            if checked.status=="violation" then return false,checked.reason end
+            return nil,checked.reason
+        end
+        local function move(guids,from,to,kind)
+            if not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) then return fail("multi-advance step not adjacent") end
+            local first=expected[guids[1]]
+            local ctx=api.title_movement.retreatContext(api,map,first);if not ctx.ok then return ctx end
+            for _,guid in ipairs(guids) do
+                local st=expected[guid]
+                if not ordinary(st) or st.state~="disorder" or st.hex~=from then return fail("multi-advance mover changed",guid) end
+                local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=st,from=from,to=to,voluntary=false})
+                local edge=api.move.edgeInfo(ctx.map,from,to)
+                if cost.status~="ok" or not edge or (kind~="displacement" and api.move.edgeRelation(st.facing,edge.side)~="front") then
+                    return fail("multi-advance edge or facing pending",guid)
+                end
+            end
+            local proposal=id.."-proposal"
+            local record=panel.ruleReceipts[proposal]
+            local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
+            local op=api.opportunity.check({action="leave",from=from,to=to,zones=zones,mover=mover})
+            if op.status~="ok" or op.opportunity_reactions then return fail("multi-advance cavalry reaction pending",op) end
+            if record then
+                if not equal(record.request,request) or record.guid~=guids[1] or record.result.from~=from or record.result.to~=to then
+                    return fail("multi-advance opportunity proposal conflict")
+                end
+                local res=api.reactionFlow.receipt(panel,{actionId=proposal,step=1,guid=guids[1],from=from,to=to,side=a.side},
+                    {opportunity=record.result.opportunity,morale_checks={},special={proposal_id=proposal,record=record}})
+                if not res.ok then return res end
+                if not res.resolution.allow_move then return fail("multi-advance interrupted by elimination, dedicated resolver pending",res) end
+                consumed=copy(res.ids or {})
+                expected=positionSnapshot(panel);if not expected then return fail("multi-advance post-reaction board missing") end
+                for _,guid in ipairs(guids) do
+                    local st=expected[guid]
+                    if not ordinary(st) or st.state~="disorder" or st.hex~=from then return fail("multi-advance interrupted by morale, dedicated resolver pending",guid) end
+                end
+            elseif op.opportunity_fire then
+                local side
+                for _,source in ipairs(op.fire_sources or {}) do
+                    if not token(source.side) or source.side==a.side or (side and side~=source.side) then return fail("multi-side reaction pending") end
+                    side=source.side
+                end
+                if not side then return fail("multi-advance opportunity source missing") end
+                local pending={status="pending",from=from,to=to,opportunity=op,reaction_side=side,mover_side=a.side,
+                    mover_guid=guids[1],formation=first.formation,mover_state="disorder",advance_kind=kind,zones=copy(zones)}
+                local action=panel.session.newAction({id=proposal,step="assault_advance_proposal",side=a.side,
+                    options={{id="apply",label="确认拟移动，等候机会反应"}},
+                    rule_commit={kind="assault_advance_proposal",guid=guids[1],side=a.side,request=request,result=pending,
+                        expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={log="拟多堆突击推进 "..to}})
+                local shown=panel:present(action);if not shown.ok then return shown end
+                return {ok=true,action_id=proposal,result=pending,panel=shown}
+            end
+            for _,guid in ipairs(guids) do
+                patches[#patches+1]={guid=guid,hex=to,state="disorder"}
+                moves[guid]={from=from,to=to}
+            end
+            return nil
+        end
+        if progress.entered<#spec.order then
+            if spec.momentum_die~=nil or spec.momentum_path~=nil then return fail("complete initial entries before momentum") end
+            local guid=spec.order[progress.entered+1]
+            local stop=move({guid},origins[guid],target,"entry");if stop then return stop end
+            progress.entered=progress.entered+1
+            label="落实攻堆进入原守方格"
+        else
+            local retained={}
+            for _,guid in ipairs(spec.order) do if not progress.displaced[guid] then retained[#retained+1]=guid end end
+            local units={}
+            for _,guid in ipairs(retained) do
+                local st=expected[guid];if not ordinary(st) or st.hex~=progress.current then return fail("retained attacker position changed",guid) end
+                units[#units+1]=st
+            end
+            local legal,why=verifyStack(units,progress.current)
+            if legal==nil then return fail("retained stack not verified",why) end
+            if not legal then
+                if #retained<2 or progress.momentum_steps>0 or spec.momentum_die~=nil or spec.momentum_path~=nil then return fail("stack capacity requires prior displacement",why) end
+                local guid=retained[#retained]
+                if #unitsAt(origins[guid])>0 then return fail("displacement origin occupied; dedicated resolver pending",guid) end
+                local stop=move({guid},target,origins[guid],"displacement");if stop then return stop end
+                progress.displaced[guid]=true
+                label="按最新进入顺序位移回原格"
+            elseif influence(progress.current) then
+                if spec.momentum_die~=nil and progress.momentum_die==nil then return fail("momentum not allowed inside enemy influence zone") end
+                progress.complete=true;label="进入影响区，完成推进"
+            else
+                if not progress.momentum_die then
+                    local doc=api.table("anxxx.assault_advance")
+                    if type(doc)~="table" or doc.status~="proofread" then return fail("proofread momentum chart required") end
+                    local die=spec.momentum_die
+                    if type(die)~="number" or die%1~=0 or die<1 or die>6 then return fail("momentum die required") end
+                    local spaces
+                    for _,row in ipairs(doc.rows) do
+                        local x,y=tostring(row.dice):match("^(%d)%-(%d)$");if not x then x=tostring(row.dice):match("^(%d)$");y=x end
+                        if x and die>=tonumber(x) and die<=tonumber(y) then spaces=row.result=="无推进" and 0 or tonumber(tostring(row.result):match("^推进(%d+)格$")) end
+                    end
+                    if spaces==nil then return fail("momentum table cell missing") end
+                    progress.momentum_die=die;progress.momentum_spaces=spaces
+                    if spaces==0 then progress.complete=true end
+                    label="锁定共同堆叠突击冲力骰"
+                elseif spec.momentum_die~=nil and spec.momentum_die~=progress.momentum_die then return fail("momentum die already locked")
+                elseif progress.momentum_steps>=progress.momentum_spaces then progress.complete=true;label="突击冲力完成"
+                else
+                    local retreat=outcome.result.path
+                    local nextHex=retreat and retreat.path[progress.momentum_steps+2]
+                    if not nextHex then return fail("free-direction momentum requires dedicated resolver") end
+                    if nextHex==b.hex or b.strength<=1 then return fail("momentum contact/elimination requires dedicated resolver") end
+                    local occupants=unitsAt(nextHex)
+                    if #occupants>0 then
+                        local combined=copy(units);for _,st in ipairs(occupants) do combined[#combined+1]=st end
+                        local can,reason=verifyStack(combined,nextHex)
+                        if can==nil then return fail("momentum destination unresolved",reason) end
+                        if can then return fail("momentum joining existing stack requires dedicated resolver") end
+                        progress.complete=true;label="冲力在堆叠违规前停止"
+                    else
+                        local stop=move(retained,progress.current,nextHex,"momentum");if stop then return stop end
+                        local current=expected[d.result.defender]
+                        if not current or current.strength<=1 then return fail("momentum target strength changed") end
+                        local alloc=api.casualty.allocate({event=id,cause="involuntary_move",losses=1,
+                            stack={{id=d.result.defender,kind="infantry",strength=current.strength,base=current.base,echelon=current.echelon,morale=current.morale}}})
+                        if alloc.status~="ok" or alloc.applied~=1 then return fail("momentum casualty allocation unresolved",alloc) end
+                        patches[#patches+1]={guid=d.result.defender,strength=current.strength-1}
+                        progress.momentum_steps=progress.momentum_steps+1;progress.current=nextHex
+                        if progress.momentum_steps>=progress.momentum_spaces or influence(nextHex) then progress.complete=true end
+                        label="落实共同堆叠冲力及单次守方损失"
+                    end
+                end
+            end
+        end
+    end
+    local result={status="ok",participants=copy(participants),origins=copy(origins),progress=progress}
+    local receipt={kind=spec.sequence==0 and "assault_multi_advance_plan" or "assault_multi_advance_step",
+        request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves,consumed_receipts=consumed}
+    local action=panel.session.newAction({id=id,step=receipt.kind,side=a.side,options={{id="apply",label=label}},rule_commit=receipt,
+        effects={units=patches,log=label.." "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 function M.presentCleanup(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) then return fail("assault cleanup ID required") end
     local cleaned=panel.ruleReceipts[key(spec.id,"cleanup")]
@@ -1511,7 +1754,9 @@ function M.presentCleanup(api,panel,player,spec)
                 else
                     local routed=result.routed_guids and result.routed_guids[guid]
                     local valid=ordinary(st) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0)
-                    if not valid or not bound(panel,guid,st) or st.in_assault~=true or st.side~=a.side then return fail("multi-round cleanup stack changed",guid) end
+                    local staged=multiAdvanceProgress(panel,spec.id)
+                    local positioned=staged and staged.progress.complete and panel.adapter.positions[guid]==st.hex or bound(panel,guid,st)
+                    if not valid or not positioned or st.in_assault~=true or st.side~=a.side then return fail("multi-round cleanup stack changed",guid) end
                     expected[guid]=st;patches[#patches+1]={guid=guid,in_assault=false}
                 end
             end
