@@ -593,6 +593,89 @@ return function(dice, night, policy, tts, bundle)
         return board:objectPicked(side, guid, hexOf, isFriendly)
     end
 
+    -- 双方确认后落地：快照 → 玩家层声明 → beginTitleFirePhase（同时结算由后者负责）。
+    -- opts: {id, finish_side, opts, coordination, inject, map, seenTargets, stack_evidence}
+    function api.settleFireBoard(opts)
+        opts = type(opts) == "table" and opts or {}
+        local board = api.fireBoardRuntime
+        if not board then
+            return { ok = false, reason = "fire_board_not_open" }
+        end
+        local adapter = api.adapterInstance
+        if not adapter or type(adapter.positions) ~= "table" then
+            return { ok = false, reason = "adapter_missing" }
+        end
+        local settled = board:settle()
+        if not settled.ok then
+            return settled
+        end
+        local adjacent
+        adjacent = function(a, b)
+            if not a or not b then
+                return false
+            end
+            if adapter.coords and type(adapter.coords.adjacent) == "function" then
+                return adapter.coords.adjacent(a, b, adapter.grid) == true
+            end
+            return false
+        end
+        local ctx = {
+            id = opts.id,
+            finish_side = opts.finish_side,
+            mode = opts.mode or board.mode,
+            opts = opts.opts,
+            coordination = opts.coordination,
+            inject = opts.inject,
+            map = opts.map,
+            seenTargets = opts.seenTargets,
+            resolveShooter = function(guid)
+                local hex = adapter.positions[guid]
+                if not hex then
+                    return nil
+                end
+                local st = api.panelRuntime and api.panelRuntime:unitState(guid) or nil
+                return { hex = hex, side = st and st.side or nil }
+            end,
+            resolveTarget = function(hex)
+                local stack = adapter:stackAt(hex)
+                if not stack or stack.count == 0 then
+                    return nil
+                end
+                local entry = { guid = stack.guids[1] }
+                if stack.count > 1 then
+                    entry.stack = stack.guids
+                    local evidence = opts.stack_evidence and opts.stack_evidence[hex] or nil
+                    if type(evidence) == "string" and evidence ~= "" then
+                        entry.stack_order_reviewed = true
+                        entry.stack_evidence = evidence
+                    end
+                end
+                return entry
+            end,
+            adjacent = adjacent,
+            adjacentEnemy = function(hex, side)
+                for guid, otherHex in pairs(adapter.positions) do
+                    if otherHex ~= hex and adjacent(hex, otherHex) then
+                        local st = api.panelRuntime and api.panelRuntime:unitState(guid) or nil
+                        if st and st.side and side and st.side ~= side then
+                            return true
+                        end
+                    end
+                end
+                return false
+            end,
+        }
+        local converted = api.fireBoard.toPhaseSpec(settled.payload, ctx)
+        if not converted.ok then
+            return converted
+        end
+        local begun = api.beginTitleFirePhase(converted.spec)
+        if type(begun) == "table" then
+            begun.spec = converted.spec
+        end
+        return begun
+    end
+
     function api.beginTitleFirePhase(spec)
         local prepared=api.title_fire_tables.recipeWithArtillery(api,api.panelRuntime,spec)
         if not prepared.ok then return prepared end

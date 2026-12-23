@@ -108,7 +108,7 @@ function M.toPhaseSpec(payload, ctx)
             end
             sameHexTarget[shooter.hex] = shot.target
             -- 15.5.1：有相邻敌格时不得挑远处目标（仅射击环节）
-            if mode ~= "chit" and ctx.adjacentEnemy and ctx.adjacentEnemy(shooter.hex) then
+            if mode ~= "chit" and ctx.adjacentEnemy and ctx.adjacentEnemy(shooter.hex, side) then
                 if not (ctx.adjacent and ctx.adjacent(shooter.hex, shot.target)) then
                     return fail("adjacent_target_required", { shooter = shot.shooter })
                 end
