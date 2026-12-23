@@ -730,14 +730,14 @@ print("PASS cavalry author module declaration, real forward grid path and cost, 
 local function grandFixture(id,slope,barrier)
     local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
     local startA="012.012"
-    local startB=LAB.coords.neighbor(startA,"E",grid)
+    local startB=LAB.coords.neighbor(startA,barrier=="bypass-contact" and "NW" or "E",grid)
     local dir="SE"
     local function lane(start,n)
         local hex=start
         for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
         return hex
     end
-    local enemyHex=barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
+    local enemyHex=barrier=="bypass-contact" and lane(startA,1) or barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
     local function cv(guid,hex)
         local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
         v.facing={front={"SE","NE"}};return v
@@ -758,7 +758,7 @@ local function grandFixture(id,slope,barrier)
     assert(mu.ok,mu.reason)
     cmd.phase="movement";cmd.phase_index=2
     local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
-    local ground={terrain=function(h)return {terrain=barrier and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
+    local ground={terrain=function(h)return {terrain=barrier and barrier~="bypass-contact" and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
         crossing=function(from,to)
             if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
             return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
@@ -780,6 +780,36 @@ local function grandFixture(id,slope,barrier)
     local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional exact fixed direction verified step",map=ground}
     assert(not LAB.presentGrandCavalryChargeStep("Red",tick).ok)
     tick.sequence=2;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok);tick.sequence=1
+    if barrier=="bypass-contact" then
+        -- The front rider stops in contact, following rider must choose a
+        -- different original front and maintain the actual officer range.
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.bypass={[y]="W"};tick.leader_to=startB
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.bypass={[y]="NE"}
+        local diverted=LAB.coords.neighbor(startB,"NE",grid)
+        tick.map={terrain=ground.terrain,crossing=function(from,to)
+            if from==startB and to==diverted then return {known=false} end
+            return ground.crossing(from,to)
+        end}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.map=ground
+        local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
+        assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[x]==startA and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted)
+        assert(ad.positions[y]==diverted and ad.positions[l]==startB and ad.ruleUnits[y].facing.front[1]=="SE")
+        assert(step.result.progress.bypasses[y][1].blocked_by==x and step.result.progress.remaining[y]==12-step.result.group_mp)
+        assert(p:undoLast().ok and ad.positions[y]==startB and ad.positions[l]==startA and not ad.ruleUnits[x].charge_contact)
+        local replay=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(replay.ok,replay.reason)
+        assert(labPanelClick("Blue",replay.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+        tick.sequence=2;tick.bypass=nil;tick.leader_to=nil
+        local continued=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(continued.ok,tostring(continued.reason).." / "..tostring(continued.detail))
+        assert(labPanelClick("Blue",continued.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==lane(diverted,1) and ad.ruleUnits[y].facing.front[1]=="SE")
+        print("PASS actual grand charge bypass of contact-stopped preceding member, original front, charge MP, officer range, straight continuation, undo and save")
+        return
+    end
     local first=LAB.presentGrandCavalryChargeStep("Blue",tick)
     assert(first.ok,first.reason)
     assert(first.result.group_mp>=1 and first.result.progress.remaining[x]==12-first.result.group_mp
@@ -915,6 +945,7 @@ grandFixture("grand-maximum-entering-cost",true)
 grandFixture("grand-proofread-church-block",false,true)
 grandFixture("grand-forced-general-formation",false,"forest")
 grandFixture("grand-officer-redistribution",false,"anchor-church")
+grandFixture("grand-bypass-actual-stopped-member",false,"bypass-contact")
 print("PASS grand charge enters verified Forest, pays real 7 MP for entire advancing group, forces checked general facing and ends only that part")
 print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
 print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")

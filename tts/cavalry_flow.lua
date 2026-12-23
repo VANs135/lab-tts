@@ -1689,7 +1689,8 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
         or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.zones)
         or spec.general_facing~=nil and type(spec.general_facing)~="table"
-        or spec.leader_to~=nil and not token(spec.leader_to) then return fail("reviewed grand charge step required") end
+        or spec.leader_to~=nil and not token(spec.leader_to)
+        or spec.bypass~=nil and type(spec.bypass)~="table" then return fail("reviewed grand charge step required") end
     local d,latest,n=grandLatest(panel,spec.id)
     if not d then return fail("grand charge declaration required") end
     local side=d.result.side
@@ -1697,7 +1698,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local activation=grandActivation(api,spec.command_state,d.request.activation.mu_id,side,d.request.participants,d.request.leader)
     if not equal(activation,d.request.activation) then return fail("grand charge active MU changed") end
     local id=grandKey(spec.id,"step-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),leader_to=spec.leader_to,context_reviewed=true,evidence=spec.evidence}
+    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),leader_to=spec.leader_to,bypass=copy(spec.bypass or {}),context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then return fail("grand charge step not pending",status) end
@@ -1707,6 +1708,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local anchor=d.request.leader_stack
     local leader=expected[d.request.leader]
     local moving,contacts,patches,moves,targets={}, {},{}, {},{}
+    local blockedBy,bypassUsed={},{}
     local function sameSideAdjacent(x,y)return x==y or panel.adapter.coords.adjacent(x,y,panel.adapter.grid) end
     for _,guid in ipairs(d.request.participants) do if progress.active[guid] then
         local st=expected[guid]
@@ -1726,15 +1728,17 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 elseif enemy or not grandCombatant(u) then return fail("grand charge complex target stack pending",to)
                 else enemy=other end
             end end
-            if friend then return fail("grand charge blocked by friendly stack; verified bypass pending",friend) end
-            if enemy then
+            if friend then
+                if enemy then return fail("grand charge mixed occupied hex requires resolver",to) end
+                blockedBy[guid]=friend
+            elseif enemy then
                 local target=expected[enemy]
                 if target.formation=="square" then return fail("grand charge square overrun or blocked melee must resolve",enemy) end
                 if (target.arm or target.kind)~="infantry" or target.state~="good" or target.formation~="line" and target.formation~="column" then
                     return fail("grand charge special target contact pending",enemy)
                 end
                 local eligible=false
-                for _,p in ipairs(d.result.potential_targets) do if p.rider==guid and p.target==enemy and p.hex==to then eligible=true end end
+                for _,p in ipairs(d.result.potential_targets) do if (p.rider==guid or progress.bypasses and progress.bypasses[guid]) and p.target==enemy and p.hex==to then eligible=true end end
                 if not eligible then return fail("grand charge contact beyond verified original zone",enemy) end
                 local edge=api.title_movement.chargeStep(api,map,st,st.hex,to)
                 if not edge.ok then return fail("grand charge contact edge or terrain unverified",edge) end
@@ -1754,6 +1758,57 @@ function M.presentGrandChargeStep(api,panel,player,spec)
             end
         end
     end end
+    -- 19.16.4.4: resolve direct stops first, then let a following
+    -- component go around the actual stopped member in an original front
+    -- direction. No facing change, unrelated friendly stack or jumping.
+    for _,guid in ipairs(d.request.participants) do if blockedBy[guid] then
+        local blocker=blockedBy[guid]
+        if not d.result.origins[blocker] then return fail("grand charge blocked by unrelated friendly unit",blocker) end
+        if progress.active[blocker] and not contacts[blocker] then
+            return fail("grand charge advancing friendly lane requires separate simultaneous occupancy resolver",blocker)
+        end
+        local st=expected[guid]
+        local options,uncertain={},false
+        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if dir~=d.request.direction and api.move.edgeRelation(st.facing,dir)=="front" then
+                local dest=panel.adapter.coords.neighbor(st.hex,dir,panel.adapter.grid)
+                if dest then
+                    if map.exists and not map.exists(dest) then uncertain=true
+                    else
+                        local occupied=false
+                        for other,u in pairs(expected) do
+                            if other~=d.request.leader and u.hex==dest then occupied=true end
+                        end
+                        if not occupied then
+                            local entry=api.title_movement.grandChargeEntry(api,map,st,st.hex,dest)
+                            if not entry.ok then uncertain=true
+                            elseif not entry.blocked and entry.cost<=progress.remaining[guid] then
+                                options[dir]={from=st.hex,to=dest,cost=entry.cost,general=entry.general_formation==true,
+                                    terrain=entry.terrain,bypass=dir,blocker=blocker}
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        local chosen=(spec.bypass or {})[guid]
+        if chosen~=nil then
+            if not token(chosen) or not options[chosen] then return fail("grand bypass must choose a verified free original front",guid) end
+            moving[guid]=options[chosen];bypassUsed[guid]=true
+        elseif next(options) then
+            return fail("choose verified grand charge bypass direction",options)
+        elseif uncertain then return fail("grand bypass alternate edge or terrain unverified",guid)
+        else
+            progress.active[guid]=nil;progress.stopped[guid]="no_legal_bypass"
+            progress.blocked=progress.blocked or {};progress.blocked[guid]={hex=expected[blocker].hex,blocked_by=blocker}
+        end
+    end end
+    for guid in pairs(spec.bypass or {}) do if not bypassUsed[guid] then return fail("extra grand bypass choice",guid) end end
+    local destinations={}
+    for guid,m in pairs(moving) do
+        if destinations[m.to] then return fail("grand simultaneous destination collision",m.to) end
+        destinations[m.to]=guid
+    end
     -- A synchronous advancing group pays the highest actual entering cost.
     -- A slower part unable to pay that step drops out, never gets free MP.
     local max
@@ -1841,6 +1896,10 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         elseif m then
             progress.remaining[guid]=progress.remaining[guid]-max
             moves[guid]={from=m.from,to=m.to}
+            if m.bypass then
+                progress.bypasses=progress.bypasses or {};progress.bypasses[guid]=progress.bypasses[guid] or {}
+                progress.bypasses[guid][#progress.bypasses[guid]+1]={from=m.from,to=m.to,direction=m.bypass,blocked_by=m.blocker,group_mp=max}
+            end
             local patch={guid=guid,hex=m.to}
             if m.general then
                 patch.formation="general";patch.facing=general[guid]
