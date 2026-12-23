@@ -1095,8 +1095,9 @@ confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=lineId,role="attacker"
     rolls={line={fire=true,target_guid=uy,dice=11}}}))
 confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=lineId,role="defender",context_reviewed=true,evidence="fictional disorder half",
     rolls={line={fire=true,target_guid=ux,dice=11}}}))
-local lineValues=LAB.title_fire_tables.assaultLookups(LAB,{[uy]=ad.ruleUnits[uy]})
-assert(lineValues.ok)
+local baseView={};for k,v in pairs(ad.ruleUnits[uy]) do baseView[k]=v end;baseView.state="good"
+local lineValues=LAB.title_fire_tables.assaultLookups(LAB,{[uy]=baseView})
+assert(lineValues.ok,lineValues.reason)
 local row=lineValues.values[uy].row
 local half=row.mode=="multiplier" and row.multiplier*lineValues.values[uy].firing_points/2 or lineValues.values[uy].printed_fire/2
 local lf=LAB.presentAssaultMultiExchange("Blue",{id=lineId,context_reviewed=true,evidence="fictional line joined and disordered defender",map=retreatMap})

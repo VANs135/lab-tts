@@ -1589,7 +1589,12 @@ function M.presentMultiExchange(api,panel,player,spec)
         if not r or not equal(r.expected,plan.groups and positionSnapshot(panel) or plan.states) then return fail("both unchanged multi-round fire rolls required") end
         rolls[role]=r.result
     end
-    local tables=api.title_fire_tables.assaultLookups(api,plan.states);if not tables.ok then return tables end
+    -- Title lookup resolves the base printed fire value, not a fire action.
+    -- For a disordered grouped stack obtain its good-order table row only;
+    -- the actual shooter below retains disorder so the core applies 1/2.
+    local lookupUnits=copy(plan.states)
+    if plan.groups then for _,u in pairs(lookupUnits) do if u.state=="disorder" then u.state="good" end end end
+    local tables=api.title_fire_tables.assaultLookups(api,lookupUnits);if not tables.ok then return tables end
     local map=spec.map or api.newTitleMap();if not map then return fail("multi-round map missing") end
     local values={id="proofread-multi-assault-values",rows={}}
     local shooters,targets,combat,attacks={},{},{},{}
