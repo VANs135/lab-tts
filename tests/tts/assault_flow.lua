@@ -448,7 +448,7 @@ local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
-elseif weak then x.printed_melee=2;z.printed_melee=2;y.printed_melee=16 end
+elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
 local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
 local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
 local units={[ux]=x,[uy]=y,[uz]=z}
@@ -459,7 +459,7 @@ local extraContact=LAB.coords.neighbor(targetHex,extraDir,grid)
 local extraOrigin=LAB.coords.neighbor(extraContact,extraDir,grid)
 if more then
     positions[extra]=extraOrigin;units[extra]=unit(extra,"FR",extraOrigin);units[extra].facing=more=="three" and "NE" or "SW"
-    if weak=="strong" then units[extra].printed_melee=40 elseif weak then units[extra].printed_melee=2 end
+    if weak=="strong" then units[extra].printed_melee=40 elseif weak then units[extra].printed_melee=more=="three" and 1 or 2 end
     multiObjects[extra]={position=world(extraOrigin)}
 end
 ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,
