@@ -859,6 +859,7 @@ local function defenderLoss(code,three,advance,variant)
         assert(LAB.assaultStatus(id).stage=="complete")
         for _,guid in ipairs(order) do assert(not ad.ruleUnits[guid].in_assault) end
     end
+    return objects
 end
 defenderLoss("DD2")
 defenderLoss("DR")
@@ -889,7 +890,7 @@ local function interruptedAdvance(variant)
         end
         assert(found,"actual table must contain two-loss cell");reactionKillPower=found
     end
-    defenderLoss("DS",false,false,variant)
+    local objects=defenderLoss("DS",false,false,variant)
     local id="multi-defender-DS-"..variant
     local req={id=id,sequence=0,order={ux,uz},context_reviewed=true,evidence="fictional actual interrupted advance",
         zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="infantry"}},charge_zone_clear=true,map=retreatMap}
