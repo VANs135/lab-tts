@@ -143,6 +143,23 @@ function M.status(api,panel,id)
     local d,a,b,err=declaration(panel,id)
     if not d then return err end
     local round=phaseRound(panel,id)
+    -- A confirmed two-stack attacker flinch has broken the frontal contact
+    -- geometry. Replay its frozen participants instead of rebuilding contact.
+    local multiRetreat=panel.ruleReceipts[roundKey(id,"outcome",2)]
+    if multiRetreat and multiRetreat.kind=="assault_multi_retreat" then
+        local participants=multiRetreat.result.participants
+        for guid,st in pairs(multiRetreat.postExpected or {}) do
+            if not equal(panel:unitState(guid),st) or panel.adapter.positions[guid]~=st.hex then
+                return fail("multi-retreat snapshot changed",guid)
+            end
+        end
+        if not participants or #participants.attacker~=2 or #participants.defender~=1 then return fail("multi-retreat participants missing") end
+        for _,guid in ipairs(participants.attacker) do
+            local st=panel:unitState(guid)
+            if not ordinary(st) or st.state~="disorder" or st.in_assault~=true or not bound(panel,guid,st) then return fail("multi-retreat attacker changed",guid) end
+        end
+        return {ok=true,assault_id=id,round=2,stage="cleanup",multi_unit=true,participants=copy(participants)}
+    end
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
     local reserveLatest=panel.ruleReceipts[key(id,"reserves-defender")] or panel.ruleReceipts[key(id,"reserves-attacker")]
@@ -1059,6 +1076,88 @@ function M.presentMultiBlank(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
+-- 16.7.1/10.5: two different hexes are two independent stacks.
+-- A single recorded AD result applies once to each stack; never pool losses.
+-- This slice accepts only good-order attackers, disjoint empty retreat paths.
+function M.presentMultiRetreat(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed two-stack retreat required") end
+    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local side=a.side
+    if panel:resolvePlayerSide(player,{})~=side then return fail("wrong multi-round retreat player") end
+    local id=roundKey(spec.id,"outcome",2)
+    local request={id=spec.id,round=2,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),zones=copy(spec.zones),harassment_clear=true}
+    local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
+    local plan,status,why=multiContext(api,panel,player,spec,"apply_results","attacker");if not plan then return why end
+    if status.stage~="apply_results" then return fail("multi-round result not pending",status) end
+    local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
+    local code=melee and melee.result.code
+    local spaces=type(code)=="string" and tonumber(code:match("^AD([1-9]%d*)$"))
+    if not spaces then return fail("ordinary two-stack AD required",code) end
+    local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
+    for guid in pairs(spec.choices) do
+        if guid~=plan.attacker[1] and guid~=plan.attacker[2] then return fail("unexpected retreat choice stack",guid) end
+    end
+    local enemies={}
+    for guid,st in pairs(expected) do
+        local arm=st.arm or st.kind
+        if st.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+            if type(st.strength)~="number" then return fail("enemy strength missing",guid) end
+            if st.strength>0 then enemies[#enemies+1]={id=guid,hex=st.hex,kind=arm} end
+        end
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local paths,groups,outcomes,seen={},{},{},{}
+    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    for _,guid in ipairs(plan.attacker) do
+        local st=plan.states[guid]
+        if st.state~="good" or not list(spec.choices[guid]) then return fail("good-order stack and ordered retreat choices required",guid) end
+        local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("retreat influence source invalid",guid) end
+        local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
+        local p=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=st,start=st.hex,mode="flinch",steps=spaces,
+            choices=spec.choices[guid],zones=zones,enemies=enemies,through_friendly={},distance=distance})
+        if p.status~="ok" then return fail(p.reason or "multi-retreat path unresolved",{guid=guid,path=p.path,options=p.options,detail=p}) end
+        if p.removed or p.retreated_hexes~=spaces or p.retreat_loss>=st.strength then return fail("multi-retreat special removal required",guid) end
+        for i,choice in ipairs(spec.choices[guid]) do if p.path[i+1]~=choice then return fail("retreat choice mismatch",guid) end end
+        for i=2,#p.path do
+            local hex=p.path[i]
+            if seen[hex] then return fail("retreat paths overlap",hex) end
+            for other,u in pairs(expected) do if other~=guid and u.hex==hex then return fail("retreat occupied hex requires stack resolver",hex) end end
+            seen[hex]=true
+        end
+        paths[guid]={status="ok",verified=p,path=copy(p.path),left=copy(p.departed),through_friendly={},zones=zones,
+            from=st.hex,to=p.final_hex,mover={id=guid,side=side,kind="infantry",state=st.state,formation=st.formation}}
+        local group={id="retreat-"..guid,attacker={combatUnit(guid,st,"attacker")},defender={combatUnit(d.result.defender,b,"defender")}}
+        if not group.attacker[1] or not group.defender[1] then return fail("printed combat data missing",guid) end
+        groups[guid]=group
+        outcomes[#outcomes+1]={code=code,group=group,detail=melee.result.table_result}
+    end
+    local function unsupported()return {status="missing",reason="other multi-round result requires dedicated resolver"}end
+    local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
+        plan_retreat=function(_,stack,opts)
+            if #stack~=1 or opts.mode~="flinch" then return unsupported() end
+            return copy(paths[stack[1].id])
+        end,
+        apply_retreat=function(_,stack,p)stack[1].hex=p.to;return {status="ok",moved_to=p.to}end,
+        remove_stack=unsupported,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,
+        resolve_opportunity=unsupported,commander_injury=function()return {status="ok",not_applicable=true}end})
+    local applied=resolver.applyMeleeResults({id=spec.id,round=2,state={}},outcomes)
+    if applied.status~="ok" or #applied.applied~=2 then return fail("multi-retreat rule unresolved",applied) end
+    local patches,moves={},{}
+    local verified={}
+    for _,guid in ipairs(plan.attacker) do
+        local after=groups[guid].attacker[1];local p=paths[guid];local st=plan.states[guid]
+        if after.strength~=st.strength-p.verified.retreat_loss or after.hex~=p.to or after.state~="disorder" then return fail("multi-retreat damage or position mismatch",guid) end
+        patches[#patches+1]={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+        moves[guid]={from=st.hex,to=after.hex};verified[guid]=p.verified
+    end
+    local result={status="ok",applied=applied,code=code,paths=verified,participants={attacker=copy(plan.attacker),defender=copy(plan.defender)}}
+    local action=panel.session.newAction({id=id,step="assault_multi_retreat",side=side,options={{id="apply",label="分别落实两堆畏缩"}},
+        rule_commit={kind="assault_multi_retreat",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves},
+        effects={units=patches,log="二轮两堆畏缩 "..spec.id.." "..code}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
 function M.presentCleanup(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) then return fail("assault cleanup ID required") end
     local cleaned=panel.ruleReceipts[key(spec.id,"cleanup")]
@@ -1077,10 +1176,14 @@ function M.presentCleanup(api,panel,player,spec)
     if not a.removed then expected[d.result.attacker]=a;patches[#patches+1]={guid=d.result.attacker,in_assault=false} end
     if not b.removed then expected[d.result.defender]=b;patches[#patches+1]={guid=d.result.defender,assault_target=false} end
     if status.multi_unit then
-        local plan=multiPlan(api,panel,spec.id,d,a,b)
-        if not plan then return fail("multi-round cleanup participants missing") end
-        for _,guid in ipairs(plan.attacker) do
-            if guid~=d.result.attacker then expected[guid]=plan.states[guid];patches[#patches+1]={guid=guid,in_assault=false} end
+        local participants=status.participants
+        if not participants or #participants.attacker~=2 then return fail("multi-round cleanup participants missing") end
+        for _,guid in ipairs(participants.attacker) do
+            if guid~=d.result.attacker then
+                local st=panel:unitState(guid)
+                if not ordinary(st) or not bound(panel,guid,st) or st.in_assault~=true or st.side~=a.side then return fail("multi-round cleanup stack changed",guid) end
+                expected[guid]=st;patches[#patches+1]={guid=guid,in_assault=false}
+            end
         end
     end
     local receipt={kind="assault_cleanup",request=request,result={status="ok",round=status.round},expected=expected}
