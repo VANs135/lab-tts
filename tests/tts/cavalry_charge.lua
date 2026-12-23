@@ -333,12 +333,13 @@ local function surrenderBattle(code)
     local noLoss
     for t=1,6 do for n=1,6 do
         local die=t*10+n
-        local r=LAB.fire.resolve({firepower=12,defense=8,dice=die,table=combat})
+        local r=LAB.fire.resolve({firepower=24,defense=8,dice=die,table=combat})
         if r.effects and r.effects.losses==0 then noLoss=die end
     end end
     assert(noLoss)
-    confirm("Red",LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=noLoss,
-        context_reviewed=true,evidence="fictional frontal zero-loss fire",additional_dice_shift=0,map=map}))
+    local shot=LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=noLoss,
+        context_reviewed=true,evidence="fictional frontal zero-loss fire",additional_dice_shift=0,map=map})
+    assert(shot.ok and shot.result.losses==0,shot.reason);confirm("Red",shot)
     local hit=LAB.presentCavalryMelee("Blue",{id=id,dice=code=="AS" and 11 or 66,context_reviewed=true,
         evidence="fictional verified surrender cell",target_direction="front",time_of_day="day",leader_modifier=0})
     assert(hit.ok and hit.result.code==code,hit.reason or hit.result.code)
