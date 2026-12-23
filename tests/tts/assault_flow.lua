@@ -443,6 +443,7 @@ local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
 local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
+local reactionKillPower=24
 local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
@@ -455,6 +456,7 @@ elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
 end
+if variant=="reaction-kill" then x.points=2;x.strength=2;x.base=2 end
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
 if weak and more=="three" then x.printed_fire=1;z.printed_fire=1 end
@@ -471,10 +473,11 @@ if variant=="groups" then
     positions[groupDef]=origin;units[groupDef]=unit(groupDef,"RU",origin);units[groupDef].facing="SE"
     multiObjects[groupDef]={position=world(origin)}
 end
-if variant=="reaction" then
+if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" then
     local src="multi-advance-reaction"
     local h=LAB.coords.neighbor(firstContact,"NE",grid)
     positions[src]=h;units[src]=unit(src,"RU",h);units[src].facing="SW"
+    if variant=="reaction-kill" then units[src].printed_fire=reactionKillPower end
     multiObjects[src]={position=world(h)}
 end
 local extraDir=more=="three" and "SW" or "NE"
@@ -856,6 +859,7 @@ local function defenderLoss(code,three,advance,variant)
         assert(LAB.assaultStatus(id).stage=="complete")
         for _,guid in ipairs(order) do assert(not ad.ruleUnits[guid].in_assault) end
     end
+    return objects
 end
 defenderLoss("DD2")
 defenderLoss("DR")
@@ -869,6 +873,92 @@ defenderLoss("DS",false,true,"legal")
 defenderLoss("DS",false,true,"reaction")
 defenderLoss("DS",false,true,"free")
 defenderLoss("DD2",false,true,"momentum-kill")
+local function interruptedAdvance(variant)
+    if variant=="reaction-kill" then
+        local def=LAB.shooting.fireDefense(LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense")),
+            {personnel={"infantry"},formation="general",terrain="Clear",facing="flank",row_suffix="disorder"})
+        local den=LAB.shooting.density({strength=2},LAB.title_fire_tables.density(LAB.table("anxxx.fire_roll_mods"),2))
+        local chart=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
+        local found
+        for power=8,100,2 do
+            local p0=LAB.artillery.opportunityFire({attackers={{unit="fictional",kind="infantry",base_firepower=power}},adjacent=true})
+            if p0.status=="ok" then for t=1,6 do for o=1,6 do
+                local r0=LAB.fire.resolve({firepower=p0.effective_value,defense=def.defense,column_shift=p0.column_shift,dice=t*10+o,dice_shift=den.modifier,table=chart})
+                if r0.effects and r0.effects.losses==2 then found=power end
+            end end end
+            if found then break end
+        end
+        assert(found,"actual table must contain two-loss cell");reactionKillPower=found
+    end
+    local objects=defenderLoss("DS",false,false,variant)
+    local id="multi-defender-DS-"..variant
+    local req={id=id,sequence=0,order={ux,uz},context_reviewed=true,evidence="fictional actual interrupted advance",
+        zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="infantry"}},charge_zone_clear=true,map=retreatMap}
+    confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
+    req.sequence=1
+    local proposal=LAB.presentAssaultMultiAdvance("Blue",req);assert(proposal.ok and proposal.result.status=="pending",proposal.reason);confirm("Blue",proposal)
+    local defense=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense"))
+    local densTable=LAB.title_fire_tables.density(LAB.table("anxxx.fire_roll_mods"),ad.ruleUnits[ux].strength)
+    local den=LAB.shooting.density({strength=ad.ruleUnits[ux].strength},densTable)
+    local def=LAB.shooting.fireDefense(defense,{personnel={"infantry"},formation="general",terrain="Clear",facing="flank",row_suffix="disorder"})
+    local pow=LAB.artillery.opportunityFire({attackers={{unit="multi-advance-reaction",kind="infantry",base_firepower=ad.ruleUnits["multi-advance-reaction"].printed_fire}},adjacent=true})
+    local chart=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
+    assert(def.status=="ok" and den.status=="ok" and pow.status=="ok")
+    local die
+    for t=1,6 do for o=1,6 do
+        local n=t*10+o;local result=LAB.fire.resolve({firepower=pow.effective_value,defense=def.defense,column_shift=pow.column_shift,dice=n,dice_shift=den.modifier,table=chart})
+        if result.effects and result.effects.losses==(variant=="reaction-kill" and ad.ruleUnits[ux].strength or 1) then die=n end
+    end end
+    assert(die,"actual opportunity casualty cell")
+    local shot=LAB.presentOpportunityFire("Red",{shooters={{guid="multi-advance-reaction",target_facing="flank"}},
+        dice=die,context_reviewed=true,evidence="fictional actual special opportunity hit",additional_dice_shift=0,decline_others=true,map=retreatMap})
+    assert(shot.ok,shot.reason);confirm("Red",shot)
+    if variant=="reaction-rout" then
+        assert(shot.result.remaining>0 and shot.result.morale_required)
+        local morale=LAB.presentOpportunityMorale("Blue",{dice=11,context_reviewed=true,evidence="fictional failed second disorder",modifiers={}})
+        assert(morale.ok,morale.reason);confirm("Blue",morale)
+        assert(ad.ruleUnits[ux].state=="pgd")
+        req.interruption_choices={};req.interruption_zones=req.zones;req.harassment_clear=true
+    else assert(shot.result.remaining==0 and ad.ruleUnits[ux].strength==0) end
+    assert(LAB.assaultStatus(id).stage=="multi_advance_pending")
+    req.interruption=true
+    local stop=LAB.presentAssaultMultiAdvance("Blue",req)
+    if variant=="reaction-rout" then
+        for _=1,15 do
+            if stop.ok then break end
+            assert(stop.detail and stop.detail.options and #stop.detail.options>0,stop.reason)
+            local path={}
+            for i=2,#stop.detail.path do path[#path+1]=stop.detail.path[i] end
+            local chosen
+            for _,option in ipairs(stop.detail.options) do
+                if option.next_hex~=ad.positions[uz] then chosen=option.next_hex;break end
+            end
+            assert(chosen);path[#path+1]=chosen;req.interruption_choices=path
+            stop=LAB.presentAssaultMultiAdvance("Blue",req)
+        end
+    end
+    assert(stop.ok,stop.reason);confirm("Blue",stop)
+    assert(p.ruleReceipts[shot.action_id].used)
+    if variant=="reaction-kill" then
+        assert(LAB.assaultStatus(id).stage=="surrender_removal" and ad.positions[ux]==firstContact)
+        assert(not LAB.presentElimination("Blue",ux).ok)
+        objects[ux].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",ux))
+    else
+        assert(ad.ruleUnits[ux].formation=="pgd" and ad.positions[ux]~=targetHex and ad.positions[ux]~=firstContact)
+    end
+    assert(LAB.assaultStatus(id).stage=="multi_advance_pending")
+    req.sequence=2;req.interruption=nil;req.interruption_choices=nil;req.interruption_zones=nil;req.harassment_clear=nil
+    confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
+    assert(ad.positions[uz]==targetHex)
+    req.sequence=3;req.momentum_die=4
+    confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
+end
+interruptedAdvance("reaction-rout")
+interruptedAdvance("reaction-kill")
+print("PASS actual opportunity shot causes PGD retreat or physical zero-strength removal, surviving other attacker advances")
 print("PASS staged collective actual entry, newest displacement, momentum and undo/cleanup")
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
