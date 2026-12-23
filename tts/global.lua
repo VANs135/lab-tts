@@ -419,5 +419,18 @@ return function(dice, night, policy, tts, bundle)
         return api.createPanelRuntime(opts)
     end
 
+    function api.beginFirePhase(spec)
+        return api.fireFlow.begin(api.shooting,api.panelRuntime,spec)
+    end
+    function api.resolveFireAttack(player,shot)
+        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot)
+    end
+    function api.presentFirePhase()
+        return api.fireFlow.present(api.shooting,api.panelRuntime)
+    end
+    function api.cancelFirePhase()
+        return api.fireFlow.cancel(api.panelRuntime)
+    end
+
     return api
 end

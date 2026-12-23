@@ -645,6 +645,8 @@ function M.new(opts)
     self.rolls = {}
     self.undoStack = {}
     self.pendingWriteback = nil
+    self.fireBatch = nil
+    self.fireHistory = {}
     self.current = nil
     self.result = nil
     self.lastPanel = nil
@@ -1359,6 +1361,8 @@ function M:_runWriteback(entry)
     entry.ok = true
     entry.complete = true
     entry.error = nil
+    if entry.action and entry.action.fire_phase_id and self.fireBatch
+        and self.fireBatch.id==entry.action.fire_phase_id then self.fireBatch.stage="applied" end
     if not entry.undoRecorded then
         entry.undoRecorded = true
         self.undoStack[#self.undoStack + 1] = {
@@ -1413,6 +1417,21 @@ function M:onButtonClick(playerColor, value, buttonId)
         return auth
     end
 
+    if kind=="action" and subject.fire_phase_id and not subject.decision then
+        local batch=self.fireBatch
+        if not batch or batch.id~=subject.fire_phase_id or batch.stage~="presented" then
+            return fail("fire phase panel no longer active")
+        end
+        for guid,st in pairs(batch.expected or {}) do
+            if not equalValue(st,self.units[guid]) then return fail("fire snapshot changed; cancel and redeclare",{guid=guid}) end
+            if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then
+                return fail("fire snapshot position changed",{guid=guid})
+            end
+            for other,hex in pairs(self.adapter.positions) do
+                if other~=guid and hex==st.hex then return fail("fire snapshot stack changed",{guid=guid}) end
+            end
+        end
+    end
     local rawValue = tostring(event.value or "")
     local dispatchEvent = {
         name = event.name or M.CALLBACK,
@@ -1520,6 +1539,10 @@ function M:undoLast()
         return fail("nothing to undo")
     end
     local before = entry.before or {}
+    if self.fireBatch and self.fireBatch.stage=="open" then return fail("cancel open fire phase before undo") end
+    if before.action and before.action.fire_phase_id and (not self.fireBatch or self.fireBatch.id~=before.action.fire_phase_id) then
+        return fail("fire phase history changed; cannot undo earlier phase")
+    end
     local failures = {}
     -- A panel undo must not silently undo a newer move (whose physical
     -- position and movement log it does not own). An interrupted undo may
@@ -1629,6 +1652,7 @@ function M:undoLast()
     end
     self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
     table.remove(self.undoStack)
+    if before.action and before.action.fire_phase_id and self.fireBatch then self.fireBatch.stage="presented" end
     self.result = self:_computeResult()
     if self.current then
         self:renderCurrent()
@@ -1681,6 +1705,8 @@ function M:snapshot()
         assignedColors = deepcopy(self.assignedColors),
         undoStack = sanitize(self.undoStack),
         pendingWriteback = sanitize(self.pendingWriteback),
+        fireBatch = sanitize(self.fireBatch),
+        fireHistory = sanitize(self.fireHistory),
         rosterState = self.rosterState and sanitize(deepcopy(self.rosterState)) or nil,
         adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
         panel = self.lastPanel and {
@@ -1780,6 +1806,8 @@ function M:onLoad(saved)
     self.assignedColors = deepcopy(data.assignedColors or {})
     self.undoStack = deepcopy(data.undoStack or {})
     self.pendingWriteback = deepcopy(data.pendingWriteback)
+    self.fireBatch = deepcopy(data.fireBatch)
+    self.fireHistory = deepcopy(data.fireHistory or {})
     local adapterLoaded = false
     if self.adapter and type(self.adapter.onLoad) == "function" and data.adapter then
         local adapterRes = self.adapter:onLoad(deepcopy(data.adapter))
