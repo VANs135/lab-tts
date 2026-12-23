@@ -16,7 +16,7 @@
 --   "no_title_modifier_applies"，与「未知」显式区分。
 --
 -- 构造式注入（与 core 各模块同风格）：
---   local assault = dofile("titles/moscowa/rules/assault.lua")({
+--   local assault = <assault factory>({
 --       area = <实现 crossing(from, to) 的地图视图>, modifiers = <作品参数表> })
 
 local function make(deps)

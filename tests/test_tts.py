@@ -15,29 +15,109 @@ class TtsLayerTest(unittest.TestCase):
                 self.assertNotIn(forbidden, text, str(path))
 
     def test_no_direct_tts_api_in_modules(self):
-        for name in ("session.lua", "panel.lua"):
+        for name in ("session.lua", "panel.lua", "coords.lua"):
             text = (TTS / name).read_text(encoding="utf-8").lower()
             for forbidden in ("getobjectfromguid", "broadcasttoall", "ui.", "self."):
                 self.assertNotIn(forbidden, text, name)
 
+    def test_adapter_only_touches_tts_through_runtime(self):
+        text = (TTS / "adapter.lua").read_text(encoding="utf-8")
+        self.assertIn("opts.runtime", text)
+        self.assertIn("runtime.getObject", text)
+        self.assertIn("runtime.place", text)
+        lowered = text.lower()
+        for forbidden in ("steam", "autosave", "writefile", "savefile", "filesystem", "removefile"):
+            self.assertNotIn(forbidden, lowered)
+
+    def test_assembly_only_touches_tts_through_runtime(self):
+        text = (TTS / "assembly.lua").read_text(encoding="utf-8")
+        for needle in (
+            "opts.runtime",
+            "runtime.setXml",
+            "runtime.show",
+            "runtime.hide",
+            "runtime.applyUnit",
+            "runtime.addMarker",
+            "runtime.removeMarker",
+        ):
+            self.assertIn(needle, text)
+        lowered = text.lower()
+        for forbidden in ("steam", "autosave", "writefile", "savefile", "filesystem", "removefile"):
+            self.assertNotIn(forbidden, lowered)
+
     def test_bundle_exposes_tts_modules(self):
         lua = build("moscowa")
-        self.assertIn("local session = ", lua)
-        self.assertIn("local panel = ", lua)
-        self.assertIn("local opportunity = ", lua)
-        self.assertIn("local fire = ", lua)
-        self.assertIn("local shooting = ", lua)
-        self.assertIn("local artillery = ", lua)
-        self.assertIn("LAB = compose(dice, night, policy, { session = session, panel = panel,", lua)
-        self.assertIn("opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery,", lua)
-        self.assertIn("local assault = ", lua)
-        self.assertIn("local assaultMeleeTable = ", lua)
-        self.assertIn("local moraleLevel = ", lua)
-        self.assertIn("local reformFactory = ", lua)
-        self.assertIn("morale_level = tts.moraleLevel", lua)
-        self.assertIn("assault = assault, assaultCombatFactory = assaultCombatFactory,", lua)
-        self.assertIn("assaultMeleeTable = assaultMeleeTable", lua)
+        for needle in (
+            "local session = ",
+            "local panel = ",
+            "local coords = ",
+            "local adapter = ",
+            "local assembly = ",
+            "LAB.assembly = assembly",
+            "local bindings = ",
+            "local opportunity = ",
+            "local fire = ",
+            "local shooting = ",
+            "local artillery = ",
+            "local roster = ",
+            "local pending = ",
+            "local assault = ",
+            "local bundle = {",
+            "LAB = compose(dice, night, policy, { session = session, panel = panel,",
+            "opportunity = opportunity, fire = fire, shooting = shooting, artillery = artillery,",
+            "assault = assault, assaultCombatFactory = assaultCombatFactory,",
+            "assaultMeleeTable = assaultMeleeTable",
+            "morale_level = tts.moraleLevel",
+            "local moraleLevel = ",
+            "local reformFactory = ",
+            "local title_assault = ",
+            "local scenario = ",
+            "local title_scenarios = ",
+            "title_scenarios = title_scenarios",
+            "function onLoad(saved_state)",
+            "function onSave()",
+            "function onObjectPickedUp(player_color, object)",
+            "function onObjectDropped(player_color, object)",
+            "function onClick(player_color, object, pointer)",
+            "function labPanelClick(player_color, value, id)",
+            'LAB.onGlobalEvent("labPanelClick"',
+            'LAB.onGlobalEvent("onLoad"',
+            'LAB.onGlobalEvent("onSave"',
+            'LAB.onGlobalEvent("onObjectPickedUp"',
+            'LAB.onGlobalEvent("onObjectDropped"',
+            'LAB.onGlobalEvent("onClick"',
+            "labPrev_onLoad",
+        ):
+            self.assertIn(needle, lua)
         self.assertNotIn("dofile(", lua)
+        self.assertNotIn('LAB.onGlobalEvent("onObjectDrop"', lua)
+        self.assertIn(
+            'function onSave()\n'
+            '    local result = nil\n'
+            '    if LAB and LAB.onGlobalEvent then result = LAB.onGlobalEvent("onSave") end\n'
+            '    local previous = nil\n'
+            '    if type(labPrev_onSave) == "function" then previous = labPrev_onSave() end\n'
+            '    if result ~= nil then return result end\n'
+            '    return previous\n'
+            'end',
+            lua,
+        )
+
+    def test_title_bindings_carry_map_constants_not_saves(self):
+        path = ROOT / "titles" / "moscowa" / "bindings" / "tts.lua"
+        text = path.read_text(encoding="utf-8")
+        for needle in (
+            "ox = 138.1236",
+            "oy = 12813.3178",
+            "col = 121.5",
+            "row = 105.22208655980927",
+            "radius = 70.14805770653952",
+            "half = 60.75",
+            "anchors = {}",
+        ):
+            self.assertIn(needle, text)
+        for forbidden in ("steamusercontent", "TS_AutoSave", "http://", "https://", "getObjectFromGUID"):
+            self.assertNotIn(forbidden, text)
 
 
 if __name__ == "__main__":

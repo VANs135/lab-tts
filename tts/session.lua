@@ -62,20 +62,22 @@ function M.newAction(spec)
             missing[i] = { key = item, label = item }
         end
     end
-    return {
-        id = spec.id,
-        step = spec.step,
-        side = spec.side,
-        options = options,
-        missing = missing,
-        markers = deepcopy(spec.markers or {}),
-        supplied = {},
-        decision = nil,
-        roll = nil,
-        ammo = { spent = 0, locked = false },
-        ack = false,
-        rev = 1,
-    }
+    -- Preserve optional assembly metadata (effects/writeback/objects) so the
+    -- panel runtime can apply the same plan after a save/load round trip.
+    local action = deepcopy(spec)
+    action.id = spec.id
+    action.step = spec.step
+    action.side = spec.side
+    action.options = options
+    action.missing = missing
+    action.markers = deepcopy(spec.markers or {})
+    action.supplied = {}
+    action.decision = nil
+    action.roll = nil
+    action.ammo = { spent = 0, locked = false }
+    action.ack = false
+    action.rev = 1
+    return action
 end
 
 function M.options(action)
@@ -285,23 +287,23 @@ function M.violation(spec)
         assert(nonEmpty(spec.hex), "over_stack needs a hex")
         assert(type(spec.entering) == "table" and #spec.entering > 0, "over_stack needs entering units")
     end
-    return {
-        id = spec.id,
-        side = spec.side,
-        step = spec.step,
-        kind = spec.kind,
-        limit = spec.limit,
-        requested = spec.requested,
-        difference = difference,
-        rule = spec.rule,
-        unit = spec.unit,
-        to = spec.to,
-        cost = spec.cost,
-        hex = spec.hex,
-        entering = deepcopy(spec.entering),
-        answer = nil,
-        rev = 1,
-    }
+    local v = deepcopy(spec)
+    v.id = spec.id
+    v.side = spec.side
+    v.step = spec.step
+    v.kind = spec.kind
+    v.limit = spec.limit
+    v.requested = spec.requested
+    v.difference = difference
+    v.rule = spec.rule
+    v.unit = spec.unit
+    v.to = spec.to
+    v.cost = spec.cost
+    v.hex = spec.hex
+    v.entering = deepcopy(spec.entering)
+    v.answer = nil
+    v.rev = 1
+    return v
 end
 
 function M.violationResult(v)

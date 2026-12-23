@@ -68,7 +68,7 @@ pending.spendAmmo(p, n) / pending.loseMarker(p, id) / pending.repairMarker(p, id
 pending.save(p) / pending.load(data) / pending.sameDecision(a, b)
 ```
 
-模块只处理数据，不调用 TTS 接口，不读写存档。接入层（`tts/`）负责把物件事件转成实例状态，再调用这里的函数；`dist/` 构建暂不包含本目录，等接入层确定调用点后再挂进 `manifest.json`。
+模块只处理数据，不调用 TTS 接口，不读写存档。接入层（`tts/adapter.lua`）负责把物件事件转成实例状态，再调用这里的函数；`roster.lua` 与 `pending.lua` 由 `manifest.json` 挂入构建，`tts.lua` 提供图板常量，三者分别以 `LAB.roster`、`LAB.pending` 与 `LAB.titleBindings` 暴露。
 
 ## 完整示例（虚构）
 
