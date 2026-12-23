@@ -1560,13 +1560,20 @@ function M:onButtonClick(playerColor, value, buttonId)
                 return fail("movement reaction snapshot changed")
             end
         end
-        if subject.rule_commit.kind=="fire_displacement" then
+        if subject.rule_commit.kind=="fire_displacement" or subject.rule_commit.kind=="fire_displacement_proposal"
+            or subject.rule_commit.kind=="fire_displacement_decline" then
             local record=subject.rule_commit
             local batch=self.fireBatch
             if not batch or batch.id~=record.fire_batch_id or batch.stage~="applied"
                 or not batch.moraleSettled or not batch.moraleSettled[record.event_id]
                 or (batch.displacements and batch.displacements[record.event_id] and batch.displacements[record.event_id][record.guid]) then
                 return fail("fire displacement no longer pending")
+            end
+            if record.kind=="fire_displacement_decline" and not self.ruleReceipts[record.request.proposal_id] then
+                return fail("fire displacement proposal no longer pending")
+            end
+            if record.kind=="fire_displacement" and record.result.opportunity_declined and not self.ruleReceipts[subject.id.."-decline"] then
+                return fail("fire displacement decline no longer valid")
             end
         end
         if subject.rule_commit.kind=="ammo_return" then
@@ -1713,7 +1720,7 @@ function M:undoLast()
     if before.action and before.action.fire_morale and (not self.fireBatch or self.fireBatch.id~=before.action.fire_morale_batch) then
         return fail("fire morale history changed; cannot undo earlier phase")
     end
-    if before.action and before.action.rule_commit and (before.action.rule_commit.kind=="fire_displacement" or before.action.rule_commit.kind=="ammo_wagon_retire")
+    if before.action and before.action.rule_commit and (before.action.rule_commit.kind=="fire_displacement" or before.action.rule_commit.kind=="fire_displacement_proposal" or before.action.rule_commit.kind=="fire_displacement_decline" or before.action.rule_commit.kind=="ammo_wagon_retire")
         and (not self.fireBatch or self.fireBatch.id~=before.action.rule_commit.fire_batch_id) then
         return fail("fire displacement history changed; cannot undo earlier phase")
     end

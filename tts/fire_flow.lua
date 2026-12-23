@@ -609,13 +609,17 @@ function M.displace(api,panel,player,spec)
     local request={event_id=spec.event_id,guid=spec.guid,to=spec.to,context_reviewed=true,evidence=spec.evidence,
         zones=copy(spec.zones),charge_zone_clear=true}
     local previous=panel.ruleReceipts[id]
+    local proposal=panel.ruleReceipts[id.."-proposal"]
+    local decline=panel.ruleReceipts[id.."-decline"]
+    if proposal and not equal(proposal.request,request) then return fail("displacement_proposal_conflict") end
     if previous then
         if not equal(previous.request,request) then return fail("displacement_request_conflict") end
         return {ok=true,duplicate=true,action_id=id,result=copy(previous.result)}
     end
     if panel.current and panel.result and panel.result.kind~="done" then
-        if panel.current.id==id and panel.current.rule_commit and equal(panel.current.rule_commit.request,request) then
-            return {ok=true,duplicate=true,action_id=id,result=copy(panel.current.rule_commit.result)}
+        local active=panel.current.action
+        if active and (active.id==id or active.id==id.."-proposal") and active.rule_commit and equal(active.rule_commit.request,request) then
+            return {ok=true,duplicate=true,action_id=active.id,result=copy(active.rule_commit.result)}
         end
         return fail("other_panel_choice_pending")
     end
@@ -674,10 +678,40 @@ function M.displace(api,panel,player,spec)
     for guid,st in pairs(expected) do if st.hex==to then return fail("displacement_occupied_hex_requires_new_stack_resolver",guid) end end
     local check=api.opportunity.check({mover={id=spec.guid,side=u.side,kind="infantry",state=u.state,formation=u.formation},
         action="leave",from=origin,to=to,zones=zones})
-    if check.status~="ok" or check.opportunity_fire or check.opportunity_reactions then
-        return fail("displacement_opportunity_resolution_pending",check)
-    end
+    if check.status~="ok" then return fail("displacement_opportunity_resolution_pending",check) end
     local result={status="ok",from=origin,to=to,step=planned,opportunity=check}
+    local triggered=check.opportunity_fire or check.opportunity_reactions
+    if proposal and (not equal(proposal.result.opportunity,check) or not equal(proposal.expected,expected)
+        or not equal(proposal.position_snapshot,panel.adapter.positions)) then return fail("displacement_opportunity_snapshot_changed") end
+    if triggered then
+        if not proposal then
+            if spec.propose_opportunity~=true then return fail("displacement_opportunity_resolution_pending",check) end
+            local side
+            for _,sources in ipairs({check.fire_sources or {},check.reaction_sources or {}}) do
+                for _,source in ipairs(sources) do
+                    if not nonempty(source.side) or source.side==u.side or (side and source.side~=side) then
+                        return fail("multi_side_displacement_opportunity_requires_resolver")
+                    end
+                    side=source.side
+                end
+            end
+            if not side then return fail("displacement_opportunity_sources_missing") end
+            local pending={status="pending",from=origin,to=to,step=planned,opportunity=check,reaction_side=side}
+            local action=panel.session.newAction({id=id.."-proposal",step="fire_displacement_proposal",side=u.side,
+                options={{id="apply",label="确认拟位移至 "..to.."，等待敌方机会反应"}},
+                rule_commit={kind="fire_displacement_proposal",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,
+                    request=request,result=pending,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+                effects={log="拟位移 "..spec.guid.." 至 "..to.."，等待敌方反应"}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            return {ok=true,action_id=id.."-proposal",result=copy(pending),panel=shown}
+        end
+        if not decline or decline.kind~="fire_displacement_decline" or decline.request.proposal_id~=id.."-proposal"
+            or not equal(decline.expected,expected) or not equal(decline.position_snapshot,panel.adapter.positions)
+            or not equal(decline.result.opportunity,check) then
+            return fail("displacement_opportunity_resolution_pending",check)
+        end
+        result.opportunity_declined=true
+    elseif proposal then return fail("displacement_opportunity_snapshot_changed") end
     local receipt={kind="fire_displacement",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,request=request,
         result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves={[spec.guid]={from=origin,to=to}}}
@@ -686,6 +720,46 @@ function M.displace(api,panel,player,spec)
         effects={units={{guid=spec.guid,hex=to}},log="混合士气位移 "..spec.guid.." → "..to}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- Only the actually affected opposing player may explicitly decline all
+-- sources of a proposed special displacement. No dice/casualties are invented.
+function M.declineDisplacement(api,panel,player,spec)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" or type(spec)~="table" or not nonempty(spec.event_id)
+        or not nonempty(spec.guid) or spec.decline~=true or not nonempty(spec.evidence) then
+        return fail("explicit_displacement_reaction_decline_required")
+    end
+    local proposalId,proposal
+    for id,record in pairs(panel.ruleReceipts) do
+        if record.kind=="fire_displacement_proposal" and record.fire_batch_id==batch.id
+            and record.event_id==spec.event_id and record.guid==spec.guid then
+            if proposal then return fail("duplicate_displacement_proposal") end
+            proposalId,proposal=id,record
+        end
+    end
+    if not proposal or panel:resolvePlayerSide(player,{})~=proposal.result.reaction_side then
+        return fail("wrong_or_unmapped_displacement_reaction_player")
+    end
+    local id=proposalId:gsub("%-proposal$","-decline")
+    local request={proposal_id=proposalId,decline=true,evidence=spec.evidence}
+    local existing=panel.ruleReceipts[id]
+    if existing then
+        if not equal(existing.request,request) then return fail("displacement_decline_conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(existing.result)}
+    end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if not equal(proposal.position_snapshot,panel.adapter.positions) then return fail("displacement_proposal_position_changed") end
+    for guid,expected in pairs(proposal.expected) do
+        if not equal(panel:unitState(guid),expected) then return fail("displacement_proposal_state_changed",guid) end
+    end
+    local result={status="ok",declined=true,opportunity=copy(proposal.result.opportunity),from=proposal.result.from,to=proposal.result.to}
+    local action=panel.session.newAction({id=id,step="fire_displacement_decline",side=proposal.result.reaction_side,
+        options={{id="apply",label="明确放弃本次位移触发的所有机会反应"}},
+        rule_commit={kind="fire_displacement_decline",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,
+            request=request,result=result,expected=copy(proposal.expected),position_snapshot=copy(proposal.position_snapshot)},
+        effects={log="敌方放弃拟位移至 "..proposal.result.to.." 的机会反应"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 -- 18.14.1: only a caisson whose last shot was actually expended (not a
