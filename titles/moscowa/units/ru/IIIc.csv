@@ -1,0 +1,10 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
+IIIc,mos-RU-52816debc3c2,RU,骑兵,西伯利亚龙骑兵团,,11,12,,33,25,,,,,,,,,,,,,,,"近战值：33
+士气值：25",2,IIIc,10/Si,
+IIIc,mos-RU-7d08cd474739,RU,骑兵,伊尔库茨克龙骑兵团,,11,12,,33,25,,,,,,,,,,,,,,,"近战值：33
+士气值：25",2,IIIc,10/Ir,
+IIIc,mos-RU-f0a9744dc7b5,RU,炮兵,第 7 骑炮连,,3,8,,6,16,,18,12,7,8,,,,,,,,,,"近距：18     最大射程：8
+中距：12     士气值：16
+远距：7       近战值：6",2,IIIc,7,
+IIIc,mos-RU-1c0db3104ff1,RU,将领,克赖茨【军长】,,0,15,,,,,,,,,,,,4,,4,,,,"骑兵近战修正：4
+士气检定修正：4",2,IIIc,,

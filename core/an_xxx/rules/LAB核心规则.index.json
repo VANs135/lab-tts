@@ -1,0 +1,2612 @@
+[
+ {
+  "number": "1.0",
+  "title": "引言",
+  "page": 5,
+  "level": 2,
+  "parent": "1",
+  "chars": 380,
+  "translated": true
+ },
+ {
+  "number": "2.0",
+  "title": "规则问题",
+  "page": 5,
+  "level": 2,
+  "parent": "2",
+  "chars": 248,
+  "translated": true
+ },
+ {
+  "number": "3.0",
+  "title": "游戏组件",
+  "page": 5,
+  "level": 2,
+  "parent": "3",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "3.1",
+  "title": "专属图表",
+  "page": 5,
+  "level": 2,
+  "parent": "3",
+  "chars": 46,
+  "translated": true
+ },
+ {
+  "number": "3.2",
+  "title": "棋子板",
+  "page": 5,
+  "level": 2,
+  "parent": "3",
+  "chars": 156,
+  "translated": true
+ },
+ {
+  "number": "3.3",
+  "title": "编制展示板",
+  "page": 5,
+  "level": 2,
+  "parent": "3",
+  "chars": 126,
+  "translated": true
+ },
+ {
+  "number": "3.4",
+  "title": "地图",
+  "page": 5,
+  "level": 2,
+  "parent": "3",
+  "chars": 49,
+  "translated": true
+ },
+ {
+  "number": "3.5",
+  "title": "时间记录轨",
+  "page": 5,
+  "level": 2,
+  "parent": "3",
+  "chars": 225,
+  "translated": true
+ },
+ {
+  "number": "3.6",
+  "title": "突击近战表／火力战表",
+  "page": 6,
+  "level": 2,
+  "parent": "3",
+  "chars": 68,
+  "translated": true
+ },
+ {
+  "number": "3.7",
+  "title": "专规",
+  "page": 6,
+  "level": 2,
+  "parent": "3",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "4.0",
+  "title": "游戏尺度",
+  "page": 6,
+  "level": 2,
+  "parent": "4",
+  "chars": 134,
+  "translated": true
+ },
+ {
+  "number": "5.0",
+  "title": "棋子",
+  "page": 6,
+  "level": 2,
+  "parent": "5",
+  "chars": 57,
+  "translated": true
+ },
+ {
+  "number": "5.1",
+  "title": "战斗单位",
+  "page": 6,
+  "level": 2,
+  "parent": "5",
+  "chars": 1129,
+  "translated": true
+ },
+ {
+  "number": "5.1.6",
+  "title": "弹药车",
+  "page": 6,
+  "level": 3,
+  "parent": "5.1",
+  "chars": 493,
+  "translated": true
+ },
+ {
+  "number": "5.2",
+  "title": "将领",
+  "page": 7,
+  "level": 2,
+  "parent": "5",
+  "chars": 634,
+  "translated": true
+ },
+ {
+  "number": "5.3",
+  "title": "信息标记",
+  "page": 7,
+  "level": 2,
+  "parent": "5",
+  "chars": 546,
+  "translated": true
+ },
+ {
+  "number": "5.3.4",
+  "title": "方阵（en Carré）阵型：步兵",
+  "page": 7,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 311,
+  "translated": true
+ },
+ {
+  "number": "5.3.7",
+  "title": "突击标记",
+  "page": 7,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 261,
+  "translated": true
+ },
+ {
+  "number": "5.3.10",
+  "title": "军激活标记",
+  "page": 8,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 239,
+  "translated": true
+ },
+ {
+  "number": "6.0",
+  "title": "骰子与图表",
+  "page": 8,
+  "level": 2,
+  "parent": "6",
+  "chars": 178,
+  "translated": true
+ },
+ {
+  "number": "6.1",
+  "title": "骰点修正",
+  "page": 8,
+  "level": 2,
+  "parent": "6",
+  "chars": 256,
+  "translated": true
+ },
+ {
+  "number": "7.0",
+  "title": "游戏流程",
+  "page": 8,
+  "level": 2,
+  "parent": "7",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "7.1",
+  "title": "指挥阶段",
+  "page": 8,
+  "level": 2,
+  "parent": "7",
+  "chars": 187,
+  "translated": true
+ },
+ {
+  "number": "7.1.2",
+  "title": "指挥线判定环节",
+  "page": 8,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 261,
+  "translated": true
+ },
+ {
+  "number": "7.1.3",
+  "title": "机动单位（MU）创建环节",
+  "page": 8,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 146,
+  "translated": true
+ },
+ {
+  "number": "7.1.3.1",
+  "title": "轻骑兵主动",
+  "page": 8,
+  "level": 4,
+  "parent": "7.1.3",
+  "chars": 40,
+  "translated": true
+ },
+ {
+  "number": "7.1.4",
+  "title": "行动签",
+  "page": 8,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 54,
+  "translated": true
+ },
+ {
+  "number": "7.2",
+  "title": "机动阶段",
+  "page": 8,
+  "level": 2,
+  "parent": "7",
+  "chars": 250,
+  "translated": true
+ },
+ {
+  "number": "7.2.2.1",
+  "title": "骑兵冲锋子阶段",
+  "page": 9,
+  "level": 4,
+  "parent": "7.2.2",
+  "chars": 166,
+  "translated": true
+ },
+ {
+  "number": "7.2.2.2",
+  "title": "冲锋近战子阶段",
+  "page": 9,
+  "level": 4,
+  "parent": "7.2.2",
+  "chars": 128,
+  "translated": true
+ },
+ {
+  "number": "7.3",
+  "title": "火力战阶段",
+  "page": 9,
+  "level": 2,
+  "parent": "7",
+  "chars": 180,
+  "translated": true
+ },
+ {
+  "number": "7.4",
+  "title": "突击阶段",
+  "page": 9,
+  "level": 2,
+  "parent": "7",
+  "chars": 97,
+  "translated": true
+ },
+ {
+  "number": "7.5",
+  "title": "重整阶段",
+  "page": 9,
+  "level": 2,
+  "parent": "7",
+  "chars": 103,
+  "translated": true
+ },
+ {
+  "number": "7.5.3",
+  "title": "士气等级判定",
+  "page": 9,
+  "level": 3,
+  "parent": "7.5",
+  "chars": 32,
+  "translated": true
+ },
+ {
+  "number": "7.5.4",
+  "title": "骑兵备战度恢复",
+  "page": 9,
+  "level": 3,
+  "parent": "7.5",
+  "chars": 168,
+  "translated": true
+ },
+ {
+  "number": "7.5.8",
+  "title": "移除弹药车残骸",
+  "page": 9,
+  "level": 3,
+  "parent": "7.5",
+  "chars": 70,
+  "translated": true
+ },
+ {
+  "number": "7.5.9",
+  "title": "行政行军完成",
+  "page": 9,
+  "level": 3,
+  "parent": "7.5",
+  "chars": 61,
+  "translated": true
+ },
+ {
+  "number": "7.5.10",
+  "title": "收尾整理",
+  "page": 9,
+  "level": 3,
+  "parent": "7.5",
+  "chars": 70,
+  "translated": true
+ },
+ {
+  "number": "7.6",
+  "title": "回合结算阶段",
+  "page": 9,
+  "level": 2,
+  "parent": "7",
+  "chars": 73,
+  "translated": true
+ },
+ {
+  "number": "8.0",
+  "title": "指挥",
+  "page": 9,
+  "level": 2,
+  "parent": "8",
+  "chars": 168,
+  "translated": true
+ },
+ {
+  "number": "8.1",
+  "title": "将领",
+  "page": 9,
+  "level": 2,
+  "parent": "8",
+  "chars": 1410,
+  "translated": true
+ },
+ {
+  "number": "8.2",
+  "title": "将领伤亡",
+  "page": 10,
+  "level": 2,
+  "parent": "8",
+  "chars": 359,
+  "translated": true
+ },
+ {
+  "number": "8.2.3",
+  "title": "伤势恢复",
+  "page": 10,
+  "level": 3,
+  "parent": "8.2",
+  "chars": 842,
+  "translated": true
+ },
+ {
+  "number": "8.2.6.2",
+  "title": "军解散",
+  "page": 10,
+  "level": 4,
+  "parent": "8.2.6",
+  "chars": 132,
+  "translated": true
+ },
+ {
+  "number": "8.2.6.3",
+  "title": "重建指挥",
+  "page": 10,
+  "level": 4,
+  "parent": "8.2.6",
+  "chars": 188,
+  "translated": true
+ },
+ {
+  "number": "8.3",
+  "title": "指挥阶段",
+  "page": 10,
+  "level": 2,
+  "parent": "8",
+  "chars": 1212,
+  "translated": true
+ },
+ {
+  "number": "8.4",
+  "title": "机动单位（MU）",
+  "page": 11,
+  "level": 2,
+  "parent": "8",
+  "chars": 655,
+  "translated": true
+ },
+ {
+  "number": "8.4.1.1",
+  "title": "团队游戏——可选",
+  "page": 11,
+  "level": 4,
+  "parent": "8.4.1",
+  "chars": 2998,
+  "translated": true
+ },
+ {
+  "number": "8.5",
+  "title": "轻骑兵主动 MU",
+  "page": 12,
+  "level": 2,
+  "parent": "8",
+  "chars": 100,
+  "translated": true
+ },
+ {
+  "number": "8.5.1.1",
+  "title": "主动检定程序",
+  "page": 12,
+  "level": 4,
+  "parent": "8.5.1",
+  "chars": 171,
+  "translated": true
+ },
+ {
+  "number": "8.5.1.2",
+  "title": "轻骑兵将领的指挥范围",
+  "page": 12,
+  "level": 4,
+  "parent": "8.5.1",
+  "chars": 287,
+  "translated": true
+ },
+ {
+  "number": "8.5.1.3",
+  "title": "限制",
+  "page": 13,
+  "level": 4,
+  "parent": "8.5.1",
+  "chars": 308,
+  "translated": true
+ },
+ {
+  "number": "8.6",
+  "title": "行军纵队 MU",
+  "page": 13,
+  "level": 2,
+  "parent": "8",
+  "chars": 553,
+  "translated": true
+ },
+ {
+  "number": "8.7",
+  "title": "行政行军 MU",
+  "page": 13,
+  "level": 2,
+  "parent": "8",
+  "chars": 727,
+  "translated": true
+ },
+ {
+  "number": "8.7.3",
+  "title": "限制",
+  "page": 13,
+  "level": 3,
+  "parent": "8.7",
+  "chars": 185,
+  "translated": true
+ },
+ {
+  "number": "8.8",
+  "title": "静止状态 MU",
+  "page": 13,
+  "level": 2,
+  "parent": "8",
+  "chars": 430,
+  "translated": true
+ },
+ {
+  "number": "8.9",
+  "title": "行动签",
+  "page": 13,
+  "level": 2,
+  "parent": "8",
+  "chars": 548,
+  "translated": true
+ },
+ {
+  "number": "8.9.2.1",
+  "title": "限制",
+  "page": 14,
+  "level": 4,
+  "parent": "8.9.2",
+  "chars": 620,
+  "translated": true
+ },
+ {
+  "number": "8.10",
+  "title": "增援",
+  "page": 14,
+  "level": 2,
+  "parent": "8",
+  "chars": 575,
+  "translated": true
+ },
+ {
+  "number": "8.10.5",
+  "title": "行军纵队 MU（8.6）",
+  "page": 14,
+  "level": 3,
+  "parent": "8.10",
+  "chars": 274,
+  "translated": true
+ },
+ {
+  "number": "9.0",
+  "title": "朝向",
+  "page": 14,
+  "level": 2,
+  "parent": "9",
+  "chars": 328,
+  "translated": true
+ },
+ {
+  "number": "9.1",
+  "title": "通则",
+  "page": 15,
+  "level": 2,
+  "parent": "9",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "9.2",
+  "title": "改变朝向",
+  "page": 15,
+  "level": 2,
+  "parent": "9",
+  "chars": 665,
+  "translated": true
+ },
+ {
+  "number": "9.2.2",
+  "title": "向后转",
+  "page": 15,
+  "level": 3,
+  "parent": "9.2",
+  "chars": 60,
+  "translated": true
+ },
+ {
+  "number": "9.3",
+  "title": "朝向",
+  "page": 15,
+  "level": 2,
+  "parent": "9",
+  "chars": 128,
+  "translated": true
+ },
+ {
+  "number": "10.0",
+  "title": "ZONES OF INFLUENCE",
+  "page": 15,
+  "level": 2,
+  "parent": "10",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "10.1",
+  "title": "通则",
+  "page": 15,
+  "level": 2,
+  "parent": "10",
+  "chars": 402,
+  "translated": true
+ },
+ {
+  "number": "10.1.3",
+  "title": "机会反应",
+  "page": 16,
+  "level": 3,
+  "parent": "10.1",
+  "chars": 399,
+  "translated": true
+ },
+ {
+  "number": "10.1.3.1",
+  "title": "与友军单位合并时的机会反应",
+  "page": 16,
+  "level": 4,
+  "parent": "10.1.3",
+  "chars": 598,
+  "translated": true
+ },
+ {
+  "number": "10.1.4",
+  "title": "突击前撤退/冲锋前撤退",
+  "page": 16,
+  "level": 3,
+  "parent": "10.1",
+  "chars": 69,
+  "translated": true
+ },
+ {
+  "number": "10.2",
+  "title": "步兵与徒步炮兵",
+  "page": 16,
+  "level": 2,
+  "parent": "10",
+  "chars": 498,
+  "translated": true
+ },
+ {
+  "number": "10.3",
+  "title": "骑兵与挂车状态的骑乘炮兵",
+  "page": 16,
+  "level": 2,
+  "parent": "10",
+  "chars": 456,
+  "translated": true
+ },
+ {
+  "number": "10.4",
+  "title": "在影响区域内变换阵型",
+  "page": 16,
+  "level": 2,
+  "parent": "10",
+  "chars": 87,
+  "translated": true
+ },
+ {
+  "number": "10.5",
+  "title": "穿过影响区域撤退",
+  "page": 17,
+  "level": 2,
+  "parent": "10",
+  "chars": 188,
+  "translated": true
+ },
+ {
+  "number": "11.0",
+  "title": "堆叠",
+  "page": 17,
+  "level": 2,
+  "parent": "11",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "11.1",
+  "title": "通则",
+  "page": 17,
+  "level": 2,
+  "parent": "11",
+  "chars": 195,
+  "translated": true
+ },
+ {
+  "number": "11.1.1.1",
+  "title": "炮兵与步兵堆叠",
+  "page": 17,
+  "level": 4,
+  "parent": "11.1.1",
+  "chars": 858,
+  "translated": true
+ },
+ {
+  "number": "11.1.2.1",
+  "title": "多格阵型",
+  "page": 17,
+  "level": 4,
+  "parent": "11.1.2",
+  "chars": 990,
+  "translated": true
+ },
+ {
+  "number": "11.1.5.1",
+  "title": "机会反应",
+  "page": 17,
+  "level": 4,
+  "parent": "11.1.5",
+  "chars": 11,
+  "translated": true
+ },
+ {
+  "number": "11.1.6",
+  "title": "最低堆叠上限",
+  "page": 17,
+  "level": 3,
+  "parent": "11.1",
+  "chars": 91,
+  "translated": true
+ },
+ {
+  "number": "11.2",
+  "title": "堆叠顺序",
+  "page": 18,
+  "level": 2,
+  "parent": "11",
+  "chars": 364,
+  "translated": true
+ },
+ {
+  "number": "11.3",
+  "title": "建制隶属与堆叠",
+  "page": 18,
+  "level": 2,
+  "parent": "11",
+  "chars": 169,
+  "translated": true
+ },
+ {
+  "number": "12.0",
+  "title": "战术编制",
+  "page": 18,
+  "level": 2,
+  "parent": "12",
+  "chars": 30,
+  "translated": true
+ },
+ {
+  "number": "12.1",
+  "title": "呈现形式",
+  "page": 18,
+  "level": 2,
+  "parent": "12",
+  "chars": 464,
+  "translated": true
+ },
+ {
+  "number": "12.1.3",
+  "title": "机会反应",
+  "page": 18,
+  "level": 3,
+  "parent": "12.1",
+  "chars": 182,
+  "translated": true
+ },
+ {
+  "number": "12.2",
+  "title": "阵型",
+  "page": 18,
+  "level": 2,
+  "parent": "12",
+  "chars": 391,
+  "translated": true
+ },
+ {
+  "number": "12.2.2",
+  "title": "非自愿阵型",
+  "page": 18,
+  "level": 3,
+  "parent": "12.2",
+  "chars": 530,
+  "translated": true
+ },
+ {
+  "number": "12.3",
+  "title": "多格阵型",
+  "page": 19,
+  "level": 2,
+  "parent": "12",
+  "chars": 403,
+  "translated": true
+ },
+ {
+  "number": "12.3.1.1",
+  "title": "从多格阵型转入通用阵型",
+  "page": 19,
+  "level": 4,
+  "parent": "12.3.1",
+  "chars": 119,
+  "translated": true
+ },
+ {
+  "number": "12.3.2",
+  "title": "展开为多格阵型",
+  "page": 19,
+  "level": 3,
+  "parent": "12.3",
+  "chars": 461,
+  "translated": true
+ },
+ {
+  "number": "12.3.4",
+  "title": "延伸/收拢横队",
+  "page": 19,
+  "level": 3,
+  "parent": "12.3",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "12.3.4.1",
+  "title": "步兵",
+  "page": 19,
+  "level": 4,
+  "parent": "12.3.4",
+  "chars": 463,
+  "translated": true
+ },
+ {
+  "number": "12.3.6",
+  "title": "变换阵型",
+  "page": 19,
+  "level": 3,
+  "parent": "12.3",
+  "chars": 476,
+  "translated": true
+ },
+ {
+  "number": "12.3.7",
+  "title": "按连四分之一转",
+  "page": 19,
+  "level": 3,
+  "parent": "12.3",
+  "chars": 216,
+  "translated": true
+ },
+ {
+  "number": "12.4",
+  "title": "步兵纵队",
+  "page": 20,
+  "level": 2,
+  "parent": "12",
+  "chars": 31,
+  "translated": true
+ },
+ {
+  "number": "12.4.1",
+  "title": "朝向",
+  "page": 20,
+  "level": 3,
+  "parent": "12.4",
+  "chars": 243,
+  "translated": true
+ },
+ {
+  "number": "12.5",
+  "title": "骑兵连纵队",
+  "page": 20,
+  "level": 2,
+  "parent": "12",
+  "chars": 1104,
+  "translated": true
+ },
+ {
+  "number": "12.5.4.4",
+  "title": "多个方向",
+  "page": 20,
+  "level": 4,
+  "parent": "12.5.4",
+  "chars": 224,
+  "translated": true
+ },
+ {
+  "number": "12.6",
+  "title": "横队",
+  "page": 21,
+  "level": 2,
+  "parent": "12",
+  "chars": 627,
+  "translated": true
+ },
+ {
+  "number": "12.6.4.1",
+  "title": "老近卫军步兵",
+  "page": 21,
+  "level": 4,
+  "parent": "12.6.4",
+  "chars": 251,
+  "translated": true
+ },
+ {
+  "number": "12.6.4.3",
+  "title": "按连四分之一转",
+  "page": 21,
+  "level": 4,
+  "parent": "12.6.4",
+  "chars": 1157,
+  "translated": true
+ },
+ {
+  "number": "12.7",
+  "title": "通用阵型",
+  "page": 22,
+  "level": 2,
+  "parent": "12",
+  "chars": 221,
+  "translated": true
+ },
+ {
+  "number": "12.7.1",
+  "title": "朝向",
+  "page": 22,
+  "level": 3,
+  "parent": "12.7",
+  "chars": 802,
+  "translated": true
+ },
+ {
+  "number": "12.8",
+  "title": "行军队列",
+  "page": 22,
+  "level": 2,
+  "parent": "12",
+  "chars": 113,
+  "translated": true
+ },
+ {
+  "number": "12.8.1",
+  "title": "朝向",
+  "page": 22,
+  "level": 3,
+  "parent": "12.8",
+  "chars": 657,
+  "translated": true
+ },
+ {
+  "number": "12.8.5",
+  "title": "士气",
+  "page": 22,
+  "level": 3,
+  "parent": "12.8",
+  "chars": 114,
+  "translated": true
+ },
+ {
+  "number": "12.9",
+  "title": "方阵（en Carré）",
+  "page": 22,
+  "level": 2,
+  "parent": "12",
+  "chars": 206,
+  "translated": true
+ },
+ {
+  "number": "12.9.1",
+  "title": "朝向",
+  "page": 23,
+  "level": 3,
+  "parent": "12.9",
+  "chars": 137,
+  "translated": true
+ },
+ {
+  "number": "12.9.3",
+  "title": "最小堆叠限制",
+  "page": 23,
+  "level": 3,
+  "parent": "12.9",
+  "chars": 115,
+  "translated": true
+ },
+ {
+  "number": "12.9.4",
+  "title": "加入方阵",
+  "page": 23,
+  "level": 3,
+  "parent": "12.9",
+  "chars": 152,
+  "translated": true
+ },
+ {
+  "number": "12.9.4.1",
+  "title": "机会反应",
+  "page": 23,
+  "level": 4,
+  "parent": "12.9.4",
+  "chars": 80,
+  "translated": true
+ },
+ {
+  "number": "12.9.4.2",
+  "title": "炮兵单位如何加入方阵",
+  "page": 23,
+  "level": 4,
+  "parent": "12.9.4",
+  "chars": 1131,
+  "translated": true
+ },
+ {
+  "number": "12.9.7.1",
+  "title": "同方阵进行近战的骑兵",
+  "page": 23,
+  "level": 4,
+  "parent": "12.9.7",
+  "chars": 22,
+  "translated": true
+ },
+ {
+  "number": "12.9.7.2",
+  "title": "突击方阵的步兵",
+  "page": 23,
+  "level": 4,
+  "parent": "12.9.7",
+  "chars": 183,
+  "translated": true
+ },
+ {
+  "number": "12.10",
+  "title": "散兵阵型（Tirailleur）",
+  "page": 23,
+  "level": 2,
+  "parent": "12",
+  "chars": 325,
+  "translated": true
+ },
+ {
+  "number": "12.10.1",
+  "title": "朝向",
+  "page": 24,
+  "level": 3,
+  "parent": "12.10",
+  "chars": 18,
+  "translated": true
+ },
+ {
+  "number": "12.10.2",
+  "title": "步兵散兵",
+  "page": 24,
+  "level": 3,
+  "parent": "12.10",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "12.10.3",
+  "title": "两格中的步兵散兵",
+  "page": 24,
+  "level": 3,
+  "parent": "12.10",
+  "chars": 2551,
+  "translated": true
+ },
+ {
+  "number": "12.10.10",
+  "title": "步兵散兵与突击",
+  "page": 25,
+  "level": 3,
+  "parent": "12.10",
+  "chars": 26,
+  "translated": true
+ },
+ {
+  "number": "12.10.10.1",
+  "title": "处于散兵阵型的步兵近战",
+  "page": 25,
+  "level": 4,
+  "parent": "12.10.10",
+  "chars": 31,
+  "translated": true
+ },
+ {
+  "number": "12.10.11",
+  "title": "步兵散兵与冲锋",
+  "page": 25,
+  "level": 3,
+  "parent": "12.10",
+  "chars": 329,
+  "translated": true
+ },
+ {
+  "number": "12.11",
+  "title": "混乱（Désordre）",
+  "page": 25,
+  "level": 2,
+  "parent": "12",
+  "chars": 450,
+  "translated": true
+ },
+ {
+  "number": "12.11.4",
+  "title": "士气",
+  "page": 25,
+  "level": 3,
+  "parent": "12.11",
+  "chars": 42,
+  "translated": true
+ },
+ {
+  "number": "12.11.4.1",
+  "title": "脱离混乱",
+  "page": 25,
+  "level": 4,
+  "parent": "12.11.4",
+  "chars": 182,
+  "translated": true
+ },
+ {
+  "number": "12.12",
+  "title": "严重混乱（PGD）",
+  "page": 25,
+  "level": 2,
+  "parent": "12",
+  "chars": 134,
+  "translated": true
+ },
+ {
+  "number": "12.12.1",
+  "title": "朝向",
+  "page": 25,
+  "level": 3,
+  "parent": "12.12",
+  "chars": 411,
+  "translated": true
+ },
+ {
+  "number": "13.0",
+  "title": "移动",
+  "page": 26,
+  "level": 2,
+  "parent": "13",
+  "chars": 181,
+  "translated": true
+ },
+ {
+  "number": "13.1",
+  "title": "通则",
+  "page": 26,
+  "level": 2,
+  "parent": "13",
+  "chars": 1001,
+  "translated": true
+ },
+ {
+  "number": "12.13.3",
+  "title": "堆叠",
+  "page": 26,
+  "level": 3,
+  "parent": "12.13",
+  "chars": 1283,
+  "translated": true
+ },
+ {
+  "number": "13.1.6",
+  "title": "朝向",
+  "page": 27,
+  "level": 3,
+  "parent": "13.1",
+  "chars": 529,
+  "translated": true
+ },
+ {
+  "number": "13.2",
+  "title": "非自愿移动",
+  "page": 27,
+  "level": 2,
+  "parent": "13",
+  "chars": 373,
+  "translated": true
+ },
+ {
+  "number": "13.2.2",
+  "title": "撤退路径",
+  "page": 27,
+  "level": 3,
+  "parent": "13.2",
+  "chars": 221,
+  "translated": true
+ },
+ {
+  "number": "13.2.5",
+  "title": "重整阶段中的非自愿移动",
+  "page": 27,
+  "level": 3,
+  "parent": "13.2",
+  "chars": 446,
+  "translated": true
+ },
+ {
+  "number": "13.3",
+  "title": "强行军",
+  "page": 27,
+  "level": 2,
+  "parent": "13",
+  "chars": 142,
+  "translated": true
+ },
+ {
+  "number": "13.3.1",
+  "title": "哪些单位可实施强行军",
+  "page": 27,
+  "level": 3,
+  "parent": "13.3",
+  "chars": 618,
+  "translated": true
+ },
+ {
+  "number": "14.0",
+  "title": "视线（LOS）",
+  "page": 28,
+  "level": 2,
+  "parent": "14",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "14.1",
+  "title": "通则",
+  "page": 28,
+  "level": 2,
+  "parent": "14",
+  "chars": 587,
+  "translated": true
+ },
+ {
+  "number": "14.2",
+  "title": "高地（海拔）",
+  "page": 28,
+  "level": 2,
+  "parent": "14",
+  "chars": 881,
+  "translated": true
+ },
+ {
+  "number": "15.0",
+  "title": "射击（Feu）",
+  "page": 29,
+  "level": 2,
+  "parent": "15",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "15.1",
+  "title": "通则",
+  "page": 29,
+  "level": 2,
+  "parent": "15",
+  "chars": 137,
+  "translated": true
+ },
+ {
+  "number": "15.2",
+  "title": "火力防御",
+  "page": 29,
+  "level": 2,
+  "parent": "15",
+  "chars": 210,
+  "translated": true
+ },
+ {
+  "number": "15.3",
+  "title": "火力值",
+  "page": 29,
+  "level": 2,
+  "parent": "15",
+  "chars": 465,
+  "translated": true
+ },
+ {
+  "number": "15.3.1",
+  "title": "首发射击——可选",
+  "page": 29,
+  "level": 3,
+  "parent": "15.3",
+  "chars": 148,
+  "translated": true
+ },
+ {
+  "number": "15.4",
+  "title": "执行火力战",
+  "page": 29,
+  "level": 2,
+  "parent": "15",
+  "chars": 726,
+  "translated": true
+ },
+ {
+  "number": "15.5",
+  "title": "火力战（Combat à Feu）",
+  "page": 29,
+  "level": 2,
+  "parent": "15",
+  "chars": 518,
+  "translated": true
+ },
+ {
+  "number": "15.5.3",
+  "title": "多格射击单位",
+  "page": 29,
+  "level": 3,
+  "parent": "15.5",
+  "chars": 155,
+  "translated": true
+ },
+ {
+  "number": "15.5.5",
+  "title": "炮兵弹药要求",
+  "page": 30,
+  "level": 3,
+  "parent": "15.5",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "15.6",
+  "title": "机会射击（Feu de Chance）",
+  "page": 30,
+  "level": 2,
+  "parent": "15",
+  "chars": 301,
+  "translated": true
+ },
+ {
+  "number": "15.6.3",
+  "title": "骑兵散兵",
+  "page": 30,
+  "level": 3,
+  "parent": "15.6",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "15.6.4",
+  "title": "对冲锋骑兵的机会射击",
+  "page": 30,
+  "level": 3,
+  "parent": "15.6",
+  "chars": 125,
+  "translated": true
+ },
+ {
+  "number": "15.7",
+  "title": "密集目标（目标密度）",
+  "page": 30,
+  "level": 2,
+  "parent": "15",
+  "chars": 535,
+  "translated": true
+ },
+ {
+  "number": "16.0",
+  "title": "突击",
+  "page": 30,
+  "level": 2,
+  "parent": "16",
+  "chars": 140,
+  "translated": true
+ },
+ {
+  "number": "16.1",
+  "title": "通则",
+  "page": 30,
+  "level": 2,
+  "parent": "16",
+  "chars": 3716,
+  "translated": true
+ },
+ {
+  "number": "16.2",
+  "title": "突击限制",
+  "page": 32,
+  "level": 2,
+  "parent": "16",
+  "chars": 128,
+  "translated": true
+ },
+ {
+  "number": "16.2.2.1",
+  "title": "加入突击堆叠：额外的友方步兵",
+  "page": 32,
+  "level": 4,
+  "parent": "16.2.2",
+  "chars": 77,
+  "translated": true
+ },
+ {
+  "number": "16.2.2.2",
+  "title": "加入目标堆叠",
+  "page": 32,
+  "level": 4,
+  "parent": "16.2.2",
+  "chars": 161,
+  "translated": true
+ },
+ {
+  "number": "16.2.3",
+  "title": "混战",
+  "page": 32,
+  "level": 3,
+  "parent": "16.2",
+  "chars": 917,
+  "translated": true
+ },
+ {
+  "number": "16.2.7",
+  "title": "多格突击",
+  "page": 32,
+  "level": 3,
+  "parent": "16.2",
+  "chars": 57,
+  "translated": true
+ },
+ {
+  "number": "16.2.7.1",
+  "title": "在多格横队中突击",
+  "page": 32,
+  "level": 4,
+  "parent": "16.2.7",
+  "chars": 806,
+  "translated": true
+ },
+ {
+  "number": "16.2.7.4",
+  "title": "突击多格单位：一个单位突击一个多格单位",
+  "page": 33,
+  "level": 4,
+  "parent": "16.2.7",
+  "chars": 310,
+  "translated": true
+ },
+ {
+  "number": "16.3",
+  "title": "突击前撤退",
+  "page": 33,
+  "level": 2,
+  "parent": "16",
+  "chars": 1209,
+  "translated": true
+ },
+ {
+  "number": "16.3.4.1",
+  "title": "力竭",
+  "page": 33,
+  "level": 4,
+  "parent": "16.3.4",
+  "chars": 262,
+  "translated": true
+ },
+ {
+  "number": "16.3.6",
+  "title": "机会反应",
+  "page": 33,
+  "level": 3,
+  "parent": "16.3",
+  "chars": 118,
+  "translated": true
+ },
+ {
+  "number": "16.3.7",
+  "title": "在单位进行突击前撤退之后推进：步兵",
+  "page": 33,
+  "level": 3,
+  "parent": "16.3",
+  "chars": 1150,
+  "translated": true
+ },
+ {
+  "number": "16.4",
+  "title": "接近掷骰",
+  "page": 34,
+  "level": 2,
+  "parent": "16",
+  "chars": 138,
+  "translated": true
+ },
+ {
+  "number": "16.5.4",
+  "title": "特殊建筑",
+  "page": 34,
+  "level": 3,
+  "parent": "16.5",
+  "chars": 932,
+  "translated": true
+ },
+ {
+  "number": "16.5",
+  "title": "抵抗掷骰",
+  "page": 34,
+  "level": 2,
+  "parent": "16",
+  "chars": 435,
+  "translated": true
+ },
+ {
+  "number": "16.7",
+  "title": "突击后撤退",
+  "page": 35,
+  "level": 2,
+  "parent": "16",
+  "chars": 20,
+  "translated": true
+ },
+ {
+  "number": "16.7.1",
+  "title": "畏缩",
+  "page": 35,
+  "level": 3,
+  "parent": "16.7",
+  "chars": 284,
+  "translated": true
+ },
+ {
+  "number": "16.7.4",
+  "title": "畏缩与溃退视为非自愿移动",
+  "page": 35,
+  "level": 3,
+  "parent": "16.7",
+  "chars": 103,
+  "translated": true
+ },
+ {
+  "number": "16.8",
+  "title": "预备队投入",
+  "page": 35,
+  "level": 2,
+  "parent": "16",
+  "chars": 65,
+  "translated": true
+ },
+ {
+  "number": "16.8.1",
+  "title": "投入区（Commitment Zone）",
+  "page": 35,
+  "level": 3,
+  "parent": "16.8",
+  "chars": 1246,
+  "translated": true
+ },
+ {
+  "number": "16.9",
+  "title": "突击后推进",
+  "page": 35,
+  "level": 2,
+  "parent": "16",
+  "chars": 298,
+  "translated": true
+ },
+ {
+  "number": "16.9.2",
+  "title": "多个推进堆叠",
+  "page": 36,
+  "level": 3,
+  "parent": "16.9",
+  "chars": 76,
+  "translated": true
+ },
+ {
+  "number": "16.9.2.1",
+  "title": "不同阵型",
+  "page": 36,
+  "level": 4,
+  "parent": "16.9.2",
+  "chars": 575,
+  "translated": true
+ },
+ {
+  "number": "16.9.4",
+  "title": "机会反应",
+  "page": 36,
+  "level": 3,
+  "parent": "16.9",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "16.10",
+  "title": "法国老近卫军步兵冲锋",
+  "page": 36,
+  "level": 2,
+  "parent": "16",
+  "chars": 188,
+  "translated": true
+ },
+ {
+  "number": "16.10.1",
+  "title": "程序",
+  "page": 36,
+  "level": 3,
+  "parent": "16.10",
+  "chars": 453,
+  "translated": true
+ },
+ {
+  "number": "17.0",
+  "title": "损失",
+  "page": 36,
+  "level": 2,
+  "parent": "17",
+  "chars": 211,
+  "translated": true
+ },
+ {
+  "number": "17.1",
+  "title": "损失与堆叠",
+  "page": 36,
+  "level": 2,
+  "parent": "17",
+  "chars": 457,
+  "translated": true
+ },
+ {
+  "number": "17.1.5",
+  "title": "最低堆叠要求",
+  "page": 36,
+  "level": 3,
+  "parent": "17.1",
+  "chars": 107,
+  "translated": true
+ },
+ {
+  "number": "17.1.6",
+  "title": "收拢行列",
+  "page": 36,
+  "level": 3,
+  "parent": "17.1",
+  "chars": 108,
+  "translated": true
+ },
+ {
+  "number": "17.2",
+  "title": "损失及其对战斗单位的影响",
+  "page": 36,
+  "level": 2,
+  "parent": "17",
+  "chars": 88,
+  "translated": true
+ },
+ {
+  "number": "17.2.2",
+  "title": "骑兵",
+  "page": 37,
+  "level": 3,
+  "parent": "17.2",
+  "chars": 116,
+  "translated": true
+ },
+ {
+  "number": "17.2.3",
+  "title": "炮兵",
+  "page": 37,
+  "level": 3,
+  "parent": "17.2",
+  "chars": 182,
+  "translated": true
+ },
+ {
+  "number": "17.3",
+  "title": "Losses and Their Effect on Morale",
+  "page": 37,
+  "level": 2,
+  "parent": "17",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "17.3.1",
+  "title": "士气检定",
+  "page": 37,
+  "level": 3,
+  "parent": "17.3",
+  "chars": 87,
+  "translated": true
+ },
+ {
+  "number": "18.0",
+  "title": "炮兵",
+  "page": 37,
+  "level": 2,
+  "parent": "18",
+  "chars": 243,
+  "translated": true
+ },
+ {
+  "number": "17.3.4",
+  "title": "重大损失",
+  "page": 37,
+  "level": 3,
+  "parent": "17.3",
+  "chars": 71,
+  "translated": true
+ },
+ {
+  "number": "18.2",
+  "title": "炮兵阵型",
+  "page": 37,
+  "level": 2,
+  "parent": "18",
+  "chars": 362,
+  "translated": true
+ },
+ {
+  "number": "17.4",
+  "title": "受伤的雄鹰——法国老近卫军步兵",
+  "page": 37,
+  "level": 2,
+  "parent": "17",
+  "chars": 430,
+  "translated": true
+ },
+ {
+  "number": "18.3",
+  "title": "炮兵机动",
+  "page": 37,
+  "level": 2,
+  "parent": "18",
+  "chars": 519,
+  "translated": true
+ },
+ {
+  "number": "18.4",
+  "title": "炮兵与士气",
+  "page": 38,
+  "level": 2,
+  "parent": "18",
+  "chars": 69,
+  "translated": true
+ },
+ {
+  "number": "18.5",
+  "title": "炮兵射击",
+  "page": 38,
+  "level": 2,
+  "parent": "18",
+  "chars": 514,
+  "translated": true
+ },
+ {
+  "number": "18.5.2",
+  "title": "炮兵与步兵堆叠时的射击",
+  "page": 38,
+  "level": 3,
+  "parent": "18.5",
+  "chars": 468,
+  "translated": true
+ },
+ {
+  "number": "18.6",
+  "title": "Counter-battery Fire",
+  "page": 38,
+  "level": 2,
+  "parent": "18",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "18.6.1",
+  "title": "弹药箱或弹药车爆炸",
+  "page": 38,
+  "level": 3,
+  "parent": "18.6",
+  "chars": 600,
+  "translated": true
+ },
+ {
+  "number": "18.7",
+  "title": "射程",
+  "page": 38,
+  "level": 2,
+  "parent": "18",
+  "chars": 172,
+  "translated": true
+ },
+ {
+  "number": "18.8",
+  "title": "抵近射击（Mitraille）",
+  "page": 38,
+  "level": 2,
+  "parent": "18",
+  "chars": 156,
+  "translated": true
+ },
+ {
+  "number": "18.8.2",
+  "title": "防御射击",
+  "page": 39,
+  "level": 3,
+  "parent": "18.8",
+  "chars": 39,
+  "translated": true
+ },
+ {
+  "number": "18.9",
+  "title": "跳弹",
+  "page": 39,
+  "level": 2,
+  "parent": "18",
+  "chars": 24,
+  "translated": true
+ },
+ {
+  "number": "18.9.1",
+  "title": "弹道路径",
+  "page": 39,
+  "level": 3,
+  "parent": "18.9",
+  "chars": 524,
+  "translated": true
+ },
+ {
+  "number": "18.9.6",
+  "title": "跳弹与弹药消耗",
+  "page": 39,
+  "level": 3,
+  "parent": "18.9",
+  "chars": 487,
+  "translated": true
+ },
+ {
+  "number": "18.10",
+  "title": "炮兵与突击或冲锋",
+  "page": 39,
+  "level": 2,
+  "parent": "18",
+  "chars": 654,
+  "translated": true
+ },
+ {
+  "number": "18.11",
+  "title": "被消灭的炮连",
+  "page": 40,
+  "level": 2,
+  "parent": "18",
+  "chars": 329,
+  "translated": true
+ },
+ {
+  "number": "18.12",
+  "title": "毁炮",
+  "page": 40,
+  "level": 2,
+  "parent": "18",
+  "chars": 82,
+  "translated": true
+ },
+ {
+  "number": "18.13",
+  "title": "志愿炮手",
+  "page": 40,
+  "level": 2,
+  "parent": "18",
+  "chars": 248,
+  "translated": true
+ },
+ {
+  "number": "18.14",
+  "title": "炮兵弹药",
+  "page": 40,
+  "level": 2,
+  "parent": "18",
+  "chars": 572,
+  "translated": true
+ },
+ {
+  "number": "18.14.1.2",
+  "title": "阵型",
+  "page": 40,
+  "level": 4,
+  "parent": "18.14.1",
+  "chars": 1093,
+  "translated": true
+ },
+ {
+  "number": "18.14.3",
+  "title": "再补给",
+  "page": 40,
+  "level": 3,
+  "parent": "18.14",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "18.14.3.1",
+  "title": "固有弹药的再补给",
+  "page": 40,
+  "level": 4,
+  "parent": "18.14.3",
+  "chars": 361,
+  "translated": true
+ },
+ {
+  "number": "18.15",
+  "title": "榴弹炮攻击",
+  "page": 41,
+  "level": 2,
+  "parent": "18",
+  "chars": 498,
+  "translated": true
+ },
+ {
+  "number": "18.15.2.1",
+  "title": "榴弹炮分队的限制",
+  "page": 41,
+  "level": 4,
+  "parent": "18.15.2",
+  "chars": 308,
+  "translated": true
+ },
+ {
+  "number": "18.15.4",
+  "title": "弹药",
+  "page": 41,
+  "level": 3,
+  "parent": "18.15",
+  "chars": 269,
+  "translated": true
+ },
+ {
+  "number": "19.0",
+  "title": "骑兵",
+  "page": 41,
+  "level": 2,
+  "parent": "19",
+  "chars": 34,
+  "translated": true
+ },
+ {
+  "number": "19.1",
+  "title": "骑兵冲锋通则",
+  "page": 41,
+  "level": 2,
+  "parent": "19",
+  "chars": 4188,
+  "translated": true
+ },
+ {
+  "number": "19.1.3",
+  "title": "骑兵冲锋对骑兵近战流程",
+  "page": 43,
+  "level": 3,
+  "parent": "19.1",
+  "chars": 93,
+  "translated": true
+ },
+ {
+  "number": "19.1.4",
+  "title": "骑兵冲锋对 PGD 近战流程",
+  "page": 43,
+  "level": 3,
+  "parent": "19.1",
+  "chars": 155,
+  "translated": true
+ },
+ {
+  "number": "19.2",
+  "title": "骑兵冲锋（Charge à Cheval）",
+  "page": 43,
+  "level": 2,
+  "parent": "19",
+  "chars": 561,
+  "translated": true
+ },
+ {
+  "number": "19.2.2.2",
+  "title": "冲锋期间延伸／收拢横队",
+  "page": 44,
+  "level": 4,
+  "parent": "19.2.2",
+  "chars": 1135,
+  "translated": true
+ },
+ {
+  "number": "19.2.8",
+  "title": "多格横队骑兵的冲锋",
+  "page": 44,
+  "level": 3,
+  "parent": "19.2",
+  "chars": 1757,
+  "translated": true
+ },
+ {
+  "number": "19.3",
+  "title": "敌方对冲锋的反应",
+  "page": 45,
+  "level": 2,
+  "parent": "19",
+  "chars": 667,
+  "translated": true
+ },
+ {
+  "number": "19.4",
+  "title": "步兵的冲锋前撤退",
+  "page": 45,
+  "level": 2,
+  "parent": "19",
+  "chars": 362,
+  "translated": true
+ },
+ {
+  "number": "19.4.3",
+  "title": "限制",
+  "page": 45,
+  "level": 3,
+  "parent": "19.4",
+  "chars": 329,
+  "translated": true
+ },
+ {
+  "number": "19.4.4",
+  "title": "占据两格的步兵散兵",
+  "page": 45,
+  "level": 3,
+  "parent": "19.4",
+  "chars": 213,
+  "translated": true
+ },
+ {
+  "number": "19.5",
+  "title": "骑兵的冲锋前撤退",
+  "page": 46,
+  "level": 2,
+  "parent": "19",
+  "chars": 436,
+  "translated": true
+ },
+ {
+  "number": "19.5.2.1",
+  "title": "撤退路径限制",
+  "page": 46,
+  "level": 4,
+  "parent": "19.5.2",
+  "chars": 408,
+  "translated": true
+ },
+ {
+  "number": "19.5.3.1",
+  "title": "限制",
+  "page": 46,
+  "level": 4,
+  "parent": "19.5.3",
+  "chars": 390,
+  "translated": true
+ },
+ {
+  "number": "19.5.4",
+  "title": "机会反应",
+  "page": 46,
+  "level": 3,
+  "parent": "19.5",
+  "chars": 165,
+  "translated": true
+ },
+ {
+  "number": "19.6",
+  "title": "对骑兵冲锋的抵抗掷骰",
+  "page": 46,
+  "level": 2,
+  "parent": "19",
+  "chars": 371,
+  "translated": true
+ },
+ {
+  "number": "19.6.3",
+  "title": "稳住，弟兄们！",
+  "page": 46,
+  "level": 3,
+  "parent": "19.6",
+  "chars": 64,
+  "translated": true
+ },
+ {
+  "number": "19.7",
+  "title": "组成方阵",
+  "page": 46,
+  "level": 2,
+  "parent": "19",
+  "chars": 554,
+  "translated": true
+ },
+ {
+  "number": "19.7.2",
+  "title": "组成重整方阵",
+  "page": 47,
+  "level": 3,
+  "parent": "19.7",
+  "chars": 268,
+  "translated": true
+ },
+ {
+  "number": "19.7.4",
+  "title": "骑越方阵中的敌军单位（12.9.5）",
+  "page": 47,
+  "level": 3,
+  "parent": "19.7",
+  "chars": 484,
+  "translated": true
+ },
+ {
+  "number": "19.8",
+  "title": "骑兵召回",
+  "page": 47,
+  "level": 2,
+  "parent": "19",
+  "chars": 452,
+  "translated": true
+ },
+ {
+  "number": "19.9",
+  "title": "骑兵近战",
+  "page": 47,
+  "level": 2,
+  "parent": "19",
+  "chars": 803,
+  "translated": true
+ },
+ {
+  "number": "19.10",
+  "title": "骑兵在冲锋／近战后的推进",
+  "page": 48,
+  "level": 2,
+  "parent": "19",
+  "chars": 248,
+  "translated": true
+ },
+ {
+  "number": "19.10.2",
+  "title": "机会反应",
+  "page": 48,
+  "level": 3,
+  "parent": "19.10",
+  "chars": 11,
+  "translated": true
+ },
+ {
+  "number": "19.11",
+  "title": "追击",
+  "page": 48,
+  "level": 2,
+  "parent": "19",
+  "chars": 516,
+  "translated": true
+ },
+ {
+  "number": "19.11.2",
+  "title": "限制：",
+  "page": 48,
+  "level": 3,
+  "parent": "19.11",
+  "chars": 305,
+  "translated": true
+ },
+ {
+  "number": "19.11.5",
+  "title": "机会反应",
+  "page": 48,
+  "level": 3,
+  "parent": "19.11",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "19.12",
+  "title": "骑兵重新集结",
+  "page": 48,
+  "level": 2,
+  "parent": "19",
+  "chars": 110,
+  "translated": true
+ },
+ {
+  "number": "19.13",
+  "title": "冲锋完成",
+  "page": 48,
+  "level": 2,
+  "parent": "19",
+  "chars": 117,
+  "translated": true
+ },
+ {
+  "number": "19.14",
+  "title": "骑兵近战修正",
+  "page": 48,
+  "level": 2,
+  "parent": "19",
+  "chars": 204,
+  "translated": true
+ },
+ {
+  "number": "19.14.2",
+  "title": "多格横队阵型",
+  "page": 48,
+  "level": 3,
+  "parent": "19.14",
+  "chars": 64,
+  "translated": true
+ },
+ {
+  "number": "19.14.3",
+  "title": "长矛骑兵",
+  "page": 48,
+  "level": 3,
+  "parent": "19.14",
+  "chars": 743,
+  "translated": true
+ },
+ {
+  "number": "19.14.4.1",
+  "title": "短冲锋",
+  "page": 49,
+  "level": 4,
+  "parent": "19.14.4",
+  "chars": 306,
+  "translated": true
+ },
+ {
+  "number": "19.14.4.3",
+  "title": "机会冲锋",
+  "page": 49,
+  "level": 4,
+  "parent": "19.14.4",
+  "chars": 140,
+  "translated": true
+ },
+ {
+  "number": "19.14.7",
+  "title": "在突击或冲锋前抵抗的骑兵",
+  "page": 49,
+  "level": 3,
+  "parent": "19.14",
+  "chars": 54,
+  "translated": true
+ },
+ {
+  "number": "19.15",
+  "title": "就绪、疲劳与力竭的骑兵",
+  "page": 49,
+  "level": 2,
+  "parent": "19",
+  "chars": 284,
+  "translated": true
+ },
+ {
+  "number": "19.15.1.3",
+  "title": "反应移动或撤退所致的力竭",
+  "page": 49,
+  "level": 4,
+  "parent": "19.15.1",
+  "chars": 52,
+  "translated": true
+ },
+ {
+  "number": "19.15.2",
+  "title": "保持备战度／中队攻击",
+  "page": 49,
+  "level": 3,
+  "parent": "19.15",
+  "chars": 226,
+  "translated": true
+ },
+ {
+  "number": "19.15.3",
+  "title": "恢复备战度",
+  "page": 49,
+  "level": 3,
+  "parent": "19.15",
+  "chars": 131,
+  "translated": true
+ },
+ {
+  "number": "19.15.3.1",
+  "title": "恢复一级备战度的条件：",
+  "page": 49,
+  "level": 4,
+  "parent": "19.15.3",
+  "chars": 176,
+  "translated": true
+ },
+ {
+  "number": "19.15.4",
+  "title": "疲劳的骑兵",
+  "page": 49,
+  "level": 3,
+  "parent": "19.15",
+  "chars": 205,
+  "translated": true
+ },
+ {
+  "number": "19.15.5",
+  "title": "力竭的骑兵",
+  "page": 49,
+  "level": 3,
+  "parent": "19.15",
+  "chars": 180,
+  "translated": true
+ },
+ {
+  "number": "19.16",
+  "title": "大冲锋",
+  "page": 49,
+  "level": 2,
+  "parent": "19",
+  "chars": 221,
+  "translated": true
+ },
+ {
+  "number": "19.16.1.1",
+  "title": "MU",
+  "page": 50,
+  "level": 4,
+  "parent": "19.16.1",
+  "chars": 42,
+  "translated": true
+ },
+ {
+  "number": "19.16.1.2",
+  "title": "阵型",
+  "page": 50,
+  "level": 4,
+  "parent": "19.16.1",
+  "chars": 383,
+  "translated": true
+ },
+ {
+  "number": "19.16.4.2",
+  "title": "必须冲锋全部移动力",
+  "page": 50,
+  "level": 4,
+  "parent": "19.16.4",
+  "chars": 43,
+  "translated": true
+ },
+ {
+  "number": "19.16.4.3",
+  "title": "方阵",
+  "page": 50,
+  "level": 4,
+  "parent": "19.16.4",
+  "chars": 49,
+  "translated": true
+ },
+ {
+  "number": "19.16.4.4",
+  "title": "大冲锋的一部分受阻时",
+  "page": 50,
+  "level": 4,
+  "parent": "19.16.4",
+  "chars": 148,
+  "translated": true
+ },
+ {
+  "number": "19.16.5",
+  "title": "面对大冲锋结成方阵",
+  "page": 50,
+  "level": 3,
+  "parent": "19.16",
+  "chars": 31,
+  "translated": true
+ },
+ {
+  "number": "19.16.6",
+  "title": "碾过处于方阵的敌方单位",
+  "page": 50,
+  "level": 3,
+  "parent": "19.16",
+  "chars": 49,
+  "translated": true
+ },
+ {
+  "number": "19.16.6.1",
+  "title": "受阻",
+  "page": 50,
+  "level": 4,
+  "parent": "19.16.6",
+  "chars": 172,
+  "translated": true
+ },
+ {
+  "number": "19.16.7",
+  "title": "反应冲锋",
+  "page": 50,
+  "level": 3,
+  "parent": "19.16",
+  "chars": 133,
+  "translated": true
+ },
+ {
+  "number": "19.16.10",
+  "title": "面对大冲锋的抵抗掷骰",
+  "page": 50,
+  "level": 3,
+  "parent": "19.16",
+  "chars": 190,
+  "translated": true
+ },
+ {
+  "number": "19.16.13",
+  "title": "骑兵重新集结",
+  "page": 50,
+  "level": 3,
+  "parent": "19.16",
+  "chars": 36,
+  "translated": true
+ },
+ {
+  "number": "19.17",
+  "title": "反应冲锋",
+  "page": 50,
+  "level": 2,
+  "parent": "19",
+  "chars": 1084,
+  "translated": true
+ },
+ {
+  "number": "19.17.3",
+  "title": "限制：",
+  "page": 51,
+  "level": 3,
+  "parent": "19.17",
+  "chars": 427,
+  "translated": true
+ },
+ {
+  "number": "19.18",
+  "title": "机会冲锋",
+  "page": 51,
+  "level": 2,
+  "parent": "19",
+  "chars": 296,
+  "translated": true
+ },
+ {
+  "number": "19.18.2",
+  "title": "机会冲锋区",
+  "page": 51,
+  "level": 3,
+  "parent": "19.18",
+  "chars": 623,
+  "translated": true
+ },
+ {
+  "number": "19.18.5",
+  "title": "限制：",
+  "page": 51,
+  "level": 3,
+  "parent": "19.18",
+  "chars": 298,
+  "translated": true
+ },
+ {
+  "number": "19.18.6",
+  "title": "特殊情况：",
+  "page": 52,
+  "level": 3,
+  "parent": "19.18",
+  "chars": 235,
+  "translated": true
+ },
+ {
+  "number": "19.18.7",
+  "title": "机会冲锋与阵型变更",
+  "page": 52,
+  "level": 3,
+  "parent": "19.18",
+  "chars": 145,
+  "translated": true
+ },
+ {
+  "number": "19.19",
+  "title": "反应移动",
+  "page": 52,
+  "level": 2,
+  "parent": "19",
+  "chars": 234,
+  "translated": true
+ },
+ {
+  "number": "19.19.2",
+  "title": "限制：",
+  "page": 52,
+  "level": 3,
+  "parent": "19.19",
+  "chars": 187,
+  "translated": true
+ },
+ {
+  "number": "20.0",
+  "title": "士气",
+  "page": 52,
+  "level": 2,
+  "parent": "20",
+  "chars": 386,
+  "translated": true
+ },
+ {
+  "number": "20.1",
+  "title": "士气检定",
+  "page": 52,
+  "level": 2,
+  "parent": "20",
+  "chars": 397,
+  "translated": true
+ },
+ {
+  "number": "20.1.3",
+  "title": "「各自逃命！」：士气检定掷出自然 11 时总是失败",
+  "page": 52,
+  "level": 3,
+  "parent": "20.1",
+  "chars": 77,
+  "translated": true
+ },
+ {
+  "number": "20.1.4",
+  "title": "士气检定失败",
+  "page": 52,
+  "level": 3,
+  "parent": "20.1",
+  "chars": 149,
+  "translated": true
+ },
+ {
+  "number": "20.1.6",
+  "title": "单一事件导致多次士气检定",
+  "page": 52,
+  "level": 3,
+  "parent": "20.1",
+  "chars": 221,
+  "translated": true
+ },
+ {
+  "number": "20.2",
+  "title": "良好秩序的恢复",
+  "page": 53,
+  "level": 2,
+  "parent": "20",
+  "chars": 252,
+  "translated": true
+ },
+ {
+  "number": "20.2.3",
+  "title": "混合结果",
+  "page": 53,
+  "level": 3,
+  "parent": "20.2",
+  "chars": 272,
+  "translated": true
+ },
+ {
+  "number": "20.3",
+  "title": "士气等级",
+  "page": 53,
+  "level": 2,
+  "parent": "20",
+  "chars": 488,
+  "translated": true
+ },
+ {
+  "number": "20.3.2",
+  "title": "近卫军后退",
+  "page": 53,
+  "level": 3,
+  "parent": "20.3",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "21.0",
+  "title": "黄昏与夜间",
+  "page": 53,
+  "level": 2,
+  "parent": "21",
+  "chars": 254,
+  "translated": true
+ },
+ {
+  "number": "22.0",
+  "title": "示例 1",
+  "page": 54,
+  "level": 2,
+  "parent": "22",
+  "chars": 7252,
+  "translated": true
+ },
+ {
+  "number": "23.0",
+  "title": "示例 2",
+  "page": 57,
+  "level": 2,
+  "parent": "23",
+  "chars": 4852,
+  "translated": true
+ },
+ {
+  "number": "24.0",
+  "title": "定义",
+  "page": 60,
+  "level": 2,
+  "parent": "24",
+  "chars": 6950,
+  "translated": true
+ }
+]

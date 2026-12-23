@@ -1,0 +1,339 @@
+-- 10.2.2: morale before leaving an influence zone; 10.1.3: opposing
+-- player may decline opportunity fire. Receipts are bound to the actual
+-- pending move and consumed only after the host places the counter.
+local M={}
+local function copy(v)
+    if type(v)~="table" then return v end
+    local r={}; for k,x in pairs(v) do r[k]=copy(x) end; return r
+end
+local function equal(a,b)
+    if type(a)~=type(b) then return false end
+    if type(a)~="table" then return a==b end
+    for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function fail(reason,blocked) return {ok=false,reason=reason,blocked=blocked} end
+local function token(v) return type(v)=="string" and v~="" and not v:find("|",1,true) end
+local function id(step,kind) return "move-"..kind.."-"..#step.actionId..":"..step.actionId..":"..tostring(step.step) end
+local function pending(panel)
+    if not panel or not panel.sharedRuleUnits or panel.pendingWriteback then return nil,nil,fail("panel or writeback pending") end
+    local a=panel.adapter and panel.adapter.action
+    local plan=a and a.rulePending and a.rulePending.detail
+    if not a or (a.status~="declared" and a.status~="moving") or not token(a.id)
+        or not plan or type(plan.path)~="table" or #plan.path~=1 or type(a.guids)~="table" or #a.guids~=1
+        or type(plan.opportunity)~="table" or type(plan.morale_checks)~="table" then
+        return nil,nil,fail("actual pending movement reaction required")
+    end
+    return {actionId=a.id,step=(a.step or 0)+1,guid=a.guids[1],from=a.current,to=plan.path[1],player=a.player,side=a.side},plan
+end
+local function record(step,plan,kind,expected,request,result)
+    return {kind=kind,move_step=copy(step),opportunity=copy(plan.opportunity),morale_checks=copy(plan.morale_checks),
+        expected=copy(expected),request=copy(request),result=copy(result)}
+end
+local function existing(panel,step,kind,request)
+    local key=id(step,kind)
+    local receipt=panel.ruleReceipts[key]
+    local current=panel.current and panel.current.action
+    if not receipt and current and current.id==key then receipt=current.rule_commit end
+    if not receipt then return nil end
+    if not equal(receipt.request,request) or not equal(receipt.move_step,step) then return fail("reaction receipt conflict") end
+    return {ok=true,duplicate=true,result=copy(receipt.result),action_id=key}
+end
+local function sameRule(receipt,step,plan)
+    return receipt and not receipt.used and equal(receipt.move_step,step)
+        and equal(receipt.opportunity,plan.opportunity) and equal(receipt.morale_checks,plan.morale_checks)
+end
+local function currentMatch(panel,receipt)
+    for guid,st in pairs(receipt.postExpected or receipt.expected) do
+        if not equal(st,panel:unitState(guid)) or panel.adapter.positions[guid]~=st.hex then return false end
+    end
+    return true
+end
+function M.presentMorale(morale,panel,player,spec)
+    local step,plan,err=pending(panel)
+    if not step then return err end
+    if #plan.morale_checks~=1 or plan.morale_checks[1].type~="leave_zoi_morale_check" or step.step~=1 then
+        return fail("first-step leave-zone morale event required")
+    end
+    local st=panel:unitState(step.guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side or st.side~=step.side then return fail("wrong or unmapped mover") end
+    if type(spec)~="table" or spec.context_reviewed~=true or not token(spec.evidence)
+        or type(spec.modifiers)~="table" then return fail("reviewed situational morale modifiers required") end
+    local request={context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers=copy(spec.modifiers)}
+    local duplicate=existing(panel,step,"morale",request)
+    if duplicate then return duplicate end
+    if type(st.strength)~="number" or st.strength<=0 or st.hex~=step.from or not token(st.state) then return fail("mover state missing") end
+    for other,hex in pairs(panel.adapter.positions) do
+        if other~=step.guid and hex==step.from then return fail("stacked leave-zone morale requires stack resolver") end
+    end
+    local event=morale.newEvent({id=id(step,"morale"),cause="leave_zoi"})
+    local state=({disorder=-3,pgd=-6})[st.state]
+    local known={current_morale_state=true}
+    if state then morale.addReason(event,{unit=step.guid,source="current_morale_state",value=state}) end
+    for key in pairs(spec.modifiers) do
+        if type(key)~="number" or key%1~=0 or key<1 or key>#spec.modifiers then return fail("modifiers must be a list") end
+    end
+    for i=1,#spec.modifiers do
+        local mod=spec.modifiers[i]
+        if type(mod)~="table" or not token(mod.source) or known[mod.source] then return fail("duplicate or missing modifier source") end
+        known[mod.source]=true
+        if not morale.addReason(event,{unit=step.guid,source=mod.source,value=mod.value}).ok then return fail("invalid morale modifier") end
+    end
+    local result=morale.resolve(event,{dice=spec.dice,stack={{id=step.guid,morale=st.morale,state=st.state}}})
+    if result.status~="ok" then return fail("morale unresolved") end
+    local outcome=result.results[1]
+    local receipt=record(step,plan,"leave_zoi_morale",{[step.guid]=st},request,result)
+    receipt.passed=outcome.outcome=="pass"
+    receipt.retreat_pending=not receipt.passed and st.state=="disorder"
+    local action=panel.session.newAction({id=id(step,"morale"),step="leave_zone_morale",side=st.side,
+        options={{id="apply",label="落实离开影响区士气检定"}},
+        rule_commit=receipt,effects={units={{guid=step.guid,state=outcome.next_state or st.state}},
+            log="离开影响区域 "..step.actionId.." 骰点 "..tostring(spec.dice).." "..outcome.outcome}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,result=result,action_id=action.id,panel=shown}
+end
+local function sourceGuid(panel,source)
+    local key=type(source.unit)=="table" and (source.unit.guid or source.unit.id) or source.unit
+    if not token(key) then return nil end
+    local found
+    for guid,unit in pairs(panel.units) do
+        if guid==key or unit.id==key then
+            if found then return nil end
+            found=guid
+        end
+    end
+    return found
+end
+local function fireWindow(panel,step,plan,player)
+    if #plan.morale_checks>0 then
+        local receipt=panel.ruleReceipts[id(step,"morale")]
+        if not sameRule(receipt,step,plan) or not receipt.passed or not currentMatch(panel,receipt) then
+            return fail("leave-zone morale must pass first")
+        end
+    end
+    if not plan.opportunity.opportunity_fire or plan.opportunity.opportunity_reactions then
+        return fail("fire-only opportunity window required")
+    end
+    local mover=panel:unitState(step.guid)
+    if not mover or mover.hex~=step.from or type(mover.strength)~="number" or mover.strength<=0 then return fail("mover snapshot missing") end
+    local expected={[step.guid]=mover}
+    local defender
+    for _,event in ipairs(plan.opportunity.events or {}) do
+        for _,source in ipairs(event.fire_sources or {}) do
+            local guid=sourceGuid(panel,source)
+            local st=guid and panel:unitState(guid)
+            if not st or st.side~=source.side or st.side==step.side or st.removed
+                or (st.arm or st.kind)~=source.arm or panel.adapter.positions[guid]~=st.hex then
+                return fail("opportunity source not bound to current state")
+            end
+            if defender and defender~=st.side then return fail("multiple defending sides require separate choices") end
+            defender=st.side;expected[guid]=st
+        end
+    end
+    if not defender or panel:resolvePlayerSide(player,{})~=defender then return fail("wrong or unmapped defending player") end
+    return {ok=true,expected=expected,defender=defender,mover=mover}
+end
+function M.presentDecline(panel,player)
+    local step,plan,err=pending(panel)
+    if not step then return err end
+    local window=fireWindow(panel,step,plan,player)
+    if not window.ok then return window end
+    local defender,expected=window.defender,window.expected
+    local request={decision="decline",side=defender}
+    local duplicate=existing(panel,step,"opportunity",request)
+    if duplicate then return duplicate end
+    local receipt=record(step,plan,"opportunity_decline",expected,request,{status="declined"})
+    local action=panel.session.newAction({id=id(step,"opportunity"),step="opportunity_decline",side=defender,
+        options={{id="apply",label="放弃本次机会射击"}},
+        rule_commit=receipt,effects={log="防御方放弃本次机会射击 "..step.actionId}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=action.id,panel=shown}
+end
+-- 15.6 ordinary infantry opportunity fire. The declared participants are
+-- a subset of verified sources; the title tables supply values, not caller
+-- arithmetic. This is an immediate attack, never a simultaneous-fire phase.
+function M.presentFire(api,panel,player,spec)
+    local step,plan,err=pending(panel)
+    if not step then return err end
+    if type(spec)~="table" or type(spec.shooters)~="table" or #spec.shooters==0 or spec.context_reviewed~=true
+        or not token(spec.evidence) or spec.additional_dice_shift~=0 or type(spec.decline_others)~="boolean" then
+        return fail("reviewed ordinary opportunity fire declarations required")
+    end
+    for key in pairs(spec.shooters) do if type(key)~="number" or key%1~=0 or key<1 or key>#spec.shooters then return fail("shooters must be a list") end end
+    local previous=panel.ruleReceipts[id(step,"opportunity")]
+    local request={decision="fire",shooters=copy(spec.shooters),context_reviewed=true,evidence=spec.evidence,
+        dice=spec.dice,additional_dice_shift=0,decline_others=spec.decline_others}
+    if previous then
+        if not previous.request or panel:resolvePlayerSide(player,{})~=previous.request.side then return fail("wrong or unmapped defending player") end
+        request.side=previous.request.side
+        return existing(panel,step,"opportunity",request)
+    end
+    local window=fireWindow(panel,step,plan,player)
+    if not window.ok then return window end
+    request.side=window.defender
+    local duplicate=existing(panel,step,"opportunity",request)
+    if duplicate then return duplicate end
+    local target=window.mover
+    if (target.arm or target.kind)~="infantry" or target.state~="good" then return fail("ordinary infantry opportunity target required") end
+    for other,hex in pairs(panel.adapter.positions) do if other~=step.guid and hex==target.hex then return fail("stacked target requires stack resolver") end end
+    local selected,shooters,guns,facing={}, {}, {}, nil
+    for _,entry in ipairs(spec.shooters) do
+        if type(entry)~="table" or not token(entry.guid) or selected[entry.guid] or entry.guid==step.guid then return fail("invalid selected opportunity shooter") end
+        local st=window.expected[entry.guid]
+        local arm=st and (st.arm or st.kind)
+        if not st or (arm~="infantry" and arm~="artillery") or st.state~="good"
+            or not panel.adapter.coords.adjacent(st.hex,target.hex,panel.adapter.grid) then
+            return fail("eligible adjacent ordinary infantry or artillery shooter required")
+        end
+        for other,hex in pairs(panel.adapter.positions) do if other~=entry.guid and hex==st.hex then return fail("stacked shooter requires stack resolver") end end
+        if entry.target_facing~="front" and entry.target_facing~="flank" and entry.target_facing~="rear" then return fail("declared target facing missing") end
+        if facing and type(facing)=="string" and facing~=entry.target_facing then return fail("different relative facings require separate rule handling") end
+        facing=entry.target_facing
+        selected[entry.guid]=true
+        if arm=="artillery" then
+            guns[#guns+1]={guid=entry.guid,target_hex=step.from,supply=copy(entry.supply)}
+        else
+            shooters[#shooters+1]={guid=entry.guid}
+        end
+    end
+    for guid in pairs(window.expected) do if guid~=step.guid and not selected[guid] and not spec.decline_others then return fail("explicitly choose or decline remaining sources") end end
+    local prepared=api.title_fire_tables.recipe(api,panel,{id=id(step,"opportunity"),finish_side=window.defender,
+        map=spec.map,shooters=shooters,targets={{guid=step.guid,facing=facing}}})
+    if not prepared.ok then return prepared end
+    local recipe=prepared.spec
+    local supplyProofs={}
+    for _,gun in ipairs(guns) do
+        local computed=api.title_fire_tables.artilleryParticipant(api,panel,gun)
+        if not computed.ok then return computed end
+        local data=computed.shooter
+        local source=panel:unitState(data.artillery.source_guid)
+        if not source or source.ammo<=0 then return fail("opportunity artillery supply missing") end
+        window.expected[data.artillery.source_guid]=source
+        supplyProofs[gun.guid]=copy(data.artillery)
+        recipe.shooters[#recipe.shooters+1]=data
+        recipe.inject.fire_value.rows[gun.guid]=computed.row
+    end
+    local attackers={}
+    for _,shooter in ipairs(recipe.shooters) do
+        local st=window.expected[shooter.guid]
+        local arm=st.arm or st.kind
+        local v=api.shooting.fireValue(recipe.inject.fire_value,{kind=arm,formation=st.formation,
+            row_key=shooter.fire_row,firing_points=shooter.firing_points,strength=st.strength,printed_fire=shooter.printed_fire,
+            state=st.state,in_assault=st.in_assault,first_fire_used=st.first_fire_used,
+            artillery_state=arm=="artillery" and st.artillery_state or nil,has_ammo=arm=="artillery" and true or nil})
+        if v.status~="ok" then return fail("opportunity fire value missing") end
+        attackers[#attackers+1]={unit=shooter.guid,kind=arm,base_firepower=v.value,
+            artillery_state=arm=="artillery" and st.artillery_state or nil,has_ammo=arm=="artillery" and true or nil}
+    end
+    -- 18.14: the supply is verified but opportunity fire never deducts a shell.
+    local power=api.artillery.opportunityFire({attackers=attackers,adjacent=true})
+    if power.status~="ok" then return fail("opportunity fire power unresolved") end
+    local def=api.shooting.fireDefense(recipe.inject.fire_defense,{personnel={"infantry"},formation=target.formation,
+        terrain=recipe.targets[1].terrain,facing=facing})
+    local density=api.shooting.density({strength=target.strength},recipe.inject.density)
+    if def.status~="ok" or density.status~="ok" then return fail("opportunity defense or density missing") end
+    if density.dense then return fail("dense opportunity target requires rule-specific defense") end
+    local shot=api.fire.resolve({firepower=power.effective_value,defense=def.defense,column_shift=power.column_shift,
+        dice=spec.dice,dice_shift=density.modifier,table=recipe.inject.fire_table})
+    if shot.status~="result" and shot.status~="no_loss" then return fail("opportunity fire table unresolved") end
+    local losses=shot.effects and shot.effects.losses
+    if type(losses)~="number" or losses%1~=0 or losses<0 then return fail("opportunity losses missing") end
+    local allocated=api.casualty.allocate({event=id(step,"opportunity"),cause="fire_combat",losses=losses,
+        stack={{id=step.guid,kind="infantry",strength=target.strength,base=target.base,echelon=target.echelon,capabilities=target.capabilities}}})
+    if allocated.status~="ok" or allocated.unallocated~=0 then return fail("opportunity casualty allocation unresolved") end
+    local after=target.strength-losses
+    local patches={{guid=step.guid,strength=after}}
+    for guid in pairs(selected) do patches[#patches+1]={guid=guid,first_fire_used=true} end
+    local result={status="fired",power=power,defense=def.defense,terrain=recipe.targets[1].terrain,facing=facing,shot=shot,allocation=allocated,
+        supply_proofs=supplyProofs,
+        remaining=after,morale_required=allocated.morale.required==true}
+    local receipt=record(step,plan,"opportunity_shot",window.expected,request,result)
+    local action=panel.session.newAction({id=id(step,"opportunity"),step="opportunity_fire",side=window.defender,
+        options={{id="apply",label="落实本次机会射击伤亡"}},rule_commit=receipt,
+        effects={units=patches,log="机会射击 "..step.actionId.." 骰点 "..tostring(spec.dice).." 伤亡 "..tostring(losses)}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=action.id,result=copy(result),panel=shown}
+end
+function M.presentCasualtyMorale(morale,panel,player,spec)
+    local step,plan,err=pending(panel)
+    if not step then return err end
+    local shot=panel.ruleReceipts[id(step,"opportunity")]
+    if not sameRule(shot,step,plan) or shot.kind~="opportunity_shot" or not shot.result.morale_required
+        or shot.result.remaining<=0 then return fail("surviving opportunity casualty check required") end
+    local st=panel:unitState(step.guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong or unmapped mover") end
+    if type(spec)~="table" or spec.context_reviewed~=true or not token(spec.evidence) or type(spec.modifiers)~="table" then
+        return fail("reviewed situational morale modifiers required")
+    end
+    local request={context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers=copy(spec.modifiers)}
+    local duplicate=existing(panel,step,"casualty-morale",request)
+    if duplicate then return duplicate end
+    if not currentMatch(panel,shot) or st.state~="good" or type(st.remaining_mp)~="number" then return fail("opportunity casualty snapshot changed") end
+    local event=morale.newEvent({id=id(step,"casualty-morale"),cause="opportunity_fire"})
+    local known={}
+    for _,reason in ipairs(shot.result.allocation.morale.reasons or {}) do
+        known[reason.source]=true
+        if not morale.addReason(event,reason).ok then return fail("casualty morale reason invalid") end
+    end
+    for key in pairs(spec.modifiers) do if type(key)~="number" or key%1~=0 or key<1 or key>#spec.modifiers then return fail("modifiers must be a list") end end
+    for i=1,#spec.modifiers do
+        local mod=spec.modifiers[i]
+        if type(mod)~="table" or not token(mod.source) or known[mod.source] then return fail("duplicate or missing modifier source") end
+        known[mod.source]=true
+        if not morale.addReason(event,{unit=step.guid,source=mod.source,value=mod.value}).ok then return fail("invalid morale modifier") end
+    end
+    local result=morale.resolve(event,{dice=spec.dice,stack={{id=step.guid,morale=st.morale,state=st.state}}})
+    if result.status~="ok" then return fail("opportunity casualty morale unresolved") end
+    local outcome=result.results[1]
+    local patch={guid=step.guid,state=outcome.next_state or st.state}
+    if outcome.outcome=="fail" then patch.remaining_mp=st.remaining_mp/2 end -- 12.11.2
+    local receipt=record(step,plan,"opportunity_casualty_morale",shot.postExpected,request,result)
+    local action=panel.session.newAction({id=id(step,"casualty-morale"),step="opportunity_casualty_morale",side=st.side,
+        options={{id="apply",label="落实机会射击伤亡士气"}},rule_commit=receipt,
+        effects={units={patch},log="机会射击士气 "..step.actionId.." 骰点 "..tostring(spec.dice).." "..outcome.outcome}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=action.id,panel=shown}
+end
+function M.receipt(panel,step,plan)
+    if not token(step.actionId) then return fail("invalid movement ID") end
+    local ids={}
+    local moraleId=id(step,"morale")
+    local morale=panel.ruleReceipts[moraleId]
+    local opId=id(step,"opportunity")
+    local op=panel.ruleReceipts[opId]
+    if morale and not morale.passed then return fail(morale.retreat_pending and "leave-zone morale failed; retreat pending" or "leave-zone morale failed; no movement",true) end
+    if #plan.morale_checks>0 then
+        if not sameRule(morale,step,plan) then return fail("leave-zone morale pending") end
+        if op and op.kind=="opportunity_shot" then
+            if not equal((morale.postExpected or morale.expected)[step.guid],op.expected[step.guid]) then return fail("opportunity sequence snapshot changed") end
+        elseif not currentMatch(panel,morale) then return fail("leave-zone morale snapshot changed") end
+        ids[#ids+1]=moraleId
+    end
+    if plan.opportunity.opportunity_reactions then return fail("cavalry reaction pending") end
+    if plan.opportunity.opportunity_fire then
+        if not sameRule(op,step,plan) then return fail("defending opportunity decision pending") end
+        if op.kind=="opportunity_shot" then
+            if op.result.remaining<=0 then return fail("opportunity target eliminated; no movement",true) end
+            if op.result.morale_required then
+                local casualtyId=id(step,"casualty-morale")
+                local check=panel.ruleReceipts[casualtyId]
+                if not sameRule(check,step,plan) or not equal(check.expected,op.postExpected) or not currentMatch(panel,check) then
+                    return fail("opportunity casualty morale pending")
+                end
+                ids[#ids+1]=casualtyId
+            elseif not currentMatch(panel,op) then return fail("opportunity snapshot changed") end
+        elseif not currentMatch(panel,op) then return fail("opportunity snapshot changed") end
+        ids[#ids+1]=opId
+    end
+    return {ok=true,ids=ids,resolution={actionId=step.actionId,step=step.step,from=step.from,to=step.to,
+        completed=true,allow_move=true,evidence=table.concat(ids,",")}}
+end
+function M.consume(panel,ids)
+    for _,key in ipairs(ids or {}) do if panel.ruleReceipts[key] then panel.ruleReceipts[key].used=true end end
+end
+return M

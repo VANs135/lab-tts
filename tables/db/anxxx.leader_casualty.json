@@ -1,0 +1,47 @@
+{
+  "id": "anxxx.leader_casualty",
+  "title": "指挥官伤亡表(8.2)",
+  "title_en": "Leader Casualty Table (8.2)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "dice_lookup",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "rules": [
+      "8.2"
+    ],
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "columns": [
+    "掷骰",
+    "结果"
+  ],
+  "rows": [
+    {
+      "dice": "1",
+      "result": "头部受伤(致命)"
+    },
+    {
+      "dice": "2",
+      "result": "身躯受伤(致命)"
+    },
+    {
+      "dice": "3",
+      "result": "腿部受伤(两骰加总=脱离战线小时数)"
+    },
+    {
+      "dice": "4",
+      "result": "手臂受伤(一般=脱离战线小时数)"
+    },
+    {
+      "dice": "5",
+      "result": "击晕(一般=脱离战线回合数)"
+    },
+    {
+      "dice": "6",
+      "result": "皮肉伤(无影响)"
+    }
+  ]
+}

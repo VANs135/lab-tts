@@ -1,0 +1,51 @@
+{
+  "id": "anxxx.reformed_square",
+  "title": "组成集结方阵表(19.7.2)",
+  "title_en": "Reformed Square Table (19.7.2)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "rules": [
+      "19.7.2"
+    ],
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "rows": [
+    {
+      "table": "dice",
+      "distance": "4格",
+      "modifier": "-3",
+      "failure": "混乱"
+    },
+    {
+      "table": "dice",
+      "distance": "3格",
+      "modifier": "-6",
+      "failure": "混乱"
+    },
+    {
+      "table": "dice",
+      "distance": "2格",
+      "modifier": "-9",
+      "failure": "混乱"
+    },
+    {
+      "table": "dice",
+      "distance": "邻格",
+      "modifier": "-12",
+      "failure": "PGD（溃败）"
+    },
+    {
+      "table": "modifier",
+      "condition": "道路纵队的单位，每1个布置格",
+      "modifier": "-1"
+    }
+  ],
+  "notes": [
+    "流程：单位进行士气检定，适用本表及其他相应的修正。如通过，则组成方阵；如占据多格，则合并至1格。如失败，则适用失败结果，冲锋继续。"
+  ]
+}

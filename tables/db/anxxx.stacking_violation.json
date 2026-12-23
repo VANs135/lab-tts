@@ -1,0 +1,49 @@
+{
+  "id": "anxxx.stacking_violation",
+  "title": "堆叠违反结果表(11.1.4)",
+  "title_en": "Stacking Violation Results Chart (11.1.4)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "matrix",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-144_战斗结算表B.png",
+    "card": "战斗结算表 ~4~",
+    "marker": "MK-144",
+    "rules": [
+      "11.1.4",
+      "11.1.5"
+    ],
+    "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+  },
+  "columns": [
+    "情况",
+    "结果"
+  ],
+  "rows": [
+    {
+      "condition": "良好秩序与良好秩序，或混乱与混乱",
+      "result": "转移^1,2"
+    },
+    {
+      "condition": "良好秩序与混乱",
+      "result": "转移^1,2"
+    },
+    {
+      "condition": "良好秩序与PGD(溃退)",
+      "result": "士气检定^2 且有掷骰修正-12"
+    },
+    {
+      "condition": "混乱与PGD(溃退)",
+      "result": "PGD(溃退)"
+    },
+    {
+      "condition": "PGD(溃退)与PGD(溃退)",
+      "result": "PGD(溃退)^3"
+    }
+  ],
+  "notes": [
+    "1. 由于被动移动引起的堆叠违反，所有在该格的单位执行一次士气检定，修正见上表。若检定后，该格仍违反堆叠规则，则转移(11.1.5)。",
+    "2. 一般士气检定修正表的修正也适用。",
+    "3. 溃退单位若不处于空地且离最近的敌方单位超过15格，则不受此堆叠规则限制。"
+  ]
+}

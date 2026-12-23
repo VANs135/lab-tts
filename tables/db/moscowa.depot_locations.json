@@ -1,0 +1,27 @@
+{
+  "id": "moscowa.depot_locations",
+  "title": "补给站位置",
+  "title_en": "Depot Locations",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "text_values",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 3,
+    "card": "辅助表卡 Page 3 of 4",
+    "rules": [
+      "18.14"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "rows": [
+    {
+      "key": "法国",
+      "value": "地图西侧边缘的新斯摩棱斯克大道与南地图边缘的旧斯摩棱斯克大道。"
+    },
+    {
+      "key": "俄国",
+      "value": "地图东侧的新斯摩棱斯克大道与旧斯摩棱斯克大道。"
+    }
+  ]
+}

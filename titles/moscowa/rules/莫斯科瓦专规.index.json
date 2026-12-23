@@ -1,0 +1,1856 @@
+[
+ {
+  "number": "1.0",
+  "title": "介绍",
+  "page": 3,
+  "level": 1,
+  "parent": null,
+  "chars": 468,
+  "translated": true
+ },
+ {
+  "number": "2.0",
+  "title": "规则答疑",
+  "page": 3,
+  "level": 1,
+  "parent": null,
+  "chars": 316,
+  "translated": true
+ },
+ {
+  "number": "3.0",
+  "title": "游戏组件",
+  "page": 4,
+  "level": 1,
+  "parent": null,
+  "chars": 250,
+  "translated": true
+ },
+ {
+  "number": "3.1",
+  "title": "游戏尺度",
+  "page": 4,
+  "level": 2,
+  "parent": "3.0",
+  "chars": 64,
+  "translated": true
+ },
+ {
+  "number": "4.0",
+  "title": "地形",
+  "page": 4,
+  "level": 1,
+  "parent": null,
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.1",
+  "title": "大多面堡（拉耶夫斯基炮垒）",
+  "page": 4,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 29,
+  "translated": true
+ },
+ {
+  "number": "4.1.1",
+  "title": "阵型",
+  "page": 4,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 43,
+  "translated": true
+ },
+ {
+  "number": "4.1.2",
+  "title": "朝向",
+  "page": 4,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 329,
+  "translated": true
+ },
+ {
+  "number": "4.1.3",
+  "title": "堆叠",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 38,
+  "translated": true
+ },
+ {
+  "number": "4.1.3.1",
+  "title": "",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.3",
+  "chars": 82,
+  "translated": true
+ },
+ {
+  "number": "4.1.4",
+  "title": "影响区域（ZOI）",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 18,
+  "translated": true
+ },
+ {
+  "number": "4.1.5",
+  "title": "视线（LOS）",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.1.6",
+  "title": "射击",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 147,
+  "translated": true
+ },
+ {
+  "number": "4.1.6.1",
+  "title": "自大多面堡射击",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.6",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "4.1.7",
+  "title": "向大多面堡突击和冲锋",
+  "page": 5,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 35,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.1",
+  "title": "掷骰抵抗",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 103,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.2",
+  "title": "畏缩",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 71,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.3",
+  "title": "突击",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 136,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.4",
+  "title": "自大多面堡内部发起的突击",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "4.1.7.5",
+  "title": "冲锋",
+  "page": 5,
+  "level": 4,
+  "parent": "4.1.7",
+  "chars": 247,
+  "translated": true
+ },
+ {
+  "number": "4.1.8",
+  "title": "炮兵弹药",
+  "page": 6,
+  "level": 3,
+  "parent": "4.1",
+  "chars": 198,
+  "translated": true
+ },
+ {
+  "number": "4.2",
+  "title": "土垒",
+  "page": 6,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 203,
+  "translated": true
+ },
+ {
+  "number": "4.2.1",
+  "title": "阵型",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.2.2",
+  "title": "朝向",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 165,
+  "translated": true
+ },
+ {
+  "number": "4.2.3",
+  "title": "箭头堡",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "4.2.4",
+  "title": "月牙堡",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.2.5",
+  "title": "多面堡",
+  "page": 6,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 23,
+  "translated": true
+ },
+ {
+  "number": "4.2.6",
+  "title": "堆叠",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 43,
+  "translated": true
+ },
+ {
+  "number": "4.2.6.1",
+  "title": "",
+  "page": 7,
+  "level": 4,
+  "parent": "4.2.6",
+  "chars": 116,
+  "translated": true
+ },
+ {
+  "number": "4.2.7",
+  "title": "影响区域",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 23,
+  "translated": true
+ },
+ {
+  "number": "4.2.8",
+  "title": "视线",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 11,
+  "translated": true
+ },
+ {
+  "number": "4.2.9",
+  "title": "射击",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "4.2.9.1",
+  "title": "自土垒向外射击",
+  "page": 7,
+  "level": 4,
+  "parent": "4.2.9",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "4.2.10",
+  "title": "向土垒发起突击",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 28,
+  "translated": true
+ },
+ {
+  "number": "4.2.11",
+  "title": "向土垒发起冲锋",
+  "page": 7,
+  "level": 3,
+  "parent": "4.2",
+  "chars": 206,
+  "translated": true
+ },
+ {
+  "number": "4.3",
+  "title": "莫斯科河",
+  "page": 7,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 140,
+  "translated": true
+ },
+ {
+  "number": "4.4",
+  "title": "科洛恰河",
+  "page": 7,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "4.4.1",
+  "title": "骑兵穿越科洛恰河",
+  "page": 7,
+  "level": 3,
+  "parent": "4.4",
+  "chars": 159,
+  "translated": true
+ },
+ {
+  "number": "4.4.2",
+  "title": "骑兵跨过科洛恰河冲锋",
+  "page": 7,
+  "level": 3,
+  "parent": "4.4",
+  "chars": 128,
+  "translated": true
+ },
+ {
+  "number": "4.4.2.1",
+  "title": "骑兵重整与科洛恰河",
+  "page": 7,
+  "level": 4,
+  "parent": "4.4.2",
+  "chars": 87,
+  "translated": true
+ },
+ {
+  "number": "4.4.3",
+  "title": "近战",
+  "page": 8,
+  "level": 3,
+  "parent": "4.4",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "4.5",
+  "title": "沃伊纳溪",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 48,
+  "translated": true
+ },
+ {
+  "number": "4.6",
+  "title": "小溪",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 55,
+  "translated": true
+ },
+ {
+  "number": "4.7",
+  "title": "水库",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 99,
+  "translated": true
+ },
+ {
+  "number": "4.8",
+  "title": "桥梁和浅滩",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 81,
+  "translated": true
+ },
+ {
+  "number": "4.8.1",
+  "title": "木桥",
+  "page": 8,
+  "level": 3,
+  "parent": "4.8",
+  "chars": 165,
+  "translated": true
+ },
+ {
+  "number": "4.8.2",
+  "title": "桥梁和移动消耗",
+  "page": 8,
+  "level": 3,
+  "parent": "4.8",
+  "chars": 35,
+  "translated": true
+ },
+ {
+  "number": "4.8.3",
+  "title": "浅滩和移动消耗",
+  "page": 8,
+  "level": 3,
+  "parent": "4.8",
+  "chars": 41,
+  "translated": true
+ },
+ {
+  "number": "4.9",
+  "title": "斜坡",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "4.9.1",
+  "title": "陡坡",
+  "page": 8,
+  "level": 3,
+  "parent": "4.9",
+  "chars": 119,
+  "translated": true
+ },
+ {
+  "number": "4.9.2",
+  "title": "常规斜坡",
+  "page": 8,
+  "level": 3,
+  "parent": "4.9",
+  "chars": 32,
+  "translated": true
+ },
+ {
+  "number": "4.10",
+  "title": "特殊建筑",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 71,
+  "translated": true
+ },
+ {
+  "number": "4.10.1",
+  "title": "视线",
+  "page": 8,
+  "level": 3,
+  "parent": "4.10",
+  "chars": 12,
+  "translated": true
+ },
+ {
+  "number": "4.10.2",
+  "title": "堆叠",
+  "page": 8,
+  "level": 3,
+  "parent": "4.10",
+  "chars": 27,
+  "translated": true
+ },
+ {
+  "number": "4.11",
+  "title": "沼泽",
+  "page": 8,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.11.1",
+  "title": "视线",
+  "page": 8,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 12,
+  "translated": true
+ },
+ {
+  "number": "4.11.2",
+  "title": "堆叠",
+  "page": 9,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 38,
+  "translated": true
+ },
+ {
+  "number": "4.11.3",
+  "title": "骑兵冲锋",
+  "page": 9,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 46,
+  "translated": true
+ },
+ {
+  "number": "4.11.4",
+  "title": "",
+  "page": 9,
+  "level": 3,
+  "parent": "4.11",
+  "chars": 36,
+  "translated": true
+ },
+ {
+  "number": "4.12",
+  "title": "耕地",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 10,
+  "translated": true
+ },
+ {
+  "number": "4.13",
+  "title": "果园和村庄",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 40,
+  "translated": true
+ },
+ {
+  "number": "4.14",
+  "title": "灌木丛",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 27,
+  "translated": true
+ },
+ {
+  "number": "4.14.1",
+  "title": "视线",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 94,
+  "translated": true
+ },
+ {
+  "number": "4.14.2",
+  "title": "骑兵冲锋",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 63,
+  "translated": true
+ },
+ {
+  "number": "4.14.3",
+  "title": "骑兵影响区和灌木丛",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 17,
+  "translated": true
+ },
+ {
+  "number": "4.14.4",
+  "title": "骑兵散兵区域",
+  "page": 9,
+  "level": 3,
+  "parent": "4.14",
+  "chars": 39,
+  "translated": true
+ },
+ {
+  "number": "4.15",
+  "title": "森林",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.15.1",
+  "title": "视线",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 11,
+  "translated": true
+ },
+ {
+  "number": "4.15.2",
+  "title": "堆叠",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 38,
+  "translated": true
+ },
+ {
+  "number": "4.15.3",
+  "title": "骑兵冲锋",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "4.15.4",
+  "title": "",
+  "page": 9,
+  "level": 3,
+  "parent": "4.15",
+  "chars": 36,
+  "translated": true
+ },
+ {
+  "number": "4.16",
+  "title": "通用阵型",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 45,
+  "translated": true
+ },
+ {
+  "number": "4.16.1",
+  "title": "横队、纵队与方阵",
+  "page": 9,
+  "level": 3,
+  "parent": "4.16",
+  "chars": 37,
+  "translated": true
+ },
+ {
+  "number": "4.17",
+  "title": "补给站",
+  "page": 9,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "4.17.1",
+  "title": "法方",
+  "page": 9,
+  "level": 3,
+  "parent": "4.17",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "4.17.2",
+  "title": "俄方",
+  "page": 9,
+  "level": 3,
+  "parent": "4.17",
+  "chars": 40,
+  "translated": true
+ },
+ {
+  "number": "4.18",
+  "title": "地形和火炮跳弹",
+  "page": 10,
+  "level": 2,
+  "parent": "4.0",
+  "chars": 75,
+  "translated": true
+ },
+ {
+  "number": "4.18.1",
+  "title": "斜坡和火炮跳弹",
+  "page": 10,
+  "level": 3,
+  "parent": "4.18",
+  "chars": 90,
+  "translated": true
+ },
+ {
+  "number": "5.0",
+  "title": "指挥",
+  "page": 10,
+  "level": 1,
+  "parent": null,
+  "chars": 474,
+  "translated": true
+ },
+ {
+  "number": "5.1",
+  "title": "步兵旅旅长",
+  "page": 10,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 274,
+  "translated": true
+ },
+ {
+  "number": "5.2",
+  "title": "骑兵旅旅长",
+  "page": 10,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "5.2.1",
+  "title": "骑兵师",
+  "page": 10,
+  "level": 3,
+  "parent": "5.2",
+  "chars": 265,
+  "translated": true
+ },
+ {
+  "number": "5.2.2",
+  "title": "军",
+  "page": 10,
+  "level": 3,
+  "parent": "5.2",
+  "chars": 103,
+  "translated": true
+ },
+ {
+  "number": "5.3",
+  "title": "法军的指挥",
+  "page": 10,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 145,
+  "translated": true
+ },
+ {
+  "number": "5.3.1",
+  "title": "指挥点（CP）",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 240,
+  "translated": true
+ },
+ {
+  "number": "5.3.2",
+  "title": "MU 规模",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 18,
+  "translated": true
+ },
+ {
+  "number": "5.3.3",
+  "title": "拿破仑",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 202,
+  "translated": true
+ },
+ {
+  "number": "5.3.3.1",
+  "title": "无精打采的拿破仑",
+  "page": 11,
+  "level": 4,
+  "parent": "5.3.3",
+  "chars": 280,
+  "translated": true
+ },
+ {
+  "number": "5.3.3.2",
+  "title": "皇帝万岁！",
+  "page": 11,
+  "level": 4,
+  "parent": "5.3.3",
+  "chars": 47,
+  "translated": true
+ },
+ {
+  "number": "5.3.3.3",
+  "title": "拿破仑的性命",
+  "page": 11,
+  "level": 4,
+  "parent": "5.3.3",
+  "chars": 58,
+  "translated": true
+ },
+ {
+  "number": "5.3.4",
+  "title": "缪拉（Murat）",
+  "page": 11,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 200,
+  "translated": true
+ },
+ {
+  "number": "5.3.5",
+  "title": "指挥官伤亡",
+  "page": 12,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 211,
+  "translated": true
+ },
+ {
+  "number": "5.3.6",
+  "title": "近卫军",
+  "page": 12,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 80,
+  "translated": true
+ },
+ {
+  "number": "5.3.6.1",
+  "title": "组织",
+  "page": 12,
+  "level": 4,
+  "parent": "5.3.6",
+  "chars": 253,
+  "translated": true
+ },
+ {
+  "number": "5.3.6.2",
+  "title": "老年近卫军炮兵（VG）",
+  "page": 12,
+  "level": 4,
+  "parent": "5.3.6",
+  "chars": 327,
+  "translated": true
+ },
+ {
+  "number": "5.3.7",
+  "title": "法军随机事件表",
+  "page": 12,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 930,
+  "translated": true
+ },
+ {
+  "number": "5.3.8",
+  "title": "指挥官特殊能力",
+  "page": 13,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "5.3.9",
+  "title": "轻骑兵指挥官",
+  "page": 13,
+  "level": 3,
+  "parent": "5.3",
+  "chars": 466,
+  "translated": true
+ },
+ {
+  "number": "5.4",
+  "title": "俄军的指挥",
+  "page": 13,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 163,
+  "translated": true
+ },
+ {
+  "number": "5.4.1",
+  "title": "指挥点（CP）",
+  "page": 13,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 239,
+  "translated": true
+ },
+ {
+  "number": "5.4.2",
+  "title": "MU 规模",
+  "page": 13,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 190,
+  "translated": true
+ },
+ {
+  "number": "5.4.3",
+  "title": "俄军骑兵军",
+  "page": 13,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 359,
+  "translated": true
+ },
+ {
+  "number": "5.4.4",
+  "title": "库图佐夫",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 211,
+  "translated": true
+ },
+ {
+  "number": "5.4.4.1",
+  "title": "昏沉的库图佐夫",
+  "page": 14,
+  "level": 4,
+  "parent": "5.4.4",
+  "chars": 255,
+  "translated": true
+ },
+ {
+  "number": "5.4.4.2",
+  "title": "库图佐夫的性命",
+  "page": 14,
+  "level": 4,
+  "parent": "5.4.4",
+  "chars": 69,
+  "translated": true
+ },
+ {
+  "number": "5.4.5",
+  "title": "俄军各翼指挥官",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 105,
+  "translated": true
+ },
+ {
+  "number": "5.4.6",
+  "title": "普拉托夫",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "5.4.7",
+  "title": "卡尔波夫",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 29,
+  "translated": true
+ },
+ {
+  "number": "5.4.8",
+  "title": "指挥官伤亡",
+  "page": 14,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 219,
+  "translated": true
+ },
+ {
+  "number": "5.4.9",
+  "title": "预备炮兵",
+  "page": 15,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 130,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.1",
+  "title": "",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 118,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.2",
+  "title": "",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 54,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.3",
+  "title": "将预备炮兵作为军团直属单位",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 43,
+  "translated": true
+ },
+ {
+  "number": "5.4.9.4",
+  "title": "",
+  "page": 15,
+  "level": 4,
+  "parent": "5.4.9",
+  "chars": 276,
+  "translated": true
+ },
+ {
+  "number": "5.4.10",
+  "title": "俄军随机事件表",
+  "page": 15,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 956,
+  "translated": true
+ },
+ {
+  "number": "5.4.11",
+  "title": "指挥官特殊能力",
+  "page": 16,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 83,
+  "translated": true
+ },
+ {
+  "number": "5.4.12",
+  "title": "轻骑兵指挥官",
+  "page": 16,
+  "level": 3,
+  "parent": "5.4",
+  "chars": 232,
+  "translated": true
+ },
+ {
+  "number": "5.5",
+  "title": "MU 标记",
+  "page": 16,
+  "level": 2,
+  "parent": "5.0",
+  "chars": 29,
+  "translated": true
+ },
+ {
+  "number": "6.0",
+  "title": "特殊规则",
+  "page": 16,
+  "level": 1,
+  "parent": null,
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "6.1",
+  "title": "大炮连",
+  "page": 16,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 224,
+  "translated": true
+ },
+ {
+  "number": "6.2",
+  "title": "老年近卫军（Vieille Garde）",
+  "page": 16,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 110,
+  "translated": true
+ },
+ {
+  "number": "6.2.1",
+  "title": "老年近卫军骑乘军乐队（Musiciens à cheval de la Garde）",
+  "page": 16,
+  "level": 3,
+  "parent": "6.2",
+  "chars": 77,
+  "translated": true
+ },
+ {
+  "number": "6.3",
+  "title": "哥萨克",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 334,
+  "translated": true
+ },
+ {
+  "number": "6.4",
+  "title": "俄国民兵",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 79,
+  "translated": true
+ },
+ {
+  "number": "6.5",
+  "title": "斯摩棱斯克圣像与遗物",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 175,
+  "translated": true
+ },
+ {
+  "number": "6.6",
+  "title": "士气等级",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 115,
+  "translated": true
+ },
+ {
+  "number": "6.7",
+  "title": "总部卫队",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 67,
+  "translated": true
+ },
+ {
+  "number": "6.8",
+  "title": "夜晚",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 132,
+  "translated": true
+ },
+ {
+  "number": "6.9",
+  "title": "脱离阶段",
+  "page": 17,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 89,
+  "translated": true
+ },
+ {
+  "number": "6.9.1",
+  "title": "过程",
+  "page": 17,
+  "level": 3,
+  "parent": "6.9",
+  "chars": 204,
+  "translated": true
+ },
+ {
+  "number": "6.9.2",
+  "title": "限制",
+  "page": 18,
+  "level": 3,
+  "parent": "6.9",
+  "chars": 204,
+  "translated": true
+ },
+ {
+  "number": "6.10",
+  "title": "剧本增援",
+  "page": 18,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 81,
+  "translated": true
+ },
+ {
+  "number": "6.11",
+  "title": "大密集纵队",
+  "page": 18,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 86,
+  "translated": true
+ },
+ {
+  "number": "6.12",
+  "title": "炮兵弹药",
+  "page": 18,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 75,
+  "translated": true
+ },
+ {
+  "number": "6.13",
+  "title": "骑兵散兵状态",
+  "page": 18,
+  "level": 2,
+  "parent": "6.0",
+  "chars": 35,
+  "translated": true
+ },
+ {
+  "number": "7.0",
+  "title": "胜利条件的确定",
+  "page": 18,
+  "level": 1,
+  "parent": null,
+  "chars": 121,
+  "translated": true
+ },
+ {
+  "number": "7.1",
+  "title": "损失",
+  "page": 18,
+  "level": 2,
+  "parent": "7.0",
+  "chars": 99,
+  "translated": true
+ },
+ {
+  "number": "7.1.1",
+  "title": "法军近卫骑兵",
+  "page": 18,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 22,
+  "translated": true
+ },
+ {
+  "number": "7.1.2",
+  "title": "法军老年近卫军",
+  "page": 18,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 32,
+  "translated": true
+ },
+ {
+  "number": "7.1.3",
+  "title": "哥萨克",
+  "page": 18,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 39,
+  "translated": true
+ },
+ {
+  "number": "7.1.4",
+  "title": "莫斯科民兵",
+  "page": 18,
+  "level": 3,
+  "parent": "7.1",
+  "chars": 25,
+  "translated": true
+ },
+ {
+  "number": "7.2",
+  "title": "地点",
+  "page": 18,
+  "level": 2,
+  "parent": "7.0",
+  "chars": 107,
+  "translated": true
+ },
+ {
+  "number": "8.0",
+  "title": "舍瓦尔季诺（SCHEVARDINO）",
+  "page": 19,
+  "level": 1,
+  "parent": null,
+  "chars": 134,
+  "translated": true
+ },
+ {
+  "number": "8.1",
+  "title": "特殊规则",
+  "page": 19,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "8.1.1",
+  "title": "指挥",
+  "page": 19,
+  "level": 3,
+  "parent": "8.1",
+  "chars": 108,
+  "translated": true
+ },
+ {
+  "number": "8.1.2",
+  "title": "桥梁",
+  "page": 19,
+  "level": 3,
+  "parent": "8.1",
+  "chars": 106,
+  "translated": true
+ },
+ {
+  "number": "8.1.3",
+  "title": "莫斯科河会战",
+  "page": 19,
+  "level": 3,
+  "parent": "8.1",
+  "chars": 26,
+  "translated": true
+ },
+ {
+  "number": "8.1.3.1",
+  "title": "脱离",
+  "page": 19,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 37,
+  "translated": true
+ },
+ {
+  "number": "8.1.3.2",
+  "title": "找回掉队者",
+  "page": 19,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 222,
+  "translated": true
+ },
+ {
+  "number": "8.1.3.3",
+  "title": "弹药再补给",
+  "page": 19,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 29,
+  "translated": true
+ },
+ {
+  "number": "8.1.3.4",
+  "title": "炮连格",
+  "page": 19,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 50,
+  "translated": true
+ },
+ {
+  "number": "8.1.3.5",
+  "title": "胜利点数",
+  "page": 19,
+  "level": 4,
+  "parent": "8.1.3",
+  "chars": 46,
+  "translated": true
+ },
+ {
+  "number": "8.2",
+  "title": "胜利条件",
+  "page": 19,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "8.2.1",
+  "title": "胜利地点位置",
+  "page": 19,
+  "level": 3,
+  "parent": "8.2",
+  "chars": 84,
+  "translated": true
+ },
+ {
+  "number": "8.3",
+  "title": "俄军部署",
+  "page": 20,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 1001,
+  "translated": true
+ },
+ {
+  "number": "8.4",
+  "title": "法军部署",
+  "page": 21,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 12,
+  "translated": true
+ },
+ {
+  "number": "8.5",
+  "title": "增援",
+  "page": 21,
+  "level": 2,
+  "parent": "8.0",
+  "chars": 1456,
+  "translated": true
+ },
+ {
+  "number": "9.0",
+  "title": "莫斯科河会战（LA BATAILLE DE LA MOSCOWA）",
+  "page": 22,
+  "level": 1,
+  "parent": null,
+  "chars": 70,
+  "translated": true
+ },
+ {
+  "number": "9.1",
+  "title": "特殊规则",
+  "page": 22,
+  "level": 2,
+  "parent": "9.0",
+  "chars": 77,
+  "translated": true
+ },
+ {
+  "number": "9.1.1",
+  "title": "9 月 8 日",
+  "page": 23,
+  "level": 3,
+  "parent": "9.1",
+  "chars": 75,
+  "translated": true
+ },
+ {
+  "number": "9.1.1.1",
+  "title": "脱离",
+  "page": 23,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 39,
+  "translated": true
+ },
+ {
+  "number": "9.1.1.2",
+  "title": "减少移动力上限",
+  "page": 23,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "9.1.1.3",
+  "title": "找回掉队者",
+  "page": 23,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 122,
+  "translated": true
+ },
+ {
+  "number": "9.1.1.4",
+  "title": "弹药再补给",
+  "page": 23,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 26,
+  "translated": true
+ },
+ {
+  "number": "9.1.1.5",
+  "title": "炮连格",
+  "page": 23,
+  "level": 4,
+  "parent": "9.1.1",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "9.2",
+  "title": "胜利条件",
+  "page": 23,
+  "level": 2,
+  "parent": "9.0",
+  "chars": 218,
+  "translated": true
+ },
+ {
+  "number": "9.2.1",
+  "title": "胜利地点位置",
+  "page": 23,
+  "level": 3,
+  "parent": "9.2",
+  "chars": 132,
+  "translated": true
+ },
+ {
+  "number": "9.3",
+  "title": "俄军部署",
+  "page": 23,
+  "level": 2,
+  "parent": "9.0",
+  "chars": 6539,
+  "translated": true
+ },
+ {
+  "number": "9.4",
+  "title": "法军部署",
+  "page": 30,
+  "level": 2,
+  "parent": "9.0",
+  "chars": 8449,
+  "translated": true
+ },
+ {
+  "number": "9.5",
+  "title": "增援",
+  "page": 39,
+  "level": 2,
+  "parent": "9.0",
+  "chars": 612,
+  "translated": true
+ },
+ {
+  "number": "10.0",
+  "title": "巴格拉季昂箭堡（THE BAGRATION FLÈCHES）",
+  "page": 40,
+  "level": 1,
+  "parent": null,
+  "chars": 107,
+  "translated": true
+ },
+ {
+  "number": "10.1",
+  "title": "特殊规则",
+  "page": 40,
+  "level": 2,
+  "parent": "10.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "10.1.1",
+  "title": "指挥",
+  "page": 40,
+  "level": 3,
+  "parent": "10.1",
+  "chars": 56,
+  "translated": true
+ },
+ {
+  "number": "10.2",
+  "title": "胜利条件",
+  "page": 41,
+  "level": 2,
+  "parent": "10.0",
+  "chars": 99,
+  "translated": true
+ },
+ {
+  "number": "10.2.1",
+  "title": "胜利点位置",
+  "page": 41,
+  "level": 3,
+  "parent": "10.2",
+  "chars": 36,
+  "translated": true
+ },
+ {
+  "number": "10.3",
+  "title": "俄军初设",
+  "page": 41,
+  "level": 2,
+  "parent": "10.0",
+  "chars": 1287,
+  "translated": true
+ },
+ {
+  "number": "10.4",
+  "title": "法军初设",
+  "page": 42,
+  "level": 2,
+  "parent": "10.0",
+  "chars": 1013,
+  "translated": true
+ },
+ {
+  "number": "10.5",
+  "title": "增援",
+  "page": 43,
+  "level": 2,
+  "parent": "10.0",
+  "chars": 3599,
+  "translated": true
+ },
+ {
+  "number": "11.0",
+  "title": "大多面堡（THE GREAT REDOUBT）",
+  "page": 47,
+  "level": 1,
+  "parent": null,
+  "chars": 242,
+  "translated": true
+ },
+ {
+  "number": "11.1",
+  "title": "特殊规则",
+  "page": 48,
+  "level": 2,
+  "parent": "11.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "11.1.1",
+  "title": "指挥",
+  "page": 48,
+  "level": 3,
+  "parent": "11.1",
+  "chars": 79,
+  "translated": true
+ },
+ {
+  "number": "11.2",
+  "title": "胜利条件",
+  "page": 48,
+  "level": 2,
+  "parent": "11.0",
+  "chars": 99,
+  "translated": true
+ },
+ {
+  "number": "11.2.1",
+  "title": "胜利地点位置",
+  "page": 48,
+  "level": 3,
+  "parent": "11.2",
+  "chars": 64,
+  "translated": true
+ },
+ {
+  "number": "11.3",
+  "title": "俄军初设",
+  "page": 48,
+  "level": 2,
+  "parent": "11.0",
+  "chars": 1040,
+  "translated": true
+ },
+ {
+  "number": "11.4",
+  "title": "法军初设",
+  "page": 49,
+  "level": 2,
+  "parent": "11.0",
+  "chars": 1089,
+  "translated": true
+ },
+ {
+  "number": "11.5",
+  "title": "增援",
+  "page": 50,
+  "level": 2,
+  "parent": "11.0",
+  "chars": 3820,
+  "translated": true
+ },
+ {
+  "number": "12.0",
+  "title": "乌季察（Utitsa）",
+  "page": 55,
+  "level": 1,
+  "parent": null,
+  "chars": 161,
+  "translated": true
+ },
+ {
+  "number": "12.1",
+  "title": "特殊规则",
+  "page": 55,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 0,
+  "translated": true
+ },
+ {
+  "number": "12.1.1",
+  "title": "指挥",
+  "page": 55,
+  "level": 3,
+  "parent": "12.1",
+  "chars": 57,
+  "translated": true
+ },
+ {
+  "number": "12.2.2",
+  "title": "胜利条件",
+  "page": 55,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 95,
+  "translated": true
+ },
+ {
+  "number": "12.2.1",
+  "title": "胜利地点位置",
+  "page": 55,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 97,
+  "translated": true
+ },
+ {
+  "number": "12.3",
+  "title": "俄军初设",
+  "page": 55,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 816,
+  "translated": true
+ },
+ {
+  "number": "12.4",
+  "title": "法军初设",
+  "page": 56,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 484,
+  "translated": true
+ },
+ {
+  "number": "12.5",
+  "title": "增援",
+  "page": 57,
+  "level": 2,
+  "parent": "12.0",
+  "chars": 586,
+  "translated": true
+ },
+ {
+  "number": "13.0",
+  "title": "巴克莱接管指挥",
+  "page": 57,
+  "level": 1,
+  "parent": null,
+  "chars": 174,
+  "translated": true
+ },
+ {
+  "number": "13.1.1",
+  "title": "9 月 8 日",
+  "page": 58,
+  "level": 2,
+  "parent": "13.0",
+  "chars": 75,
+  "translated": true
+ },
+ {
+  "number": "13.1.1.1",
+  "title": "脱离",
+  "page": 58,
+  "level": 3,
+  "parent": "13.1.1",
+  "chars": 39,
+  "translated": true
+ },
+ {
+  "number": "13.1.1.2",
+  "title": "减少移动力上限",
+  "page": 58,
+  "level": 3,
+  "parent": "13.1.1",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "13.1.1.3",
+  "title": "找回掉队者",
+  "page": 58,
+  "level": 3,
+  "parent": "13.1.1",
+  "chars": 123,
+  "translated": true
+ },
+ {
+  "number": "13.1.2",
+  "title": "弹药再补给",
+  "page": 58,
+  "level": 2,
+  "parent": "13.0",
+  "chars": 26,
+  "translated": true
+ },
+ {
+  "number": "13.1.2.1",
+  "title": "炮连格",
+  "page": 58,
+  "level": 3,
+  "parent": "13.1.2",
+  "chars": 44,
+  "translated": true
+ },
+ {
+  "number": "13.2",
+  "title": "特殊规则",
+  "page": 58,
+  "level": 2,
+  "parent": "13.0",
+  "chars": 71,
+  "translated": true
+ },
+ {
+  "number": "13.3",
+  "title": "胜利条件",
+  "page": 58,
+  "level": 2,
+  "parent": "13.0",
+  "chars": 22,
+  "translated": true
+ },
+ {
+  "number": "13.4",
+  "title": "俄军部署",
+  "page": 58,
+  "level": 2,
+  "parent": "13.0",
+  "chars": 248,
+  "translated": true
+ },
+ {
+  "number": "13.5",
+  "title": "法军部署",
+  "page": 58,
+  "level": 2,
+  "parent": "13.0",
+  "chars": 298,
+  "translated": true
+ },
+ {
+  "number": "14.0",
+  "title": "历史评述",
+  "page": 59,
+  "level": 1,
+  "parent": null,
+  "chars": 0,
+  "translated": true
+ }
+]

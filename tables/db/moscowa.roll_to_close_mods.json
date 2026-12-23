@@ -1,0 +1,45 @@
+{
+  "id": "moscowa.roll_to_close_mods",
+  "title": "额外掷骰接近修正表",
+  "title_en": "Roll to Close Modifiers (Moscowa special)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 4,
+    "card": "辅助表卡 Page 4 of 4",
+    "rules": [
+      "E4.1.7.3",
+      "E4.2.10",
+      "E4.9.1",
+      "E4.9.2"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "columns": [
+    "情况",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "如果突击目标位于大多面堡内且突击自大多面堡正面发起（E4.1.7.3）",
+      "modifier": "-3"
+    },
+    {
+      "condition": "如果突击目标位于土垒内且突击自土垒正面发起（E4.2.10）",
+      "modifier": "-3"
+    },
+    {
+      "condition": "如果突击堆叠穿过陡坡发起突击（E4.9.1）",
+      "modifier": "-6^1"
+    },
+    {
+      "condition": "如果突击堆叠穿过普通斜坡发起突击（E4.9.2）",
+      "modifier": "-3^1"
+    }
+  ],
+  "footnotes": [
+    "1. 该修正取代通规中关于自高处发起突击的修正。"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "id": "anxxx.cavalry_skirmish_reform",
+  "title": "骑兵散兵整队表(12.10.9.1)",
+  "title_en": "Cavalry Skirmish Reform Table (12.10.9.1)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "rules": [
+      "12.10.9.1"
+    ],
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "columns": [
+    "情况",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "如果敌方骑兵为轻骑兵",
+      "modifier": "-6"
+    },
+    {
+      "condition": "距离冲锋骑兵4格",
+      "modifier": "0"
+    },
+    {
+      "condition": "距离冲锋骑兵3格",
+      "modifier": "-2"
+    },
+    {
+      "condition": "距离冲锋骑兵2格",
+      "modifier": "-4"
+    },
+    {
+      "condition": "距离冲锋骑兵2格",
+      "modifier": "-6",
+      "note": "中文表卡（MK-145）最后两行均印“距离冲锋骑兵 2 格”（-4 / -6），照录未擅改"
+    }
+  ],
+  "notes": [
+    "流程：骑兵散兵位于敌方骑兵冲锋区域内，希望“整队”时，要先进行士气检定，并适用本表的修正。如果检定通过，他们可以组成和之前相同朝向，相同格数的横队（如果兵力可以组成2格横队的话）。"
+  ]
+}

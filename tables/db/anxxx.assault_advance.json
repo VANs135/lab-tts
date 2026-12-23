@@ -1,0 +1,39 @@
+{
+  "id": "anxxx.assault_advance",
+  "title": "突击冲进表(16.9.3)",
+  "title_en": "Assault Advance Table (16.9.3)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "dice_lookup",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-146_战斗结算表D.png",
+    "card": "战斗结算表 ~2~",
+    "marker": "MK-146",
+    "rules": [
+      "16.9.3"
+    ],
+    "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+  },
+  "columns": [
+    "掷骰",
+    "结果"
+  ],
+  "rows": [
+    {
+      "dice": "1",
+      "result": "推进1格"
+    },
+    {
+      "dice": "2",
+      "result": "推进2格"
+    },
+    {
+      "dice": "3",
+      "result": "推进2格"
+    },
+    {
+      "dice": "4-6",
+      "result": "无推进"
+    }
+  ]
+}

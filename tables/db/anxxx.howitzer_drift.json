@@ -1,0 +1,54 @@
+{
+  "id": "anxxx.howitzer_drift",
+  "title": "榴弹炮偏移表(18.15)",
+  "title_en": "Howitzer Drift Chart (18.15)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-144_战斗结算表B.png",
+    "card": "战斗结算表 ~4~",
+    "marker": "MK-144",
+    "rules": [
+      "18.15"
+    ],
+    "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+  },
+  "rows": [
+    {
+      "table": "drift",
+      "dice": "0-3",
+      "drift_hexes": "0"
+    },
+    {
+      "table": "drift",
+      "dice": "4-6",
+      "drift_hexes": "1"
+    },
+    {
+      "table": "drift",
+      "dice": "7-8",
+      "drift_hexes": "2"
+    },
+    {
+      "table": "drift",
+      "dice": "9",
+      "drift_hexes": "3"
+    },
+    {
+      "table": "modifier",
+      "condition": "如果任一射击单位到目标格无LOS",
+      "modifier": "+2"
+    },
+    {
+      "table": "modifier",
+      "condition": "任一射击单位的射距为6格或更多",
+      "modifier": "+1"
+    },
+    {
+      "table": "modifier",
+      "condition": "如果任一射击单位与有特殊能力的炮兵指挥官堆叠",
+      "modifier": "-1"
+    }
+  ]
+}

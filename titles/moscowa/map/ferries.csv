@@ -1,0 +1,6 @@
+ferry_id,kind,mp,hex_a,hex_b,via,status
+F014,ford,2,019.055,020.054,,user_ruling
+F015,ford,2,030.089,031.090,,user_ruling
+F016,ford,2,027.095,028.096,,user_ruling
+F017,ford,2,031.104,032.104,,user_ruling
+F018,ford,2,023.119,024.119,,user_ruling

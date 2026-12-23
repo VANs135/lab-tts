@@ -1,0 +1,34 @@
+{
+  "unit": {
+    "unitId": "稳定主键，mos-<side>-<hash12>",
+    "side": "FR / RU",
+    "kind": "步兵 / 骑兵 / 炮兵 / 将领 / 特殊",
+    "name": "中文单位名",
+    "parentCandidate": "母团候选（团—营替代关系用）",
+    "initialStrength": "初始兵力；0 表示将领",
+    "mp": "移动力",
+    "fire": "火力（合并值）",
+    "melee": "近战值",
+    "morale": "士气",
+    "range": "射程",
+    "fireClose/fireMedium/fireLong": "近/中/远距离火力",
+    "maxRange": "最大射程，同时用作弹药车口径档（8/9/12）",
+    "skirmish": "可散兵（号角）",
+    "lance": "长枪",
+    "infantryMod/cavalryMod/artilleryMod": "将领修正：步/骑/炮",
+    "moraleCheckMod/moraleMod/attackMod/defenseMod": "士气检定/士气/进攻/防御修正",
+    "description": "图面文字",
+    "pieceCount": "该单位在局内的棋子枚数（含展示份与备件份）",
+    "divisionMark": "印面最左列，所属师/军团标记",
+    "subordinateMark": "印面第二列，上级/下级拆分",
+    "note": "核定层数据说明（如疑似重复图源，不参与结算）",
+    "corps": "所属军（由印面标记与 OOB 推导，本仓库新增列）"
+  },
+  "piece": {
+    "unitId": "指回 unit",
+    "role": "display＝展示份 / copy＝备件份；统计参战只算一份（T19）",
+    "guid": "TTS GUID",
+    "x/y/z": "初始摆放坐标",
+    "front/back": "正反面贴图 URL（素材不入库）"
+  }
+}

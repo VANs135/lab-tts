@@ -1,0 +1,7 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
+CR,mos-FR-5ca077f0a9fc,FR,将领,缪拉【帝国元帅】,,0,15,,,,,,,,,,,1,12,1,14,,,,"步兵近战修正：1
+骑兵近战修正：12
+炮兵射击修正：1
+士气检定修正：14",2,CR,,
+CR,mos-FR-d1c1360432ef,FR,将领,贝利亚尔【师级将军】,,0,15,,,,,,,,,,,,1,,4,,,,"骑兵近战修正：1
+士气检定修正：4",2,CR,,

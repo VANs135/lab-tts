@@ -1,0 +1,28 @@
+{
+  "id": "anxxx.cavalry_reaction_mods",
+  "title": "骑兵反应和临机冲锋修正表",
+  "title_en": "Cavalry Reaction and Opportunistic Charge Modifiers",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "columns": [
+    "情况",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "兵力小于等于2点的骑兵尝试反应或临机冲锋，目标为4点或以上兵力的骑兵时",
+      "modifier": "-9"
+    },
+    {
+      "condition": "一般士气修正检定表的修正",
+      "modifier": "+/-N"
+    }
+  ]
+}

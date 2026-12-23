@@ -1,0 +1,57 @@
+{
+  "id": "moscowa.melee_mods",
+  "title": "额外近战修正表",
+  "title_en": "Additional Melee Modifiers (Moscowa special)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 4,
+    "card": "辅助表卡 Page 4 of 4",
+    "rules": [
+      "E4.1.7.5",
+      "E4.2.11",
+      "E6.8",
+      "E4.1.7.3",
+      "E4.4.3"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "columns": [
+    "情况",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "骑兵自大多面堡正面向大多面堡发动冲锋（E4.1.7.5）",
+      "modifier": "x1/3^1"
+    },
+    {
+      "condition": "骑兵自大多面堡侧面向大多面堡发动冲锋（E4.1.7.5）",
+      "modifier": "x1/2^1"
+    },
+    {
+      "condition": "骑兵自土垒正面向土垒发动冲锋（E4.2.11）",
+      "modifier": "x1/3^2"
+    },
+    {
+      "condition": "骑兵于夜晚发动冲锋（E6.8）",
+      "modifier": "x1/2"
+    },
+    {
+      "condition": "步兵自大多面堡正面向大多面堡发动突击时（E4.1.7.3）",
+      "modifier": "Disorder",
+      "note": "译者注：在进攻射击前突击方自动混乱，不会导致PGD，同时掷骰接近修正-3"
+    },
+    {
+      "condition": "步兵或骑兵跨过科洛恰河发动近战（E4.4.3）",
+      "modifier": "Disorder",
+      "note": "译者注：同上条，但无掷骰修正"
+    }
+  ],
+  "footnotes": [
+    "1. 该修正取代通规中关于单位以通用阵型发动冲锋；短距离冲锋；向目标侧翼或背后冲锋的修正。不要应用这三项修正。",
+    "2. 该修正取代通规中关于单位以通用阵型发动冲锋；短距离冲锋的修正。"
+  ]
+}

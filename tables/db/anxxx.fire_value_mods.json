@@ -1,0 +1,57 @@
+{
+  "id": "anxxx.fire_value_mods",
+  "title": "射击值修正",
+  "title_en": "Fire Value Modifiers",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-143_战斗结算表A.png",
+    "card": "战斗结算表 ~5~",
+    "marker": "MK-143",
+    "rules": [
+      "18.8",
+      "16.4",
+      "16.5",
+      "19.6",
+      "17.2.1",
+      "15.6",
+      "12.10.12",
+      "17.2.3"
+    ],
+    "sha256": "2F07EA2EEFBF63FB43A42236F2D7EEF4E38BECDE94CBA5F028E6B47A5CCFE515"
+  },
+  "columns": [
+    "条件",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "火炮射击相邻目标（18.8）",
+      "modifier": "射击表偏移 +2 列"
+    },
+    {
+      "condition": "接近掷骰(16.4)/抵抗掷骰通过后的攻击/防御射击(16.5, 19.6)",
+      "modifier": "x2"
+    },
+    {
+      "condition": "单位为纵队、一般队形且只剩下1点军力，或者混乱(17.2.1)",
+      "modifier": "x1/2"
+    },
+    {
+      "condition": "临机射击(15.6)",
+      "modifier": "x1/2"
+    },
+    {
+      "condition": "两格距离的散兵射击(12.10.12)",
+      "modifier": "x1/2^1"
+    },
+    {
+      "condition": "炮兵军力损失(17.2.3)",
+      "modifier": "-%"
+    }
+  ],
+  "footnotes": [
+    "1. 装备来复枪的单位对两格距离目标射击时，射击值不需 x 1/2。"
+  ]
+}

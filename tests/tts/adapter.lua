@@ -1,0 +1,637 @@
+-- Issue #25：真实 TTS 事件适配层（坐标、选子、落子、逐格移动、绑定、存读）。
+-- 全部使用虚构 GUID 与合成图板锚点，不读真实存档、不写任何存档文件。
+local coords = dofile("tts/coords.lua")
+local adapterModule = dofile("tts/adapter.lua")
+local roster = dofile("titles/moscowa/bindings/roster.lua")
+local fixtures = dofile("titles/moscowa/bindings/fixtures/fictional.lua")
+
+local function near(a, b, eps, msg)
+    assert(type(a) == "number" and type(b) == "number", msg .. ": number expected")
+    assert(math.abs(a - b) <= (eps or 1e-6), msg .. ": expected " .. tostring(b) .. ", got " .. tostring(a))
+end
+
+local function eq(got, want, msg)
+    assert(got == want, msg .. ": expected " .. tostring(want) .. ", got " .. tostring(got))
+end
+
+local function yes(v, msg)
+    assert(v, msg)
+end
+
+-- 格网常量取自 titles/moscowa/map/README.md；图面 13000×8419，尖顶六角格。
+local G = {
+    ox = 138.1236,
+    oy = 12813.3178,
+    col = 121.5,
+    row = 105.22208655980927,
+    radius = 70.14805770653952,
+    half = 60.75,
+    colMin = 1,
+    colMax = 68,
+    rowMin = 0,
+    rowMax = 120,
+    edgeTolerance = 0.75,
+}
+
+-- 虚构图板摆放：绕世界 Y 轴旋转 25°、缩放 0.5、平移到 (3000, -1200)。
+-- 图像 x 向右 = 世界 +x 轴方向；图像 y 向下 = 图板局部 -z。
+local BOARD = { cos = 0.9063077870366499, sin = 0.42261826174069944, scale = 0.5, tx = 3000, tz = -1200 }
+local function boardWorld(u, v)
+    local lx = BOARD.scale * u
+    local lz = -BOARD.scale * v
+    return {
+        x = BOARD.tx + BOARD.cos * lx + BOARD.sin * lz,
+        z = BOARD.tz - BOARD.sin * lx + BOARD.cos * lz,
+    }
+end
+
+local function worldAt(hex)
+    local c = coords.hexCenter(hex, G)
+    assert(c, "hex center required: " .. tostring(hex))
+    return boardWorld(c.x, c.y)
+end
+
+-- ① 坐标换算：至少三个不共线锚点 -> 世界 -> 图面/图板局部 -> 格号 --------------
+
+local anchorHexes = { "006.010", "040.005", "025.090" }
+local anchors = {}
+for _, hex in ipairs(anchorHexes) do
+    anchors[#anchors + 1] = { hex = hex, world = worldAt(hex) }
+end
+local tf = coords.affine(anchors, G)
+yes(tf.ok, "three non-collinear anchors must calibrate: " .. tostring(tf.reason))
+near(tf.residuals, 0, 1e-6, "anchor residuals")
+
+-- 三点共线不得得到伪变换。
+local collinear = coords.affine({
+    { hex = "006.010", world = worldAt("006.010") },
+    { hex = "007.010", world = worldAt("007.010") },
+    { hex = "008.010", world = worldAt("008.010") },
+}, G)
+yes(not collinear.ok and collinear.reason == "anchors are collinear", "collinear anchors refused")
+
+-- 中心、四角、跨缝邻格都走同一条 世界 -> 图板局部 -> 格号 路径。
+local samples = {
+    "034.060", -- 图中心
+    "001.000", -- 左上角
+    "068.000", -- 右上角
+    "001.120", -- 左下角
+    "068.120", -- 右下角
+    "034.030", -- 拼缝西侧
+    "035.030", -- 拼缝东侧
+    "034.030", -- 拼缝邻格，稍后再按邻接查
+}
+for i, hex in ipairs(samples) do
+    if i ~= #samples then
+        local world = worldAt(hex)
+        local img = coords.worldToImage(world, tf)
+        near(img.x, coords.hexCenter(hex, G).x, 1e-5, "world -> image x " .. hex)
+        near(img.y, coords.hexCenter(hex, G).y, 1e-5, "world -> image y " .. hex)
+        local located = coords.worldToHex(world, tf, G)
+        yes(located.ok and located.hex == hex and not located.ambiguous, "world -> hex " .. hex)
+        eq(located.hex, hex, "located hex")
+    end
+end
+yes(coords.adjacent("034.030", "035.030", G), "跨缝 E/W 邻格")
+yes(coords.adjacent("034.030", "035.031", G), "跨缝 SE/NW 邻格")
+yes(not coords.adjacent("034.030", "036.030", G), "跨缝两格以上不相邻")
+local seamRoute = coords.route("034.030", "036.031", G)
+yes(seamRoute.ok and seamRoute.steps == 2 and seamRoute.route[1] == "034.030" and seamRoute.route[3] == "036.031",
+    "跨缝最短路线连续经过邻格")
+
+-- 格边中点必须标记不明确并给出两个候选，不擅自猜格。
+local c1 = coords.hexCenter("034.030", G)
+local c2 = coords.hexCenter("035.030", G)
+local midWorld = boardWorld((c1.x + c2.x) / 2, (c1.y + c2.y) / 2)
+local mid = coords.worldToHex(midWorld, tf, G)
+yes(mid.ok and mid.ambiguous, "格边中点应提示不明确")
+assert(#mid.candidates == 2, "格边中点应有两个候选格")
+yes((mid.candidates[1] == "034.030" and mid.candidates[2] == "035.030")
+    or (mid.candidates[1] == "035.030" and mid.candidates[2] == "034.030"), "候选为拼缝两侧邻格")
+
+-- 图外坐标不返回格号。
+local outside = coords.worldToHex({ x = 999999, z = 999999 }, tf, G)
+yes(not outside.ok, "图外世界坐标不得换算为格号")
+
+-- ② 事件顺序重放：选子不是宣告、自由摆放不触发战斗 ----------------------------
+
+local objects = {}
+local runtime = { broadcasts = {}, placed = {} }
+function runtime.getObject(guid)
+    return objects[guid]
+end
+function runtime.broadcast(text)
+    runtime.broadcasts[#runtime.broadcasts + 1] = text
+end
+function runtime.place(guid, world, hex)
+    runtime.placed[#runtime.placed + 1] = { guid = guid, world = { x = world.x, z = world.z }, hex = hex }
+    if objects[guid] then
+        objects[guid]._world = world
+    end
+end
+
+local function makeObject(guid, world)
+    local o = { guid = guid, _world = world }
+    function o:getGUID()
+        return guid
+    end
+    function o:getPosition()
+        return self._world
+    end
+    return o
+end
+for _, bind in ipairs(fixtures.binds) do
+    objects[bind.guid] = makeObject(bind.guid, { x = 0, z = 0 })
+end
+objects["tst-guid-99"] = makeObject("tst-guid-99", { x = 0, z = 0 })
+
+local stepCalls = {}
+local reactionOnCall = {}
+local function onMoveStep(step, _adapter)
+    stepCalls[#stepCalls + 1] = step
+    local reaction = reactionOnCall[#stepCalls]
+    reactionOnCall[#stepCalls] = nil
+    return reaction
+end
+
+local r = roster.new(fixtures.units)
+local initialPositions = {
+    ["tst-guid-01"] = "010.010",
+    ["tst-guid-06"] = "010.010",
+}
+local adapter = adapterModule.new({
+    coords = coords,
+    grid = G,
+    anchors = anchors,
+    roster = roster,
+    state = r,
+    runtime = runtime,
+    positions = initialPositions,
+    onMoveStep = onMoveStep,
+})
+for _, bind in ipairs(fixtures.binds) do
+    yes(adapter:bind(bind.guid, bind.instance).ok, "fixture bind failed")
+end
+
+-- 拾起只记录选中堆叠，不创建行动、不宣告。
+local picked = adapter:onPickUp("FR", objects["tst-guid-01"])
+yes(picked.ok and picked.kind == "select" and picked.declared == false, "pickup is selection, not declaration")
+eq(picked.selected.hex, "010.010", "selected hex")
+eq(picked.selected.count, 2, "selected stack includes both units at hex")
+eq(#picked.selected.unitIds, 2, "selected stack unit ids")
+yes(adapter.action == nil, "pickup must not create action")
+eq(#stepCalls, 0, "pickup must not enter move state machine")
+eq(#runtime.placed, 0, "pickup must not snap object")
+
+-- 自由摆放：没有宣告行动时拖子只同步位置，不触发机会射击、不进入战斗、不调规则回调。
+objects["tst-guid-01"]._world = worldAt("011.011")
+local free = adapter:onDrop("FR", objects["tst-guid-01"])
+yes(free.ok and free.kind == "free" and free.free, "free placement kind")
+eq(free.from, "010.010", "free placement from")
+eq(free.to, "011.011", "free placement to")
+eq(free.changed, true, "free placement changed position")
+eq(free.triggeredOpportunity, false, "free placement must not trigger opportunity fire")
+eq(free.opportunityFire, false, "free placement opportunityFire flag")
+eq(free.combat, false, "free placement must not trigger combat")
+eq(free.declared, false, "free placement not declared")
+eq(free.enteredStateMachine, false, "free placement stays out of action state machine")
+eq(adapter.positions["tst-guid-01"], "011.011", "position index synced")
+yes(not adapter.stacks["010.010"] or #adapter.stacks["010.010"] == 1, "old hex stack refreshed")
+eq(#adapter.stacks["011.011"], 1, "new hex stack refreshed")
+eq(#stepCalls, 0, "free placement must not invoke move step callback")
+eq(#runtime.placed, 0, "free placement must not snap/set object position")
+
+-- ③ 宣告移动后，落子事件区分移动并进入状态机 -------------------------------
+
+local declared = adapter:declareMove("FR", { id = "tst-move-01", guid = "tst-guid-01" })
+yes(declared.ok and declared.declared and declared.kind == "declare", "move declared")
+eq(declared.status, "declared", "declared status")
+eq(declared.from, "011.011", "declared starting hex")
+
+-- 相邻格落子：进入移动状态机并走一步。
+objects["tst-guid-01"]._world = worldAt("012.012")
+local stepDrop = adapter:onDrop("FR", objects["tst-guid-01"])
+yes(stepDrop.ok and stepDrop.kind == "move", "declared move drop is move, not free")
+eq(stepDrop.declared, true, "move drop declared")
+eq(stepDrop.enteredStateMachine, true, "move drop enters state machine")
+eq(stepDrop.from, "011.011", "move step from")
+eq(stepDrop.to, "012.012", "move step to")
+eq(stepDrop.status, "moving", "move state machine status")
+eq(stepDrop.changed, true, "move step changed")
+eq(stepDrop.step, 1, "move step count")
+eq(#stepCalls, 1, "move step callback invoked once")
+eq(stepCalls[1].from, "011.011", "callback from")
+eq(stepCalls[1].to, "012.012", "callback to")
+eq(stepCalls[1].timing, "enter", "callback timing enter")
+eq(stepCalls[1].triggeredOpportunity, false, "entering ordinary zone does not itself trigger opportunity fire")
+eq(#runtime.placed, 1, "move step snapped object to hex center")
+eq(runtime.placed[1].hex, "012.012", "snap hex")
+
+-- 跨格远投：不直接猜路线，给预览路线并要求确认；局面位置暂不变。
+objects["tst-guid-01"]._world = worldAt("014.014")
+local preview = adapter:onDrop("FR", objects["tst-guid-01"])
+yes(preview.ok and preview.kind == "preview" and preview.needsConfirm, "far drop must preview route")
+eq(preview.from, "012.012", "preview from")
+eq(preview.to, "014.014", "preview to")
+assert(type(preview.route) == "table" and #preview.route >= 3, "preview gives contiguous route")
+eq(preview.route[1], "012.012", "route starts at current hex")
+eq(preview.route[#preview.route], "014.014", "route ends at target hex")
+for i = 2, #preview.route do
+    yes(coords.adjacent(preview.route[i - 1], preview.route[i], G), "preview route must be adjacent step by step")
+end
+eq(adapter.positions["tst-guid-01"], "012.012", "preview does not commit position")
+eq(#stepCalls, 1, "preview does not advance state machine yet")
+assert(#runtime.placed >= 2 and runtime.placed[#runtime.placed].hex == "012.012", "preview restores object to current hex")
+
+-- 反应在路线第 2 步插入：状态机停在 interrupted，保留等待中的决定与骰点。
+local pendingReaction = { id = "tst-react-01", step = "reaction.19.7", side = "RU", roll = 43, decision = "resist" }
+reactionOnCall[2] = { pending = pendingReaction, triggeredOpportunity = false }
+local confirmed = adapter:confirmRoute()
+yes(confirmed.ok and confirmed.kind == "move.route" and confirmed.confirmed, "route confirmed")
+eq(confirmed.interrupted, true, "reaction interrupts route at correct step")
+eq(confirmed.status, "interrupted", "state machine interrupted")
+yes(confirmed.pending ~= nil and confirmed.pending.id == "tst-react-01" and confirmed.pending.roll == 43,
+    "pending reaction and roll retained")
+eq(#stepCalls, 2, "route stopped at interrupting step")
+yes(confirmed.to ~= "014.014", "route did not run past interruption")
+eq(adapter.positions["tst-guid-01"], confirmed.to, "position matches interrupted step")
+
+-- 存档 -> 读档：位置、选中、进行中的行动、等待中的决定与骰点、日志都回来。
+local saved = adapter:onSave()
+eq(type(saved), "string", "onSave returns serialized string")
+yes(saved:find("tst-move-01", 1, true) ~= nil, "save includes active action id")
+yes(saved:find("tst-react-01", 1, true) ~= nil, "save includes pending reaction")
+yes(#runtime.broadcasts > 0, "public logs broadcast")
+
+local freshRoster = roster.new(fixtures.units)
+local freshRuntime = { broadcasts = {}, placed = {} }
+function freshRuntime.getObject(guid)
+    return objects[guid]
+end
+function freshRuntime.broadcast(text)
+    freshRuntime.broadcasts[#freshRuntime.broadcasts + 1] = text
+end
+function freshRuntime.place(guid, world, hex)
+    freshRuntime.placed[#freshRuntime.placed + 1] = { guid = guid, world = world, hex = hex }
+end
+local restored = adapterModule.new({
+    coords = coords,
+    grid = G,
+    anchors = anchors,
+    roster = roster,
+    state = freshRoster,
+    runtime = freshRuntime,
+})
+local loaded = restored:onLoad(saved)
+yes(loaded.ok and loaded.restored, "onLoad restored adapter state: " .. tostring(loaded.reason))
+eq(restored.positions["tst-guid-01"], confirmed.to, "position restored")
+eq(restored.positions["tst-guid-06"], "010.010", "other position restored")
+yes(restored.action ~= nil and restored.action.id == "tst-move-01", "active action restored")
+eq(restored.action.status, "interrupted", "interrupted status restored")
+yes(restored.action.pending ~= nil and restored.action.pending.roll == 43, "pending reaction restored")
+eq(restored.action.pending.decision, "resist", "pending decision restored")
+yes(restored.selected ~= nil and restored.selected.hex == confirmed.to, "selected stack restored")
+local restoredLogs = restored:logEntries()
+yes(restoredLogs[#restoredLogs].event == "load", "load recorded in public log")
+eq(roster.resolve(freshRoster, "tst-guid-01").id, "tst-FR-101/regiment", "roster binding restored")
+eq(roster.instance(freshRoster, "tst-FR-101/regiment").strength, 12, "unit state restored")
+eq(loaded.actionId, "tst-move-01", "load result reports action")
+
+-- 读档后继续反应后的路线：恢复移动，再走相邻格并结束。
+local resumed = restored:resumeMove()
+yes(resumed.ok and resumed.status == "moving", "resume after interruption")
+local cur = restored.positions["tst-guid-01"]
+local nextHex = coords.neighbor(cur, "E", G)
+yes(nextHex ~= nil, "adjacent next hex")
+objects["tst-guid-01"]._world = worldAt(nextHex)
+local afterResume = restored:onDrop("FR", objects["tst-guid-01"])
+yes(afterResume.ok and afterResume.kind == "move" and afterResume.changed, "move resumes after load")
+eq(afterResume.to, nextHex, "resumed move target")
+eq(afterResume.status, "moving", "state machine keeps moving")
+local finished = restored:finishMove()
+yes(finished.ok and finished.status == "done", "finish move")
+
+-- 读档时桌面物件缺失：报告绑定异常，保留绑定与局面，不偷偷清掉。
+local missingRuntime = {
+    broadcasts = {},
+    placed = {},
+    getObject = function()
+        return nil
+    end,
+    broadcast = function() end,
+}
+local missingAdapter = adapterModule.new({
+    coords = coords,
+    grid = G,
+    anchors = anchors,
+    roster = roster,
+    state = roster.new(fixtures.units),
+    runtime = missingRuntime,
+})
+local missingLoad = missingAdapter:onLoad(saved)
+yes(missingLoad.ok and #missingLoad.issues > 0, "missing desktop objects reported as issues")
+yes(roster.resolve(missingAdapter.rosterState, "tst-guid-01") ~= nil, "bindings kept for correction, not dropped")
+yes(missingLoad.actionId == "tst-move-01", "state still restored for correction")
+local badVersion = missingAdapter:onLoad('{"version":99}')
+yes(not badVersion.ok, "unknown save version rejected without mutating state")
+eq(missingAdapter.positions["tst-guid-01"], confirmed.to, "rejected load leaves state untouched")
+
+-- ④ 格边不明确：预览确认后才落格 ---------------------------------------------
+
+-- 用另一个未宣告行动的绑定单位测试自由摆放的格边确认。
+local freeGuid = "tst-guid-06"
+objects[freeGuid]._world = worldAt("034.030")
+local syncSeam = restored:onDrop("FR", objects[freeGuid])
+-- 由于仍在 move 状态但该 GUID 不在行动参与列表，仍按自由摆放处理。
+yes(syncSeam.ok and syncSeam.kind == "free" and syncSeam.to == "034.030", "non-participant drop stays free")
+
+objects[freeGuid]._world = midWorld
+local ambiguous = restored:onDrop("FR", objects[freeGuid])
+yes(ambiguous.ok and ambiguous.kind == "preview" and ambiguous.ambiguous and ambiguous.needsConfirm,
+    "edge midpoint asks for confirmation")
+eq(ambiguous.to == "034.030" or ambiguous.to == "035.030", true, "ambiguous target is one candidate")
+eq(restored.positions[freeGuid], "034.030", "ambiguous drop not committed")
+local chosen = "035.030"
+local pickedHex = assert(restored:confirmDrop({ hex = chosen }))
+yes(pickedHex.ok and pickedHex.kind == "free" and pickedHex.to == chosen, "confirmed ambiguous hex commits free position")
+eq(restored.positions[freeGuid], chosen, "confirmed position stored")
+local chosenWorld = worldAt(chosen)
+local lastPlaced = freshRuntime.placed[#freshRuntime.placed]
+yes(lastPlaced ~= nil, "confirmed ambiguous drop calls runtime.place")
+eq(lastPlaced.hex, chosen, "confirmed ambiguous drop places object at chosen hex")
+near(lastPlaced.world.x, chosenWorld.x, 1e-5, "confirmed ambiguous drop places object at chosen hex x")
+near(lastPlaced.world.z, chosenWorld.z, 1e-5, "confirmed ambiguous drop places object at chosen hex z")
+local rejectHex = restored:onDrop("FR", objects[freeGuid], boardWorld((c1.x + c2.x) / 2, (c1.y + c2.y) / 2))
+yes(rejectHex.ambiguous, "ambiguous again")
+local badChoice = restored:confirmDrop({ hex = "034.031" })
+yes(not badChoice.ok, "non-candidate confirmation rejected")
+
+-- ⑤ GUID <-> 实例绑定与重绑：歧义需玩家确认，确认后保留兵力损失 ---------------
+
+local rebindPending = restored:rebind("tst-guid-99", "tst-FR-101/regiment")
+yes(not rebindPending.ok and rebindPending.requiresConfirmation, "rebinding an already bound instance requires confirmation")
+yes(roster.resolve(freshRoster, "tst-guid-01") ~= nil, "pending rebind leaves old binding untouched")
+local rebound = restored:rebind("tst-guid-99", "tst-FR-101/regiment", { confirm = true })
+yes(rebound.ok and rebound.confirmed and rebound.preserved, "confirmed rebind succeeds and preserves state")
+eq(rebound.strength, 12, "rebind preserves strength")
+yes(roster.resolve(freshRoster, "tst-guid-01") == nil, "old guid released on rebind")
+eq(roster.resolve(freshRoster, "tst-guid-99").id, "tst-FR-101/regiment", "new guid bound")
+local newBound = restored:bind("tst-guid-08", "tst-RU-202/regiment")
+yes(newBound.ok, "bind RU-202 regiment")
+yes(not restored:bind("tst-guid-08", "tst-FR-101/copy-1").ok, "duplicate guid bind rejected")
+
+-- 公开日志：事件可读，含自由摆放、移动、预览、重绑；没有存档写入接口被调用。
+local events = {}
+local logs = restored:logEntries()
+for _, entry in ipairs(logs) do
+    events[entry.event] = true
+end
+yes(events["drop.free"] and events["move.declare"] and events["move.step"] and events["drop.preview"]
+    and events["rebind"], "public log records placement, moves, previews and rebinds")
+for _, entry in ipairs(logs) do
+    assert(entry.seq and entry.event, "log entry has sequence and event")
+end
+for _, text in ipairs(runtime.broadcasts) do
+    eq(type(text), "string", "broadcast is plain text")
+end
+
+-- 未知事件名被拒绝。
+local unknown = adapter:dispatch("onSomethingElse", "FR", objects["tst-guid-01"])
+yes(not unknown.ok and unknown.reason:find("unknown event"), "unknown TTS event refused")
+
+-- ⑥ 审查回归：中断门禁、终点判定、步骤日志玩家、过期路线与歧义确认物理落位 -------
+
+local regObjects = {}
+local regRuntime = { placed = {}, broadcasts = {} }
+function regRuntime.getObject(guid)
+    return regObjects[guid]
+end
+function regRuntime.broadcast(text)
+    regRuntime.broadcasts[#regRuntime.broadcasts + 1] = text
+end
+function regRuntime.place(guid, world, hex)
+    regRuntime.placed[#regRuntime.placed + 1] = { guid = guid, world = { x = world.x, z = world.z }, hex = hex }
+    if regObjects[guid] then
+        regObjects[guid]._world = world
+    end
+end
+local regGuid = "tst-guid-77"
+regObjects[regGuid] = makeObject(regGuid, worldAt("010.010"))
+local function newRegAdapter(positions, onStep)
+    return adapterModule.new({
+        coords = coords,
+        grid = G,
+        anchors = anchors,
+        runtime = regRuntime,
+        positions = positions,
+        onMoveStep = onStep,
+    })
+end
+
+-- 移动步骤公开日志必须带行动玩家；中断期间不得继续落子推进。
+local intCalls = 0
+local intAdapter = newRegAdapter({ [regGuid] = "010.010" }, function(_step)
+    intCalls = intCalls + 1
+    if intCalls == 1 then
+        return { pending = { id = "reg-react-01", roll = 43 } }
+    end
+end)
+yes(intAdapter:declareMove("FR", { id = "reg-int", guid = regGuid, side = "FR" }).ok, "declare interrupted regression move")
+regObjects[regGuid]._world = worldAt("011.011")
+local intStep = intAdapter:onDrop("FR", regObjects[regGuid])
+yes(intStep.ok and intStep.kind == "move" and intStep.status == "interrupted", "step interrupted by pending reaction")
+local stepPlayer
+for _, entry in ipairs(intAdapter:logEntries()) do
+    if entry.event == "move.step" then
+        stepPlayer = entry.player
+    end
+end
+eq(stepPlayer, "FR", "move.step public log keeps player")
+regObjects[regGuid]._world = worldAt("012.012")
+local blocked = intAdapter:onDrop("FR", regObjects[regGuid])
+yes(not blocked.ok and blocked.reason:find("interrupted"), "drop rejected while interrupted")
+eq(intAdapter.positions[regGuid], "011.011", "interrupted drop does not move position")
+eq(intAdapter.action.current, "011.011", "interrupted drop does not advance action")
+eq(intAdapter.action.status, "interrupted", "interrupted status preserved")
+eq(intCalls, 1, "interrupted drop does not invoke move step callback")
+local restoredBack = regObjects[regGuid]:getPosition()
+local currentWorld = worldAt("011.011")
+near(restoredBack.x, currentWorld.x, 1e-5, "rejected drop returns physical object x")
+near(restoredBack.z, currentWorld.z, 1e-5, "rejected drop returns physical object z")
+
+-- 抵达声明终点后遇反应：恢复即结束，不得继续越界移动。
+local destCalls = 0
+local destAdapter = newRegAdapter({ [regGuid] = "010.010" }, function(_step)
+    destCalls = destCalls + 1
+    if destCalls == 1 then
+        return { pending = { id = "reg-react-02" } }
+    end
+end)
+yes(destAdapter:declareMove("FR", { id = "reg-dest", guid = regGuid, side = "FR", to = "011.011" }).ok,
+    "declare destination regression move")
+regObjects[regGuid]._world = worldAt("011.011")
+local arrived = destAdapter:onDrop("FR", regObjects[regGuid])
+yes(arrived.ok and arrived.status == "interrupted", "reaction interrupts arrival at destination")
+local destResume = destAdapter:resumeMove()
+yes(destResume.ok and destResume.status == "done", "resume at destination finishes move")
+eq(destAdapter.mode, "free", "finished destination move returns to free mode")
+regObjects[regGuid]._world = worldAt("012.012")
+local passedEnd = destAdapter:onDrop("FR", regObjects[regGuid])
+yes(passedEnd.ok and passedEnd.kind == "free" and not passedEnd.declared, "drop past finished destination is free placement")
+eq(destAdapter.action.status, "done", "finished action stays done")
+
+-- 待确认预览被新的相邻落子取代：不得确认过期路线或重复触发步骤。
+local staleCalls = {}
+local staleAdapter = newRegAdapter({ [regGuid] = "010.010" }, function(step)
+    staleCalls[#staleCalls + 1] = step
+end)
+yes(staleAdapter:declareMove("FR", { id = "reg-stale", guid = regGuid, side = "FR" }).ok, "declare stale preview move")
+regObjects[regGuid]._world = worldAt("012.012")
+local farPreview = staleAdapter:onDrop("FR", regObjects[regGuid])
+yes(farPreview.ok and farPreview.kind == "preview" and farPreview.needsConfirm, "far drop creates preview")
+regObjects[regGuid]._world = worldAt("011.011")
+local adjacent = staleAdapter:onDrop("FR", regObjects[regGuid])
+yes(adjacent.ok and adjacent.kind == "move" and adjacent.to == "011.011", "adjacent drop supersedes preview")
+eq(#staleCalls, 1, "superseded preview does not trigger extra step callback")
+local staleConfirm = staleAdapter:confirmRoute()
+yes(not staleConfirm.ok and staleConfirm.reason:find("no preview"), "superseded preview cannot be confirmed")
+
+print("PASS: Issue #25 TTS adapter -- anchors/world->board->hex, selection vs declaration, free drop, move state machine, preview/interrupt, save/load, bindings")
+
+-- Rule-backed declared moves, unlike free placement, validate map/state and spend MP.
+local moraleModule=dofile("core/an_xxx/rules/morale.lua")
+local ruleMove=dofile("core/an_xxx/rules/move.lua")(
+    dofile("core/an_xxx/rules/formation.lua"),dofile("core/an_xxx/rules/stacking.lua"),
+    moraleModule,dofile("core/an_xxx/rules/opportunity.lua")(moraleModule))
+local ruleFlow=dofile("tts/move_flow.lua")
+local start,nextHex,lastHex="010.010","011.011","012.012"
+local known=true
+local zone={}
+local receipt=nil
+local approval=nil
+local map={
+    terrain=function() return "clear" end,
+    crossing=function(from,to) return {known=known,side="SE",slope=0,river=0,stream=0,bridge=0,ferry=0} end
+}
+local function context(_step)
+    return {map=map,chart={costs={infantry={clear=2}}},zones=zone,enemy_combat_hexes={},
+        stacking={existing_units={},chart={terrains={clear={max_points=6}}}},
+        resolution=receipt,approval=approval}
+end
+local function newRuleAdapter()
+    return adapterModule.new({coords=coords,grid=G,anchors=anchors,runtime=regRuntime,
+        positions={[regGuid]=start},ruleMove=ruleFlow,move=ruleMove,moveContext=context,
+        ruleUnits={[regGuid]={id="test-unit",arm="infantry",side="FR",formation="column",
+            state="good",facing="SE",remaining_mp=3,points=3,hex=start}}})
+end
+local ruleAdapter=newRuleAdapter()
+assert(ruleAdapter:declareMove("FR",{id="rule-motion",guid=regGuid,side="FR"}).ok)
+local function dropAt(instance,player,hex)
+    regObjects[regGuid]._world=worldAt(hex)
+    return instance:onDrop(player,regObjects[regGuid])
+end
+local deadAdapter=newRuleAdapter()
+deadAdapter.ruleUnits[regGuid].points=0
+local deadDeclaration=deadAdapter:declareMove("FR",{id="dead-unit",guid=regGuid,side="FR"})
+assert(not deadDeclaration.ok and deadDeclaration.reason=="destroyed counter cannot declare move")
+local deadMove=dropAt(deadAdapter,"FR",nextHex)
+assert(not deadMove.ok and deadMove.reason=="destroyed counter must be removed off map")
+assert(deadAdapter.positions[regGuid]==start and deadAdapter.ruleUnits[regGuid].remaining_mp==3)
+known=false
+local unknownRule=dropAt(ruleAdapter,"FR",nextHex)
+assert(not unknownRule.ok and unknownRule.kind=="missing")
+assert(ruleAdapter.positions[regGuid]==start and ruleAdapter.ruleUnits[regGuid].remaining_mp==3)
+known=true
+assert(not dropAt(ruleAdapter,"RU",nextHex).ok)
+local firstRule=dropAt(ruleAdapter,"FR",nextHex)
+assert(firstRule.ok and ruleAdapter.ruleUnits[regGuid].remaining_mp==1 and ruleAdapter.positions[regGuid]==nextHex)
+local save=ruleAdapter:onSave()
+local restoredRule=newRuleAdapter()
+assert(restoredRule:onLoad(save).ok and restoredRule.ruleUnits[regGuid].remaining_mp==1)
+local budget=dropAt(restoredRule,"FR",lastHex)
+assert(not budget.ok and budget.kind=="choice" and restoredRule.positions[regGuid]==nextHex)
+approval={actionId="rule-motion",step=2,from=nextHex,to=lastHex,player="FR",shortfall=1,reason="synthetic override"}
+local secondRule=dropAt(restoredRule,"FR",lastHex)
+assert(secondRule.ok and restoredRule.ruleUnits[regGuid].remaining_mp==-1)
+assert(secondRule.steps[1].rule.override_reason=="synthetic override")
+-- A reaction or morale choice must not silently spend movement or advance position.
+approval=nil
+zone={{unit={id="enemy"},side="RU",hex=start,arm="infantry"}}
+local reactionAdapter=newRuleAdapter()
+assert(reactionAdapter:declareMove("FR",{id="rule-react",guid=regGuid,side="FR"}).ok)
+local pendingRule=dropAt(reactionAdapter,"FR",nextHex)
+assert(not pendingRule.ok and pendingRule.reason=="reaction_or_morale_pending")
+assert(reactionAdapter.positions[regGuid]==start and reactionAdapter.ruleUnits[regGuid].remaining_mp==3)
+receipt={actionId="rule-react",step=1,from=start,to=nextHex,completed=true,allow_move=true,evidence="synthetic settled reaction"}
+assert(dropAt(reactionAdapter,"FR",nextHex).ok)
+assert(reactionAdapter.ruleUnits[regGuid].remaining_mp==1)
+-- Entering a zone stops declared movement even when no destination was stated.
+receipt=nil; zone={{unit={id="enemy"},side="RU",hex=nextHex,arm="infantry"}}
+local stopAdapter=newRuleAdapter()
+assert(stopAdapter:declareMove("FR",{id="rule-stop",guid=regGuid,side="FR"}).ok)
+local stopped=dropAt(stopAdapter,"FR",nextHex)
+assert(stopped.ok and stopped.status=="done")
+print("PASS rule-backed move: missing/current state, player, MP, override receipt, save/load, reaction gate and stop")
+
+
+-- Canonical unit state across movement and the actual panel writeback, not
+-- parallel mirrored properties. Test with the same rule adapter above.
+zone={}; approval=nil; receipt=nil; known=true
+local sharedAdapter=newRuleAdapter()
+local session=dofile("tts/session.lua")
+local panel=dofile("tts/panel.lua")
+local assembly=dofile("tts/assembly.lua")
+local calls,failApply=0,false
+local panelRuntime={
+    applyUnit=function(g,after,before,changes)
+        calls=calls+1
+        if failApply then return false,"synthetic failure" end
+        return {ok=true}
+    end,
+    setXml=function() return {ok=true} end, show=function() return {ok=true} end,
+    hide=function() return {ok=true} end, broadcast=function() end
+}
+local function panelFor(ad)
+    return assembly.new({adapterInstance=ad,session=session,panel=panel,runtime=panelRuntime,
+        playerSides={Blue="FR"},strictPlayers=true,units={[regGuid]={strength=3}}})
+end
+local sharedPanel=panelFor(sharedAdapter)
+assert(sharedPanel.units==sharedAdapter.ruleUnits)
+local function presentLoss(p,id,newStrength)
+    local act=session.newAction({id=id,step="writeback",side="FR",
+        options={{id="accept",label="确认"}}, effects={units={{guid=regGuid,strength=newStrength}}}})
+    assert(p:present(act).ok)
+    return p:onButtonClick("Blue",id.."|option:accept","labBtn1")
+end
+assert(not pcall(assembly.new,{adapterInstance=sharedAdapter,session=session,panel=panel,
+    runtime=panelRuntime,units={[regGuid]={strength=99}}}))
+assert(sharedAdapter.ruleUnits[regGuid].points==3)
+assert(presentLoss(sharedPanel,"shared-loss-1",2).writeback.ok)
+assert(sharedAdapter.ruleUnits[regGuid].points==2 and sharedPanel:unitState(regGuid).strength==2)
+assert(sharedPanel:undoLast().ok)
+assert(sharedAdapter.ruleUnits[regGuid].points==3)
+assert(presentLoss(sharedPanel,"shared-loss-2",2).writeback.ok)
+assert(sharedAdapter:declareMove("FR",{id="shared-move",guid=regGuid,side="FR"}).ok)
+assert(dropAt(sharedAdapter,"FR",nextHex).ok)
+assert(sharedPanel:unitState(regGuid).remaining_mp==1 and sharedPanel:unitState(regGuid).hex==nextHex)
+assert(not sharedPanel:undoLast().ok) -- do not undo a newer physical move
+local savedShared=sharedPanel:onSave()
+local loadedAdapter=newRuleAdapter()
+local loadedPanel=panelFor(loadedAdapter)
+local loaded=loadedPanel:onLoad(savedShared)
+assert(loaded.ok and loadedPanel.units==loadedAdapter.ruleUnits)
+assert(loadedPanel:unitState(regGuid).remaining_mp==1 and loadedAdapter.ruleUnits[regGuid].points==2)
+local conflicting=loadedPanel:snapshot()
+conflicting.units[regGuid].strength=99
+assert(not loadedPanel:onLoad(conflicting).ok)
+assert(loadedPanel:unitState(regGuid).strength==2)
+failApply=true
+local partial=presentLoss(loadedPanel,"shared-loss-3",1)
+assert(partial.retry and not partial.writeback.ok)
+assert(not dropAt(loadedAdapter,"FR",lastHex).ok)
+assert(loadedAdapter.positions[regGuid]==nextHex and loadedAdapter.ruleUnits[regGuid].points==2)
+failApply=false
+assert(loadedPanel:retryWriteback().ok)
+assert(loadedAdapter.ruleUnits[regGuid].points==1 and loadedPanel:unitState(regGuid).strength==1)
+assert(loadedPanel:undoLast().ok and loadedAdapter.ruleUnits[regGuid].points==2)
+print("PASS shared panel and move state, strength alias, undo ordering, save/load conflict gate and retry")

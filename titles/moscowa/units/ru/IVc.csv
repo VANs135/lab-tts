@@ -1,0 +1,26 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
+IVc,mos-RU-33d2ecc46c3c,RU,将领,西弗斯一世【军长】,,0,15,,,,,,,,,,,,3,,3,,,,"骑兵近战修正：3
+士气检定修正：3",2,IVc,,
+IVc,mos-RU-4cce9a1a68a7,RU,炮兵,第 8 骑炮兵连,,3,8,,6,16,,18,12,7,8,,,,,,,,,,"近距：18     最大射程：8
+中距：12     士气值：16
+远距：7       近战值：6",2,IVc,8,
+IVc,mos-RU-965031458b9c,RU,将领,潘丘利泽夫一世【旅长】,,0,15,,,,,,,,,,,,2,,3,,,,"骑兵近战修正：2
+士气检定修正：3",2,IVc,12,
+IVc,mos-RU-2567fab6916d,RU,将领,瓦西里奇科夫二世【旅长】,,0,15,,,,,,,,,,,,2,,2,,,,"骑兵近战修正：2
+士气检定修正：2",2,IVc,14,
+IVc,mos-RU-c0622bcb58c5,RU,将领,埃马纽埃尔【旅长】,,0,15,,,,,,,,,,,,3,,4,,,,"骑兵近战修正：3
+士气检定修正：4",2,IVc,13,
+IVc,mos-RU-b4b9f977ff43,RU,骑兵,哈尔科夫龙骑兵团,,12,12,,39,24,,,,,,,,,,,,,,,"近战值：39
+士气值：24",2,IVc,12/Kh,
+IVc,mos-RU-1f0f3df0a762,RU,骑兵,切尔尼戈夫龙骑兵团,,12,12,,39,24,,,,,,,,,,,,,,,"近战值：39
+士气值：24",2,IVc,12/Ch,
+IVc,mos-RU-dea10b88f2da,RU,骑兵,基辅龙骑兵团,,12,12,,39,23,,,,,,,,,,,,,,,"近战值：39
+士气值：23",2,IVc,13/Ki,
+IVc,mos-RU-f42962f2f0b9,RU,骑兵,新俄罗斯龙骑兵团,,12,12,,42,21,,,,,,,,,,,,,,,"近战值：42
+士气值：21",2,IVc,13/NR,
+IVc,mos-RU-5107fdb5fe15,RU,骑兵,阿赫特尔斯基骠骑兵团,,18,15,,54,16,,,,,,6,,,,,,,,,"散兵值：（6）
+近战值：54
+士气值：16",2,IVc,14/Ak,
+IVc,mos-RU-d6d0b47a1ada,RU,骑兵,立陶宛乌兰枪骑兵团,,16,14,,22,48,,,,,,,6,,,,,,,,"近战值：22
+士气值：48
+骑枪加成：+6",2,IVc,14/Li,

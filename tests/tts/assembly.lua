@@ -1,0 +1,666 @@
+local session = dofile("tts/session.lua")
+local panel = dofile("tts/panel.lua")
+local assembly = dofile("tts/assembly.lua")
+
+local function deepcopy(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k, v in pairs(value) do out[deepcopy(k)] = deepcopy(v) end
+    return out
+end
+
+local function assertEq(actual, expected, label)
+    if actual ~= expected then
+        error(string.format("%s: expected %s, got %s", label, tostring(expected), tostring(actual)), 2)
+    end
+end
+
+local function assertTruthy(value, label)
+    if not value then error(label or "expected truthy", 2) end
+end
+
+local function newRuntime()
+    local rt = {
+        calls = { units = {}, adds = {}, removes = {}, xml = {}, shown = {}, hidden = {}, logs = {} },
+        failGuid = nil,
+        failMarker = nil,
+    }
+    function rt.setXml(xml)
+        rt.calls.xml[#rt.calls.xml + 1] = xml
+        return { ok = true }
+    end
+    function rt.show(id)
+        rt.calls.shown[#rt.calls.shown + 1] = id
+        return { ok = true }
+    end
+    function rt.hide(id)
+        rt.calls.hidden[#rt.calls.hidden + 1] = id
+        return { ok = true }
+    end
+    function rt.broadcast(text)
+        rt.calls.logs[#rt.calls.logs + 1] = text
+    end
+    function rt.getInputValue(id)
+        return rt.input and rt.input[id or "labInput"] or nil
+    end
+    function rt.applyUnit(guid, afterState, beforeState, changes)
+        rt.calls.units[#rt.calls.units + 1] = {
+            guid = guid, after = afterState, before = beforeState, changes = changes,
+        }
+        if rt.failGuid == guid then
+            return false, "simulated unit writeback failure"
+        end
+        return { ok = true }
+    end
+    function rt.addMarker(record)
+        rt.calls.adds[#rt.calls.adds + 1] = record
+        if rt.failMarker and (rt.failMarker == record.id or rt.failMarker == record.guid) then
+            return false, "simulated marker add failure"
+        end
+        return { ok = true }
+    end
+    function rt.removeMarker(record)
+        rt.calls.removes[#rt.calls.removes + 1] = record
+        if rt.failMarker and (rt.failMarker == record.id or rt.failMarker == record.guid) then
+            return false, "simulated marker remove failure"
+        end
+        return { ok = true }
+    end
+    return rt
+end
+
+local function baseOpts(rt)
+    return {
+        session = session,
+        panel = panel,
+        runtime = rt,
+        sideColors = { FR = "Blue", RU = "Red" },
+        units = {
+            ["g-fr-inf"] = {
+                instance = "fr-inf/regiment",
+                strength = 12,
+                formation = "line",
+                facing = "N",
+                flipped = false,
+                ammo = 5,
+            },
+            ["g-ru-inf"] = {
+                instance = "ru-inf/regiment",
+                strength = 9,
+                formation = "column",
+                facing = "S",
+                flipped = false,
+                ammo = 3,
+            },
+        },
+        markers = {
+            { id = "old", guid = "g-marker-old", target = "g-fr-inf", present = true },
+        },
+    }
+end
+
+-- 1. Real UI.setXml/UI.show, side colors, authorization, writeback, idempotency.
+do
+    local rt = newRuntime()
+    local a = assembly.new(baseOpts(rt))
+    local action = session.newAction({
+        id = "tst-a30",
+        step = "combat",
+        side = "FR",
+        options = { { id = "hold", label = "保持" }, { id = "assault", label = "突击" } },
+        effects = {
+            units = { { guid = "g-fr-inf", strength = 10, formation = "square",
+                facing = "SW", flipped = true, ammoDelta = -1 } },
+            markers = {
+                add = { { id = "pgd", guid = "g-marker-pgd", target = "g-fr-inf" } },
+                remove = { { id = "old", guid = "g-marker-old", target = "g-fr-inf" } },
+            },
+            log = "FR 步兵突击",
+        },
+    })
+    local shown = a:present(action)
+    assertTruthy(shown.ok, "present ok")
+    assertEq(#rt.calls.xml, 1, "setXml called")
+    assertEq(rt.calls.shown[1], "labPanel", "show panel")
+    assertTruthy(shown.xml:find('color="#2A6FDB"', 1, true), "FR blue color applied")
+    assertTruthy(shown.xml:find("作答方 FR", 1, true), "panel shows answering side")
+
+    local wrong = a:onButtonClick("Red", "tst-a30|option:hold", "labBtn1")
+    assertEq(wrong.ok, false, "wrong color rejected")
+    assertTruthy(wrong.reason:find("wrong answering side", 1, true), "wrong side reason")
+    assertEq(#rt.calls.units, 0, "wrong color no writeback")
+
+    local res = a:onButtonClick("Blue", "tst-a30|option:hold", "labBtn1")
+    assertTruthy(res.ok, "right color accepted")
+    assertEq(res.result.kind, "done", "result done")
+    assertEq(res.result.decision, "hold", "decision recorded")
+    assertTruthy(res.writeback and res.writeback.ok, "writeback ok")
+    assertEq(#rt.calls.units, 1, "unit written once")
+    assertEq(#rt.calls.adds, 1, "marker added once")
+    assertEq(#rt.calls.removes, 1, "marker removed once")
+    assertEq(rt.calls.units[1].after.strength, 10, "strength written")
+    assertEq(rt.calls.units[1].after.formation, "square", "formation written")
+    assertEq(rt.calls.units[1].after.facing, "SW", "facing written")
+    assertEq(rt.calls.units[1].after.flipped, true, "flip written")
+    assertEq(rt.calls.units[1].after.ammo, 4, "ammo written")
+    assertEq(a:unitState("g-fr-inf").ammo, 4, "local ammo state")
+    assertEq(a:markerState("pgd|g-fr-inf").present, true, "marker added state")
+    assertEq(a:markerState("old|g-fr-inf").present, false, "marker removed state")
+    assertEq(res.panel.result.kind, "done", "done panel re-rendered")
+
+    local dup = a:onButtonClick("Blue", "tst-a30|option:hold", "labBtn1")
+    assertTruthy(dup.ok and dup.duplicate, "duplicate click is idempotent")
+    assertEq(#rt.calls.units, 1, "duplicate does not rewrite unit")
+    assertEq(#rt.calls.adds, 1, "duplicate does not re-add marker")
+    assertEq(#rt.calls.removes, 1, "duplicate does not re-remove marker")
+
+    local changed = a:onButtonClick("Blue", "tst-a30|option:assault", "labBtn2")
+    assertEq(changed.ok, false, "cannot reselect after decision")
+    assertEq(changed.reason, "already decided", "reselect reason")
+    assertEq(#rt.calls.units, 1, "reselect does not rewrite")
+
+    local ack = a:onButtonClick("Blue", "tst-a30|ack:ack", "labBtn1")
+    assertTruthy(ack.ok and ack.ack, "ack accepted")
+    assertEq(a.panelVisible, false, "panel hidden after ack")
+    assertTruthy(#rt.calls.hidden >= 1, "UI.hide called")
+end
+
+-- 2. Writeback failure preserves settled decision/roll and retries without rerolling.
+do
+    local rt = newRuntime()
+    rt.failMarker = "pgd-fail"
+    local a = assembly.new(baseOpts(rt))
+    local action = session.newAction({
+        id = "tst-fail",
+        step = "reaction",
+        side = "FR",
+        options = { { id = "fire", label = "射击" } },
+        effects = {
+            units = { { guid = "g-fr-inf", strength = 11, ammoDelta = -1 } },
+            markers = {
+                add = { { id = "pgd-fail", guid = "g-marker-fail", target = "g-fr-inf" } },
+            },
+        },
+    })
+    a:present(action)
+    local rolled = a:roll(3, 4)
+    assertTruthy(rolled.ok and rolled.raw == 34, "roll recorded")
+
+    local res = a:onButtonClick("Blue", "tst-fail|option:fire", "labBtn1")
+    assertTruthy(res.ok, "decision settled despite writeback failure")
+    assertEq(res.result.kind, "done", "settled result preserved")
+    assertEq(res.result.decision, "fire", "settled decision preserved")
+    assertEq(res.result.roll, 34, "settled roll preserved")
+    assertEq(res.writeback.ok, false, "writeback failure reported")
+    assertTruthy(res.retry, "retry flag set")
+    assertEq(#rt.calls.units, 1, "unit writeback ran once before marker failure")
+    assertEq(#rt.calls.adds, 1, "failed marker add attempted once")
+    assertEq(a:unitState("g-fr-inf").strength, 11, "unit state kept after failure")
+    assertTruthy(a.pendingWriteback ~= nil, "pending writeback stored")
+
+    local dup = a:onButtonClick("Blue", "tst-fail|option:fire", "labBtn1")
+    assertTruthy(dup.ok and dup.duplicate, "duplicate still idempotent while retrying")
+    assertEq(#rt.calls.units, 1, "duplicate no unit write")
+    assertEq(#rt.calls.adds, 1, "duplicate no marker attempt")
+
+    rt.failMarker = nil
+    local retry = a:retryWriteback()
+    assertTruthy(retry.ok, "retry succeeds")
+    assertEq(#rt.calls.units, 1, "retry does not rewrite successful unit")
+    assertEq(#rt.calls.adds, 2, "retry repeats only failed marker add")
+    assertEq(a:unitState("g-fr-inf").ammo, 4, "ammo written once")
+    assertEq(a.result.kind, "done", "result still done after retry")
+    assertEq(a.result.roll, 34, "retry does not reroll")
+    assertEq(a.current.action.roll.raw, 34, "action roll unchanged")
+    assertEq(a:unitState("g-fr-inf").strength, 11, "strength still set once")
+    assertEq(a.pendingWriteback, nil, "pending cleared after retry")
+    assertEq(#a.undoStack, 1, "undo recorded only after complete writeback")
+end
+
+-- 3. Save/load restores pending decision, roll, supplies and done result.
+do
+    local rt = newRuntime()
+    local a = assembly.new(baseOpts(rt))
+    local action = session.newAction({
+        id = "tst-save",
+        step = "reaction",
+        side = "RU",
+        options = { { id = "go", label = "执行" }, { id = "pass", label = "放弃" } },
+        missing = { { key = "range", label = "距离" } },
+        effects = {
+            units = { { guid = "g-ru-inf", strength = 8, ammoDelta = -1 } },
+            markers = { add = { { id = "ru-pgd", guid = "g-ru-pgd", target = "g-ru-inf" } } },
+        },
+    })
+    a:present(action)
+    assertEq(a.result.kind, "missing", "starts missing")
+    assertTruthy(a.lastPanel.xml:find('id="labInput"', 1, true), "missing panel exposes input field")
+    a:roll(2, 5)
+    local savedMissing = a:onSave()
+    assertTruthy(type(savedMissing) == "string" and #savedMissing > 0, "save string")
+
+    local rt2 = newRuntime()
+    local b = assembly.new(baseOpts(rt2))
+    local loaded = b:onLoad(savedMissing)
+    assertTruthy(loaded.ok and loaded.restored, "load restored")
+    assertEq(b.result.kind, "missing", "loaded missing result")
+    assertEq(b.current.action.roll.raw, 25, "loaded roll preserved")
+    assertEq(rt2.calls.shown[1], "labPanel", "loaded panel shown")
+
+    rt2.input = { labInput = "3" }
+    local supplied = b:onButtonClick("Red", "tst-save|supply:range", "labBtn1")
+    assertTruthy(supplied.ok, "supply after load accepted through real 3-arg callback")
+    assertEq(supplied.result.kind, "choice", "supply moves to choice")
+    assertEq(supplied.result.rev, 1, "supply does not reroll/revision")
+    assertEq(b.current.action.supplied.range, "3", "supplied value kept")
+
+    local savedChoice = b:onSave()
+    local rt3 = newRuntime()
+    local c = assembly.new(baseOpts(rt3))
+    local loadedChoice = c:onLoad(savedChoice)
+    assertTruthy(loadedChoice.ok and loadedChoice.restored, "choice load restored")
+    assertEq(c.result.kind, "choice", "loaded choice")
+    assertEq(c.current.action.supplied.range, "3", "loaded supplied data")
+    assertEq(c.current.action.roll.raw, 25, "loaded roll still preserved")
+
+    local decided = c:onButtonClick("Red", "tst-save|option:go", "labBtn1")
+    assertTruthy(decided.ok and decided.writeback and decided.writeback.ok, "decision after load writes back")
+    assertEq(decided.result.kind, "done", "done after load")
+    assertEq(decided.result.roll, 25, "same roll after load")
+    assertEq(#rt3.calls.units, 1, "writeback once after load")
+    assertEq(rt3.calls.units[1].after.strength, 8, "strength after load writeback")
+
+    local savedDone = c:onSave()
+    local rt4 = newRuntime()
+    local d = assembly.new(baseOpts(rt4))
+    local loadedDone = d:onLoad(savedDone)
+    assertTruthy(loadedDone.ok and loadedDone.restored, "done load restored")
+    assertEq(d.result.kind, "done", "loaded done result")
+    assertEq(d.result.decision, "go", "loaded decision")
+    assertEq(d.result.roll, 25, "loaded done roll")
+    assertEq(#rt4.calls.units, 0, "load does not replay writeback")
+    assertEq(rt4.calls.shown[1], "labPanel", "done panel shown on load")
+end
+
+-- 4. Undo reverts unit/marker/ammo/decision together, keeps public roll, redo reuses roll.
+do
+    local rt = newRuntime()
+    local a = assembly.new(baseOpts(rt))
+    local action = session.newAction({
+        id = "tst-undo",
+        step = "combat",
+        side = "FR",
+        options = { { id = "assault", label = "突击" } },
+        effects = {
+            units = {
+                { guid = "g-fr-inf", strength = 10, formation = "square",
+                    facing = "SW", flipped = true, ammoDelta = -1 },
+                { guid = "g-ru-inf", strength = 7, formation = "column",
+                    facing = "SE", flipped = true, ammoDelta = -1 },
+            },
+            markers = {
+                add = { { id = "pgd", guid = "g-marker-pgd", target = "g-fr-inf" } },
+                remove = { { id = "old", guid = "g-marker-old", target = "g-fr-inf" } },
+            },
+            log = "双方交战",
+        },
+    })
+    a:present(action)
+    a:roll(3, 6)
+    local res = a:onButtonClick("Blue", "tst-undo|option:assault", "labBtn1")
+    assertTruthy(res.ok and res.writeback.ok, "undo setup action complete")
+    assertEq(#rt.calls.units, 2, "two units written")
+    assertEq(#rt.calls.adds, 1, "marker added")
+    assertEq(#rt.calls.removes, 1, "marker removed")
+    assertEq(a:unitState("g-fr-inf").strength, 10, "fr strength changed")
+    assertEq(a:unitState("g-ru-inf").strength, 7, "ru strength changed")
+    assertEq(a:markerState("old|g-fr-inf").present, false, "old marker gone")
+    assertEq(a:markerState("pgd|g-fr-inf").present, true, "new marker present")
+
+    local rollLogsBefore = 0
+    for _, entry in ipairs(a.log) do
+        if entry.event == "roll" then rollLogsBefore = rollLogsBefore + 1 end
+    end
+    assertEq(rollLogsBefore, 1, "public roll logged")
+
+    local undone = a:undoLast()
+    assertTruthy(undone.ok and undone.undone, "undo succeeded")
+    assertEq(#rt.calls.units, 4, "undo restored two units")
+    assertEq(a:unitState("g-fr-inf").strength, 12, "fr strength restored")
+    assertEq(a:unitState("g-fr-inf").formation, "line", "fr formation restored")
+    assertEq(a:unitState("g-fr-inf").facing, "N", "fr facing restored")
+    assertEq(a:unitState("g-fr-inf").flipped, false, "fr flip restored")
+    assertEq(a:unitState("g-fr-inf").ammo, 5, "fr ammo restored")
+    assertEq(a:unitState("g-ru-inf").strength, 9, "ru strength restored")
+    assertEq(a:unitState("g-ru-inf").ammo, 3, "ru ammo restored")
+    assertEq(a:markerState("old|g-fr-inf").present, true, "old marker restored")
+    local removedMarker = a:markerState("pgd|g-fr-inf")
+    assertTruthy(removedMarker == nil or removedMarker.present == false, "new marker removed on undo")
+    assertEq(a.result.kind, "choice", "decision reopened after undo")
+    assertEq(a.result.actionId, "tst-undo", "same action pending")
+    assertEq(a.current.action.decision, nil, "decision cleared")
+    assertEq(a.current.action.roll.raw, 36, "roll retained on pending action")
+    assertEq(a.current.action.ammo.spent, 0, "ammo lock restored")
+    assertEq(#a.undoStack, 0, "undo stack popped")
+
+    local rollLogsAfter = 0
+    for _, entry in ipairs(a.log) do
+        if entry.event == "roll" then rollLogsAfter = rollLogsAfter + 1 end
+        assertEq(entry.event == "undo" and entry.actionId or "", entry.event == "undo" and "tst-undo" or "", "undo log")
+    end
+    assertEq(rollLogsAfter, 1, "public roll not retracted by undo")
+    assertEq(a.log[#a.log].event, "undo", "undo logged")
+    assertEq(a.log[#a.log].actionId, "tst-undo", "undo log has action id")
+
+    local redo = a:onButtonClick("Blue", "tst-undo|option:assault", "labBtn1")
+    assertTruthy(redo.ok and redo.writeback and redo.writeback.ok, "redo complete")
+    assertEq(redo.result.kind, "done", "redo done")
+    assertEq(redo.result.roll, 36, "redo reuses public roll")
+    assertEq(#rt.calls.units, 6, "redo writes units again")
+    assertEq(a:unitState("g-fr-inf").strength, 10, "redo strength")
+    assertEq(a:unitState("g-fr-inf").ammo, 4, "redo ammo")
+    assertEq(#a.undoStack, 1, "redo records undo again")
+end
+
+-- 5. Violation panel override applies state through session and undo restores it.
+do
+    local rt = newRuntime()
+    local a = assembly.new(baseOpts(rt))
+    local state = {
+        units = { ["fr-inf"] = { mp = 4, spent = 0, hex = "h1" } },
+        log = {},
+    }
+    local v = session.violation({
+        id = "tst-vio",
+        side = "FR",
+        step = "move",
+        kind = "over_mp",
+        limit = 2,
+        requested = 3,
+        rule = "13.1.1",
+        unit = "fr-inf",
+        to = "h2",
+        cost = 2,
+    })
+    local shown = a:present(v, { violationState = state })
+    assertTruthy(shown.ok, "violation panel shown")
+    assertTruthy(shown.xml:find("移动力越界", 1, true), "violation text rendered")
+    assertTruthy(shown.xml:find('id="labInput"', 1, true), "violation panel exposes reason input")
+    local noReason = a:onButtonClick("Blue", "tst-vio|option:override", "labBtn3")
+    assertEq(noReason.ok, false, "override needs reason")
+    rt.input = { labInput = "必须前进" }
+    local over = a:onButtonClick("Blue", "tst-vio|option:override", "labBtn3")
+    assertTruthy(over.ok and over.result.kind == "done", "override settled")
+    assertEq(state.units["fr-inf"].mp, 2, "violation state mp spent")
+    assertEq(state.units["fr-inf"].spent, 2, "violation state spent recorded")
+    assertEq(state.units["fr-inf"].hex, "h2", "violation state moved")
+    assertEq(#state.log, 1, "violation state log recorded")
+    local undone = a:undoLast()
+    assertTruthy(undone.ok and undone.undone, "violation undo")
+    assertEq(state.units["fr-inf"].mp, 4, "violation undo restores mp")
+    assertEq(state.units["fr-inf"].spent, 0, "violation undo restores spent")
+    assertEq(state.units["fr-inf"].hex, "h1", "violation undo restores hex")
+    assertEq(#state.log, 0, "violation undo restores state log")
+    assertEq(a.result.kind, "choice", "violation decision reopened")
+end
+
+-- 6. Adapter snapshot/load is included and rosterState stays shared after load.
+do
+    local rt = newRuntime()
+    local adapter = {
+        rosterState = {
+            instances = { ["fr-inf/regiment"] = { id = "fr-inf/regiment", strength = 12, base = 12, losses = 0 } },
+            byGuid = { ["g-fr-inf"] = "fr-inf/regiment" },
+        },
+    }
+    function adapter.snapshot()
+        return {
+            version = 1,
+            positions = { ["g-fr-inf"] = "0101" },
+            roster = deepcopy(adapter.rosterState),
+        }
+    end
+    function adapter:onLoad(data)
+        adapter.rosterState = deepcopy(data.roster)
+        return { ok = true, restored = true }
+    end
+    local a = assembly.new({
+        session = session,
+        panel = panel,
+        runtime = rt,
+        adapterInstance = adapter,
+        sideColors = { FR = "Blue" },
+        units = { ["g-fr-inf"] = { instance = "fr-inf/regiment", strength = 12, ammo = 4 } },
+    })
+    local action = session.newAction({
+        id = "tst-adapter",
+        step = "combat",
+        side = "FR",
+        options = { { id = "hit", label = "命中" } },
+        effects = {
+            units = { ["g-fr-inf"] = { strength = 8, ammoDelta = -1 } },
+            markers = { add = { id = "hit-marker", guid = "g-hit-marker", target = "g-fr-inf" } },
+        },
+    })
+    a:present(action)
+    local res = a:onButtonClick("Blue", "tst-adapter|option:hit", "labBtn1")
+    assertTruthy(res.ok and res.writeback.ok, "adapter action complete")
+    assertEq(adapter.rosterState.instances["fr-inf/regiment"].strength, 8, "roster strength synced")
+    assertEq(adapter.rosterState.instances["fr-inf/regiment"].losses, 4, "roster losses synced")
+    local saved = a:onSave()
+    assertTruthy(saved:find("roster", 1, true), "adapter snapshot included")
+
+    local rt2 = newRuntime()
+    local adapter2 = {
+        rosterState = {
+            instances = { ["fr-inf/regiment"] = { id = "fr-inf/regiment", strength = 12, base = 12, losses = 0 } },
+            byGuid = { ["g-fr-inf"] = "fr-inf/regiment" },
+        },
+    }
+    function adapter2.snapshot() return adapter.snapshot() end
+    function adapter2:onLoad(data)
+        adapter2.rosterState = deepcopy(data.roster)
+        return { ok = true, restored = true }
+    end
+    local b = assembly.new({
+        session = session,
+        panel = panel,
+        runtime = rt2,
+        adapterInstance = adapter2,
+        sideColors = { FR = "Blue" },
+        units = { ["g-fr-inf"] = { instance = "fr-inf/regiment", strength = 8, ammo = 3 } },
+    })
+    local loaded = b:onLoad(saved)
+    assertTruthy(loaded.ok and loaded.restored, "adapter combined load")
+    assertEq(b.rosterState, adapter2.rosterState, "roster state reference resynced to adapter")
+    assertEq(b.rosterState.instances["fr-inf/regiment"].strength, 8, "loaded roster strength")
+    assertEq(b:unitState("g-fr-inf").ammo, 3, "loaded unit ammo")
+    assertEq(#rt2.calls.units, 0, "load does not replay unit writeback")
+end
+
+-- 7. A configured side color is reserved; the other side gets a different palette color.
+do
+    local rt = newRuntime()
+    local a = assembly.new({
+        session = session, panel = panel, runtime = rt,
+        sideColors = { FR = "Blue" },
+        units = { ["g1"] = { strength = 5 } },
+    })
+    local action = session.newAction({
+        id = "tst-color", step = "react", side = "RU",
+        options = { { id = "ok", label = "好" } },
+    })
+    local shown = a:present(action)
+    assertTruthy(shown.ok and shown.color ~= "#2A6FDB", "auto color must not collide with configured side color")
+    local res = a:onButtonClick("White", "tst-color|option:ok", "labBtn1")
+    assertTruthy(res.ok and res.result.kind == "done" and res.writeback.ok,
+        "unmapped solo player can answer the other side")
+
+    local rt2 = newRuntime()
+    local b = assembly.new({
+        session = session, panel = panel, runtime = rt2,
+        sideColors = { FR = "#2A6FDB" },
+        units = { ["g1"] = { strength = 5 } },
+    })
+    local action2 = session.newAction({
+        id = "tst-color-hex", step = "react", side = "RU",
+        options = { { id = "ok", label = "好" } },
+    })
+    local shown2 = b:present(action2)
+    assertTruthy(shown2.ok and shown2.color ~= "#2A6FDB",
+        "configured hex color is reserved from the palette")
+    local denied = b:onButtonClick("#2A6FDB", "tst-color-hex|option:ok", "labBtn1")
+    assertEq(denied.ok, false, "configured hex owner cannot answer the other side")
+end
+
+-- 8. Saved rosterState is restored even when the loaded adapter has no roster snapshot.
+do
+    local rt = newRuntime()
+    local adapter = {}
+    function adapter.snapshot() return { version = 1, positions = {} } end
+    function adapter:onLoad(data) return { ok = true, restored = true } end
+    local initialRoster = function()
+        return {
+            units = {},
+            instances = { ["fr-inf/regiment"] = { id = "fr-inf/regiment", unitId = "fr-inf",
+                base = 10, strength = 10, losses = 0 } },
+            byGuid = { ["g-fr-inf"] = "fr-inf/regiment" },
+        }
+    end
+    local a = assembly.new({
+        session = session, panel = panel, runtime = rt, adapterInstance = adapter,
+        rosterState = initialRoster(),
+        sideColors = { FR = "Blue" },
+        units = { ["g-fr-inf"] = { instance = "fr-inf/regiment", strength = 10, ammo = 2 } },
+    })
+    local action = session.newAction({
+        id = "tst-roster-load", step = "combat", side = "FR",
+        options = { { id = "ok", label = "好" } },
+        effects = { units = { { guid = "g-fr-inf", strength = 8 } } },
+    })
+    a:present(action)
+    local res = a:onButtonClick("Blue", "tst-roster-load|option:ok", "labBtn1")
+    assertTruthy(res.ok and res.writeback.ok, "roster load setup complete")
+    local saved = a:onSave()
+    local rt2 = newRuntime()
+    local b = assembly.new({
+        session = session, panel = panel, runtime = rt2, adapterInstance = adapter,
+        rosterState = initialRoster(),
+        sideColors = { FR = "Blue" },
+        units = { ["g-fr-inf"] = { instance = "fr-inf/regiment", strength = 8, ammo = 2 } },
+    })
+    local rosterRef = b.rosterState
+    local loaded = b:onLoad(saved)
+    assertTruthy(loaded.ok and loaded.restored, "roster load restored")
+    assertEq(b.rosterState, rosterRef, "existing roster state table stays shared")
+    assertEq(b.rosterState.instances["fr-inf/regiment"].strength, 8, "saved roster strength restored")
+    assertEq(b:unitState("g-fr-inf").strength, 8, "unit strength matches restored roster")
+
+    local sharedAdapter = {}
+    sharedAdapter.rosterState = initialRoster()
+    function sharedAdapter.snapshot() return { version = 1, positions = {} } end
+    function sharedAdapter:onLoad(data) return { ok = true, restored = true } end
+    local sharedRoster = sharedAdapter.rosterState
+    local c = assembly.new({
+        session = session, panel = panel, runtime = newRuntime(), adapterInstance = sharedAdapter,
+        sideColors = { FR = "Blue" },
+        units = { ["g-fr-inf"] = { instance = "fr-inf/regiment", strength = 8, ammo = 2 } },
+    })
+    local loadedC = c:onLoad(saved)
+    assertTruthy(loadedC.ok and loadedC.restored, "shared adapter roster load restored")
+    assertEq(c.rosterState, sharedRoster, "shared adapter roster table stays shared")
+    assertEq(c.rosterState.instances["fr-inf/regiment"].strength, 8,
+        "saved rosterState wins when adapter snapshot has no roster")
+    assertEq(sharedAdapter.rosterState.instances["fr-inf/regiment"].strength, 8,
+        "shared adapter roster updates in place")
+    assertEq(c:unitState("g-fr-inf").strength, 8, "shared adapter unit strength matches restored roster")
+end
+
+-- 9. An incomplete writeback cannot be discarded by presenting another action.
+do
+    local rt = newRuntime()
+    rt.failMarker = "bad"
+    local a = assembly.new(baseOpts(rt))
+    local first = session.newAction({
+        id = "tst-pending-a", step = "combat", side = "FR",
+        options = { { id = "ok", label = "好" } },
+        effects = {
+            units = { { guid = "g-fr-inf", strength = 10 } },
+            markers = { add = { { id = "bad", guid = "g-marker-bad", target = "g-fr-inf" } } },
+        },
+    })
+    a:present(first)
+    local failed = a:onButtonClick("Blue", "tst-pending-a|option:ok", "labBtn1")
+    assertTruthy(failed.ok and failed.writeback.ok == false and a.pendingWriteback ~= nil,
+        "pending writeback stored")
+    local second = session.newAction({
+        id = "tst-pending-b", step = "combat", side = "FR",
+        options = { { id = "ok", label = "好" } },
+        effects = { units = { { guid = "g-fr-inf", strength = 7 } } },
+    })
+    local blocked = a:present(second)
+    assertEq(blocked.ok, false, "present blocked while writeback pending")
+    assertTruthy(blocked.retry and blocked.writeback == a.pendingWriteback, "blocked result points to pending writeback")
+    assertEq(a.current.action.id, "tst-pending-a", "active panel remains on failed action")
+    rt.failMarker = nil
+    local retried = a:retryWriteback()
+    assertTruthy(retried.ok and a.pendingWriteback == nil, "retry clears pending writeback")
+    assertEq(a:markerState("bad|g-fr-inf").present, true, "pending marker written on retry")
+end
+
+-- 10. Violation cancel/revise do not apply effects; only override writes them.
+do
+    local rt = newRuntime()
+    local a = assembly.new(baseOpts(rt))
+    local v = session.violation({
+        id = "tst-vio-effects", side = "FR", step = "move", kind = "over_mp",
+        limit = 2, requested = 3, rule = "13.1.1", unit = "fr-inf", to = "h2", cost = 2,
+        effects = { units = { { guid = "g-fr-inf", strength = 5, ammoDelta = -1 } } },
+    })
+    a:present(v)
+    local res = a:onButtonClick("Blue", "tst-vio-effects|option:cancel", "labBtn2")
+    assertTruthy(res.ok and res.result.kind == "done", "cancel settled")
+    assertEq(#rt.calls.units, 0, "cancel must not write effects")
+    assertEq(a:unitState("g-fr-inf").strength, 12, "cancel keeps unit strength")
+    assertEq(a:unitState("g-fr-inf").ammo, 5, "cancel keeps unit ammo")
+end
+
+-- 11. Unknown unitId becomes a retryable writeback failure instead of throwing.
+do
+    local rt = newRuntime()
+    local roster = {
+        active = function() error("unknown unit missing-unit") end,
+    }
+    local a = assembly.new({
+        session = session, panel = panel, runtime = rt, roster = roster,
+        rosterState = { units = {}, instances = {}, byGuid = {} },
+        sideColors = { FR = "Blue" },
+        units = { ["g1"] = { strength = 10 } },
+    })
+    local action = session.newAction({
+        id = "tst-unknown-unit", step = "combat", side = "FR",
+        options = { { id = "ok", label = "好" } },
+        effects = { units = { { unitId = "missing-unit", strength = 5 } } },
+    })
+    a:present(action)
+    local ok, res = pcall(function()
+        return a:onButtonClick("Blue", "tst-unknown-unit|option:ok", "labBtn1")
+    end)
+    assertTruthy(ok, "unknown unit target must not throw")
+    assertTruthy(res.ok and res.result.kind == "done", "decision remains settled")
+    assertTruthy(res.writeback and res.writeback.ok == false and res.retry,
+        "unknown unit target is a retryable writeback failure")
+    assertTruthy(a.pendingWriteback ~= nil, "unknown target stays pending for recovery")
+end
+
+-- 12. panel.render(result) without opts keeps the original default text color.
+do
+    local action = session.newAction({
+        id = "tst-default-color", step = "react", side = "FR",
+        options = { { id = "ok", label = "好" } },
+    })
+    local rendered = panel.render(session.result(action))
+    assertTruthy(rendered.xml:find('color="#F0E6D0"', 1, true), "default text color preserved")
+end
+
+print("PASS: Issue #30 TTS panel assembly -- real UI.setXml/show, side colors and authorization, unit/marker/ammo writeback, failure retry, save/load, undo with preserved roll")

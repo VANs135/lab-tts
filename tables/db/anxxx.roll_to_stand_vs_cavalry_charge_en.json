@@ -1,0 +1,67 @@
+{
+  "id": "anxxx.roll_to_stand_vs_cavalry_charge_en",
+  "title": "Roll to Stand vs. Cavalry Charge Modifiers Chart (19.6)",
+  "title_en": "Roll to Stand vs. Cavalry Charge Modifiers Chart (19.6)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-139_地形效果表.png",
+    "card": "Assault & Melee Table Results / Movement Point Cost Modifiers / Formation Change Cost / General Morale Check Modifiers / Stacking Violation Results",
+    "marker": "MK-139",
+    "rules": [
+      "19.6"
+    ],
+    "sha256": "F6A5E5F1940C5111E992F15C2770CFE07B1E89CF7F5498A4345BA8465C8FEFCA"
+  },
+  "rows": [
+    {
+      "condition": "If Charged from the rear",
+      "modifier": "-6"
+    },
+    {
+      "condition": "If Charged from the flank",
+      "modifier": "-12"
+    },
+    {
+      "condition": "If Charged by light cavalry^1",
+      "modifier": "-3"
+    },
+    {
+      "condition": "If Charged by lancers^1",
+      "modifier": "-6"
+    },
+    {
+      "condition": "If Charged by heavy cavalry^1",
+      "modifier": "-9"
+    },
+    {
+      "condition": "If Charged by armored cavalry^1",
+      "modifier": "-12"
+    },
+    {
+      "condition": "If Charged by light and heavy cavalry^1",
+      "modifier": "-12"
+    },
+    {
+      "condition": "Modifiers from General Morale Check Chart",
+      "modifier": "+/-N"
+    },
+    {
+      "condition": "If the Charging cavalry is on higher ground",
+      "modifier": "-3"
+    },
+    {
+      "condition": "If Charging across a stream hexside",
+      "modifier": "+6"
+    },
+    {
+      "condition": "When the Target has an Assault marker (16.2.6.1)",
+      "modifier": "-12"
+    }
+  ],
+  "notes": [
+    "1. These modifiers are not cumulative with each other. Use the worst modifier, for the target, if more than one applies.",
+    "Note: Negative modifiers do not apply to elite units (21.3.2)."
+  ]
+}

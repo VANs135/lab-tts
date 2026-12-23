@@ -1,0 +1,52 @@
+{
+  "id": "moscowa.cavalry_recall",
+  "title": "骑兵召回表",
+  "title_en": "Cavalry Recall Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 莫斯科瓦中文图包辅助表卡",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/d_BC9F34.pdf",
+    "page": 4,
+    "card": "辅助表卡 Page 4 of 4",
+    "rules": [
+      "19.x"
+    ],
+    "sha256": "A706DA4FC1789BD9A93BC822EA6029F465FF052EB9B11D893E4CBE66F12C81F7"
+  },
+  "rows": [
+    {
+      "table": "success_range",
+      "nationality": "法国及其盟友（除了萨克森）",
+      "range": "1-4"
+    },
+    {
+      "table": "success_range",
+      "nationality": "萨克森",
+      "range": "1-5"
+    },
+    {
+      "table": "success_range",
+      "nationality": "俄罗斯",
+      "range": "1-4"
+    },
+    {
+      "table": "modifier",
+      "condition": "如果是近卫骑兵单位^1",
+      "modifier": "-1"
+    },
+    {
+      "table": "modifier",
+      "condition": "如果与有骑兵近战掷骰修正值的将领堆叠",
+      "modifier": "-1"
+    },
+    {
+      "table": "modifier",
+      "condition": "如果与有特殊能力的骑兵将领堆叠",
+      "modifier": "-2"
+    }
+  ],
+  "footnotes": [
+    "1. 近卫骑兵包括法国近卫骑兵师、萨克森近卫军、俄罗斯近卫轻骑兵旅、近卫哥萨克旅和俄罗斯第一胸甲骑兵师。"
+  ]
+}

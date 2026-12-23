@@ -1,0 +1,77 @@
+{
+  "id": "anxxx.movement_cost_mods",
+  "title": "移动力点数消耗修正表",
+  "title_en": "Movement Point Cost Modifiers Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "modifier_list",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-145_战斗结算表C.png",
+    "card": "战斗结算表 ~3~",
+    "marker": "MK-145",
+    "rules": [
+      "12.6.4",
+      "12.9.2",
+      "12.11.2",
+      "12.12.2",
+      "19.15.4",
+      "19.15.5",
+      "21.1.1",
+      "21.1.2"
+    ],
+    "sha256": "C922CEE68E74578AC1C7BC1CB2AAAFDBAED5604FB7BEBB559BC5330DBA4C6A4B"
+  },
+  "columns": [
+    "单位类型&阵形",
+    "修正"
+  ],
+  "rows": [
+    {
+      "condition": "步兵横队(12.6.4)",
+      "modifier": "+1MP 每格^1"
+    },
+    {
+      "condition": "方阵(12.9.2)",
+      "modifier": "+1MP 每格"
+    },
+    {
+      "condition": "多格横队的骑兵(12.6.4)",
+      "modifier": "+1MP 每2格"
+    },
+    {
+      "condition": "混乱单位(12.11.2)",
+      "modifier": "MP x1/2"
+    },
+    {
+      "condition": "PGD单位(12.12.2)",
+      "modifier": "MP x3/2"
+    },
+    {
+      "condition": "疲劳的骑兵(19.15.4)",
+      "modifier": "MP x1/2"
+    },
+    {
+      "condition": "力竭的骑兵(19.15.5)",
+      "modifier": "MP x1/3"
+    },
+    {
+      "condition": "黄昏时的骑兵(21.1.1)",
+      "modifier": "MP -4"
+    },
+    {
+      "condition": "夜晚时的骑兵(21.1.2)",
+      "modifier": "MP -6"
+    },
+    {
+      "condition": "黄昏时的骑炮(21.1.1)",
+      "modifier": "MP -2"
+    },
+    {
+      "condition": "夜晚时的骑炮(21.1.1)",
+      "modifier": "MP -3"
+    }
+  ],
+  "footnotes": [
+    "1. 老近卫军步兵每进入2格才额外多消耗1MP。"
+  ]
+}

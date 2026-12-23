@@ -1,0 +1,36 @@
+{
+  "id": "anxxx.melee_defense_column_shifts",
+  "title": "近战防御数据列偏移表",
+  "title_en": "Melee Defensive Column Shifts Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "dice_lookup",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-146_战斗结算表D.png",
+    "card": "战斗结算表 ~2~",
+    "marker": "MK-146",
+    "rules": [
+      "16.6",
+      "19.9"
+    ],
+    "sha256": "77BD4316482926DF2C4E63E8092E0630FC74212E152D1D7B0B0B7374F7791ECF"
+  },
+  "columns": [
+    "掷骰",
+    "结果"
+  ],
+  "rows": [
+    {
+      "dice": "1-3",
+      "result": "无偏移"
+    },
+    {
+      "dice": "4-5",
+      "result": "左移一列"
+    },
+    {
+      "dice": "6",
+      "result": "左移两列"
+    }
+  ]
+}

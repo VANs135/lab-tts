@@ -1,0 +1,98 @@
+{
+  "id": "moscowa.morale_track_french",
+  "title": "法军士气等级轨",
+  "title_en": "French Morale Level Track",
+  "edition": "莫斯科瓦（La Bataille de la Moscowa）· 图包内游戏配件",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/x_4896CCD0.png",
+    "card": "FRENCH MORALE LEVEL TRACK",
+    "note": "存档内未命名大图块，pos(-78.5,-122.2)",
+    "sha256": "B0D148BDB1542A199DBD0761C342083A4F85225E393E11FFFFE88D896B36E087"
+  },
+  "rows": [
+    {
+      "table": "corps",
+      "corps": "I Corps",
+      "battalions": "76",
+      "level0": "0-15",
+      "level1": "16-30",
+      "level2": "31-45",
+      "level3": "46+"
+    },
+    {
+      "table": "corps",
+      "corps": "III Corps",
+      "battalions": "28",
+      "level0": "0-5",
+      "level1": "6-11",
+      "level2": "12-16",
+      "level3": "17+"
+    },
+    {
+      "table": "corps",
+      "corps": "IV Corps",
+      "battalions": "37",
+      "level0": "0-7",
+      "level1": "8-14",
+      "level2": "15-22",
+      "level3": "23+"
+    },
+    {
+      "table": "corps",
+      "corps": "V Corps",
+      "battalions": "18",
+      "level0": "0-3",
+      "level1": "4-7",
+      "level2": "8-10",
+      "level3": "11+"
+    },
+    {
+      "table": "corps",
+      "corps": "VIII Corps",
+      "battalions": "15",
+      "level0": "0-3",
+      "level1": "4-6",
+      "level2": "7-9",
+      "level3": "10+"
+    },
+    {
+      "table": "corps",
+      "corps": "Jeune Garde",
+      "battalions": "20",
+      "level0": "0-4",
+      "level1": "5-8",
+      "level2": "9-12",
+      "level3": "13+"
+    },
+    {
+      "table": "corps",
+      "corps": "Vielle Garde",
+      "battalions": "10",
+      "level0": "0-2",
+      "level1": "3-4",
+      "level2": "5-6",
+      "level3": "7+"
+    },
+    {
+      "table": "modifiers",
+      "side": "French Modifiers",
+      "level0": "0",
+      "level1": "0",
+      "level2": "-3",
+      "level3": "-6"
+    },
+    {
+      "table": "modifiers",
+      "side": "French Allies Modifiers",
+      "level0": "0",
+      "level1": "-1",
+      "level2": "-3",
+      "level3": "-6"
+    }
+  ],
+  "notes": [
+    "原图拼写为 Vielle Garde；修正表为原图数值。"
+  ]
+}

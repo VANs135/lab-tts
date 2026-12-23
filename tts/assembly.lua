@@ -1,0 +1,2112 @@
+-- 真实 TTS 面板装配（Issue #30）：把 panel.lua 产出的 XML 与回调接到 TTS UI，
+-- 将结算结果回写到算子/标记/弹药，并提供存读档与撤销。
+-- TTS 全局对象全部通过 opts.runtime 注入；默认 runtime 只做薄封装，不读写存档文件。
+local M = {}
+
+M.PANEL_ID = "labPanel"
+M.CALLBACK = "labPanelClick"
+M.SAVE_VERSION = 1
+M.FORMAT = "lab-panel-runtime"
+M.DEFAULT_PALETTE = { "Blue", "Red", "Green", "Orange", "Purple", "Yellow" }
+M.DEFAULT_FACING_ANGLES = {
+    N = 0, NE = 45, E = 90, SE = 135, S = 180, SW = 225, W = 270, NW = 315,
+    front = 0, flank = 90, rear = 180,
+}
+M.TTS_COLORS = {
+    white = "#FFFFFF",
+    black = "#111111",
+    blue = "#2A6FDB",
+    red = "#D94B4B",
+    green = "#3FA34D",
+    yellow = "#E0B83F",
+    orange = "#E07A2F",
+    purple = "#8E5BB5",
+    pink = "#D96BA0",
+    brown = "#8A5A3B",
+    grey = "#888888",
+    gray = "#888888",
+}
+
+local function fail(reason, extra)
+    local res = { ok = false, reason = reason }
+    if extra then
+        for k, v in pairs(extra) do
+            res[k] = v
+        end
+    end
+    return res
+end
+
+local function deepcopy(value)
+    if type(value) ~= "table" then
+        return value
+    end
+    local out = {}
+    for k, v in pairs(value) do
+        out[deepcopy(k)] = deepcopy(v)
+    end
+    return out
+end
+
+local function finite(n)
+    return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
+end
+
+local function sortedKeys(t)
+    local keys = {}
+    for k in pairs(t or {}) do
+        keys[#keys + 1] = k
+    end
+    table.sort(keys, function(a, b)
+        return tostring(a) < tostring(b)
+    end)
+    return keys
+end
+
+local function jsonEncode(value)
+    local t = type(value)
+    if value == nil then
+        return "null"
+    elseif t == "boolean" then
+        return value and "true" or "false"
+    elseif t == "number" then
+        if not finite(value) then
+            error("cannot encode non-finite number")
+        end
+        if value % 1 == 0 then
+            return string.format("%d", value)
+        end
+        return tostring(value)
+    elseif t == "string" then
+        return '"' .. value:gsub('[%c"\\]', function(ch)
+            if ch == '"' then return '\\"' end
+            if ch == "\\" then return "\\\\" end
+            if ch == "\n" then return "\\n" end
+            if ch == "\r" then return "\\r" end
+            if ch == "\t" then return "\\t" end
+            if ch == "\b" then return "\\b" end
+            if ch == "\f" then return "\\f" end
+            return string.format("\\u%04x", string.byte(ch))
+        end) .. '"'
+    elseif t == "table" then
+        local count, maxIndex, isArray = 0, 0, true
+        for k in pairs(value) do
+            count = count + 1
+            if type(k) == "number" and k % 1 == 0 and k >= 1 then
+                if k > maxIndex then maxIndex = k end
+            else
+                isArray = false
+            end
+        end
+        if isArray and maxIndex == count then
+            local parts = {}
+            for i = 1, maxIndex do
+                parts[i] = jsonEncode(value[i])
+            end
+            return "[" .. table.concat(parts, ",") .. "]"
+        end
+        local parts = {}
+        for _, k in ipairs(sortedKeys(value)) do
+            parts[#parts + 1] = jsonEncode(tostring(k)) .. ":" .. jsonEncode(value[k])
+        end
+        return "{" .. table.concat(parts, ",") .. "}"
+    end
+    error("cannot encode " .. t)
+end
+
+local function jsonDecode(text)
+    if type(text) ~= "string" then
+        error("json text required")
+    end
+    local pos = 1
+    local length = #text
+    local function err(msg)
+        error("json: " .. msg .. " at " .. tostring(pos), 0)
+    end
+    local function skip()
+        while pos <= length and text:sub(pos, pos):match("%s") do
+            pos = pos + 1
+        end
+    end
+    local parseValue
+    local function parseString()
+        if text:sub(pos, pos) ~= '"' then
+            err("string expected")
+        end
+        pos = pos + 1
+        local out = {}
+        while pos <= length do
+            local ch = text:sub(pos, pos)
+            if ch == '"' then
+                pos = pos + 1
+                return table.concat(out)
+            elseif ch == "\\" then
+                pos = pos + 1
+                local esc = text:sub(pos, pos)
+                local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/",
+                    b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
+                if esc == "u" then
+                    local hex = text:sub(pos + 1, pos + 4)
+                    local code = tonumber(hex, 16)
+                    if not code or #hex ~= 4 then
+                        err("bad unicode escape")
+                    end
+                    pos = pos + 4
+                    if code < 0x80 then
+                        out[#out + 1] = string.char(code)
+                    elseif code < 0x800 then
+                        out[#out + 1] = string.char(0xC0 + math.floor(code / 0x40), 0x80 + code % 0x40)
+                    else
+                        out[#out + 1] = string.char(0xE0 + math.floor(code / 0x1000),
+                            0x80 + math.floor((code % 0x1000) / 0x40), 0x80 + code % 0x40)
+                    end
+                elseif map[esc] then
+                    out[#out + 1] = map[esc]
+                    pos = pos + 1
+                else
+                    err("bad escape")
+                end
+            else
+                out[#out + 1] = ch
+                pos = pos + 1
+            end
+        end
+        err("unterminated string")
+    end
+    parseValue = function(depth)
+        if depth > 64 then
+            err("nesting too deep")
+        end
+        skip()
+        local ch = text:sub(pos, pos)
+        if ch == '"' then
+            return parseString()
+        elseif ch == "{" then
+            pos = pos + 1
+            local obj = {}
+            skip()
+            if text:sub(pos, pos) == "}" then
+                pos = pos + 1
+                return obj
+            end
+            while true do
+                skip()
+                local key = parseString()
+                skip()
+                if text:sub(pos, pos) ~= ":" then
+                    err("colon expected")
+                end
+                pos = pos + 1
+                obj[key] = parseValue(depth + 1)
+                skip()
+                local sep = text:sub(pos, pos)
+                if sep == "," then
+                    pos = pos + 1
+                elseif sep == "}" then
+                    pos = pos + 1
+                    return obj
+                else
+                    err("object separator expected")
+                end
+            end
+        elseif ch == "[" then
+            pos = pos + 1
+            local arr = {}
+            skip()
+            if text:sub(pos, pos) == "]" then
+                pos = pos + 1
+                return arr
+            end
+            while true do
+                arr[#arr + 1] = parseValue(depth + 1)
+                skip()
+                local sep = text:sub(pos, pos)
+                if sep == "," then
+                    pos = pos + 1
+                elseif sep == "]" then
+                    pos = pos + 1
+                    return arr
+                else
+                    err("array separator expected")
+                end
+            end
+        elseif text:sub(pos, pos + 3) == "true" then
+            pos = pos + 4
+            return true
+        elseif text:sub(pos, pos + 4) == "false" then
+            pos = pos + 5
+            return false
+        elseif text:sub(pos, pos + 3) == "null" then
+            pos = pos + 4
+            return nil
+        else
+            local start = pos
+            while pos <= length and text:sub(pos, pos):match("[-+0-9%.eE]") do
+                pos = pos + 1
+            end
+            if pos == start then
+                err("value expected")
+            end
+            local num = tonumber(text:sub(start, pos - 1))
+            if not num then
+                err("bad number")
+            end
+            return num
+        end
+    end
+    local value = parseValue(1)
+    skip()
+    if pos <= length then
+        err("trailing content")
+    end
+    return value
+end
+
+-- Functions cannot be serialized; drop them instead of failing a save.
+local function sanitize(value, seen)
+    local t = type(value)
+    if t == "function" or t == "userdata" or t == "thread" then
+        return nil
+    end
+    if t ~= "table" then
+        return value
+    end
+    seen = seen or {}
+    if seen[value] then
+        return nil
+    end
+    seen[value] = true
+    local out = {}
+    for k, v in pairs(value) do
+        local clean = sanitize(v, seen)
+        if clean ~= nil then
+            if type(k) == "string" or type(k) == "number" then
+                out[k] = clean
+            end
+        end
+    end
+    seen[value] = nil
+    return out
+end
+
+local function normalizeOutcome(ok, value, alt)
+    if not ok then
+        return fail(tostring(value))
+    end
+    if value == nil then
+        return { ok = true }
+    end
+    if value == true then
+        return { ok = true }
+    end
+    if value == false then
+        return fail(tostring(alt or "operation failed"))
+    end
+    if type(value) == "table" then
+        if value.ok == nil then
+            return { ok = true, detail = value }
+        end
+        if value.ok then
+            return value
+        end
+        return fail(tostring(value.reason or value.error or alt or "operation failed"), value)
+    end
+    return { ok = true, detail = value }
+end
+
+local function callOutcome(fn, ...)
+    local ok, value, alt = pcall(fn, ...)
+    return normalizeOutcome(ok, value, alt)
+end
+
+local function defaultRuntime(opts)
+    local runtime = {}
+    local facingAngles = (opts and opts.facingAngles) or M.DEFAULT_FACING_ANGLES
+
+    function runtime.getObject(guid)
+        if type(_G.getObjectFromGUID) == "function" then
+            return _G.getObjectFromGUID(guid)
+        end
+        return nil
+    end
+
+    function runtime.setXml(xml)
+        local ui = _G.UI
+        if ui and type(ui.setXml) == "function" then
+            local ok, err = pcall(ui.setXml, xml)
+            if not ok then
+                return fail(tostring(err))
+            end
+            return { ok = true }
+        end
+        return fail("UI.setXml unavailable")
+    end
+
+    function runtime.show(id)
+        local ui = _G.UI
+        if ui and type(ui.show) == "function" then
+            local ok, err = pcall(ui.show, id)
+            if not ok then
+                return fail(tostring(err))
+            end
+            return { ok = true }
+        end
+        return fail("UI.show unavailable")
+    end
+
+    function runtime.hide(id)
+        local ui = _G.UI
+        if ui and type(ui.hide) == "function" then
+            local ok, err = pcall(ui.hide, id)
+            if not ok then
+                return fail(tostring(err))
+            end
+            return { ok = true }
+        end
+        return { ok = true, noop = true }
+    end
+
+    function runtime.broadcast(text)
+        if type(_G.broadcastToAll) == "function" then
+            pcall(_G.broadcastToAll, text)
+        end
+    end
+
+    function runtime.getInputValue(id)
+        local ui = _G.UI
+        if ui and type(ui.getInputValue) == "function" then
+            local ok, value = pcall(ui.getInputValue, id or "labInput")
+            if ok then
+                return value
+            end
+        end
+        return nil
+    end
+
+    local function setFields(obj, state)
+        local wrote = false
+        local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status" }
+        if type(obj.setVar) == "function" then
+            for _, key in ipairs(keys) do
+                if state[key] ~= nil then
+                    local ok = pcall(obj.setVar, obj, "lab_" .. key, state[key])
+                    if ok then wrote = true end
+                end
+            end
+        end
+        if type(obj.setTable) == "function" then
+            local ok = pcall(obj.setTable, obj, "lab_state", deepcopy(state))
+            if ok then
+                wrote = true
+            end
+        end
+        return wrote
+    end
+
+    function runtime.applyUnit(guid, afterState, beforeState, changes)
+        local obj = runtime.getObject(guid)
+        if not obj then
+            return fail("object not found: " .. tostring(guid))
+        end
+        if changes and changes.flipped ~= nil and beforeState
+                and beforeState.flipped ~= nil
+                and changes.flipped ~= beforeState.flipped
+                and type(obj.flip) == "function" then
+            local ok, err = pcall(obj.flip, obj)
+            if not ok then
+                return fail("flip failed: " .. tostring(err))
+            end
+        end
+        if changes and changes.facing ~= nil and type(obj.setRotation) == "function" then
+            local angle = nil
+            if finite(changes.facing) then
+                angle = changes.facing
+            elseif facingAngles and facingAngles[changes.facing] ~= nil then
+                angle = facingAngles[changes.facing]
+            end
+            if angle ~= nil then
+                local ok, err = pcall(obj.setRotation, obj, { x = 0, y = angle, z = 0 })
+                if not ok then
+                    return fail("rotation failed: " .. tostring(err))
+                end
+            end
+        end
+        local wrote = setFields(obj, afterState or {})
+        if not wrote then
+            return fail("object has no writable state: " .. tostring(guid))
+        end
+        return { ok = true }
+    end
+
+    function runtime.addMarker(record)
+        local guid = record and record.guid
+        local obj = guid and runtime.getObject(guid) or nil
+        if not obj then
+            return fail("marker object not found: " .. tostring(guid))
+        end
+        if not setFields(obj, record or {}) then
+            return fail("marker object has no writable state: " .. tostring(guid))
+        end
+        return { ok = true }
+    end
+
+    function runtime.removeMarker(record)
+        local guid = record and record.guid
+        local obj = guid and runtime.getObject(guid) or nil
+        if not obj then
+            return { ok = true, alreadyAbsent = true }
+        end
+        if record and record.destroy == true and type(obj.destroy) == "function" then
+            local ok, err = pcall(obj.destroy, obj)
+            if not ok then
+                return fail("marker destroy failed: " .. tostring(err))
+            end
+            return { ok = true }
+        end
+        if type(obj.setVar) == "function" then
+            pcall(obj.setVar, obj, "lab_present", false)
+            return { ok = true }
+        end
+        return fail("marker object cannot be removed: " .. tostring(guid))
+    end
+
+    return runtime
+end
+
+-- Helpers -----------------------------------------------------------------
+
+local function normalizeColor(color)
+    if type(color) ~= "string" or color == "" then
+        return color
+    end
+    if color:sub(1, 1) == "#" then
+        return color
+    end
+    return M.TTS_COLORS[color:lower()] or color
+end
+
+local function normalizeEvent(playerColor, value, buttonId)
+    if type(playerColor) == "table" then
+        local event = playerColor
+        return {
+            player_color = event.player_color or event.color or event.playerColor,
+            value = event.value,
+            button_id = event.button_id or event.buttonId or event.id,
+            side = event.side,
+            answer = event.answer,
+            reason = event.reason,
+            name = event.name or M.CALLBACK,
+        }
+    end
+    return {
+        player_color = playerColor,
+        value = value,
+        button_id = buttonId,
+        name = M.CALLBACK,
+    }
+end
+
+local function markerKey(record)
+    if type(record) ~= "table" then
+        return tostring(record)
+    end
+    local id = record.id or record.marker or record.markerId or record.guid or record.instance
+    local target = record.target or record.targetGuid or record.guid
+    if id ~= nil and target ~= nil and id ~= record.guid then
+        return tostring(id) .. "|" .. tostring(target)
+    end
+    return tostring(id)
+end
+
+local function isRecord(value)
+    return type(value) == "table" and (
+        value.guid ~= nil or value.id ~= nil or value.instance ~= nil
+        or value.instanceId ~= nil or value.unitId ~= nil or value.unit ~= nil
+        or value.marker ~= nil or value.markerId ~= nil or value.key ~= nil)
+end
+
+local function recordList(value, keyName)
+    if value == nil then
+        return {}
+    end
+    if type(value) ~= "table" then
+        return { value }
+    end
+    if isRecord(value) then
+        return { value }
+    end
+    if #value > 0 then
+        return value
+    end
+    local list = {}
+    for key, item in pairs(value) do
+        if type(item) == "table" then
+            local copy = deepcopy(item)
+            if keyName and copy[keyName] == nil and type(key) == "string" then
+                copy[keyName] = key
+            end
+            list[#list + 1] = copy
+        end
+    end
+    table.sort(list, function(a, b)
+        return tostring(a.guid or a.id or "") < tostring(b.guid or b.id or "")
+    end)
+    return list
+end
+
+local function copyFields(dst, src, fields)
+    for _, key in ipairs(fields) do
+        if src[key] ~= nil then
+            dst[key] = deepcopy(src[key])
+        end
+    end
+end
+
+local function equalValue(a,b)
+    if type(a) ~= type(b) then return false end
+    if type(a) ~= "table" then return a == b end
+    for k,v in pairs(a) do if not equalValue(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k] == nil then return false end end
+    return true
+end
+
+local function diffFields(before, after)
+    local changes = {}
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status", "hex" }) do
+        if after[key] ~= nil and not equalValue(after[key],before[key]) then
+            changes[key] = deepcopy(after[key])
+        end
+    end
+    return changes
+end
+
+-- One shared record per physical GUID. Legacy split saves may be reconciled
+-- only when overlapping values agree; never choose silently between two states.
+local function normalizeRuleUnit(guid, unit)
+    assert(type(unit)=="table","unit record required")
+    local st=deepcopy(unit)
+    assert(st.guid==nil or st.guid==guid,"unit GUID mismatch")
+    st.guid=guid
+    if st.points~=nil and st.strength~=nil then
+        assert(st.points==st.strength,"unit strength/points conflict: "..guid)
+    end
+    st.points=st.points or st.strength
+    st.strength=st.strength or st.points
+    return st
+end
+local function mergeRuleUnits(base, extras)
+    local merged={}
+    for guid,st in pairs(base or {}) do merged[guid]=normalizeRuleUnit(guid,st) end
+    for guid,st in pairs(extras or {}) do
+        local incoming=normalizeRuleUnit(guid,st)
+        local target=merged[guid] or {}
+        for k,v in pairs(incoming) do
+            assert(target[k]==nil or equalValue(target[k],v),"conflicting rule/panel unit state: "..guid.."/"..k)
+            target[k]=deepcopy(v)
+        end
+        merged[guid]=normalizeRuleUnit(guid,target)
+    end
+    return merged
+end
+
+-- Constructor -------------------------------------------------------------
+
+function M.new(opts)
+    assert(type(opts) == "table", "assembly options required")
+    local self = setmetatable({}, { __index = M })
+    self.opts = opts
+    self.session = opts.session
+    assert(type(self.session) == "table", "session module required")
+    self.panel = opts.panel
+    assert(type(self.panel) == "table", "panel module required")
+    self.runtime = opts.runtime or defaultRuntime(opts)
+    self.adapter = opts.adapterInstance or opts.adapter
+    self.roster = opts.roster or opts.rosterModule
+    self.rosterState = opts.rosterState or opts.state
+        or (self.adapter and self.adapter.rosterState)
+    self.sideColors = opts.sideColors or opts.colors or {}
+    self.playerSides = {}
+    for color, side in pairs(opts.playerSides or opts.players or {}) do
+        self.playerSides[tostring(color):lower()] = side
+    end
+    self.palette = opts.palette or M.DEFAULT_PALETTE
+    self.assignedColors = {}
+    self.strictPlayers = opts.strictPlayers == true
+    self.allowUnmappedPlayers = opts.allowUnmappedPlayers ~= false
+    self.showOnLoad = opts.showOnLoad ~= false
+    self.autoSpendAmmo = opts.autoSpendAmmo ~= false
+
+    self.units = {}
+    self.guidByInstance = {}
+    self.instanceByGuid = {}
+    self.markers = {}
+    self.log = {}
+    self.seq = 0
+    self.rolls = {}
+    self.undoStack = {}
+    self.pendingWriteback = nil
+    self.fireBatch = nil
+    self.fireHistory = {}
+    self.ruleReceipts = {}
+    self.current = nil
+    self.result = nil
+    self.lastPanel = nil
+    self.panelVisible = false
+
+    if self.adapter and type(self.adapter.ruleUnits)=="table" then
+        self:_shareRuleUnits(mergeRuleUnits(self.adapter.ruleUnits,opts.units))
+    else
+        for guid, state in pairs(opts.units or {}) do
+            self:registerUnit(guid, state)
+        end
+    end
+    if type(opts.markers) == "table" then
+        local list = #opts.markers > 0 and opts.markers or nil
+        if not list then
+            list = {}
+            for _, record in pairs(opts.markers) do
+                if type(record) == "table" then
+                    list[#list + 1] = record
+                end
+            end
+        end
+        for _, record in ipairs(list) do
+            if type(record) == "table" then
+                local copy = deepcopy(record)
+                if copy.present == nil then copy.present = true end
+                self.markers[markerKey(copy)] = copy
+            end
+        end
+    end
+    if opts.action then
+        self:present(opts.action, opts)
+    elseif opts.violation then
+        self:present(opts.violation, opts)
+    end
+    return self
+end
+
+-- Colors / side answers ---------------------------------------------------
+
+function M:colorForSide(side)
+    local configured = self.sideColors[side]
+    if configured then
+        return normalizeColor(configured)
+    end
+    if self.assignedColors[side] then
+        return normalizeColor(self.assignedColors[side])
+    end
+    local used = {}
+    for _, color in pairs(self.assignedColors) do
+        used[tostring(color):lower()] = true
+        used[tostring(normalizeColor(color)):lower()] = true
+    end
+    for _, color in pairs(self.sideColors) do
+        used[tostring(color):lower()] = true
+        used[tostring(normalizeColor(color)):lower()] = true
+    end
+    local picked = nil
+    for _, color in ipairs(self.palette) do
+        local rawKey = tostring(color):lower()
+        local normalizedKey = tostring(normalizeColor(color)):lower()
+        if not used[rawKey] and not used[normalizedKey] then
+            picked = color
+            break
+        end
+    end
+    picked = picked or self.palette[(#sortedKeys(self.assignedColors) % #self.palette) + 1]
+    self.assignedColors[side] = picked
+    return normalizeColor(picked)
+end
+
+function M:resolvePlayerSide(playerColor, event)
+    if type(playerColor) == "table" and playerColor.color then
+        playerColor = playerColor.color
+    end
+    if type(event) == "table" and event.side and playerColor == nil then
+        return event.side
+    end
+    if playerColor == nil then
+        return nil
+    end
+    local raw = tostring(playerColor)
+    local key = raw:lower()
+    if self.playerSides[key] then
+        return self.playerSides[key]
+    end
+    local norm = normalizeColor(raw):lower()
+    for side, configured in pairs(self.sideColors) do
+        local c = tostring(configured):lower()
+        if c == key or normalizeColor(configured):lower() == norm then
+            return side
+        end
+    end
+    for side, configured in pairs(self.assignedColors) do
+        local c = tostring(configured):lower()
+        if c == key or normalizeColor(configured):lower() == norm then
+            return side
+        end
+    end
+    for side in pairs(self.sideColors) do
+        if tostring(side):lower() == key then
+            return side
+        end
+    end
+    return nil
+end
+
+function M:authorizeClick(expectedSide, event)
+    local mapped = self:resolvePlayerSide(event.player_color, event)
+    if mapped ~= nil and mapped ~= expectedSide then
+        return fail("wrong answering side " .. tostring(mapped), { answering_side = expectedSide })
+    end
+    if event.side ~= nil and event.side ~= expectedSide then
+        return fail("wrong answering side " .. tostring(event.side), { answering_side = expectedSide })
+    end
+    if mapped == nil and event.side == nil then
+        if self.strictPlayers or not self.allowUnmappedPlayers then
+            return fail("unknown player color " .. tostring(event.player_color),
+                { answering_side = expectedSide })
+        end
+    end
+    return { ok = true, side = expectedSide, player_side = mapped }
+end
+
+-- Unit / marker state -----------------------------------------------------
+
+function M:_shareRuleUnits(records)
+    assert(self.adapter and type(self.adapter.ruleUnits)=="table","rule adapter required")
+    local target=self.adapter.ruleUnits
+    local normalized=mergeRuleUnits(records,{})
+    for guid in pairs(target) do target[guid]=nil end
+    for guid,st in pairs(normalized) do target[guid]=st end
+    self.units=target
+    self.sharedRuleUnits=true
+    self.guidByInstance={}
+    self.instanceByGuid={}
+    for guid,st in pairs(target) do
+        st.instance=st.instance or (self.rosterState and self.rosterState.byGuid and self.rosterState.byGuid[guid])
+        if st.instance then
+            self.guidByInstance[st.instance]=guid
+            self.instanceByGuid[guid]=st.instance
+        end
+    end
+    self.adapter.ruleWritebackPending=function()
+        return self.pendingWriteback~=nil and not self.pendingWriteback.complete
+    end
+end
+
+function M:registerUnit(guid, state)
+    assert(type(guid) == "string" and guid ~= "", "unit guid required")
+    local st = deepcopy(state or {})
+    if self.sharedRuleUnits then
+        st=mergeRuleUnits({[guid]=self.units[guid]}, {[guid]=st})[guid]
+    end
+    st.guid = guid
+    if not st.instance and type(self.rosterState) == "table" then
+        local instId = self.rosterState.byGuid and self.rosterState.byGuid[guid]
+        if instId then
+            st.instance = instId
+        end
+    end
+    self.units[guid] = st
+    if st.instance then
+        self.guidByInstance[st.instance] = guid
+        self.instanceByGuid[guid] = st.instance
+    end
+    return st
+end
+
+function M:unitState(guid)
+    return deepcopy(self.units[guid])
+end
+
+function M:markerState(id)
+    return deepcopy(self.markers[tostring(id)])
+end
+
+function M:_resolveGuid(patch)
+    if type(patch) ~= "table" then
+        return nil
+    end
+    if patch.guid then
+        return patch.guid
+    end
+    local instanceId = patch.instance or patch.instanceId
+    if instanceId then
+        if self.guidByInstance[instanceId] then
+            return self.guidByInstance[instanceId]
+        end
+        if type(self.rosterState) == "table" then
+            local inst = self.rosterState.instances and self.rosterState.instances[instanceId]
+            if inst and inst.guid then
+                return inst.guid
+            end
+        end
+        return nil
+    end
+    local unitId = patch.unitId or patch.unit
+    if unitId then
+        if type(self.roster) == "table" and type(self.roster.active) == "function"
+                and self.rosterState then
+            local ok, active = pcall(self.roster.active, self.rosterState, unitId)
+            if ok and type(active) == "table" and active[1] and active[1].guid then
+                return active[1].guid
+            end
+        end
+        if type(self.rosterState) == "table" then
+            for _, inst in pairs(self.rosterState.instances or {}) do
+                if inst.unitId == unitId and inst.guid then
+                    return inst.guid
+                end
+            end
+        end
+    end
+    return nil
+end
+
+function M:_updateRoster(guid, afterState)
+    local instId = self.instanceByGuid[guid]
+    if not instId and type(self.rosterState) == "table" and self.rosterState.byGuid then
+        instId = self.rosterState.byGuid[guid]
+    end
+    if not instId then
+        return
+    end
+    self.instanceByGuid[guid] = instId
+    self.guidByInstance[instId] = guid
+    local inst = self.rosterState and self.rosterState.instances
+        and self.rosterState.instances[instId]
+    if not inst then
+        return
+    end
+    inst.guid = guid
+    if afterState.strength ~= nil then
+        inst.strength = afterState.strength
+        if type(inst.base) == "number" then
+            inst.losses = inst.base - inst.strength
+        end
+    end
+end
+
+-- Runtime bridges ---------------------------------------------------------
+
+function M:_applyUnit(guid, afterState, beforeState, changes)
+    local rt = self.runtime
+    local outcome
+    if type(rt.applyUnit) == "function" then
+        outcome = callOutcome(rt.applyUnit, guid, deepcopy(afterState),
+            deepcopy(beforeState), deepcopy(changes))
+    elseif type(rt.writeback) == "function" then
+        outcome = callOutcome(rt.writeback, guid, deepcopy(changes),
+            deepcopy(beforeState))
+    else
+        return fail("runtime.applyUnit unavailable")
+    end
+    return outcome
+end
+
+function M:_markerCall(method, name, record)
+    local rt = self.runtime
+    if type(rt[method]) == "function" then
+        return callOutcome(rt[method], deepcopy(record))
+    end
+    if type(rt.applyMarker) == "function" then
+        return callOutcome(rt.applyMarker, name, deepcopy(record))
+    end
+    return fail("runtime." .. method .. " unavailable")
+end
+
+function M:_setXml(xml)
+    local rt = self.runtime
+    if type(rt.setXml) == "function" then
+        return callOutcome(rt.setXml, xml)
+    end
+    if type(rt.render) == "function" then
+        return callOutcome(rt.render, xml)
+    end
+    return fail("runtime.setXml unavailable")
+end
+
+function M:_show(id)
+    local rt = self.runtime
+    if type(rt.show) == "function" then
+        return callOutcome(rt.show, id)
+    end
+    return { ok = true, noop = true }
+end
+
+function M:_hide(id)
+    local rt = self.runtime
+    if type(rt.hide) == "function" then
+        return callOutcome(rt.hide, id)
+    end
+    return { ok = true, noop = true }
+end
+
+function M:_broadcast(text)
+    if type(self.runtime.broadcast) == "function" then
+        pcall(self.runtime.broadcast, text)
+    end
+end
+
+function M:_readInput(id)
+    local rt = self.runtime
+    local method = type(rt.getInputValue) == "function" and "getInputValue"
+        or (type(rt.readInput) == "function" and "readInput" or nil)
+    if not method then
+        return nil
+    end
+    local ok, value = pcall(rt[method], id or "labInput")
+    if not ok or value == nil then
+        return nil
+    end
+    if type(value) == "string" and value == "" then
+        return nil
+    end
+    if type(value) ~= "string" then
+        return tostring(value)
+    end
+    return value
+end
+
+function M:_log(event, fields)
+    self.seq = self.seq + 1
+    local entry = { seq = self.seq, event = event }
+    for k, v in pairs(fields or {}) do
+        entry[k] = deepcopy(v)
+    end
+    self.log[#self.log + 1] = entry
+    return entry
+end
+
+-- Panel presentation ------------------------------------------------------
+
+function M:_currentSubject()
+    if not self.current then
+        return nil, nil
+    end
+    if self.current.kind == "violation" then
+        return self.current.violation, "violation"
+    end
+    return self.current.action, "action"
+end
+
+function M:_computeResult()
+    if not self.current then
+        return nil
+    end
+    if self.current.kind == "violation" then
+        return self.session.violationResult(self.current.violation)
+    end
+    return self.session.result(self.current.action)
+end
+
+function M:renderCurrent()
+    if not self.current then
+        return fail("no active panel")
+    end
+    local result = self:_computeResult()
+    if not result then
+        return fail("no panel result")
+    end
+    local color = self:colorForSide(result.side)
+    local opts = { color = color, panelId = M.PANEL_ID }
+    local rendered = self.panel.render(result, opts)
+    local setRes = self:_setXml(rendered.xml)
+    if not setRes.ok then
+        return fail("ui write failed: " .. tostring(setRes.reason or "setXml"), {
+            result = result,
+            rendered = rendered,
+        })
+    end
+    local showRes = self:_show(rendered.panelId or M.PANEL_ID)
+    if not showRes.ok then
+        return fail("ui show failed: " .. tostring(showRes.reason or "show"), {
+            result = result,
+            rendered = rendered,
+        })
+    end
+    self.result = result
+    self.lastPanel = {
+        xml = rendered.xml,
+        result = result,
+        color = color,
+        buttons = rendered.buttons,
+        panelId = rendered.panelId or M.PANEL_ID,
+    }
+    self.panelVisible = true
+    return {
+        ok = true,
+        xml = rendered.xml,
+        result = result,
+        color = color,
+        buttons = rendered.buttons,
+        panelId = rendered.panelId or M.PANEL_ID,
+    }
+end
+
+function M:hidePanel()
+    self.panelVisible = false
+    self:_hide(M.PANEL_ID)
+    return { ok = true }
+end
+
+function M:present(subject, opts)
+    assert(type(subject) == "table", "panel action or violation required")
+    opts = type(opts) == "table" and opts or {}
+    if self.pendingWriteback and not self.pendingWriteback.complete then
+        return fail("pending writeback must be retried before presenting another panel", {
+            retry = true,
+            writeback = self.pendingWriteback,
+        })
+    end
+    if self.fireBatch and self.fireBatch.pendingMorale then
+        return fail("fire morale decision pending")
+    end
+    local active=self.current and self.current.action
+    if active and active.rule_commit and not active.decision then return fail("rule decision pending") end
+    if subject.rule_commit then
+        if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        if self.current and self.result and self.result.kind~="done" then return fail("other panel decision pending") end
+    end
+    local isViolation = subject.kind == "over_mp" or subject.kind == "over_stack"
+    local action = subject
+    if isViolation then
+        self.current = {
+            kind = "violation",
+            violation = subject,
+            effects = opts.effects or subject.effects,
+            state = opts.state or subject.state,
+            violationState = opts.violationState or subject.violationState or opts.state,
+        }
+    else
+        self.current = {
+            kind = "action",
+            action = subject,
+            effects = opts.effects or subject.effects or subject.writeback,
+            effectsFunc = opts.effectsFunc or subject.effectsFunc,
+        }
+    end
+    self.result = nil
+    local rendered = self:renderCurrent()
+    if not rendered.ok then
+        return rendered
+    end
+    return rendered
+end
+
+-- Roll recording ----------------------------------------------------------
+
+function M:roll(tens, ones)
+    local subject, kind = self:_currentSubject()
+    if not subject or kind ~= "action" then
+        return fail("no active action for roll")
+    end
+    local key = subject.id .. "|" .. tostring(subject.step)
+    if subject.roll == nil and self.rolls[key] then
+        subject.roll = deepcopy(self.rolls[key])
+    end
+    local res = self.session.roll(subject, tens, ones)
+    if res.ok then
+        self.rolls[key] = deepcopy(subject.roll)
+        if not res.reused then
+            self:_log("roll", { actionId = subject.id, step = subject.step,
+                raw = subject.roll.raw, tens = tens, ones = ones })
+            self:_broadcast(string.format("行动 %s 骰点 %d", tostring(subject.id), subject.roll.raw))
+        end
+        if self.current and self.current.kind == "action" then
+            self.result = self.session.result(subject)
+        end
+    end
+    return res
+end
+
+function M:spendAmmo(n)
+    local subject, kind = self:_currentSubject()
+    if not subject or kind ~= "action" then
+        return fail("no active action for ammo")
+    end
+    return self.session.spendAmmo(subject, n)
+end
+
+-- Effects / writeback plan ------------------------------------------------
+
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status" }
+
+function M:_effectsForSettle()
+    if not self.current then
+        return nil
+    end
+    local effects = self.current.effects
+    if type(effects) == "function" then
+        local subject = self:_currentSubject()
+        local ok, value = pcall(effects, subject, self.result, self)
+        if not ok then
+            return nil, tostring(value)
+        end
+        return value
+    end
+    if type(self.current.effectsFunc) == "function" then
+        local subject = self:_currentSubject()
+        local ok, value = pcall(self.current.effectsFunc, subject, self.result, self)
+        if not ok then
+            return nil, tostring(value)
+        end
+        return value
+    end
+    return effects
+end
+
+function M:_buildPlan(entry)
+    local subject, kind = self:_currentSubject()
+    if not subject then
+        return nil, "no active action"
+    end
+    local effects, effectErr = nil, nil
+    if not entry.noEffects then
+        effects, effectErr = self:_effectsForSettle()
+    end
+    if effectErr then
+        return nil, "effects failed: " .. effectErr
+    end
+    effects = type(effects) == "table" and effects or {}
+    local ops = {}
+    local spend = effects.spendAmmo
+    if spend == nil and kind == "action" and self.autoSpendAmmo
+            and subject.ammo and subject.ammo.locked and subject.ammo.spent > 0 then
+        spend = subject.ammo.spent
+    end
+
+    local spendApplied = false
+    local units = recordList(effects.units or effects.objects, "guid")
+    for _, patch in ipairs(units) do
+        if type(patch) == "table" then
+            local guid = self:_resolveGuid(patch)
+            if not guid then
+                return nil, "unknown unit target " .. tostring(patch.guid or patch.instance
+                    or patch.unitId or patch.unit)
+            end
+            local before = deepcopy(self.units[guid] or { guid = guid })
+            if not before.guid then before.guid = guid end
+            local after = deepcopy(before)
+            copyFields(after, patch, UNIT_FIELDS)
+            local returning=subject.rule_commit and subject.rule_commit.kind=="ammo_return" and subject.rule_commit.guid==guid
+            if returning then
+                if not self.sharedRuleUnits or before.removed~=true or before.ammo_status~="reinforcement_pending"
+                    or patch.removed~=false or patch.ammo_status~="on_board" or patch.hex~=subject.rule_commit.result.hex
+                    or not self.adapter or self.adapter.positions[guid]~=nil then return nil,"validated caisson return required" end
+                after.hex=patch.hex
+            elseif patch.hex~=nil and patch.hex~=before.hex then
+                local move=subject.rule_commit and subject.rule_commit.position_moves and subject.rule_commit.position_moves[guid]
+                if not self.sharedRuleUnits or not move or move.from~=before.hex or move.to~=patch.hex
+                    or not self.adapter or self.adapter.positions[guid]~=before.hex then return nil,"validated rule move required" end
+                after.hex=patch.hex
+            end
+            if self.sharedRuleUnits and patch.strength~=nil then
+                if type(patch.strength)~="number" or patch.strength<0 then return nil,"invalid unit strength" end
+                after.points=patch.strength
+            end
+            local delta = patch.ammoDelta
+            if delta == nil and patch.ammoSpent ~= nil then
+                delta = -patch.ammoSpent
+            end
+            if delta ~= nil then
+                after.ammo = (before.ammo or 0) + delta
+            end
+            if spend and spend > 0 and not spendApplied and patch.ammo == nil
+                    and delta == nil and before.ammo ~= nil then
+                after.ammo = before.ammo - spend
+                spendApplied = true
+            end
+            local changes = diffFields(before, after)
+            if next(changes) ~= nil then
+                ops[#ops + 1] = {
+                    kind = "unit",
+                    guid = guid,
+                    before = before,
+                    after = after,
+                    changes = changes,
+                    returnAmmo=returning and deepcopy(subject.rule_commit.offboard_position) or nil,
+                    applied = false,
+                }
+            end
+        end
+    end
+
+    local markers = effects.markers or {}
+    if type(markers) == "table" then
+        for _, record in ipairs(recordList(markers.add or markers[1], "id")) do
+            if type(record) == "table" then
+                local key = markerKey(record)
+                local before = deepcopy(self.markers[key])
+                if not before or before.present == false then
+                    local after = deepcopy(record)
+                    after.present = true
+                    ops[#ops + 1] = {
+                        kind = "marker.add",
+                        key = key,
+                        record = after,
+                        before = before,
+                        applied = false,
+                    }
+                end
+            end
+        end
+        for _, record in ipairs(recordList(markers.remove, "id")) do
+            if type(record) == "table" then
+                local key = markerKey(record)
+                local before = self.markers[key]
+                if not before and record.guid then
+                    for mk, mv in pairs(self.markers) do
+                        if mv.guid == record.guid then
+                            key = mk
+                            before = mv
+                            break
+                        end
+                    end
+                end
+                if before and before.present ~= false then
+                    local after = deepcopy(before)
+                    after.present = false
+                    ops[#ops + 1] = {
+                        kind = "marker.remove",
+                        key = key,
+                        record = after,
+                        before = deepcopy(before),
+                        applied = false,
+                    }
+                end
+            end
+        end
+    end
+
+    if effects.log then
+        entry.message = tostring(effects.log)
+    end
+    local plannedSpend = effects.spendAmmo
+    if plannedSpend == nil and kind == "action" and self.autoSpendAmmo
+            and subject.ammo and subject.ammo.locked and subject.ammo.spent > 0 then
+        plannedSpend = subject.ammo.spent
+    end
+    entry.spendAmmo = plannedSpend
+    return ops
+end
+
+function M:_runOp(op)
+    if op.kind == "unit" then
+        local eliminating=op.after.removed==true and op.before.removed~=true
+        if eliminating then
+            if not self.adapter or not self.adapter.checkElimination then return fail("elimination adapter required") end
+            local checked
+            if op.after.ammo_status=="battery_box" then
+                checked=self.adapter:checkAmmoWagonRetirement(op.guid)
+            else checked=self.adapter:checkElimination(op.guid) end
+            if not checked.ok then return checked end
+        end
+        local relocating=op.before.hex~=op.after.hex
+        if op.returnAmmo then
+            if not self.adapter or self.adapter.positions[op.guid]~=nil then return fail("caisson return origin changed") end
+            if not op.returnPlaced then
+                local observed=self.adapter:observeAmmoWagonOffboard(op.guid)
+                if not observed.ok or math.abs(observed.point.x-op.returnAmmo.x)>0.1 or math.abs(observed.point.z-op.returnAmmo.z)>0.1 then
+                    return fail("battery box position changed before return")
+                end
+            end
+            local placed=self.adapter:placeRestoredCounter(op.guid,op.after.hex)
+            if not placed.ok then return placed end
+            op.returnPlaced=true
+        elseif relocating then
+            if not self.adapter or self.adapter.positions[op.guid]~=op.before.hex then return fail("rule movement origin changed") end
+            local placed=self.adapter:placeRestoredCounter(op.guid,op.after.hex)
+            if not placed.ok then return placed end
+        end
+        local res = self:_applyUnit(op.guid, op.after, op.before, op.changes)
+        if not res.ok then
+            return res
+        end
+        self.units[op.guid] = deepcopy(op.after)
+        if eliminating then self.adapter:forgetEliminatedPosition(op.guid) end
+        if relocating or op.returnAmmo then self.adapter:syncPosition(op.guid,op.after.hex) end
+        self:_updateRoster(op.guid, op.after)
+        op.applied = true
+        return { ok = true }
+    elseif op.kind == "marker.add" then
+        local res = self:_markerCall("addMarker", "add", op.record)
+        if not res.ok then
+            return res
+        end
+        self.markers[op.key] = deepcopy(op.record)
+        op.applied = true
+        return { ok = true }
+    elseif op.kind == "marker.remove" then
+        local res = self:_markerCall("removeMarker", "remove", op.record)
+        if not res.ok then
+            return res
+        end
+        self.markers[op.key] = deepcopy(op.record)
+        op.applied = true
+        return { ok = true }
+    end
+    return fail("unknown writeback operation " .. tostring(op.kind))
+end
+
+function M:_captureSnapshot(subject, kind)
+    local snapshot = {
+        kind = kind,
+        units = deepcopy(self.units),
+        markers = deepcopy(self.markers),
+        logLen = #self.log,
+        rosterState = self.rosterState and deepcopy(self.rosterState) or nil,
+        violationState = self.current and self.current.violationState
+            and deepcopy(self.current.violationState) or nil,
+    }
+    if kind == "violation" then
+        snapshot.violation = deepcopy(subject)
+    else
+        snapshot.action = deepcopy(subject)
+    end
+    return snapshot
+end
+
+function M:_runWriteback(entry)
+    entry.attempts = (entry.attempts or 0) + 1
+    if not entry.ops then
+        local ops, err = self:_buildPlan(entry)
+        if err then
+            entry.error = err
+            entry.ok = false
+            entry.complete = false
+            return fail(err, { writeback = entry, retry = true })
+        end
+        entry.ops = ops or {}
+    end
+    if entry.spendAmmo and not entry.spendRecorded then
+        local subject = entry.action or entry.violation
+        if subject and entry.kind ~= "violation" then
+            self.session.spendAmmo(subject, entry.spendAmmo)
+        end
+        entry.spendRecorded = true
+    end
+
+    local failed = nil
+    for _, op in ipairs(entry.ops) do
+        if not op.applied then
+            local res = self:_runOp(op)
+            if not res.ok then
+                failed = res
+                entry.error = res.reason
+                break
+            end
+        end
+    end
+    if failed then
+        entry.ok = false
+        entry.complete = false
+        return fail(failed.reason, {
+            writeback = entry,
+            retry = true,
+            preserving_result = true,
+        })
+    end
+    entry.ok = true
+    entry.complete = true
+    entry.error = nil
+    if entry.action and entry.action.rule_commit then
+        local record=entry.action.rule_commit
+        self.ruleReceipts[entry.action.id]=deepcopy(record)
+        local durable=self.ruleReceipts[entry.action.id]
+        durable.postExpected={}
+        for guid in pairs(record.expected or {}) do durable.postExpected[guid]=deepcopy(self.units[guid]) end
+        if record.kind=="ammo_wagon_retire" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.ammoRetired=self.fireBatch.ammoRetired or {}
+            self.fireBatch.ammoRetired[record.guid]=true
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+        if record.kind=="fire_displacement" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.displacements=self.fireBatch.displacements or {}
+            self.fireBatch.displacements[record.event_id]=self.fireBatch.displacements[record.event_id] or {}
+            self.fireBatch.displacements[record.event_id][record.guid]=deepcopy(record.result)
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+        if record.kind=="elimination" and record.fire_batch_id and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.eliminations=self.fireBatch.eliminations or {}
+            self.fireBatch.eliminations[record.guid]=true
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+    end
+    if entry.action and entry.action.fire_phase_id and self.fireBatch
+        and self.fireBatch.id==entry.action.fire_phase_id then
+        self.fireBatch.stage="applied"
+        self.fireBatch.postExpected={}
+        self.fireBatch.moraleSettled={}
+        self.fireBatch.displacements={}
+        self.fireBatch.ammoRetired={}
+        for guid in pairs(self.fireBatch.expected) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
+    end
+    if entry.action and entry.action.fire_morale and self.fireBatch
+        and self.fireBatch.id==entry.action.fire_morale_batch then
+        local record=entry.action.fire_morale
+        self.fireBatch.moraleSettled=self.fireBatch.moraleSettled or {}
+        self.fireBatch.moraleSettled[record.event_id]=deepcopy(record)
+        for _,guid in ipairs(record.guids or {record.guid}) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
+        self.fireBatch.pendingMorale=nil
+    end
+    if not entry.undoRecorded then
+        entry.undoRecorded = true
+        self.undoStack[#self.undoStack + 1] = {
+            actionId = entry.actionId,
+            kind = entry.kind,
+            before = entry.beforeSnapshot,
+            afterUnits = self.sharedRuleUnits and deepcopy(self.units) or nil,
+            complete = true,
+        }
+    end
+    self:_log("writeback", {
+        actionId = entry.actionId,
+        applied = #entry.ops,
+        attempts = entry.attempts,
+    })
+    if entry.message then
+        self:_log("result", { actionId = entry.actionId, message = entry.message })
+        self:_broadcast(entry.message)
+    end
+    return { ok = true, applied = #entry.ops, attempts = entry.attempts, writeback = entry }
+end
+
+function M:retryWriteback()
+    if not self.pendingWriteback then
+        return { ok = true, nothingToRetry = true }
+    end
+    local entry = self.pendingWriteback
+    if entry.complete then
+        self.pendingWriteback = nil
+        return { ok = true, alreadyComplete = true }
+    end
+    local res = self:_runWriteback(entry)
+    if res.ok then
+        self.pendingWriteback = nil
+    else
+        self.pendingWriteback = entry
+    end
+    self.result = self:_computeResult() or self.result
+    return res
+end
+
+-- Button callback ---------------------------------------------------------
+
+function M:onButtonClick(playerColor, value, buttonId)
+    local event = normalizeEvent(playerColor, value, buttonId)
+    if not self.current then
+        return fail("no active panel")
+    end
+    local subject, kind = self:_currentSubject()
+    local auth = self:authorizeClick(subject.side, event)
+    if not auth.ok then
+        return auth
+    end
+
+    if kind=="action" and subject.fire_phase_id and not subject.decision then
+        local batch=self.fireBatch
+        if not batch or batch.id~=subject.fire_phase_id or batch.stage~="presented" then
+            return fail("fire phase panel no longer active")
+        end
+        if batch.positionSnapshot and not equalValue(batch.positionSnapshot,self.adapter.positions) then return fail("trajectory occupancy changed") end
+        for guid,st in pairs(batch.expected or {}) do
+            if not equalValue(st,self.units[guid]) then return fail("fire snapshot changed; cancel and redeclare",{guid=guid}) end
+            if not self.adapter or not self.adapter.positions or self.adapter.positions[guid]~=st.hex then
+                return fail("fire snapshot position changed",{guid=guid})
+            end
+            local group=(batch.bindingGroups or {})[guid] or {guid}
+            local members={}
+            for _,id in ipairs(group) do
+                if self.adapter.positions[id]~=st.hex then return fail("fire snapshot stack changed",{guid=id}) end
+                members[id]=true
+            end
+            for other,hex in pairs(self.adapter.positions) do
+                if not members[other] and hex==st.hex then return fail("fire snapshot stack changed",{guid=guid}) end
+            end
+        end
+    end
+    if kind=="action" and subject.fire_morale and not subject.decision then
+        local batch=self.fireBatch
+        local record=subject.fire_morale
+        if not batch or batch.id~=subject.fire_morale_batch or batch.stage~="applied"
+            or not equalValue(batch.pendingMorale,record) or not equalValue(self.units[record.guid],record.expected) then
+            return fail("fire morale snapshot changed")
+        end
+        local members={}
+        for guid,st in pairs(record.expected_units or {[record.guid]=record.expected}) do
+            if not equalValue(self.units[guid],st) or not self.adapter or not self.adapter.positions
+                or self.adapter.positions[guid]~=st.hex or st.hex~=record.expected.hex then return fail("fire morale position or state changed",{guid=guid}) end
+            members[guid]=true
+        end
+        for other,hex in pairs(self.adapter.positions) do
+            if not members[other] and hex==record.expected.hex then return fail("fire morale stack changed") end
+        end
+    end
+    if kind=="action" and subject.rule_commit and not subject.decision then
+        if self.ruleReceipts[subject.id] then return fail("rule receipt already applied") end
+        if subject.rule_commit.position_snapshot and (not self.adapter or
+            not equalValue(self.adapter.positions,subject.rule_commit.position_snapshot)) then return fail("rule map occupancy changed") end
+        if subject.rule_commit.move_step then
+            local step=subject.rule_commit.move_step
+            local move=self.adapter and self.adapter.action
+            local pending=move and move.rulePending and move.rulePending.detail
+            if not move or move.id~=step.actionId or (move.step or 0)+1~=step.step
+                or move.current~=step.from or not pending or not pending.path or pending.path[1]~=step.to
+                or not equalValue(pending.opportunity,subject.rule_commit.opportunity)
+                or not equalValue(pending.morale_checks,subject.rule_commit.morale_checks) then
+                return fail("movement reaction snapshot changed")
+            end
+        end
+        if subject.rule_commit.kind=="fire_displacement" or subject.rule_commit.kind=="fire_displacement_proposal"
+            or subject.rule_commit.kind=="fire_displacement_decline" then
+            local record=subject.rule_commit
+            local batch=self.fireBatch
+            if not batch or batch.id~=record.fire_batch_id or batch.stage~="applied"
+                or not batch.moraleSettled or not batch.moraleSettled[record.event_id]
+                or (batch.displacements and batch.displacements[record.event_id] and batch.displacements[record.event_id][record.guid]) then
+                return fail("fire displacement no longer pending")
+            end
+            if record.kind=="fire_displacement_decline" and not self.ruleReceipts[record.request.proposal_id] then
+                return fail("fire displacement proposal no longer pending")
+            end
+            if record.kind=="fire_displacement" and record.result.opportunity_declined and not self.ruleReceipts[subject.id.."-decline"] then
+                return fail("fire displacement decline no longer valid")
+            end
+        end
+        if subject.rule_commit.kind=="ammo_return" then
+            local record=subject.rule_commit
+            local observed=self.adapter:observeAmmoWagonOffboard(record.guid)
+            if not observed.ok or math.abs(observed.point.x-record.offboard_position.x)>0.1 or math.abs(observed.point.z-record.offboard_position.z)>0.1 then
+                return fail("battery box position changed before confirmation")
+            end
+            for other,hex in pairs(self.adapter.positions) do if hex==record.result.hex then return fail("reinforcement station no longer empty",{guid=other}) end end
+        end
+        if subject.rule_commit.kind=="ammo_wagon_retire" then
+            local record=subject.rule_commit
+            if not self.fireBatch or self.fireBatch.id~=record.fire_batch_id or self.fireBatch.stage~="applied"
+                or (self.fireBatch.ammoRetired and self.fireBatch.ammoRetired[record.guid]) then return fail("caisson retirement no longer pending") end
+            local checked=self.adapter:checkAmmoWagonRetirement(record.guid)
+            if not checked.ok then return checked end
+        end
+        if subject.rule_commit.kind=="elimination" then
+            local checked=self.adapter:checkElimination(subject.rule_commit.guid)
+            if not checked.ok then return checked end
+        end
+        for guid,st in pairs(subject.rule_commit.expected or {}) do
+            if not equalValue(self.units[guid],st) then return fail("rule snapshot changed",{guid=guid}) end
+            local offboard=st.removed==true and (subject.rule_commit.kind=="ammo_resupply" and st.ammo_status=="battery_box"
+                or subject.rule_commit.kind=="ammo_return" and st.ammo_status=="reinforcement_pending")
+            if not self.adapter or not self.adapter.positions or (offboard and self.adapter.positions[guid]~=nil)
+                or (not offboard and self.adapter.positions[guid]~=st.hex) then
+                return fail("rule position changed",{guid=guid})
+            end
+        end
+    end
+    local rawValue = tostring(event.value or "")
+    local dispatchEvent = {
+        name = event.name or M.CALLBACK,
+        value = event.value,
+        side = subject.side,
+        answer = event.answer,
+        reason = event.reason,
+    }
+    if dispatchEvent.answer == nil and rawValue:find("|supply:", 1, true) then
+        dispatchEvent.answer = self:_readInput("labInput")
+    end
+    if kind == "violation" and dispatchEvent.reason == nil
+            and rawValue:find("|option:override", 1, true) then
+        dispatchEvent.reason = self:_readInput("labInput")
+    end
+    local preSubject = deepcopy(subject)
+    local beforeSnapshot = self:_captureSnapshot(preSubject, kind)
+    local preLogLen = #self.log
+
+    local res = self.panel.dispatch(subject, dispatchEvent, self.session)
+    if not res.ok then
+        return res
+    end
+    if rawValue:find("|ack:", 1, true) then
+        self:hidePanel()
+        res.result = res.result or self:_computeResult()
+        return res
+    end
+    if kind == "action" and rawValue:find("|supply:", 1, true) then
+        self.result = self.session.result(subject)
+        local rendered = self:renderCurrent()
+        res.panel = rendered
+        return res
+    end
+
+    -- A duplicate option click must not rerun writeback or undo recording.
+    if res.duplicate then
+        self.result = res.result or self:_computeResult()
+        res.panel = self.lastPanel and {
+            ok = true,
+            xml = self.lastPanel.xml,
+            result = self.result,
+            color = self.lastPanel.color,
+            panelId = self.lastPanel.panelId,
+        } or nil
+        return res
+    end
+
+    if kind == "violation" and self.current.violationState
+            and self.opts.applyViolation ~= false then
+        local applied = self.session.applyViolation(subject, self.current.violationState)
+        res.violationApply = applied
+    end
+    local allowEffects = kind ~= "violation"
+        or (subject.answer and subject.answer.choice == "override")
+
+    self.result = res.result or self:_computeResult()
+    local entry = {
+        actionId = subject.id,
+        step = subject.step,
+        kind = kind,
+        action = kind == "action" and subject or nil,
+        violation = kind == "violation" and subject or nil,
+        result = deepcopy(self.result),
+        beforeSnapshot = beforeSnapshot,
+        ops = nil,
+        attempts = 0,
+        spendAmmo = nil,
+        spendRecorded = false,
+        noEffects = not allowEffects,
+    }
+    local wb = self:_runWriteback(entry)
+    if wb.ok then
+        if self.pendingWriteback == entry then
+            self.pendingWriteback = nil
+        end
+        res.writeback = wb
+    else
+        self.pendingWriteback = entry
+        res.writeback = wb
+        res.retry = true
+        -- Log the settled decision even when object writeback fails; cursor
+        -- stays on done panel so a retry cannot reroll or reselect.
+        if preLogLen == #self.log then
+            self:_log("settled_pending_writeback", {
+                actionId = subject.id,
+                reason = wb.reason,
+            })
+        end
+    end
+    res.result = self.result
+    local rendered = self:renderCurrent()
+    res.panel = rendered
+    return res
+end
+
+-- Undo --------------------------------------------------------------------
+
+function M:undoLast()
+    if self.pendingWriteback and not self.pendingWriteback.complete then
+        return fail("last action writeback is incomplete; retry first", { retry = true })
+    end
+    local entry = self.undoStack[#self.undoStack]
+    if not entry then
+        return fail("nothing to undo")
+    end
+    local before = entry.before or {}
+    if self.fireBatch and self.fireBatch.stage=="open" then return fail("cancel open fire phase before undo") end
+    if before.action and before.action.fire_phase_id and (not self.fireBatch or self.fireBatch.id~=before.action.fire_phase_id) then
+        return fail("fire phase history changed; cannot undo earlier phase")
+    end
+    if self.fireBatch and self.fireBatch.pendingMorale then return fail("finish pending fire morale before undo") end
+    if before.action and before.action.fire_morale and (not self.fireBatch or self.fireBatch.id~=before.action.fire_morale_batch) then
+        return fail("fire morale history changed; cannot undo earlier phase")
+    end
+    if before.action and before.action.rule_commit and (before.action.rule_commit.kind=="fire_displacement" or before.action.rule_commit.kind=="fire_displacement_proposal" or before.action.rule_commit.kind=="fire_displacement_decline" or before.action.rule_commit.kind=="ammo_wagon_retire")
+        and (not self.fireBatch or self.fireBatch.id~=before.action.rule_commit.fire_batch_id) then
+        return fail("fire displacement history changed; cannot undo earlier phase")
+    end
+    local active=self.current and self.current.action
+    if active and active.rule_commit and not active.decision then return fail("finish pending rule decision before undo") end
+    local commit=before.action and before.action.rule_commit
+    if commit and self.ruleReceipts[before.action.id] and self.ruleReceipts[before.action.id].used then
+        return fail("movement already used this reaction; cannot undo receipt")
+    end
+    if commit and commit.fire_batch_id and (not self.fireBatch or self.fireBatch.id~=commit.fire_batch_id) then
+        return fail("fire removal history changed; cannot undo earlier phase")
+    end
+    local failures = {}
+    -- A panel undo must not silently undo a newer move (whose physical
+    -- position and movement log it does not own). An interrupted undo may
+    -- retry records already restored to the before snapshot.
+    if self.sharedRuleUnits then
+        if type(entry.afterUnits)~="table" then return fail("legacy undo missing shared-state checkpoint") end
+        for guid,st in pairs(self.units) do
+            if not equalValue(st,entry.afterUnits[guid]) and not equalValue(st,(before.units or {})[guid]) then
+                return fail("unit state changed since panel writeback",{guid=guid})
+            end
+        end
+        for guid in pairs(entry.afterUnits) do
+            if not self.units[guid] then return fail("unit missing since panel writeback",{guid=guid}) end
+        end
+    end
+
+    -- Restore units that differ from the snapshot.
+    local guids = {}
+    for guid in pairs(self.units) do guids[guid] = true end
+    for guid in pairs(before.units or {}) do guids[guid] = true end
+    local ordered = sortedKeys(guids)
+    for _, guid in ipairs(ordered) do
+        local current = self.units[guid]
+        local target = before.units and before.units[guid]
+        if target then
+            local changes = current and diffFields(current, target) or diffFields({}, target)
+            local restoring=current and current.removed==true and target.removed~=true
+            local returnRecord=before.action and before.action.rule_commit
+            local undoReturn=returnRecord and returnRecord.kind=="ammo_return" and returnRecord.guid==guid and target.removed==true and current and current.removed~=true
+            local relocating=current and current.hex~=target.hex and not restoring and not undoReturn
+            local physicalTarget=target
+            local placement={ok=true}
+            if undoReturn then
+                placement=self.adapter and self.adapter:placeAmmoWagonOffboard(guid,returnRecord.offboard_position) or fail("battery box placement unavailable")
+            end
+            if relocating then
+                placement=self.adapter and self.adapter:placeRestoredCounter(guid,target.hex) or fail("rule movement adapter missing")
+            end
+            if restoring then
+                changes.removed=false
+                physicalTarget=deepcopy(target);physicalTarget.removed=false
+                placement=self.adapter and self.adapter:placeRestoredCounter(guid,target.hex) or fail("elimination adapter missing")
+            end
+            if not placement.ok then
+                failures[#failures + 1]={op="unit",guid=guid,reason=placement.reason}
+            elseif not current or next(changes) ~= nil then
+                local res = self:_applyUnit(guid, physicalTarget, current or {}, changes)
+                if not res.ok then
+                    failures[#failures + 1] = { op = "unit", guid = guid, reason = res.reason }
+                else
+                    self.units[guid] = deepcopy(target)
+                    if undoReturn then self.adapter:forgetEliminatedPosition(guid)
+                    elseif restoring or relocating then self.adapter:syncPosition(guid,target.hex,true) end
+                    self:_updateRoster(guid, target)
+                end
+            end
+        end
+    end
+
+    -- Restore markers.
+    local keys = {}
+    for key in pairs(self.markers) do keys[key] = true end
+    for key in pairs(before.markers or {}) do keys[key] = true end
+    for _, key in ipairs(sortedKeys(keys)) do
+        local current = self.markers[key]
+        local target = before.markers and before.markers[key]
+        local curPresent = current ~= nil and current.present ~= false
+        local tgtPresent = target ~= nil and target.present ~= false
+        if curPresent and not tgtPresent then
+            local res = self:_markerCall("removeMarker", "remove", current)
+            if not res.ok then
+                failures[#failures + 1] = { op = "marker.remove", key = key, reason = res.reason }
+            else
+                if target then
+                    self.markers[key] = deepcopy(target)
+                    self.markers[key].present = false
+                else
+                    self.markers[key] = nil
+                end
+            end
+        elseif tgtPresent and not curPresent then
+            local res = self:_markerCall("addMarker", "add", target)
+            if not res.ok then
+                failures[#failures + 1] = { op = "marker.add", key = key, reason = res.reason }
+            else
+                self.markers[key] = deepcopy(target)
+                self.markers[key].present = true
+            end
+        end
+    end
+
+    if #failures > 0 then
+        return fail("undo writeback failed", { failures = failures, retry = true })
+    end
+
+    -- Restore action/current snapshot; preserve public roll history.
+    local liveViolationState = self.current and self.current.violationState or nil
+    if before.violationState and liveViolationState then
+        for k in pairs(liveViolationState) do liveViolationState[k] = nil end
+        for k, v in pairs(deepcopy(before.violationState)) do liveViolationState[k] = v end
+    end
+    if before.kind == "violation" then
+        self.current = {
+            kind = "violation",
+            violation = deepcopy(before.violation),
+            effects = self.current and self.current.effects or nil,
+            state = self.current and self.current.state or nil,
+            violationState = liveViolationState or (before.violationState
+                and deepcopy(before.violationState) or nil),
+        }
+    elseif before.action then
+        self.current = {
+            kind = "action",
+            action = deepcopy(before.action),
+            effects = (before.action.fire_phase_id or before.action.fire_morale or before.action.rule_commit) and deepcopy(before.action.effects)
+                or (self.current and self.current.effects or nil),
+            effectsFunc = self.current and self.current.effectsFunc or nil,
+        }
+    else
+        self.current = nil
+    end
+    if before.rosterState and self.rosterState ~= nil then
+        -- Replace fields in-place so adapter references stay valid.
+        for k in pairs(self.rosterState) do self.rosterState[k] = nil end
+        for k, v in pairs(deepcopy(before.rosterState)) do self.rosterState[k] = v end
+    end
+    while #self.log > (before.logLen or 0) do
+        table.remove(self.log)
+    end
+    self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
+    table.remove(self.undoStack)
+    if before.action and before.action.rule_commit then
+        local record=before.action.rule_commit
+        self.ruleReceipts[before.action.id]=nil
+        if record.kind=="ammo_wagon_retire" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.ammoRetired[record.guid]=nil
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+        if record.kind=="fire_displacement" and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
+            self.fireBatch.displacements[record.event_id][record.guid]=nil
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+        if record.kind=="elimination" and record.fire_batch_id and self.fireBatch then
+            self.fireBatch.eliminations[record.guid]=nil
+            self.fireBatch.postExpected[record.guid]=deepcopy(self.units[record.guid])
+        end
+    end
+    if before.action and before.action.fire_phase_id and self.fireBatch then
+        self.fireBatch.stage="presented"
+        self.fireBatch.postExpected=nil
+        self.fireBatch.moraleSettled=nil
+        self.fireBatch.eliminations=nil
+        self.fireBatch.displacements=nil
+        self.fireBatch.ammoRetired=nil
+    end
+    if before.action and before.action.fire_morale and self.fireBatch then
+        local record=before.action.fire_morale
+        self.fireBatch.moraleSettled[record.event_id]=nil
+        self.fireBatch.pendingMorale=deepcopy(record)
+        for _,guid in ipairs(record.guids or {record.guid}) do self.fireBatch.postExpected[guid]=deepcopy(self.units[guid]) end
+    end
+    self.result = self:_computeResult()
+    if self.current then
+        self:renderCurrent()
+    else
+        self:hidePanel()
+    end
+    return {
+        ok = true,
+        undone = true,
+        actionId = entry.actionId,
+        kind = entry.kind,
+        result = self.result,
+    }
+end
+
+-- Save / load -------------------------------------------------------------
+
+function M:snapshot()
+    local adapterSnapshot = nil
+    if self.adapter and type(self.adapter.snapshot) == "function" then
+        adapterSnapshot = self.adapter:snapshot()
+    elseif self.adapter and type(self.adapter.onSave) == "function" then
+        local raw = self.adapter:onSave()
+        if type(raw) == "string" and raw ~= "" then
+            local ok, decoded = pcall(jsonDecode, raw)
+            if ok then adapterSnapshot = decoded end
+        end
+    end
+    local current = nil
+    if self.current then
+        current = {
+            kind = self.current.kind,
+            action = self.current.action and deepcopy(self.current.action) or nil,
+            violation = self.current.violation and deepcopy(self.current.violation) or nil,
+            effects = type(self.current.effects) == "table" and deepcopy(self.current.effects) or nil,
+            state = self.current.state and deepcopy(self.current.state) or nil,
+            violationState = self.current.violationState and deepcopy(self.current.violationState) or nil,
+        }
+    end
+    return {
+        format = M.FORMAT,
+        version = M.SAVE_VERSION,
+        current = current,
+        result = self.result and deepcopy(self.result) or nil,
+        units = deepcopy(self.units),
+        markers = deepcopy(self.markers),
+        rolls = deepcopy(self.rolls),
+        log = deepcopy(self.log),
+        seq = self.seq,
+        assignedColors = deepcopy(self.assignedColors),
+        undoStack = sanitize(self.undoStack),
+        pendingWriteback = sanitize(self.pendingWriteback),
+        fireBatch = sanitize(self.fireBatch),
+        fireHistory = sanitize(self.fireHistory),
+        ruleReceipts = sanitize(self.ruleReceipts),
+        rosterState = self.rosterState and sanitize(deepcopy(self.rosterState)) or nil,
+        adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
+        panel = self.lastPanel and {
+            panelId = self.lastPanel.panelId,
+            color = self.lastPanel.color,
+            visible = self.panelVisible,
+            result = deepcopy(self.lastPanel.result),
+        } or nil,
+    }
+end
+
+function M:encodeSave()
+    local snap = self:snapshot()
+    if type(self.runtime.encode) == "function" then
+        local ok, res = pcall(self.runtime.encode, snap)
+        if ok and type(res) == "string" then
+            return res
+        end
+    end
+    return jsonEncode(sanitize(snap))
+end
+
+function M:onSave()
+    local ok, res = pcall(self.encodeSave, self)
+    if not ok then
+        return nil
+    end
+    return res
+end
+
+function M:_decodeSave(saved)
+    if type(saved) == "table" then
+        return deepcopy(saved)
+    elseif type(saved) == "string" and saved ~= "" then
+        if type(self.runtime.decode) == "function" then
+            local ok, res = pcall(self.runtime.decode, saved)
+            if ok and type(res) == "table" then
+                return res
+            end
+        end
+        local ok, res = pcall(jsonDecode, saved)
+        if ok and type(res) == "table" then
+            return res
+        end
+    end
+    return nil
+end
+
+function M:onLoad(saved)
+    local data = self:_decodeSave(saved)
+    if data == nil then
+        return { ok = true, restored = false, reason = "no saved state" }
+    end
+    -- A legacy adapter-only save may arrive when the panel runtime replaced
+    -- the standalone adapter. Hand it to the adapter without touching saves.
+    if data.format ~= M.FORMAT then
+        if self.adapter and type(self.adapter.onLoad) == "function" then
+            local res = self.adapter:onLoad(deepcopy(data))
+            if (res==nil or res.ok~=false) and type(self.adapter.ruleUnits)=="table" then
+                self:_shareRuleUnits(self.adapter.ruleUnits)
+            end
+            return {
+                ok = res == nil or res.ok ~= false,
+                restored = false,
+                adapterOnly = true,
+                adapter = res,
+            }
+        end
+        return fail("not a panel runtime save")
+    end
+    if data.version ~= M.SAVE_VERSION then
+        return fail("unsupported panel runtime save version " .. tostring(data.version))
+    end
+
+    local sharedSaved=nil
+    if type(data.adapter)=="table" and type(data.adapter.ruleUnits)=="table" then
+        if not self.adapter then return fail("shared rule save requires adapter") end
+        local ok,combined=pcall(mergeRuleUnits,data.adapter.ruleUnits,data.units or {})
+        if not ok then return fail(tostring(combined)) end
+        sharedSaved=combined
+    elseif self.sharedRuleUnits then
+        return fail("saved panel has no shared rule state")
+    end
+    self.units = deepcopy(data.units or {})
+    self.guidByInstance = {}
+    self.instanceByGuid = {}
+    for guid, st in pairs(self.units) do
+        if st.instance then
+            self.guidByInstance[st.instance] = guid
+            self.instanceByGuid[guid] = st.instance
+        end
+    end
+    self.markers = deepcopy(data.markers or {})
+    self.rolls = deepcopy(data.rolls or {})
+    self.log = deepcopy(data.log or {})
+    self.seq = data.seq or #self.log
+    self.assignedColors = deepcopy(data.assignedColors or {})
+    self.undoStack = deepcopy(data.undoStack or {})
+    self.pendingWriteback = deepcopy(data.pendingWriteback)
+    self.fireBatch = deepcopy(data.fireBatch)
+    self.fireHistory = deepcopy(data.fireHistory or {})
+    self.ruleReceipts = deepcopy(data.ruleReceipts or {})
+    local adapterLoaded = false
+    if self.adapter and type(self.adapter.onLoad) == "function" and data.adapter then
+        local adapterRes = self.adapter:onLoad(deepcopy(data.adapter))
+        self.adapterLoad = adapterRes
+        adapterLoaded = adapterRes == nil or adapterRes.ok ~= false
+        if adapterLoaded and self.adapter.rosterState ~= nil then
+            self.rosterState = self.adapter.rosterState
+        end
+    end
+    if sharedSaved then
+        if not adapterLoaded or type(self.adapter.ruleUnits)~="table" then
+            return fail("could not restore shared rule adapter state")
+        end
+        self:_shareRuleUnits(sharedSaved)
+    end
+    local adapterHasRoster = adapterLoaded and self.adapter
+        and self.adapter.rosterState ~= nil
+        and type(data.adapter) == "table" and data.adapter.roster ~= nil
+    if data.rosterState and not adapterHasRoster then
+        if type(self.rosterState) == "table" then
+            for k in pairs(self.rosterState) do self.rosterState[k] = nil end
+            for k, v in pairs(deepcopy(data.rosterState)) do self.rosterState[k] = v end
+        else
+            self.rosterState = deepcopy(data.rosterState)
+        end
+    end
+
+    if data.current then
+        self.current = {
+            kind = data.current.kind,
+            action = data.current.action and deepcopy(data.current.action) or nil,
+            violation = data.current.violation and deepcopy(data.current.violation) or nil,
+            effects = data.current.effects and deepcopy(data.current.effects) or nil,
+            state = data.current.state and deepcopy(data.current.state) or nil,
+            violationState = data.current.violationState and deepcopy(data.current.violationState) or nil,
+        }
+        self.result = self:_computeResult() or data.result or nil
+    else
+        self.current = nil
+        self.result = nil
+    end
+
+    local ui = nil
+    if self.current and self.showOnLoad then
+        local rendered = self:renderCurrent()
+        ui = rendered
+    end
+    return {
+        ok = true,
+        restored = true,
+        result = self.result,
+        panel = ui,
+        pending = self.current ~= nil and self.result ~= nil and self.result.kind ~= "done" or false,
+        action = self.current and self.current.action or nil,
+        violation = self.current and self.current.violation or nil,
+    }
+end
+
+return M

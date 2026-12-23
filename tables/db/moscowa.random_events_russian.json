@@ -1,0 +1,62 @@
+{
+  "id": "moscowa.random_events_russian",
+  "title": "俄军随机事件表",
+  "title_en": "Russian Random Events Chart",
+  "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
+  "kind": "dice_lookup",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-147_近战火力表.png",
+    "card": "French / Russian Random Events Chart",
+    "marker": "MK-147",
+    "sha256": "3E6F332B1985B0BD6DA8F43F3FAADE884CDA2462018F8CB914200A079312F4E8"
+  },
+  "columns": [
+    "掷骰",
+    "事件"
+  ],
+  "rows": [
+    {
+      "dice": "11-13",
+      "title": "Kutuzov",
+      "text": "In a snit Kutuzov overrules Barclay de Tolly.",
+      "effect": "Zero Command Points received at the combined Army Leader Level."
+    },
+    {
+      "dice": "14-16",
+      "title": "Kutaisov Suicidal",
+      "text": "Kutaisov has a premonition of his demise. At the beginning of the Assault Segment, Kutaisov must move to any friendly hex, of the Russian player's choice, which is being assaulted. Kutaisov does not spend MP's to move. Just pick him up and move him to the desired hex. If no such hex exists ignore this result. Ignore this event if Kutaisov is not currently on the map due to a Leader Casualty.",
+      "effect": "In any event One Command Point is received at the combined Army Leader Level."
+    },
+    {
+      "dice": "21-23",
+      "title": "Uvarov's Feint",
+      "text": "Against Clausewitz's better judgment Uvarov launches his attack against the French left. This event may only occur if the current turn is 12:00 PM or later. At the Russian player's option he may ignore this event if the French have any units north of the Nikolaev stream. If Uvarov's feint is active, in addition to the one Army Leader Level CP received the Russians receive a bonus CP, every turn, for the following three hours (i.e the next nine turns) which must be spent to form a MU with Uvarov's 1st Reserve Cavalry Corps. During that time Uvarov and the 1st Reserve Cavalry Corps, and Platov and at least 7 Cossack regiments must move to and remain on the French (west) side of the Kalocha. This result may only occur once during the course of the battle. Treat subsequent events as a Barclay de Tolly in Command result. Ignore this event if Uvarov is not currently on the map due to a Leader Casualty.",
+      "effect": "In any event, one Command Point is received at the combined Army Leader Level."
+    },
+    {
+      "dice": "24-36",
+      "title": "Barclay de Tolly in Command",
+      "text": "Frustrated with Prince Kutuzov's inactivity Barclay is in command.",
+      "effect": "One Command Point is received at the combined Army Leader Level."
+    },
+    {
+      "dice": "41-53",
+      "title": "Counterattack",
+      "text": "The Russians decide it's time for a counterattack. The army commanders, Barclay de Tolly and Bagration each may create a single Corps sized MU for the current turn only per the usual command rules. That is a corps commander must be Activated in order to form a corps sized MU.",
+      "effect": "Two Command Points are received at the combined Army Leader Level."
+    },
+    {
+      "dice": "54-63",
+      "title": "Reserve Batteries Released",
+      "text": "More artillery is needed in the line of battle. Three batteries may be released from the artillery reserve. The batteries may come from either army.",
+      "effect": "One Command Point is received at the combined Army Leader Level."
+    },
+    {
+      "dice": "64-66",
+      "title": "Reserve Artillery Released",
+      "text": "If Kutaisov is still alive the entire Russian reserve artillery of both armies is released. If Kutaisov is not alive ignore this result.",
+      "effect": "In any event, two Command Points are received at the combined Army Leader Level."
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
+MM,mos-RU-90f7f8079447,RU,步兵,民兵 3 团 4 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,3/4,
+MM,mos-RU-169bbb9706cb,RU,步兵,民兵 3 团 1 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,3/1,
+MM,mos-RU-cf1e4cb79e7c,RU,步兵,民兵 2 团 4 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,2/4,
+MM,mos-RU-c553bb482ec9,RU,步兵,民兵 2 团 3 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,2/3,
+MM,mos-RU-283e8411fbfa,RU,步兵,民兵 2 团 2 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,2/2,
+MM,mos-RU-a9b1af85d672,RU,步兵,民兵 2 团 1 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,2/1,
+MM,mos-RU-dd46b308396d,RU,步兵,民兵 1 团 3 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,1/3,
+MM,mos-RU-623a5ce80125,RU,步兵,民兵 1 团 2 营,,4,7,4,5,41,,,,,,,,,,,,,,,"射击：4
+近战：5
+士气：41",2,MM,1/2,

@@ -1,0 +1,81 @@
+{
+  "id": "moscowa",
+  "displayName": "莫斯科瓦",
+  "core": "an_xxx",
+  "api": 1,
+  "dataPath": "titles/moscowa",
+  "nightPolicy": "rules/night.lua",
+  "modules": {
+    "roster": "bindings/roster.lua",
+    "pending": "bindings/pending.lua",
+    "title_assault": "rules/assault.lua",
+    "title_scenarios": "scenarios/init.lua",
+    "title_map": "map/index.lua",
+    "title_movement": "rules/movement.lua",
+    "title_fire_tables": "rules/fire_tables.lua",
+    "title_ricochet": "rules/ricochet.lua",
+    "title_terrain": "tables/terrain.lua"
+  },
+  "data": [
+    {
+      "kind": "tables",
+      "glob": "tables/db/*.json",
+      "stripKeys": [
+        "source"
+      ]
+    },
+    {
+      "kind": "units",
+      "glob": "units/units.csv"
+    },
+    {
+      "kind": "units",
+      "glob": "units/schema.json"
+    },
+    {
+      "kind": "units",
+      "glob": "units/编制树.csv"
+    },
+    {
+      "kind": "units",
+      "glob": "units/归属派生.csv"
+    },
+    {
+      "kind": "units",
+      "glob": "units/战区分层.csv"
+    },
+    {
+      "kind": "units",
+      "glob": "units/markers/标记库.csv",
+      "omitColumns": [
+        "图案文件",
+        "原图URL",
+        "背面URL"
+      ]
+    },
+    {
+      "kind": "map",
+      "glob": "map/hexes.csv"
+    },
+    {
+      "kind": "map",
+      "glob": "map/edges.csv"
+    },
+    {
+      "kind": "map",
+      "glob": "map/ferries.csv"
+    },
+    {
+      "kind": "scenarios",
+      "glob": "scenarios/*.lua"
+    },
+    {
+      "kind": "rules",
+      "glob": "rules/*.json"
+    },
+    {
+      "kind": "rules",
+      "glob": "rules/*.jsonl"
+    }
+  ]
+}

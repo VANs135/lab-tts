@@ -1,0 +1,96 @@
+{
+  "id": "moscowa.morale_track_russian",
+  "title": "俄军士气等级轨",
+  "title_en": "Russian Morale Level Track",
+  "edition": "莫斯科瓦（La Bataille de la Moscowa）· 图包内游戏配件",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/x_2C808327.png",
+    "card": "RUSSIAN MORALE LEVEL TRACK",
+    "note": "存档内未命名大图块，pos(130.6,-120.3)",
+    "sha256": "BB8A843BF1DA762B0A69D2F3556EE884E95C1C748C4C650047570B342175B689"
+  },
+  "rows": [
+    {
+      "table": "corps",
+      "corps": "II Corps",
+      "battalions": "24",
+      "level0": "0-4",
+      "level1": "5-9",
+      "level2": "10-14",
+      "level3": "15+"
+    },
+    {
+      "table": "corps",
+      "corps": "III Corps",
+      "battalions": "25",
+      "level0": "0-5",
+      "level1": "6-10",
+      "level2": "11-15",
+      "level3": "16+"
+    },
+    {
+      "table": "corps",
+      "corps": "IV Corps",
+      "battalions": "24",
+      "level0": "0-4",
+      "level1": "5-9",
+      "level2": "10-14",
+      "level3": "15+"
+    },
+    {
+      "table": "corps",
+      "corps": "V Corps",
+      "battalions": "22",
+      "level0": "0-4",
+      "level1": "5-8",
+      "level2": "9-13",
+      "level3": "14+"
+    },
+    {
+      "table": "corps",
+      "corps": "VI Corps",
+      "battalions": "24",
+      "level0": "0-4",
+      "level1": "5-9",
+      "level2": "10-14",
+      "level3": "15+"
+    },
+    {
+      "table": "corps",
+      "corps": "VII Corps",
+      "battalions": "24",
+      "level0": "0-4",
+      "level1": "5-9",
+      "level2": "10-14",
+      "level3": "15+"
+    },
+    {
+      "table": "corps",
+      "corps": "VIII Corps",
+      "battalions": "35",
+      "level0": "0-7",
+      "level1": "8-14",
+      "level2": "15-21",
+      "level3": "22+"
+    },
+    {
+      "table": "corps",
+      "corps": "Moscow Militia",
+      "battalions": "8",
+      "level0": "0-1",
+      "level1": "2-3",
+      "level2": "4",
+      "level3": "5+"
+    },
+    {
+      "table": "modifiers",
+      "side": "Morale Check Modifiers",
+      "level0": "0",
+      "level1": "0",
+      "level2": "-3",
+      "level3": "-6"
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
+Ic,mos-RU-259e4b921aa2,RU,骑兵,“涅任斯克”龙骑兵团,,10,12,,35,21,,,,,,,,,,,,,,,"近战值：35
+士气值：21",2,Ic,4/Ne,
+Ic,mos-RU-a028b7e5ceca,RU,将领,弗谢沃洛日斯基一世【旅长】,,0,15,,,,,,,,,,,,1,,2,,,,"骑兵近战修正：1
+士气检定修正：2",2,Ic,4,
+Ic,mos-RU-a87611a4edd3,RU,骑兵,“叶利萨维特格勒”骠骑兵团,,16,15,,56,13,,,,,,7,,,,,,,,,"散兵值：（7）
+近战值：56
+士气值：13",2,Ic,4/E1,
+Ic,mos-RU-e684e2df92ce,RU,将领,奥尔洛夫-杰尼索夫【旅长】,,0,15,,,,,,,,,,,,3,,3,,,,"骑兵近战修正：3
+士气检定修正：3",2,Ic,C,
+Ic,mos-RU-74e6976d2739,RU,骑兵,禁卫骠骑兵团,,10,15,,35,12,,,,,,5,,,,,,,,,"散兵值：（5）
+近战值：35
+士气值：12",2,Ic,C/LG,
+Ic,mos-RU-5c1bd53cc23d,RU,骑兵,禁卫哥萨克团,,10,16,,30,14,,,,,,5,6,,,,,,,,"散兵值：（5）
+近战值：30
+士气值：14
+骑枪加成：+6",2,Ic,C/LG,
+Ic,mos-RU-a9c8effa973b,RU,将领,恰利科夫【旅长】,,0,15,,,,,,,,,,,,2,,3,,,,"骑兵近战修正：2
+士气检定修正：3",2,Ic,Lt,
+Ic,mos-RU-7d38eb92b795,RU,骑兵,禁卫龙骑兵团,,10,12,,40,16,,,,,,,,,,,,,,,"近战值：40
+士气值：16",2,Ic,Lt/LG,
+Ic,mos-RU-886b520d90db,RU,骑兵,禁卫乌兰枪骑兵团,,8,14,,24,14,,,,,,,5,,,,,,,,"近战值：24
+士气值：14
+骑枪加成：+5",2,Ic,Lt/LG,
+Ic,mos-RU-b61c892f00d8,RU,炮兵,第 2 骑炮连,,3,8,,6,16,,18,12,7,8,,,,,,,,,,"近距：18     最大射程：8
+中距：12     士气值：16
+远距：7       近战值：6",2,Ic,2,
+Ic,mos-RU-b9584031c37a,RU,将领,克劳塞维茨【首席军需官】,,0,15,,,,,,,,,,,,,,1,,,,士气检定修正：1,2,Ic,,
+Ic,mos-RU-79143b333c9f,RU,将领,乌瓦罗夫【军长】,,0,15,,,,,,,,,,,,3,1,4,,,,"骑兵近战修正：3
+炮兵射击修正：1
+士气检定修正：4",2,Ic,,

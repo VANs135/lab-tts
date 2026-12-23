@@ -1,0 +1,977 @@
+-- Simultaneous infantry fire bridge. Unit state comes from the panel/adapter;
+-- caller supplies selected target, relative arc, reviewed lookup tables and dice.
+-- Store a typed data-only recipe, not Lua functions or aliased phase internals.
+local M={}
+local function copy(v)
+    if type(v)~="table" then return v end
+    local t={}; for k,x in pairs(v) do t[k]=copy(x) end; return t
+end
+local function equal(a,b)
+    if type(a)~=type(b) then return false end
+    if type(a)~="table" then return a==b end
+    for k,v in pairs(a) do if not equal(v,b[k]) then return false end end
+    for k in pairs(b) do if a[k]==nil then return false end end
+    return true
+end
+local function fail(reason,detail)
+    return {ok=false,reason=reason,detail=detail}
+end
+local function pack(v,seen)
+    local t=type(v)
+    if t=="string" or t=="number" or t=="boolean" then return {scalar=v} end
+    assert(t=="table","fire input must be data-only")
+    seen=seen or {}; assert(not seen[v],"cyclic fire input"); seen[v]=true
+    local items={}
+    for k,x in pairs(v) do
+        assert(type(k)=="number" or type(k)=="string","invalid fire input key")
+        items[#items+1]={key=k,value=pack(x,seen)}
+    end
+    seen[v]=nil
+    return {items=items}
+end
+local function unpackValue(p)
+    if p.items==nil then return p.scalar end
+    local out={}
+    for _,entry in ipairs(p.items) do out[entry.key]=unpackValue(entry.value) end
+    return out
+end
+local function nonempty(s) return type(s)=="string" and s~="" end
+local function current(panel)
+    return panel and panel.fireBatch
+end
+local function validUnit(st)
+    return type(st)=="table" and (st.arm or st.kind)=="infantry" and not st.multi_hex
+        and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex) and nonempty(st.side)
+        and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
+        and (st.points==nil or st.points==st.strength)
+end
+local function validGun(st)
+    return type(st)=="table" and (st.arm or st.kind)=="artillery" and st.artillery_state=="deployed"
+        and st.state=="good" and not st.multi_hex and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex)
+        and nonempty(st.side) and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
+        and st.points==st.strength and nonempty(st.nationality) and nonempty(st.caliber)
+end
+local function singleBound(panel,guid,st)
+    local positions=panel.adapter and panel.adapter.positions
+    if type(positions)~="table" or positions[guid]~=st.hex then return false end
+    for other,h in pairs(positions) do if other~=guid and h==st.hex then return false end end
+    return true
+end
+local function groupBound(panel,guids,hex)
+    local positions=panel.adapter and panel.adapter.positions
+    if type(positions)~="table" then return false end
+    local seen={}
+    for _,guid in ipairs(guids) do
+        if seen[guid] or positions[guid]~=hex then return false end
+        seen[guid]=true
+    end
+    for guid,h in pairs(positions) do if h==hex and not seen[guid] then return false end end
+    return true
+end
+local function includes(list,guid)
+    for _,id in ipairs(list or {}) do if id==guid then return true end end
+    return false
+end
+local function unchanged(panel,batch)
+    if batch.positionSnapshot and not equal(batch.positionSnapshot,panel.adapter.positions) then return false,"trajectory_occupancy" end
+    for guid,st in pairs(batch.expected) do
+        if not equal(panel:unitState(guid),st) or not groupBound(panel,(batch.bindingGroups or {})[guid] or {guid},st.hex) then return false,guid end
+    end
+    return true
+end
+-- A batch cannot disappear into history while required rule consequences remain.
+-- Empty shift records are emitted by the shooting core for ordinary losses.
+local function outstanding(batch)
+    local follow=batch.final and batch.final.followups
+    if not follow then return true end
+    local eliminated=batch.eliminations or {}
+    for _,guid in ipairs(batch.final.elimination_required or {}) do if not eliminated[guid] then return true end end
+    for _,guid in ipairs(batch.final.ammo_exhausted or {}) do
+        local st=batch.expected[guid]
+        if st and (st.arm or st.kind)=="caisson" and not (batch.ammoRetired and batch.ammoRetired[guid]) then return true end
+    end
+    for _,check in ipairs(follow.morale or {}) do
+        local allGone=#(check.check_units or {})>0
+        for _,guid in ipairs(check.check_units or {}) do if not eliminated[guid] then allGone=false end end
+        if check.required and not allGone and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
+            return true
+        end
+    end
+    for _,record in pairs(batch.moraleSettled or {}) do
+        for _,guid in ipairs(record.result.displace or {}) do
+            if not (batch.displacements and batch.displacements[record.event_id] and batch.displacements[record.event_id][guid]) then return true end
+        end
+    end
+    for _,entry in ipairs(follow.shifts or {}) do
+        local target=batch.targets and batch.targets[entry.target_hex]
+        local allGone=target~=nil
+        if target then for _,guid in ipairs(target.guids or {target.guid}) do if not eliminated[guid] then allGone=false end end end
+        if entry.shifts and next(entry.shifts) and not allGone then return true end
+    end
+    return false
+end
+local function accepted(res)
+    return (res.status=="result" or res.status=="no_loss" or res.status=="blank")
+        and #(res.missing_fire or {})==0
+end
+local function replay(shooting,batch)
+    local out=shooting.create(unpackValue(batch.recipe))
+    if out.status~="ok" then return nil,fail("fire_snapshot_failed",out) end
+    local phase,results=out.phase,{}
+    for _,shot in ipairs(batch.shots) do
+        local res=shooting.resolveAttack(phase,copy(shot.request))
+        if not accepted(res) then return nil,fail("fire_replay_failed",res) end
+        results[shot.id]=res
+    end
+    return phase,results
+end
+function M.begin(shooting,panel,spec)
+    if not panel or not panel.sharedRuleUnits then return fail("shared unit state required") end
+    if not spec or not nonempty(spec.id) or spec.id:find("|",1,true) or not nonempty(spec.finish_side)
+        or type(spec.shooters)~="table" or type(spec.targets)~="table" or type(spec.inject)~="table"
+        or #spec.shooters==0 or #spec.targets==0 then return fail("fire_phase_data_missing") end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    local batch=current(panel)
+    panel.fireHistory=panel.fireHistory or {}
+    if panel.fireHistory[spec.id] or (batch and batch.id==spec.id) then return fail("fire_phase_id_already_used") end
+    if batch and batch.stage~="applied" and batch.stage~="cancelled" then return fail("fire_phase_already_open") end
+    if batch and batch.stage=="applied" and outstanding(batch) then return fail("fire_followups_pending") end
+    local recipe={phase_id=spec.id,shooters={},targets={},opts=spec.opts,inject={}}
+    for _,key in ipairs({"fire_table","fire_value","fire_defense","density"}) do recipe.inject[key]=spec.inject[key] end
+    local expected,declared,targetByHex,seenShootHex,bindingGroups={},{},{},{},{}
+    local trajectoryTargets,normalTargets,hasTrajectory={},{},false
+    for _,t in ipairs(spec.targets) do
+        if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
+        local st=panel:unitState(t.guid)
+        local guids=t.stack or {t.guid}
+        if (not validUnit(st) and not ((t.mixed==true or t.counter_battery==true) and validGun(st))) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
+            or not nonempty(t.terrain) or not nonempty(t.facing) or targetByHex[st.hex] then
+            return fail("target_infantry_state_missing_or_duplicate",t.guid) end
+        if t.stack and (#guids<2 or t.stack_order_reviewed~=true or not nonempty(t.stack_evidence)) then
+            return fail("target_stack_order_required",t.guid) end
+        local stack,total={},0
+        local infantryCount,gunCount=0,0
+        for _,guid in ipairs(guids) do
+            local u=panel:unitState(guid)
+            local gun=u and (u.arm or u.kind)=="artillery"
+            if expected[guid] or (not validUnit(u) and not ((t.mixed==true or t.counter_battery==true) and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+                or type(u.base)~="number" or not nonempty(u.echelon) or type(u.morale)~="number" then
+                return fail("target_stack_member_invalid",guid) end
+            if #guids>1 and (u.state~="good" or (gun and u.echelon~="battery" or not gun and u.echelon~="battalion") or not nonempty(u.nationality)
+                or not nonempty(u.corps) or type(u.old_guard)~="boolean") then return fail("target_stack_morale_data_missing",guid) end
+            expected[guid]=u
+            if #guids>1 then bindingGroups[guid]=copy(guids) end
+            stack[#stack+1]={id=guid,kind=gun and "artillery" or "infantry",artillery_state=gun and u.artillery_state or nil,
+                strength=u.strength,base=u.base,echelon=u.echelon,morale=u.morale}
+            if gun then gunCount=gunCount+1 else infantryCount=infantryCount+1 end
+            total=total+u.strength
+        end
+        if t.mixed and (gunCount~=1 or infantryCount~=1) then return fail("mixed_target_stack_invalid") end
+        if t.counter_battery and (#guids~=1 or gunCount~=1 or not nonempty(t.counter_battery_evidence)
+            or type(spec.inject.counter_battery)~="table") then return fail("counter_battery_target_unverified") end
+        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence,mixed=t.mixed==true,
+            counter_battery=t.counter_battery==true,counter_battery_evidence=t.counter_battery_evidence}
+        recipe.targets[#recipe.targets+1]={hex=st.hex,kind=t.counter_battery and "artillery" or "infantry",
+            personnel=t.mixed and {"infantry","artillery"} or nil,formation=st.formation,
+            terrain=t.terrain,facing=t.facing,strength=total,unit_id=t.guid,stack=stack}
+    end
+    for _,d in ipairs(spec.shooters) do
+        if type(d)~="table" or not nonempty(d.guid) then return fail("shooter_guid_missing") end
+        local st=panel:unitState(d.guid)
+        local gun=d.artillery~=nil
+        if gun and type(d.artillery)~="table" then return fail("artillery_declaration_invalid",d.guid) end
+        local group=d.stack or {d.guid}
+        if (gun and not validGun(st) or not gun and not validUnit(st)) or type(group)~="table" or not includes(group,d.guid)
+            or not groupBound(panel,group,st.hex) or not nonempty(d.fire_row) or not nonempty(d.facing)
+            or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"
+            or not targetByHex[d.target_hex] or declared[d.guid] then return fail("shooter_data_missing_or_duplicate",d.guid) end
+        if d.volley and (gun or d.stack or d.ricochet or type(d.volley)~="table" or #d.volley<2 or not includes(d.volley,d.guid)
+            or d.volley_reviewed~=true or not nonempty(d.volley_evidence)) then return fail("reviewed_adjacent_infantry_volley_required") end
+        if d.stack and (#group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
+            return fail("short_artillery_stack_context_required")
+        end
+        if seenShootHex[st.hex] and (not d.stack or not equal(seenShootHex[st.hex],group)) then return fail("shooter_stack_conflict",d.guid) end
+        if spec.opts and spec.opts.optional and spec.opts.optional.first_fire==true and type(st.first_fire_used)~="boolean" then
+            return fail("first_fire_history_missing",d.guid)
+        end
+        if targetByHex[d.target_hex].side==st.side then return fail("declared_target_same_side") end
+        if gun and targetByHex[d.target_hex].mixed then return fail("counter_battery_requires_dedicated_resolver") end
+        if targetByHex[d.target_hex].counter_battery and (not gun or d.stack or d.ricochet) then
+            return fail("ordinary_single_gun_counter_battery_required")
+        end
+        seenShootHex[st.hex]=copy(group)
+        expected[d.guid]=st
+        if d.stack then bindingGroups[d.guid]=copy(group) end
+        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),group=d.stack and copy(group) or nil,volley=d.volley and copy(d.volley) or nil,volley_evidence=d.volley_evidence}
+        if gun then
+            local source=panel:unitState(d.artillery.source_guid)
+            local supplyGroup=d.artillery.source_guid==d.guid and group or {d.artillery.source_guid}
+            if not source or not groupBound(panel,supplyGroup,source.hex) or source.side~=st.side
+                or type(source.ammo)~="number" or source.ammo%1~=0 or source.ammo<=0 or type(d.artillery.supply)~="table" then
+                return fail("artillery_ammo_source_missing_or_empty",d.guid)
+            end
+            if (d.artillery.supply.source=="inherent" and d.artillery.source_guid~=d.guid)
+                or (d.artillery.supply.source=="caisson" and ((source.arm or source.kind)~="caisson"
+                or source.nationality~=st.nationality or source.caliber~=st.caliber))
+                or (d.artillery.supply.source~="inherent" and d.artillery.supply.source~="caisson") then
+                return fail("artillery_ammo_source_mismatch",d.guid)
+            end
+            expected[d.artillery.source_guid]=source
+            declared[d.guid].artillery=copy(d.artillery)
+            if d.ricochet then
+                if type(d.ricochet)~="table" or type(d.ricochet.trajectory)~="table" or #d.ricochet.trajectory==0
+                    or type(d.ricochet.values)~="table" then return fail("ricochet_recipe_invalid") end
+                hasTrajectory=true
+                declared[d.guid].ricochet=copy(d.ricochet)
+                for _,entry in ipairs(d.ricochet.trajectory) do
+                    if entry.target_guid then
+                        if trajectoryTargets[entry.hex] or not targetByHex[entry.hex] or targetByHex[entry.hex].guid~=entry.target_guid or #targetByHex[entry.hex].guids>1 or targetByHex[entry.hex].counter_battery then
+                            return fail("ricochet_intersection_or_target_invalid",entry.hex)
+                        end
+                        trajectoryTargets[entry.hex]=true
+                    end
+                end
+            end
+        end
+        if not d.ricochet then
+            local firingGroup=d.volley and d.volley[1] or d.stack and group[1] or d.guid
+            if normalTargets[d.target_hex] and normalTargets[d.target_hex]~=firingGroup then
+                return fail("one_target_requires_combined_attack",d.target_hex)
+            end
+            normalTargets[d.target_hex]=firingGroup
+        end
+        recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind=gun and "artillery" or "infantry",
+            artillery_state=gun and st.artillery_state or nil,has_ammo=gun and true or nil,
+            formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
+            strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used,
+            firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
+    end
+    for guid,d in pairs(declared) do
+        if d.volley then
+            local seenHex={}
+            for _,source in ipairs(d.volley) do
+                local member=declared[source]
+                if not member or member.artillery or member.group or member.side~=d.side or member.target_hex~=d.target_hex
+                    or not equal(member.volley,d.volley) or member.volley_evidence~=d.volley_evidence or seenHex[member.hex]
+                    or not panel.adapter.coords.adjacent(member.hex,d.target_hex,panel.adapter.grid) then return fail("infantry_volley_declaration_incomplete",guid) end
+                seenHex[member.hex]=true
+            end
+        end
+        if d.group then
+            local top=declared[d.group[1]]
+            if not top or not top.artillery then return fail("artillery_stack_top_gun_required") end
+            for index,id in ipairs(d.group) do
+                local member=declared[id]
+                if not member or not equal(member.group,d.group) or member.hex~=d.hex or member.side~=d.side or member.target_hex~=d.target_hex
+                    or (member.artillery and not equal(member.ranges,top.ranges)) then return fail("artillery_stack_declaration_incomplete",guid) end
+                if not member.artillery and (#d.group~=2 or index~=2 or not panel.adapter.coords.adjacent(d.hex,d.target_hex,panel.adapter.grid)) then
+                    return fail("mixed_stack_adjacent_top_gun_required")
+                end
+            end
+        end
+    end
+    for hex in pairs(trajectoryTargets) do if normalTargets[hex] then return fail("ricochet_and_regular_target_overlap",hex) end end
+    local valid,packed=pcall(pack,recipe)
+    if not valid then return fail("fire_recipe_not_serializable",tostring(packed)) end
+    local nextBatch={id=spec.id,finish_side=spec.finish_side,stage="open",recipe=packed,
+        expected=expected,declared=declared,targets=targetByHex,bindingGroups=bindingGroups,shots={},ricochetShots={},
+        positionSnapshot=hasTrajectory and copy(panel.adapter.positions) or nil,
+        counterBatteryTable=copy(spec.inject.counter_battery)}
+    local phase,err=replay(shooting,nextBatch)
+    if not phase then return err end
+    if batch then panel.fireHistory[batch.id]=copy(batch) end
+    panel.fireBatch=nextBatch
+    return {ok=true,id=spec.id,stage="open"}
+end
+local function ammoItems(record)
+    return record.ammo_items or (record.ammo and {record.ammo} or {})
+end
+local function fired(record,guid)
+    return record.request.shooter_unit==guid or includes(record.guids,guid) or record.guid==guid
+end
+function M.attack(shooting,panel,player,shot,artillery)
+    local batch=current(panel)
+    if not batch or batch.stage~="open" then return fail("no_open_fire_phase") end
+    if not shot or not nonempty(shot.id) then return fail("shot_id_required") end
+    local d=batch.declared[shot.guid]
+    if not d or d.target_hex~=shot.target_hex then return fail("shot_not_declared_in_snapshot") end
+    if d.ricochet then return fail("use_ricochet_attack_for_trajectory") end
+    if d.group and shot.guid~=d.group[1] then return fail("artillery_stack_shot_requires_top_guid") end
+    if d.volley and shot.guid~=d.volley[1] then return fail("infantry_volley_requires_anchor_guid") end
+    for _,r in ipairs(batch.ricochetShots or {}) do if r.id==shot.id then return fail("shot_id_conflicting_request") end end
+    if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
+    local stable,guid=unchanged(panel,batch)
+    if not stable then return fail("unit_state_changed_since_fire_snapshot",guid) end
+    local ad=panel.adapter
+    local route=ad and ad.coords and ad.coords.route and ad.coords.route(d.hex,d.target_hex,ad.grid)
+    if not route or not route.ok or type(route.steps)~="number" then return fail("shot_distance_missing") end
+    if shot.distance~=nil and shot.distance~=route.steps then return fail("shot_distance_mismatch") end
+    local range=shooting.range({ranges=d.ranges,distance=route.steps})
+    if range.status~="ok" then return fail("shot_range_missing_or_invalid",range) end
+    local columnShift=shot.column_shift
+    if d.artillery then
+        if range.band~="short" then return fail("artillery_ricochet_flow_required") end
+        local shift=route.steps==1 and 2 or 0
+        if shot.column_shift~=nil and shot.column_shift~=shift then return fail("artillery_column_shift_mismatch") end
+        if shot.dice_shift~=nil and shot.dice_shift~=0 then return fail("additional_artillery_modifier_not_supported") end
+        columnShift=shift
+    end
+    local sources
+    if d.volley then
+        sources={}
+        for _,guid in ipairs(d.volley) do sources[#sources+1]={hex=batch.declared[guid].hex,unit=guid} end
+    end
+    local request={shooter_hex=d.hex,shooter_side=d.side,shooter_unit=not d.group and not d.volley and shot.guid or nil,shooter_sources=sources,
+        target_hex=d.target_hex,dice=shot.dice,target_kind=d.artillery and "artillery" or "infantry",target_band=range.band,
+        event_id=batch.id.."|"..shot.id,rule="15.5",column_shift=columnShift,dice_shift=shot.dice_shift}
+    local phase,results=replay(shooting,batch)
+    if not phase then return results end
+    for _,record in ipairs(batch.shots) do
+        if record.id==shot.id then
+            if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
+            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items),counter_battery=copy(record.counter_battery)}
+        end
+    end
+    local ammo,items
+    if d.artillery then
+        if not artillery then return fail("artillery_module_missing") end
+        items={}
+        for _,guid in ipairs(d.group or {shot.guid}) do
+            local declaration=batch.declared[guid]
+            local gun=batch.expected[guid]
+            if declaration.artillery then
+            local source=batch.expected[declaration.artillery.source_guid]
+            local available=source.ammo
+            for _,previous in ipairs(batch.shots) do
+                if fired(previous,guid) then return fail("artillery_already_fired_this_phase") end
+                for _,entry in ipairs(ammoItems(previous)) do if entry.source_guid==declaration.artillery.source_guid then available=available-entry.spent end end
+            end
+            for _,previous in ipairs(batch.ricochetShots or {}) do
+                if previous.guid==guid then return fail("artillery_already_fired_this_phase") end
+                if previous.ammo.source_guid==declaration.artillery.source_guid then available=available-previous.ammo.spent end
+            end
+            for _,entry in ipairs(items) do if entry.source_guid==declaration.artillery.source_guid then available=available-entry.spent end end
+            local plan=artillery.planAttack({gun={unit=guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
+                ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
+                target={hex=d.target_hex,kind=batch.targets[d.target_hex].counter_battery and "artillery" or "infantry",adjacent=route.steps==1},ranges=declaration.ranges,
+                fire_kind="offensive",supply=declaration.artillery.supply,track_remaining=true})
+            if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
+                or plan.plan.band~="short" or plan.plan.column_shift~=columnShift then return fail("artillery_attack_or_ammo_unresolved",plan) end
+            items[#items+1]={source_guid=declaration.artillery.source_guid,spent=plan.plan.ammo_spent}
+            end
+        end
+        if not d.group then ammo=items[1];items=nil end
+    end
+    local res=shooting.resolveAttack(phase,request)
+    if not accepted(res) then return fail("shot_unresolved",res) end
+    if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
+    if d.volley and #(res.shooters or {})~=#d.volley then return fail("infantry_volley_incomplete_shot") end
+    local cb
+    if batch.targets[d.target_hex].counter_battery then
+        -- The ordinary fire table already rejected ratios below 1:3.
+        -- Check the actual raw dice, never the shifted result.
+        cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
+        if cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
+    end
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley) and copy(d.group or d.volley) or nil,counter_battery=copy(cb)}
+    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
+end
+-- A trajectory is one fire attack, calculated independently of ordinary
+-- shooting's per-hex quota, but all losses stay frozen until the common panel.
+function M.ricochet(api,panel,player,shot)
+    local batch=current(panel)
+    if not batch or batch.stage~="open" or not shot or not nonempty(shot.id) or type(shot.dice_by_hex)~="table" then return fail("ricochet_shot_data_missing") end
+    local d=batch.declared[shot.guid]
+    if not d or not d.ricochet or not d.artillery then return fail("ricochet_not_declared_in_snapshot") end
+    if panel:resolvePlayerSide(player,{})~=d.side then return fail("wrong_or_unmapped_shooting_player") end
+    local stable,guid=unchanged(panel,batch)
+    if not stable then return fail("unit_state_changed_since_fire_snapshot",guid) end
+    local request={guid=shot.guid,dice_by_hex=copy(shot.dice_by_hex)}
+    local available=batch.expected[d.artillery.source_guid].ammo
+    batch.ricochetShots=batch.ricochetShots or {}
+    for _,record in ipairs(batch.ricochetShots) do
+        if record.id==shot.id then
+            if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
+            return {ok=true,duplicate=true,result=copy(record.result),ammo=copy(record.ammo)}
+        end
+        if record.guid==shot.guid then return fail("artillery_already_fired_this_phase") end
+        if record.ammo.source_guid==d.artillery.source_guid then available=available-record.ammo.spent end
+    end
+    for _,record in ipairs(batch.shots) do
+        if record.id==shot.id or fired(record,shot.guid) then return fail("artillery_shot_conflict") end
+        for _,entry in ipairs(ammoItems(record)) do if entry.source_guid==d.artillery.source_guid then available=available-entry.spent end end
+    end
+    local gun=batch.expected[shot.guid]
+    local plan=api.artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
+        ammo_remaining=available,distance=d.ricochet.distance_start,nationality=gun.nationality,caliber=gun.caliber},
+        target={hex=d.target_hex,kind="infantry",adjacent=false},ranges=d.ranges,fire_kind="offensive",supply=d.artillery.supply,track_remaining=true})
+    if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1 or plan.plan.band=="short" then return fail("ricochet_supply_or_range_unresolved",plan) end
+    local recipe=unpackValue(batch.recipe)
+    local targets={}
+    for _,target in ipairs(recipe.targets) do targets[target.hex]=target end
+    local diceUsed={}
+    for _,entry in ipairs(d.ricochet.trajectory) do
+        if entry.target_guid and not entry.shadow then
+            if shot.dice_by_hex[entry.hex]==nil then return fail("ricochet_target_dice_missing",entry.hex) end
+            diceUsed[entry.hex]=true
+        end
+    end
+    for h in pairs(shot.dice_by_hex) do if not diceUsed[h] then return fail("unexpected_ricochet_dice",h) end end
+    local rolled=api.artillery.ricochet({trajectory=copy(d.ricochet.trajectory),distance_start=d.ricochet.distance_start,
+        ranges=d.ranges,guns={{unit=shot.guid,state=gun.artillery_state,has_ammo=true}},has_ammo=true,
+        recompute=function(entry,index,ctx)
+            if entry.shadow then return {status="ok",shadow_hex=true,no_effect=true,losses=0,rule="title_shadow"} end
+            if not entry.target_guid then return api.artillery.ricochetRecompute(entry,index,ctx) end
+            local target=targets[entry.hex]
+            local st=batch.expected[entry.target_guid]
+            if not target or not st or type(d.ricochet.values[ctx.band])~="number" then return {status="missing",reason="ricochet_target_or_band_missing"} end
+            if st.strength>9 or (st.formation=="line" and st.strength>6) then return {status="missing",reason="dense_ricochet_defense_required"} end
+            local defense=api.shooting.fireDefense(recipe.inject.fire_defense,{personnel={target.kind},formation=target.formation,
+                terrain=target.terrain,facing=target.facing})
+            local density=api.shooting.density({strength=st.strength},recipe.inject.density)
+            if defense.status~="ok" or density.status~="ok" then return {status="missing",reason="ricochet_defense_or_density_missing"} end
+            entry.target={firepower=d.ricochet.values[ctx.band],defense=defense.defense,dice=shot.dice_by_hex[entry.hex],
+                table=recipe.inject.fire_table,dice_shift=density.modifier,stack=copy(target.stack)}
+            entry.attack={event=batch.id.."|"..shot.id.."|"..entry.target_guid,kind="artillery",band=ctx.band}
+            return api.artillery.ricochetRecompute(entry,index,ctx)
+        end})
+    if rolled.status~="ok" or rolled.ammo_deducted~=1 then return fail("ricochet_trajectory_unresolved",rolled) end
+    local losses,ledger,followups=0,{},{}
+    for _,target in ipairs(rolled.targets) do
+        if target.casualty and #(target.casualty.losses or {})>0 then
+            local entry=d.ricochet.trajectory[target.index]
+            for _,loss in ipairs(target.casualty.losses) do
+                if not entry or loss.id~=entry.target_guid or ledger[loss.id]~=nil then return fail("ricochet_loss_ledger_invalid",loss.id) end
+                ledger[loss.id]=loss.strength_after;losses=losses+loss.taken
+            end
+            local m=target.casualty.morale
+            if m and m.required then
+                local eventId=batch.id.."|"..shot.id.."|"..entry.target_guid
+                local event=api.morale.newEvent({id=eventId,cause="fire_combat"})
+                for _,reason in ipairs(m.reasons or {}) do if not api.morale.addReason(event,reason).ok then return fail("ricochet_morale_reason_invalid") end end
+                followups[#followups+1]={event_id=eventId,check_units=copy(m.check_units),trigger_units=copy(m.trigger_units),required=true,event=event}
+            end
+        end
+    end
+    local record={id=shot.id,guid=shot.guid,request=request,result=rolled,losses=losses,ledger=ledger,followups=followups,
+        ammo={source_guid=d.artillery.source_guid,spent=1}}
+    batch.ricochetShots[#batch.ricochetShots+1]=record
+    return {ok=true,result=copy(rolled),losses=losses,ammo=copy(record.ammo)}
+end
+function M.present(shooting,panel)
+    local batch=current(panel)
+    if not batch or batch.stage~="open" or (#batch.shots==0 and #(batch.ricochetShots or {})==0) then return fail("no_fire_results_to_present") end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if panel.current and panel.result and panel.result.kind~="done" then return fail("other_panel_choice_pending") end
+    local stable,guid=unchanged(panel,batch)
+    if not stable then return fail("unit_state_changed_since_fire_snapshot",guid) end
+    local phase,results=replay(shooting,batch)
+    if not phase then return results end
+    local final=shooting.endPhase(phase)
+    if final.status~="ok" or #(final.missing or {})>0 or #(final.unallocated or {})>0
+        or final.losses_total~=final.losses_queued then return fail("fire_phase_unallocated_or_missing",final) end
+    local patches={}
+    for hex,ledger in pairs(final.strength_ledger or {}) do
+        local t=batch.targets[hex]
+        for id,n in pairs(ledger) do
+            if not t or not includes(t.guids or {t.guid},id) or type(n)~="number" or n<0 or n>batch.expected[id].strength then
+                return fail("fire_ledger_not_bound_to_snapshot",id)
+            end
+            patches[id]={guid=id,strength=n}
+        end
+    end
+    local followups={morale=copy(final.morale or {}),shifts=copy(final.pending_shifts or {})}
+    for _,record in ipairs(batch.shots) do
+        local res=results[record.id]
+        for _,st in ipairs(res.shooters or {}) do
+            patches[st.unit]=patches[st.unit] or {guid=st.unit}
+            patches[st.unit].first_fire_used=true
+        end
+        if not res.pending and res.shifts and next(res.shifts) then
+            followups.shifts[#followups.shifts+1]={target_hex=record.request.target_hex,shifts=copy(res.shifts)}
+        end
+    end
+    local totalLosses=final.losses_total
+    local explosions={}
+    for _,shot in ipairs(batch.shots) do
+        local cb=shot.counter_battery
+        if cb and cb.status=="result" then
+            if not cb.effects or cb.effects.gun_destroyed~=true or not cb.target or not batch.expected[cb.target.guid] then
+                return fail("counter_battery_result_unbound",cb)
+            end
+            local guid=cb.target.guid
+            local remaining=patches[guid] and patches[guid].strength or batch.expected[guid].strength
+            if type(remaining)~="number" or remaining<0 then return fail("counter_battery_ledger_invalid") end
+            patches[guid]=patches[guid] or {guid=guid};patches[guid].strength=0
+            totalLosses=totalLosses+remaining
+            explosions[#explosions+1]={guid=guid,natural_dice=cb.dice,additional_losses=remaining}
+        end
+    end
+    local ricochetSeen={}
+    for _,shot in ipairs(batch.ricochetShots or {}) do
+        totalLosses=totalLosses+shot.losses
+        for guid,n in pairs(shot.ledger) do
+            if ricochetSeen[guid] or not batch.expected[guid] or n<0 or n>batch.expected[guid].strength
+                or (patches[guid] and patches[guid].strength~=nil and patches[guid].strength~=batch.expected[guid].strength) then
+                return fail("ricochet_combined_ledger_invalid",guid)
+            end
+            ricochetSeen[guid]=true
+            patches[guid]=patches[guid] or {guid=guid};patches[guid].strength=n
+        end
+        patches[shot.guid]=patches[shot.guid] or {guid=shot.guid};patches[shot.guid].first_fire_used=true
+        for _,event in ipairs(shot.followups) do followups.morale[#followups.morale+1]=copy(event) end
+    end
+    local ammoSpent,ammoExhausted={},{}
+    for _,shot in ipairs(batch.ricochetShots or {}) do
+        local source=shot.ammo.source_guid;ammoSpent[source]=(ammoSpent[source] or 0)+shot.ammo.spent
+    end
+    for _,shot in ipairs(batch.shots) do
+        for _,entry in ipairs(ammoItems(shot)) do
+            local source=entry.source_guid
+            ammoSpent[source]=(ammoSpent[source] or 0)+entry.spent
+        end
+    end
+    for source,n in pairs(ammoSpent) do
+        local before=batch.expected[source]
+        if not before or type(before.ammo)~="number" or before.ammo<n then return fail("artillery_ammo_ledger_invalid",source) end
+        patches[source]=patches[source] or {guid=source}
+        patches[source].ammo=before.ammo-n
+        if patches[source].ammo==0 then ammoExhausted[#ammoExhausted+1]=source end
+    end
+    local act=panel.session.newAction({id="fire-"..batch.id,step="simultaneous_fire_end",side=batch.finish_side,
+        options={{id="apply",label="落实本环节伤亡、弹药与首发记录"}},
+        fire_phase_id=batch.id,fire_followups=followups,
+        effects={units=patches,log="同时射击环节 "..batch.id.."：伤亡 "..tostring(totalLosses)}})
+    local shown=panel:present(act)
+    if not shown.ok then return shown end
+    batch.stage="presented"
+    local eliminationRequired={}
+    for guid,patch in pairs(patches) do if patch.strength==0 then eliminationRequired[#eliminationRequired+1]=guid end end
+    batch.final={losses=totalLosses,followups=followups,ammo_spent=ammoSpent,ammo_exhausted=ammoExhausted,
+        explosions=explosions,elimination_required=eliminationRequired}
+    return {ok=true,stage=batch.stage,losses=totalLosses,followups=copy(followups),ammo_spent=copy(ammoSpent),
+        ammo_exhausted=copy(ammoExhausted),explosions=copy(explosions),elimination_required=copy(eliminationRequired),panel=shown}
+end
+-- Resolve one required single-counter morale event, after simultaneous
+-- casualties have been written. The caller must explicitly review situational
+-- modifiers (army morale, leaders, scenario effects etc.); absence is not zero.
+-- Casualty reasons are already registered by the core and cannot be reapplied.
+function M.presentMorale(morale,panel,player,request,stacking)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" then return fail("fire_losses_not_applied") end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if type(request)~="table" or not nonempty(request.event_id)
+        or request.context_reviewed~=true or not nonempty(request.evidence)
+        or type(request.modifiers)~="table" then return fail("morale_context_required") end
+    local selected,selectedIndex
+    for index,check in ipairs(batch.final.followups.morale or {}) do
+        if check.event_id==request.event_id then
+            if selected then return fail("duplicate_morale_event_id") end
+            selected,selectedIndex=check,index
+        end
+    end
+    if not selected or not selected.required or #selected.check_units==0 then
+        return fail("required_morale_event_missing")
+    end
+    local top=selected.check_units[1]
+    local initial=batch.expected[top]
+    if not initial or panel:resolvePlayerSide(player,{})~=initial.side then return fail("wrong_or_unmapped_morale_player") end
+    for key in pairs(request.modifiers) do
+        if type(key)~="number" or key%1~=0 or key<1 or key>#request.modifiers then return fail("morale_modifiers_must_be_a_list") end
+    end
+    for index=1,#request.modifiers do
+        if request.modifiers[index]==nil then return fail("morale_modifiers_must_be_a_list") end
+    end
+    local normalized={event_id=request.event_id,dice=request.dice,context_reviewed=true,
+        evidence=request.evidence,modifiers=copy(request.modifiers)}
+    local previous=batch.moraleSettled and batch.moraleSettled[request.event_id]
+    if previous then
+        if not equal(previous.request,normalized) then return fail("morale_event_conflicting_request") end
+        return {ok=true,duplicate=true,result=copy(previous.result)}
+    end
+    if batch.pendingMorale then
+        if not equal(batch.pendingMorale.request,normalized) then return fail("fire_morale_panel_pending") end
+        return {ok=true,duplicate=true,result=copy(batch.pendingMorale.result)}
+    end
+    if panel.current and panel.result and panel.result.kind~="done" then return fail("other_panel_choice_pending") end
+    local original=(batch.bindingGroups or {})[top] or {top}
+    if not equal(original,selected.check_units) then return fail("morale_check_order_not_bound") end
+    local guids,expected,stack,units={},{},{},{}
+    for _,guid in ipairs(original) do
+        local st=panel:unitState(guid)
+        if not batch.postExpected or not equal(st,batch.postExpected[guid]) then return fail("post_fire_snapshot_changed",guid) end
+        if batch.eliminations and batch.eliminations[guid] then
+            if not st or st.strength~=0 or not st.removed or panel.adapter.positions[guid] then return fail("elimination_snapshot_changed",guid) end
+        else
+            if (not validUnit(st) and not validGun(st)) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
+            guids[#guids+1]=guid;expected[guid]=st
+            stack[#stack+1]={id=guid,morale=st.morale,state=st.state}
+            local unit=copy(st);unit.id=guid;units[#units+1]=unit
+        end
+    end
+    if #guids==0 or not groupBound(panel,guids,initial.hex) then return fail("post_fire_stack_changed") end
+    for _,entry in ipairs(batch.final.followups.shifts or {}) do
+        if entry.target_hex==initial.hex and entry.shifts and next(entry.shifts) then return fail("fire_result_shift_pending",top) end
+    end
+    for _,check in ipairs(batch.final.followups.morale or {}) do
+        if check==selected then break end
+        for _,id in ipairs(check.check_units) do
+            if includes(guids,id) and check.required then
+                local settled=batch.moraleSettled and batch.moraleSettled[check.event_id]
+                if not settled then return fail("earlier_morale_event_pending",check.event_id) end
+                for _,displaced in ipairs(settled.result.displace or {}) do
+                    if not (batch.displacements and batch.displacements[check.event_id] and batch.displacements[check.event_id][displaced]) then
+                        return fail("earlier_morale_displacement_pending",check.event_id)
+                    end
+                end
+            end
+        end
+    end
+    local event=copy(selected.event)
+    if type(event)~="table" or type(event.reasons)~="table" then return fail("morale_event_missing") end
+    local command,corps
+    if #original>1 then
+        if not stacking then return fail("stacking_morale_resolver_missing") end
+        command=stacking.commandStackModifier({units=units,has_leader=false})
+        corps=stacking.corpsMoraleModifier({units=units,common_commander=false})
+        if command.status~="ok" or corps.status~="ok" then return fail("stacking_morale_modifier_missing") end
+    end
+    local known={}
+    for _,guid in ipairs(guids) do
+        local st=expected[guid]
+        known[guid]={}
+        for _,reason in ipairs((event.reasons[guid] or {}).list or {}) do known[guid][reason.source]=true end
+        local stateMod=({disorder=-3,pgd=-6})[st.state]
+        local computed={current_morale_state=stateMod or 0}
+        if command then
+            computed.command_stack=command.modifier
+            computed.corps_stack=corps.modifier
+            computed.old_guard_stack=corps.per_unit_bonus[guid] or 0
+        end
+        for source,value in pairs(computed) do
+            if known[guid][source] then return fail("computed_morale_modifier_conflict",source) end
+            known[guid][source]=true
+            if value~=0 then
+                local add=morale.addReason(event,{unit=guid,source=source,value=value})
+                if not add.ok then return fail("computed_morale_modifier_invalid",add) end
+            end
+        end
+    end
+    for _,reason in ipairs(normalized.modifiers) do
+        local guid=type(reason)=="table" and (reason.unit or (#guids==1 and guids[1]))
+        if not guid or not known[guid] or not nonempty(reason.source) or known[guid][reason.source] then
+            return fail("morale_modifier_invalid_or_duplicate")
+        end
+        known[guid][reason.source]=true
+        local add=morale.addReason(event,{unit=guid,source=reason.source,value=reason.value})
+        if not add.ok then return fail("morale_modifier_invalid",add) end
+    end
+    local result=morale.resolve(event,{dice=request.dice,stack=stack})
+    if result.status~="ok" then return fail("morale_unresolved",result) end
+    local patches={}
+    for index,outcome in ipairs(result.results) do
+        local guid=guids[index]
+        patches[#patches+1]={guid=guid,state=outcome.next_state or expected[guid].state}
+    end
+    local guid=guids[1]
+    local record={event_id=request.event_id,guid=guid,guids=guids,request=normalized,result=result,
+        expected=expected[guid],expected_units=expected}
+    local act=panel.session.newAction({id="fire-morale-"..batch.id.."-"..tostring(selectedIndex),step="fire_morale",side=initial.side,options={{id="apply",label="落实射击后士气检定"}},
+        fire_morale_batch=batch.id,fire_morale=record,
+        effects={units=patches,log="射击后士气 "..request.event_id.." 骰点 "..tostring(request.dice)}})
+    local oldCurrent,oldResult=panel.current,panel.result
+    local shown=panel:present(act)
+    if not shown.ok then panel.current, panel.result=oldCurrent,oldResult; return shown end
+    batch.pendingMorale=copy(record)
+    return {ok=true,result=copy(result),panel=shown}
+end
+-- 11.1.5 / 20.1.1: displace the worse-order member first, one space
+-- along the retreat priority without treating this as a flinch or rout.
+function M.displace(api,panel,player,spec)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" or type(spec)~="table" or not nonempty(spec.event_id)
+        or not nonempty(spec.guid) or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or type(spec.zones)~="table" or spec.charge_zone_clear~=true then return fail("reviewed_displacement_context_required") end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    local settled=batch.moraleSettled and batch.moraleSettled[spec.event_id]
+    if not settled or not includes(settled.result.displace,spec.guid) then return fail("mixed_morale_displacement_not_pending") end
+    local u=panel:unitState(spec.guid)
+    if not u or panel:resolvePlayerSide(player,{})~=u.side then return fail("wrong_or_unmapped_displacement_player") end
+    if (u.arm or u.kind)~="infantry" then return fail("artillery_displacement_requires_dedicated_resolver") end
+    local index,rank
+    for n,check in ipairs(batch.final.followups.morale) do if check.event_id==spec.event_id then index=n end end
+    for n,guid in ipairs(settled.guids or {}) do if guid==spec.guid then rank=n end end
+    if not index or not rank then return fail("displacement_receipt_unbound") end
+    local id="fire-displace-"..batch.id.."-"..tostring(index).."-"..tostring(rank)
+    local request={event_id=spec.event_id,guid=spec.guid,to=spec.to,context_reviewed=true,evidence=spec.evidence,
+        zones=copy(spec.zones),charge_zone_clear=true}
+    local previous=panel.ruleReceipts[id]
+    local proposal=panel.ruleReceipts[id.."-proposal"]
+    local decline=panel.ruleReceipts[id.."-decline"]
+    if proposal and not equal(proposal.request,request) then return fail("displacement_proposal_conflict") end
+    if previous then
+        if not equal(previous.request,request) then return fail("displacement_request_conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(previous.result)}
+    end
+    if panel.current and panel.result and panel.result.kind~="done" then
+        local active=panel.current.action
+        if active and (active.id==id or active.id==id.."-proposal") and active.rule_commit and equal(active.rule_commit.request,request) then
+            return {ok=true,duplicate=true,action_id=active.id,result=copy(active.rule_commit.result)}
+        end
+        return fail("other_panel_choice_pending")
+    end
+    local done=(batch.displacements or {})[spec.event_id] or {}
+    local remaining,guids={},{}
+    local origin=settled.expected.hex
+    for _,guid in ipairs(settled.guids) do
+        if not done[guid] then
+            local st=panel:unitState(guid)
+            if not equal(st,batch.postExpected[guid]) or (not validUnit(st) and not validGun(st)) or st.hex~=origin then
+                return fail("displacement_stack_snapshot_changed",guid)
+            end
+            local rec=copy(st);rec.id=guid;remaining[#remaining+1]=rec;guids[#guids+1]=guid
+        end
+    end
+    if not groupBound(panel,guids,origin) then return fail("displacement_stack_occupancy_changed") end
+    local order=api.stacking.displacementOrder(remaining)
+    local nextGuid
+    for _,guid in ipairs(order or {}) do if includes(settled.result.displace,guid) then nextGuid=guid;break end end
+    if nextGuid~=spec.guid then return fail("displacement_order_required",nextGuid) end
+    local expected,enemies={},{}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex or not nonempty(st.side) then return fail("board_occupancy_state_missing",guid) end
+        expected[guid]=st
+        local arm=st.arm or st.kind
+        if st.side~=u.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+            if type(st.strength)~="number" or st.strength<=0 then return fail("enemy_unit_state_missing",guid) end
+            enemies[#enemies+1]={id=guid,hex=hex,kind=arm}
+        end
+    end
+    local zones={}
+    for k,z in pairs(spec.zones) do
+        if type(k)~="number" or k%1~=0 or k<1 or k>#spec.zones or type(z)~="table" then return fail("invalid_displacement_zones") end
+    end
+    for _,z in ipairs(spec.zones) do
+        local st=expected[z.guid]
+        local arm=st and (st.arm or st.kind)
+        if not st or st.side==u.side or (arm~="infantry" and arm~="artillery" and arm~="cavalry")
+            or not nonempty(z.hex) or not panel.adapter.coords.adjacent(st.hex,z.hex,panel.adapter.grid) then
+            return fail("invalid_displacement_zone_source",z.guid)
+        end
+        zones[#zones+1]={unit={id=z.guid},side=st.side,arm=arm,hex=z.hex}
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,u)
+    if not ctx.ok then return ctx end
+    -- Use the retreat priority only, not retreatLoss (10.5) or routing.
+    local planned=api.move.retreatStep({map=ctx.map,chart=ctx.chart,unit=u,start=origin,mode="flinch",
+        choices=spec.to and {spec.to} or {},enemies=enemies,
+        distance=function(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end})
+    if planned.status~="ok" then return fail(planned.reason or "displacement_priority_unresolved",planned) end
+    if planned.removed or planned.off_map or not planned.next_hex then return fail("displacement_removal_requires_dedicated_resolver",planned) end
+    if spec.to~=planned.next_hex then return fail("explicit_displacement_destination_required",planned) end
+    local to=planned.next_hex
+    for guid,st in pairs(expected) do if st.hex==to then return fail("displacement_occupied_hex_requires_new_stack_resolver",guid) end end
+    local check=api.opportunity.check({mover={id=spec.guid,side=u.side,kind="infantry",state=u.state,formation=u.formation},
+        action="leave",from=origin,to=to,zones=zones})
+    if check.status~="ok" then return fail("displacement_opportunity_resolution_pending",check) end
+    local result={status="ok",from=origin,to=to,step=planned,opportunity=check}
+    local triggered=check.opportunity_fire or check.opportunity_reactions
+    if proposal and (not equal(proposal.result.opportunity,check) or not equal(proposal.expected,expected)
+        or not equal(proposal.position_snapshot,panel.adapter.positions)) then return fail("displacement_opportunity_snapshot_changed") end
+    if triggered then
+        if not proposal then
+            if spec.propose_opportunity~=true then return fail("displacement_opportunity_resolution_pending",check) end
+            local side
+            for _,sources in ipairs({check.fire_sources or {},check.reaction_sources or {}}) do
+                for _,source in ipairs(sources) do
+                    if not nonempty(source.side) or source.side==u.side or (side and source.side~=side) then
+                        return fail("multi_side_displacement_opportunity_requires_resolver")
+                    end
+                    side=source.side
+                end
+            end
+            if not side then return fail("displacement_opportunity_sources_missing") end
+            local pending={status="pending",from=origin,to=to,step=planned,opportunity=check,reaction_side=side}
+            local action=panel.session.newAction({id=id.."-proposal",step="fire_displacement_proposal",side=u.side,
+                options={{id="apply",label="确认拟位移至 "..to.."，等待敌方机会反应"}},
+                rule_commit={kind="fire_displacement_proposal",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,
+                    request=request,result=pending,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+                effects={log="拟位移 "..spec.guid.." 至 "..to.."，等待敌方反应"}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            return {ok=true,action_id=id.."-proposal",result=copy(pending),panel=shown}
+        end
+        if not decline or decline.kind~="fire_displacement_decline" or decline.request.proposal_id~=id.."-proposal"
+            or not equal(decline.expected,expected) or not equal(decline.position_snapshot,panel.adapter.positions)
+            or not equal(decline.result.opportunity,check) then
+            return fail("displacement_opportunity_resolution_pending",check)
+        end
+        result.opportunity_declined=true
+    elseif proposal then return fail("displacement_opportunity_snapshot_changed") end
+    local receipt={kind="fire_displacement",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,request=request,
+        result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+        position_moves={[spec.guid]={from=origin,to=to}}}
+    local action=panel.session.newAction({id=id,step="fire_displacement",side=u.side,
+        options={{id="apply",label="保持朝向阵型位移至 "..to}},rule_commit=receipt,
+        effects={units={{guid=spec.guid,hex=to}},log="混合士气位移 "..spec.guid.." → "..to}})
+    local shown=panel:present(action)
+    if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- Only the actually affected opposing player may explicitly decline all
+-- sources of a proposed special displacement. No dice/casualties are invented.
+function M.declineDisplacement(api,panel,player,spec)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" or type(spec)~="table" or not nonempty(spec.event_id)
+        or not nonempty(spec.guid) or spec.decline~=true or not nonempty(spec.evidence) then
+        return fail("explicit_displacement_reaction_decline_required")
+    end
+    local proposalId,proposal
+    for id,record in pairs(panel.ruleReceipts) do
+        if record.kind=="fire_displacement_proposal" and record.fire_batch_id==batch.id
+            and record.event_id==spec.event_id and record.guid==spec.guid then
+            if proposal then return fail("duplicate_displacement_proposal") end
+            proposalId,proposal=id,record
+        end
+    end
+    if not proposal or panel:resolvePlayerSide(player,{})~=proposal.result.reaction_side then
+        return fail("wrong_or_unmapped_displacement_reaction_player")
+    end
+    local id=proposalId:gsub("%-proposal$","-decline")
+    local request={proposal_id=proposalId,decline=true,evidence=spec.evidence}
+    local existing=panel.ruleReceipts[id]
+    if existing then
+        if not equal(existing.request,request) then return fail("displacement_decline_conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(existing.result)}
+    end
+    if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if not equal(proposal.position_snapshot,panel.adapter.positions) then return fail("displacement_proposal_position_changed") end
+    for guid,expected in pairs(proposal.expected) do
+        if not equal(panel:unitState(guid),expected) then return fail("displacement_proposal_state_changed",guid) end
+    end
+    local result={status="ok",declined=true,opportunity=copy(proposal.result.opportunity),from=proposal.result.from,to=proposal.result.to}
+    local action=panel.session.newAction({id=id,step="fire_displacement_decline",side=proposal.result.reaction_side,
+        options={{id="apply",label="明确放弃本次位移触发的所有机会反应"}},
+        rule_commit={kind="fire_displacement_decline",fire_batch_id=batch.id,event_id=spec.event_id,guid=spec.guid,
+            request=request,result=result,expected=copy(proposal.expected),position_snapshot=copy(proposal.position_snapshot)},
+        effects={log="敌方放弃拟位移至 "..proposal.result.to.." 的机会反应"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+-- 18.14.1: only a caisson whose last shot was actually expended (not a
+-- combat-damaged wreck) may retire to the battery box and be resupplied.
+local function ammoReceipt(panel,id,request)
+    local existing=panel.ruleReceipts[id]
+    local current=panel.current and panel.current.action
+    if not existing and current and current.id==id then existing=current.rule_commit end
+    if not existing then return nil end
+    if not equal(existing.request,request) then return fail("ammo_receipt_conflict") end
+    return {ok=true,duplicate=true,action_id=id,result=copy(existing.result)}
+end
+function M.retireCaisson(panel,player,spec)
+    local batch=current(panel)
+    if not batch or batch.stage~="applied" or type(spec)~="table" or not nonempty(spec.guid) or spec.guid:find("|",1,true)
+        or spec.battery_box_verified~=true or not nonempty(spec.evidence) then return fail("reviewed_exhausted_caisson_retirement_required") end
+    local guid=spec.guid
+    local st=panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_caisson_player") end
+    local request={guid=guid,batch_id=batch.id,battery_box_verified=true,evidence=spec.evidence}
+    local id="ammo-retire-"..batch.id.."-"..guid
+    local duplicate=ammoReceipt(panel,id,request);if duplicate then return duplicate end
+    if not includes(batch.final.ammo_exhausted,guid) or not batch.final.ammo_spent[guid] or not batch.postExpected
+        or not equal(batch.postExpected[guid],st) or (st.arm or st.kind)~="caisson" or st.ammo~=0
+        or st.wrecked==true or st.destroyed==true or st.removed==true then return fail("intact_exhausted_caisson_from_fire_phase_required") end
+    local checked=panel.adapter:checkAmmoWagonRetirement(guid);if not checked.ok then return checked end
+    local result={status="ok",guid=guid,rule="18.14.1",destination="battery_box"}
+    local action=panel.session.newAction({id=id,step="retire_caisson",side=st.side,
+        options={{id="apply",label="确认完整耗尽弹药车进入炮连栏"}},
+        rule_commit={kind="ammo_wagon_retire",guid=guid,fire_batch_id=batch.id,request=request,result=result,expected={[guid]=st}},
+        effects={units={{guid=guid,removed=true,ammo_status="battery_box"}},log="耗尽弹药车退至炮连栏 "..guid}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.resupplyCaisson(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not nonempty(spec.guid) or spec.guid:find("|",1,true)
+        or not nonempty(spec.turn_id) or spec.turn_id:find("|",1,true) or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or spec.phase~="reorganization" then return fail("reviewed_reorganization_turn_required") end
+    local st=panel:unitState(spec.guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_caisson_player") end
+    local id="ammo-resupply-"..#spec.turn_id..":"..spec.turn_id..":"..spec.guid
+    local request={guid=spec.guid,turn_id=spec.turn_id,phase=spec.phase,dice=spec.dice,evidence=spec.evidence,
+        context_reviewed=true,edition=spec.edition,ordinary_resupply=spec.ordinary_resupply}
+    local duplicate=ammoReceipt(panel,id,request);if duplicate then return duplicate end
+    local batch=current(panel)
+    if batch and (batch.stage~="applied" and batch.stage~="cancelled" or batch.stage=="applied" and outstanding(batch)) then
+        return fail("fire_phase_followups_pending")
+    end
+    if (st.arm or st.kind)~="caisson" or st.ammo~=0 or st.removed~=true or st.ammo_status~="battery_box"
+        or panel.adapter.positions[spec.guid] or st.wrecked==true or st.destroyed==true then return fail("intact_caisson_in_battery_box_required") end
+    local retired
+    for _,receipt in pairs(panel.ruleReceipts) do
+        if receipt.kind=="ammo_wagon_retire" and receipt.guid==spec.guid then retired=true end
+    end
+    if not retired then return fail("caisson_retirement_receipt_missing") end
+    local rule=api.title_movement.caissonResupplyRule(spec)
+    if not rule then return fail("title_resupply_context_unverified") end
+    local result=api.artillery.resupply({gun={unit=spec.guid},die=spec.dice,success_dice=rule.success_dice})
+    if result.status~="ok" then return fail("caisson_resupply_rule_unresolved",result) end
+    result.title_rule=rule.rule;result.next_phase=result.resupplied and "reinforcement" or nil
+    local patches={}
+    if result.resupplied then patches[1]={guid=spec.guid,ammo_status="reinforcement_pending"} end
+    local action=panel.session.newAction({id=id,step="resupply_caisson",side=st.side,
+        options={{id="apply",label=result.resupplied and "再补给成功，等待下次增援签返场" or "再补给失败，本回合不得重试"}},
+        rule_commit={kind="ammo_resupply",guid=spec.guid,request=request,result=result,expected={[spec.guid]=st}},
+        effects={units=patches,log="弹药车再补给 "..spec.turn_id.." "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.returnCaisson(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not nonempty(spec.guid) or spec.guid:find("|",1,true)
+        or not nonempty(spec.resupply_turn_id) or spec.resupply_turn_id:find("|",1,true)
+        or not nonempty(spec.draw_id) or spec.draw_id:find("|",1,true) or spec.phase~="reinforcement"
+        or spec.next_draw_verified~=true or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or not nonempty(spec.station_hex) or spec.station_verified~=true then return fail("reviewed_next_reinforcement_station_required") end
+    local guid=spec.guid
+    local st=panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong_caisson_player") end
+    local id="ammo-return-"..#spec.resupply_turn_id..":"..spec.resupply_turn_id..":"..guid
+    local request={guid=guid,resupply_turn_id=spec.resupply_turn_id,draw_id=spec.draw_id,phase=spec.phase,next_draw_verified=true,
+        context_reviewed=true,evidence=spec.evidence,station_hex=spec.station_hex,station_verified=true,
+        station_side=spec.station_side,station_corps=spec.station_corps,imperial_guard=spec.imperial_guard}
+    local duplicate=ammoReceipt(panel,id,request);if duplicate then return duplicate end
+    local resupply=panel.ruleReceipts["ammo-resupply-"..#spec.resupply_turn_id..":"..spec.resupply_turn_id..":"..guid]
+    if not resupply or not resupply.result.resupplied or not equal(resupply.postExpected[guid],st) then
+        return fail("successful_resupply_receipt_required")
+    end
+    local batch=current(panel)
+    if batch and (batch.stage~="applied" and batch.stage~="cancelled" or batch.stage=="applied" and outstanding(batch)) then
+        return fail("fire_phase_followups_pending")
+    end
+    local checked=panel.adapter:observeAmmoWagonOffboard(guid)
+    if not checked.ok then return checked end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local rule=api.title_movement.caissonReturnRule(st,spec,map)
+    if not rule then return fail("verified_matching_corps_station_and_capacity_required") end
+    for other,hex in pairs(panel.adapter.positions) do if hex==spec.station_hex then return fail("reinforcement_station_occupied",other) end end
+    local result={status="ok",rule=rule.rule,hex=spec.station_hex,capacity=rule.capacity}
+    local action=panel.session.newAction({id=id,step="return_caisson",side=st.side,
+        options={{id="apply",label="增援签：返场并补满 "..tostring(rule.capacity).." 发"}},
+        rule_commit={kind="ammo_return",guid=guid,request=request,result=result,expected={[guid]=st},
+            position_snapshot=copy(panel.adapter.positions),offboard_position=checked.point},
+        effects={units={{guid=guid,hex=spec.station_hex,ammo=rule.capacity,ammo_status="on_board",removed=false}},
+            log="增援签弹药车返场 "..guid.." 至 "..spec.station_hex}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+function M.cancel(panel)
+    local batch=current(panel)
+    if not batch or batch.stage=="applied" or panel.pendingWriteback then return fail("fire_phase_not_cancellable") end
+    if panel.current and panel.current.action and panel.current.action.fire_phase_id==batch.id then
+        if panel.current.action.decision then return fail("fire_phase_already_decided") end
+        panel.current=nil; panel.result=nil; panel:hidePanel()
+    end
+    batch.stage="cancelled"
+    return {ok=true,id=batch.id}
+end
+return M

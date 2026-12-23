@@ -1,0 +1,43 @@
+{
+  "id": "anxxx.artillery_ammo",
+  "title": "火炮弹药汇总表(18.14)",
+  "title_en": "Artillery Ammunition Summary (18.14)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 中文战斗结算表",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-144_战斗结算表B.png",
+    "card": "战斗结算表 ~4~",
+    "marker": "MK-144",
+    "rules": [
+      "18.14",
+      "18.14.3"
+    ],
+    "sha256": "9659F0CC26F48846DE3ACD53782DFB3417CF251A8248A30937654034B66FE0DD"
+  },
+  "rows": [
+    {
+      "table": "wagon_supply_range",
+      "unit_type": "步兵炮",
+      "range": "3格"
+    },
+    {
+      "table": "wagon_supply_range",
+      "unit_type": "骑兵炮",
+      "range": "5格"
+    },
+    {
+      "table": "initial_ammo",
+      "unit_type": "法国帝国近卫军",
+      "ammo": "16"
+    },
+    {
+      "table": "initial_ammo",
+      "unit_type": "所有其他兵种",
+      "ammo": "12"
+    }
+  ],
+  "notes": [
+    "弹药再补给(18.14.3)：如骰值为5或6，则成功再补给。"
+  ]
+}

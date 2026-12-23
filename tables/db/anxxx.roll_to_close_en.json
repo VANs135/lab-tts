@@ -1,0 +1,99 @@
+{
+  "id": "anxxx.roll_to_close_en",
+  "title": "Roll to Close Modifiers Chart (16.4)",
+  "title_en": "Roll to Close Modifiers Chart (16.4)",
+  "edition": "30年规则（Réglement des Marie-Louise）· 英文原版表卡",
+  "kind": "mixed",
+  "status": "proofread",
+  "source": {
+    "raw": "raw/MK-148_指挥跨度卡俄.png",
+    "card": "Assault & Melee Tables",
+    "marker": "MK-148",
+    "rules": [
+      "16.4",
+      "16.5"
+    ],
+    "sha256": "B18CA171D575C4E1A626571F7CA28C764243050E3B0A439A94B943372476AA5E"
+  },
+  "rows": [
+    {
+      "table": "distance",
+      "distance": "6",
+      "british": "0",
+      "prussian": "0",
+      "french": "+3"
+    },
+    {
+      "table": "distance",
+      "distance": "5",
+      "british": "0",
+      "prussian": "0",
+      "french": "0"
+    },
+    {
+      "table": "distance",
+      "distance": "4",
+      "british": "0",
+      "prussian": "0",
+      "french": "-3"
+    },
+    {
+      "table": "distance",
+      "distance": "3",
+      "british": "-3",
+      "prussian": "-6",
+      "french": "-6"
+    },
+    {
+      "table": "distance",
+      "distance": "2",
+      "british": "-6",
+      "prussian": "-9",
+      "french": "-9"
+    },
+    {
+      "table": "distance",
+      "distance": "1 (adjacent)",
+      "british": "-12",
+      "prussian": "-12",
+      "french": "-12"
+    },
+    {
+      "table": "modifier",
+      "condition": "Modifiers from the General Morale Check Modifiers Chart",
+      "modifier": "+/-N"
+    },
+    {
+      "table": "modifier",
+      "condition": "If units using the British or Prussian Method are in Column formation when they declare an Assault (16.4.2)",
+      "modifier": "-6"
+    },
+    {
+      "table": "modifier",
+      "condition": "If the target of the Assault is on higher ground",
+      "modifier": "-3"
+    },
+    {
+      "table": "modifier",
+      "condition": "If the target hex has 2 or less increments of infantry and no artillery increments and the Assaulting units have 4 or more",
+      "modifier": "+9"
+    },
+    {
+      "table": "modifier",
+      "condition": "If the target hex has 4 or more increments of infantry and the Assaulting units have 2 or less",
+      "modifier": "-9"
+    },
+    {
+      "table": "modifier",
+      "condition": "Target is prone (12.13.7)",
+      "modifier": "-6"
+    }
+  ],
+  "notes": [
+    "1. Distance from the Assaulting stack to the nearest enemy combat unit.",
+    "2. The British Method applies to the British, KGL, Portuguese and Hanoverian units.",
+    "3. The Prussian Method applies to Russians, Prussians and Saxons prior to 1810, to Austrians prior to 1807 and to the Spanish throughout the period.",
+    "4. The French Method is used in all other cases.",
+    "Note: Negative modifiers do not apply to elite units (21.3.2)."
+  ]
+}

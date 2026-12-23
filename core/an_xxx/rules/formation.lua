@@ -1,0 +1,596 @@
+-- 通规 9.0–9.3、12.1–12.13 阵型与朝向、阵型变换消耗、士气修正、移动配额取整。
+-- 只接收数据（单位兵种/兵力/阵型/格数/地形与注入的阵型变换消耗表），不读取作品路径或 TTS 对象；
+-- 缺表、缺地形许可、缺阵型数据显式 missing，不猜阵型成本或地形许可。
+--
+-- 规则依据：
+--   9.0/9.1  良好秩序战斗单位有确定朝向；堆叠朝向由最上方战斗单位决定；朝向不明确按纵队。
+--            纵队/通用阵型/行军队列朝格边；横队/散兵朝格角；混乱/PGD/方阵全方位。
+--   9.2      改变朝向不耗 MP 但必须尚有剩余 MP；9.2.1 多格横队摆转；9.2.2 向后转免费不触发机会反应。
+--   9.3      仅正面格边进入/射击/突击；横队可侧翼行军（9.3.1）不改变朝向。
+--   12.2     自愿阵型变换消耗查表；非自愿阵型（混乱/PGD/通用阵型）不耗 MP、不触发机会反应。
+--   12.3     多格阵型每格兵力相等；横队延伸/收拢、连纵队、按连四分之一转（骑兵 1 MP）。
+--   12.4-6   步兵纵队单格；骑兵连纵队每格最多 4 点；步兵横队单/两格（两格至少 5 点）；
+--            骑兵横队最多 ceil(点数/4) 格。
+--   12.7     通用阵型单格、朝格边；12.8 行军队列每格 4 步/骑或 1 炮/车。
+--   12.9     方阵至少 3 步兵点（炮兵不计）；非自愿降到 3 以下立即混乱。
+--   12.10    散兵资格；步兵 <=3 点单格、>=4 点两格；骑兵散兵始终两格。
+--   12.11-12 混乱/PGD 单格收拢、全方位；移动力分别 ×½ 与 ×1½（13.1.1.1 ½ 进位）。
+local M = {}
+
+local function deepcopy(v)
+    if type(v) ~= "table" then return v end
+    local out = {}
+    for k, val in pairs(v) do out[deepcopy(k)] = deepcopy(val) end
+    return out
+end
+local function nonEmpty(v) return type(v) == "string" and v ~= "" end
+local function integer(v) return type(v) == "number" and v == math.floor(v) end
+local function result(status, reason, fields)
+    local out = { ok = status == "ok", status = status, reason = reason }
+    if fields then for k, v in pairs(fields) do out[k] = v end end
+    return out
+end
+local function missing(reason, fields) return result("missing", reason, fields) end
+local function invalid(reason, fields) return result("invalid", reason, fields) end
+
+local ARM = { infantry = "infantry", inf = "infantry", ["步兵"] = "infantry",
+    cavalry = "cavalry", cav = "cavalry", ["骑兵"] = "cavalry",
+    artillery = "artillery", art = "artillery", ["炮兵"] = "artillery",
+    aaw = "aaw", caisson = "aaw", ["弹药车"] = "aaw",
+    leader = "leader", general = "leader", ["将领"] = "leader",
+    support = "support", adjutant = "support", ["副官"] = "support", info = "support", marker = "support" }
+local function normArm(arm)
+    if type(arm) ~= "string" then return nil end
+    return ARM[arm] or ARM[string.lower(arm)]
+end
+local FORMATIONS = {
+    column = true, line = true, square = true, skirmish = true, march_column = true,
+    general = true, disorder = true, pgd = true, limbered = true, unlimbered = true
+}
+local FACING_TYPE = {
+    column = "edge", general = "edge", march_column = "edge", limbered = "edge", unlimbered = "edge",
+    line = "vertex", skirmish = "vertex",
+    square = "all_around", disorder = "all_around", pgd = "all_around"
+}
+local function ceil(v) return math.ceil(v) end
+local function roundHalfUp(v) return math.floor(v + 0.5) end
+
+function M.normalizeFormation(f)
+    if type(f) ~= "string" then return nil end
+    return FORMATIONS[f] and f or nil
+end
+M.normalizeArm = normArm
+
+function M.facingType(formation)
+    local f = M.normalizeFormation(formation)
+    if not f then return nil end
+    return FACING_TYPE[f]
+end
+
+-- 9.0 / 12.6.3 / 12.9.1 / 12.10.1 / 12.12.1：朝向类型与朝向合法性。
+function M.checkFacing(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local ft = M.facingType(spec.formation)
+    if not ft then return missing("formation_missing", { formation = spec.formation }) end
+    local facing = spec.facing
+    if ft == "all_around" then
+        return result("ok", nil, { facing_type = "all_around", facing = facing, all_around = true })
+    end
+    if facing == nil then return missing("facing_missing", { formation = spec.formation }) end
+    local edgeCount = nil
+    if type(facing) == "string" then
+        if nonEmpty(facing) then edgeCount = 1 end
+    elseif type(facing) == "table" then
+        if facing.edge ~= nil then
+            if not nonEmpty(facing.edge) then return invalid("facing_edge_invalid") end
+            edgeCount = 1
+        elseif type(facing.edges) == "table" then
+            edgeCount = #facing.edges
+        elseif facing.all_around == true then
+            return invalid("all_around_facing_only_for_all_around_formation", { formation = spec.formation })
+        end
+    end
+    if edgeCount == nil then return invalid("facing_invalid") end
+    if ft == "edge" then
+        if edgeCount ~= 1 then
+            return invalid("edge_facing_requires_one_edge", { formation = spec.formation, edge_count = edgeCount })
+        end
+    elseif ft == "vertex" then
+        if edgeCount ~= 2 then
+            return invalid("vertex_facing_requires_two_edges", { formation = spec.formation, edge_count = edgeCount })
+        end
+    end
+    return result("ok", nil, {
+        facing_type = ft, facing = facing, edge_count = edgeCount,
+        rules = ft == "edge" and { "9.0", "12.4.1", "12.7.1", "12.8.1" } or { "9.0", "12.6.3", "12.10.1" }
+    })
+end
+
+-- 9.1 堆叠朝向由最上方战斗单位决定；朝向不明确按纵队。
+function M.stackFacing(units)
+    if type(units) ~= "table" or #units == 0 then return missing("units_missing") end
+    for _, u in ipairs(units) do
+        local arm = normArm(u.arm or u.kind)
+        local formation = u.formation
+        local facing = u.facing
+        -- 9.0：良好秩序战斗单位；将领不决定朝向。
+        if arm ~= nil and arm ~= "leader" and formation ~= nil and facing ~= nil then
+            if formation == "skirmish" or formation == "line" or formation == "column" or formation == "square"
+                or formation == "march_column" or formation == "general" then
+                return result("ok", nil, {
+                    unit_id = u.id, formation = formation, facing = deepcopy(facing),
+                    ambiguous_facing = false, rule = "9.1"
+                })
+            end
+        end
+    end
+    -- 朝向不明确：按纵队，面向由调用方传入的默认朝向或保持 nil 显式报告。
+    local fallback = nil
+    for _, u in ipairs(units) do
+        if u.facing ~= nil and normArm(u.arm or u.kind) ~= "leader" then fallback = u.facing; break end
+    end
+    if fallback == nil then
+        return result("ok", nil, {
+            formation = "column", facing = nil, ambiguous_facing = true,
+            assumed_formation = "column", rule = "9.1", facing_unresolved = true
+        })
+    end
+    return result("ok", nil, {
+        formation = "column", facing = deepcopy(fallback), ambiguous_facing = true,
+        assumed_formation = "column", rule = "9.1"
+    })
+end
+
+-- 12.2 / 12.3.7 阵型变换消耗表解析（中文表或结构化表）。
+-- table = { rows = { {unit_type="步兵", cost="1"}, {unit_type="炮兵(18.2)", cost="2^1"}, ... }, footnotes={...} }
+function M.costChart(chart)
+    if type(chart) ~= "table" then return nil, "formation_cost_chart_missing" end
+    if type(chart.costs) == "table" then return chart.costs, nil end
+    if type(chart.rows) ~= "table" then return nil, "formation_cost_chart_rows_missing" end
+    local costs, notes = {}, chart.footnotes or chart.notes or {}
+    for _, row in ipairs(chart.rows) do
+        local arm = nil
+        if row.arm ~= nil then arm = normArm(row.arm) end
+        if arm == nil and type(row.unit_type) == "string" then
+            if string.find(row.unit_type, "步兵", 1, true) then arm = "infantry"
+            elseif string.find(row.unit_type, "骑兵", 1, true) then arm = "cavalry"
+            elseif string.find(row.unit_type, "炮兵", 1, true) then arm = "artillery" end
+        end
+        local cost = row.cost
+        if type(cost) == "string" then
+            local n = string.match(cost, "^(%d+)")
+            if not n then n = string.match(cost, "(%d+)") end
+            cost = n and tonumber(n) or nil
+        end
+        if arm and type(cost) == "number" then
+            costs[arm] = cost
+            if type(row.requires_roll) == "boolean" then costs[arm .. "_requires_roll"] = row.requires_roll end
+        end
+    end
+    if costs.infantry == nil and costs.cavalry == nil and costs.artillery == nil then
+        return nil, "formation_cost_chart_empty"
+    end
+    -- 脚注 1：炮兵变为牵引（挂车）须掷 1 骰查牵引表；脚注 2：骑兵 90 度回旋 1 MP。
+    for _, note in ipairs(notes) do
+        if type(note) == "string" then
+            if string.find(note, "炮兵", 1, true) and string.find(note, "牵引", 1, true) then
+                costs.artillery_limber_requires_roll = true
+            end
+        end
+    end
+    costs._notes = deepcopy(notes)
+    return costs, nil
+end
+
+-- 12.2 / 12.3.7 / 12.7.2：阵型变换 MP 消耗（不变阵 0；非自愿通用/混乱/PGD 0）。
+function M.changeCost(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local arm = normArm(spec.arm or spec.kind)
+    if not arm then return missing("arm_missing") end
+    local from, to = spec.from or spec.from_formation, spec.to or spec.to_formation
+    if from == nil or to == nil then return missing("formation_missing") end
+    if M.normalizeFormation(from) == nil or M.normalizeFormation(to) == nil then return invalid("unknown_formation") end
+    if from == to then
+        return result("ok", nil, { cost = 0, reason = "no_change", from = from, to = to, arm = arm })
+    end
+    if spec.quarter_turn == true then
+        if arm ~= "cavalry" then return invalid("quarter_turn_only_for_cavalry") end
+        local okPair = (from == "line" and to == "column") or (from == "column" and to == "line")
+        if not okPair then return invalid("quarter_turn_must_be_line_column_pair") end
+        return result("ok", nil, {
+            cost = 1, reason = "quarter_turn", quarter_turn = true, arm = arm,
+            from = from, to = to, rule = "12.3.7", note = "每格不得超过4点兵力"
+        })
+    end
+    if (spec.involuntary == true and (to == "general" or to == "disorder" or to == "pgd"))
+        or to == "general" then
+        return result("ok", nil, {
+            cost = 0, reason = "nonvoluntary_formation", from = from, to = to, arm = arm,
+            rule = "12.2.2 / 12.7.2", opportunity_reaction = false
+        })
+    end
+    local costs, err = M.costChart(spec.chart or spec.cost_chart or spec.table)
+    if not costs then return missing(err or "formation_cost_chart_missing") end
+    local cost = costs[arm]
+    if cost == nil then return missing("formation_cost_missing", { arm = arm }) end
+    return result("ok", nil, {
+        cost = cost, arm = arm, from = from, to = to,
+        requires_limber_roll = (arm == "artillery" and to == "limbered")
+            or (costs.artillery_limber_requires_roll == true and arm == "artillery" and to == "limbered"),
+        chart_notes = deepcopy(costs._notes or {}),
+        rule = "12.2"
+    })
+end
+
+local function terrainAllowed(terrain, formation, arm, index)
+    if type(terrain) == "string" then
+        if terrain == "open" or terrain == "clear" or terrain == "Clear" or terrain == "平地" or terrain == "开阔" then
+            return true, nil
+        end
+        return nil, "terrain_allowed_formations_missing"
+    end
+    if type(terrain) ~= "table" then return nil, "terrain_missing" end
+    local name = terrain.name or terrain.type or terrain.key
+    if name == "open" or name == "clear" or name == "Clear" or name == "平地" or name == "开阔" then
+        -- 开阔地允许所有自愿阵型与通用阵型。
+        if terrain.allowed_formations then
+            for _, f in ipairs(terrain.allowed_formations) do if f == formation then return true, nil end end
+            return false, "terrain_forbids_formation"
+        end
+        return true, nil
+    end
+    local allowed = terrain.allowed_formations or terrain.allows_formations or terrain.formations
+    if type(allowed) == "table" then
+        for _, f in ipairs(allowed) do if f == formation then return true, nil end end
+        return false, "terrain_forbids_formation"
+    end
+    if type(terrain.allows) == "function" then
+        local ok = terrain.allows(formation, arm)
+        if ok == nil then return nil, "terrain_allowed_formations_missing" end
+        return ok and true or false, (not ok) and "terrain_forbids_formation" or nil
+    end
+    local flag = terrain["allows_" .. formation]
+    if flag == nil and arm == "artillery" and (formation == "limbered" or formation == "unlimbered") then
+        flag = terrain.allows_artillery
+    end
+    if flag == nil and formation == "march_column" then flag = terrain.allows_march end
+    if flag == nil and formation == "general" then flag = terrain.allows_general end
+    if flag == true then return true, nil end
+    if flag == false then return false, "terrain_forbids_formation" end
+    -- 非开阔且没有该阵型许可是缺数据，不能默认允许。
+    return nil, "terrain_allowed_formations_missing"
+end
+
+-- 12.4–12.12：阵型合法性（地形、格数、最低兵力、散兵资格、行军队列最低呈现形式）。
+function M.validateFormation(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local arm = normArm(spec.arm or spec.kind)
+    if not arm then return missing("arm_missing") end
+    local formation = M.normalizeFormation(spec.formation)
+    if not formation then return missing("formation_missing") end
+    local strength = spec.strength or spec.points
+    if strength == nil then return missing("strength_missing") end
+    if type(strength) ~= "number" or strength < 0 then return invalid("strength_invalid") end
+    local cells = spec.cells or spec.hexes or 1
+    if not integer(cells) or cells < 1 then return invalid("cells_invalid") end
+    local violations, notes = {}, {}
+    local immediateDisorder = false
+    local requiredCells = nil
+
+    -- 地形许可：多格阵型任何一部分占用不允许该阵型的地形都不得存在（12.3.5）。
+    local terrains = spec.terrains
+    if terrains == nil and spec.terrain ~= nil then terrains = { spec.terrain } end
+    if terrains ~= nil then
+        if type(terrains) ~= "table" then return invalid("terrains_invalid") end
+        if #terrains < cells then return missing("cell_terrains_missing", { cells = cells, terrains = #terrains }) end
+        for i = 1, cells do
+            local ok, why = terrainAllowed(terrains[i], formation, arm, i)
+            if ok == nil then return missing(why, { cell = i }) end
+            if ok == false then
+                violations[#violations + 1] = { kind = why, reason = why, cell = i, terrain = type(terrains[i]) == "table" and (terrains[i].name or terrains[i].type) or terrains[i] }
+            end
+        end
+    elseif formation == "disorder" or formation == "pgd" then
+        -- 混乱/PGD 可在任意地形，无需地形数据。
+    elseif formation ~= "column" and formation ~= "line" and formation ~= "square"
+        and formation ~= "skirmish" and formation ~= "march_column" and formation ~= "general" then
+        -- 炮兵状态等
+    else
+        -- 12.4-12.10 要求地形数据；缺地形不能默认开阔地。
+        return missing("terrain_missing")
+    end
+    if arm == "aaw" and formation ~= "march_column" and formation ~= "disorder" and formation ~= "pgd" then
+        violations[#violations + 1] = { kind = "aaw_formation_invalid", reason = "aaw_formation_invalid" }
+    end
+
+    if formation == "column" then
+        if arm == "infantry" then
+            requiredCells = 1
+            if cells ~= 1 then violations[#violations + 1] = { kind = "column_infantry_single_cell", reason = "column_infantry_single_cell" } end
+        elseif arm == "cavalry" then
+            requiredCells = ceil(strength / 4)
+            if requiredCells < 1 then requiredCells = 1 end
+            if cells < requiredCells then
+                violations[#violations + 1] = { kind = "cavalry_column_cells_too_few", reason = "cavalry_column_cells_too_few", required = requiredCells, cells = cells }
+            elseif cells > requiredCells then
+                violations[#violations + 1] = { kind = "cavalry_column_cells_too_many", reason = "cavalry_column_cells_too_many", required = requiredCells, cells = cells }
+            end
+        elseif arm == "artillery" then
+            violations[#violations + 1] = { kind = "artillery_form_uses_limbered_unlimbered", reason = "artillery_form_uses_limbered_unlimbered" }
+        else
+            violations[#violations + 1] = { kind = "formation_arm_invalid", reason = "formation_arm_invalid" }
+        end
+    elseif formation == "line" then
+        if arm == "infantry" then
+            if cells ~= 1 and cells ~= 2 then
+                violations[#violations + 1] = { kind = "line_infantry_cells_must_be_one_or_two", reason = "line_infantry_cells_must_be_one_or_two" }
+            end
+            if cells == 2 and strength < 5 then
+                violations[#violations + 1] = { kind = "line_infantry_two_cells_requires_5", reason = "line_infantry_two_cells_requires_5", strength = strength }
+            end
+        elseif arm == "cavalry" then
+            requiredCells = ceil(strength / 4)
+            if requiredCells < 1 then requiredCells = 1 end
+            if cells > requiredCells then
+                violations[#violations + 1] = { kind = "line_cavalry_cells_exceed_max", reason = "line_cavalry_cells_exceed_max", max = requiredCells, cells = cells }
+            end
+            if cells > 1 then notes[#notes + 1] = "multi_hex_line_cavalry_plus_1_mp" end
+        elseif arm == "artillery" then
+            violations[#violations + 1] = { kind = "artillery_form_uses_limbered_unlimbered", reason = "artillery_form_uses_limbered_unlimbered" }
+        else
+            violations[#violations + 1] = { kind = "formation_arm_invalid", reason = "formation_arm_invalid" }
+        end
+    elseif formation == "square" then
+        if arm ~= "infantry" then
+            violations[#violations + 1] = { kind = "square_requires_infantry", reason = "square_requires_infantry" }
+        end
+        if cells ~= 1 then
+            violations[#violations + 1] = { kind = "square_single_cell", reason = "square_single_cell" }
+        end
+        local infPoints = spec.infantry_points
+        if infPoints == nil and arm == "infantry" then
+            infPoints = strength
+        end
+        if arm ~= "infantry" then
+            -- 非步兵方阵已记录 square_requires_infantry，不再要求步兵点数数据。
+            infPoints = nil
+        end
+        if infPoints ~= nil and infPoints < 3 then
+            if spec.nonvoluntary == true then
+                immediateDisorder = true
+                violations[#violations + 1] = {
+                    kind = "square_below_minimum_nonvoluntary", reason = "square_below_minimum_nonvoluntary",
+                    immediate_disorder = true, infantry_points = infPoints
+                }
+            else
+                violations[#violations + 1] = {
+                    kind = "square_requires_3_infantry_points", reason = "square_requires_3_infantry_points",
+                    infantry_points = infPoints, artillery_not_counted = true
+                }
+            end
+        end
+    elseif formation == "skirmish" then
+        local capable = spec.skirmish_capable
+        if capable == nil then
+            if arm == "infantry" and (spec.range == 2 or spec.cornet == true) then capable = true
+            elseif arm == "cavalry" and spec.skirmish_value ~= nil then capable = true end
+        end
+        if capable == nil then return missing("skirmish_capability_missing") end
+        if capable ~= true then
+            violations[#violations + 1] = { kind = "not_skirmish_capable", reason = "not_skirmish_capable" }
+        end
+        if arm == "infantry" then
+            requiredCells = strength <= 3 and 1 or 2
+            if cells ~= requiredCells then
+                violations[#violations + 1] = { kind = "skirmish_infantry_cells_invalid", reason = "skirmish_infantry_cells_invalid", required = requiredCells, cells = cells }
+            end
+        elseif arm == "cavalry" then
+            requiredCells = 2
+            if cells ~= 2 then
+                violations[#violations + 1] = { kind = "skirmish_cavalry_always_two_cells", reason = "skirmish_cavalry_always_two_cells", required = 2, cells = cells }
+            end
+        else
+            violations[#violations + 1] = { kind = "skirmish_arm_invalid", reason = "skirmish_arm_invalid" }
+        end
+    elseif formation == "march_column" then
+        if spec.presentation_is_minimum == false then
+            violations[#violations + 1] = { kind = "march_column_requires_minimum_presentation", reason = "march_column_requires_minimum_presentation" }
+        end
+        if arm == "infantry" or arm == "cavalry" then
+            requiredCells = ceil(strength / 4)
+            if requiredCells < 1 then requiredCells = 1 end
+        elseif arm == "artillery" then
+            requiredCells = ceil(strength)
+            if requiredCells < 1 then requiredCells = 1 end
+            if spec.artillery_state ~= nil and spec.artillery_state ~= "limbered" then
+                violations[#violations + 1] = { kind = "march_column_requires_limbered_artillery", reason = "march_column_requires_limbered_artillery" }
+            end
+        elseif arm == "aaw" then
+            requiredCells = 1
+        else
+            violations[#violations + 1] = { kind = "march_column_arm_invalid", reason = "march_column_arm_invalid" }
+        end
+        if requiredCells and cells ~= requiredCells then
+            violations[#violations + 1] = {
+                kind = "march_column_cells_mismatch", reason = "march_column_cells_mismatch",
+                required = requiredCells, cells = cells
+            }
+        end
+        notes[#notes + 1] = "no_zone_and_morale_minus_12"
+    elseif formation == "general" then
+        if cells ~= 1 then
+            violations[#violations + 1] = { kind = "general_formation_single_cell", reason = "general_formation_single_cell" }
+        end
+    elseif formation == "disorder" or formation == "pgd" then
+        if cells ~= 1 then
+            violations[#violations + 1] = { kind = "disorder_must_contract_to_single_cell", reason = "disorder_must_contract_to_single_cell", owner_selects_cell = true }
+        end
+    elseif formation == "limbered" or formation == "unlimbered" then
+        if arm ~= "artillery" then
+            violations[#violations + 1] = { kind = "artillery_state_only_for_artillery", reason = "artillery_state_only_for_artillery" }
+        end
+        if cells ~= 1 then
+            violations[#violations + 1] = { kind = "artillery_single_cell", reason = "artillery_single_cell" }
+        end
+    end
+
+    local facingCheck = M.checkFacing({ formation = formation, facing = spec.facing })
+    if facingCheck.status == "missing" and formation ~= "disorder" and formation ~= "pgd" and formation ~= "square" then
+        -- 朝向缺失是独立缺项，不阻止阵型本身合法性判断，但要在结果中显式列出。
+        notes[#notes + 1] = "facing_missing"
+    elseif facingCheck.status == "invalid" then
+        violations[#violations + 1] = { kind = facingCheck.reason, reason = facingCheck.reason }
+    end
+
+    local status = (#violations > 0) and "violation" or "ok"
+    return result(status, (#violations > 0) and violations[1].kind or nil, {
+        arm = arm, formation = formation, cells = cells,
+        required_cells = requiredCells, strength = strength,
+        violations = violations, notes = notes,
+        immediate_disorder = immediateDisorder,
+        facing_type = facingCheck.facing_type,
+        line_hex_surcharge = (formation == "line" and arm == "infantry") and 1 or nil,
+        old_guard_line = (formation == "line" and arm == "infantry" and spec.old_guard == true) or nil
+    })
+end
+
+-- 12.6.4 / 12.6.4.1 / 12.9.2 / 12.11.2 / 12.12.2：移动力配额与每格附加消耗。
+function M.movementAllowance(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local base = spec.base_mp or spec.printed_mp
+    if base == nil then return missing("base_mp_missing") end
+    if type(base) ~= "number" or base < 0 then return invalid("base_mp_invalid") end
+    local state = spec.state or "good"
+    local mult = 1
+    if state == "disorder" then mult = 0.5
+    elseif state == "pgd" then mult = 1.5
+    elseif state ~= "good" then return invalid("unknown_unit_state") end
+    local raw = base * mult
+    return result("ok", nil, {
+        allowance = roundHalfUp(raw), raw = raw, multiplier = mult,
+        state = state, printed_mp = base,
+        rule = state == "disorder" and "12.11.2" or (state == "pgd" and "12.12.2 / 13.1.1.1" or "13.1.1.1")
+    })
+end
+
+-- 移动途中陷入混乱：剩余配额减半（½ 进位）。
+function M.halveRemaining(remaining)
+    if type(remaining) ~= "number" or remaining < 0 then return missing("remaining_mp_missing") end
+    return result("ok", nil, { remaining_mp = roundHalfUp(remaining / 2), raw = remaining / 2, rule = "12.11.2" })
+end
+
+-- 每格附加 MP：横队步兵 +1/格；多格横队骑兵 +1/格；方阵 +1/格；老近卫军横队步兵同样每格 +1。
+function M.movementSurcharge(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local arm = normArm(spec.arm or spec.kind)
+    if not arm then return missing("arm_missing") end
+    local formation = M.normalizeFormation(spec.formation)
+    if not formation then return missing("formation_missing") end
+    local cells = spec.cells or 1
+    if formation == "pgd" and spec.voluntary ~= false then
+        return invalid("pgd_cannot_voluntarily_move", { rule = "12.12.2" })
+    end
+    local surcharge, rule = 0, nil
+    if formation == "line" and arm == "infantry" then
+        surcharge, rule = 1, "12.6.4"
+        if spec.old_guard == true then
+            rule = "12.6.4.1"
+        end
+    elseif formation == "line" and arm == "cavalry" and cells > 1 then
+        surcharge, rule = 1, "12.6.4"
+    elseif formation == "square" and arm == "infantry" then
+        surcharge, rule = 1, "12.9.2"
+    end
+    return result("ok", nil, {
+        surcharge_per_hex = surcharge, rule = rule, arm = arm, formation = formation,
+        old_guard = spec.old_guard == true or nil,
+        note = (formation == "line" and arm == "infantry" and spec.old_guard == true) and "每进入另一个格子 +1 MP" or nil
+    })
+end
+
+-- 12.9.8 / 12.11.4 / 12.12.4 / 12.8.5 / 13.3.4：阵型与状态对士气检定的修正。
+-- purpose = "approach" 时方阵的 +6 不适用（12.9.8 例外）；12.9.8 援引。
+function M.moraleModifier(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local formation = spec.formation
+    local state = spec.state or "good"
+    local sources = {}
+    local total = 0
+    if formation == "square" and spec.purpose ~= "approach" then
+        sources[#sources + 1] = { source = "square", value = 6, rule = "12.9.8" }
+        total = total + 6
+    end
+    if formation == "march_column" then
+        sources[#sources + 1] = { source = "march_column", value = -12, rule = "12.8.5" }
+        total = total - 12
+    end
+    if formation == "disorder" or state == "disorder" then
+        sources[#sources + 1] = { source = "disorder", value = -3, rule = "12.11.4" }
+        total = total - 3
+    end
+    if formation == "pgd" or state == "pgd" then
+        sources[#sources + 1] = { source = "pgd", value = -6, rule = "12.12.4" }
+        total = total - 6
+    end
+    if spec.forced_march == true then
+        sources[#sources + 1] = { source = "forced_march", value = -3, rule = "13.3.4" }
+        total = total - 3
+    end
+    return result("ok", nil, { modifier = total, sources = sources })
+end
+
+-- 20.1.4 / 12.11.4.1 士气失败后的秩序迁移。
+function M.nextStateOnFailure(state)
+    if state == "good" then return "disorder" end
+    if state == "disorder" then return "pgd" end
+    if state == "pgd" then return "pgd" end
+    return nil
+end
+
+-- 12.11/12.12：多格阵型陷入混乱/PGD时收缩至单个格子，由拥有方选择任意组成格；属于非自愿变阵。
+function M.contractToSingleCell(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local formation = spec.state or spec.formation
+    if formation ~= "disorder" and formation ~= "pgd" then return invalid("not_disorder_or_pgd") end
+    if type(spec.cells) ~= "table" or #spec.cells == 0 then return missing("cells_missing") end
+    if spec.chosen_cell ~= nil then
+        for _, h in ipairs(spec.cells) do
+            if h == spec.chosen_cell then
+                return result("ok", nil, { formation = formation, cell = h, cells = { h }, involuntary = true, opportunity_reaction = false, rule = "12.11 / 12.12" })
+            end
+        end
+        return invalid("chosen_cell_not_in_cells")
+    end
+    if #spec.cells == 1 then
+        return result("ok", nil, { formation = formation, cell = spec.cells[1], cells = { spec.cells[1] }, involuntary = true, opportunity_reaction = false, rule = "12.11 / 12.12" })
+    end
+    return result("ok", nil, {
+        formation = formation, needs_owner_choice = true, options = deepcopy(spec.cells),
+        involuntary = true, opportunity_reaction = false, rule = "12.11 / 12.12"
+    })
+end
+
+-- 12.8.4 / 12.11.3 / 12.12.3 战斗与行动限制摘要，供会话/UI 门禁复用。
+function M.restrictions(formation, state)
+    local restrictions = { can_fire = true, can_assault = true, can_charge = true, can_voluntary_move = true, has_zone = true }
+    if formation == "march_column" then
+        restrictions.can_fire = false; restrictions.can_assault = false; restrictions.can_charge = false
+        restrictions.has_zone = false; restrictions.auto_retreat_when_assaulted = true
+    end
+    if state == "pgd" or formation == "pgd" then
+        restrictions.can_fire = false; restrictions.can_assault = false; restrictions.can_charge = false
+        restrictions.can_voluntary_move = false; restrictions.has_zone = false
+    end
+    if state == "disorder" or formation == "disorder" then
+        restrictions.has_zone = true
+    end
+    if formation == "square" then
+        restrictions.zone_all_directions = true
+    end
+    if formation == "skirmish" and state ~= "disorder" and state ~= "pgd" then
+        restrictions.has_zone = true
+    end
+    return result("ok", nil, restrictions)
+end
+
+return M

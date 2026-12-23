@@ -1,0 +1,14 @@
+﻿corps,unitId,side,kind,name,parentCandidate,initialStrength,mp,fire,melee,morale,range,fireClose,fireMedium,fireLong,maxRange,skirmish,lance,infantryMod,cavalryMod,artilleryMod,moraleCheckMod,moraleMod,attackMod,defenseMod,description,pieceCount,divisionMark,subordinateMark,note
+HQ,mos-RU-253a02017f56,RU,将领,库图佐夫【陆军总司令】,,0,5,,,,,,,,,,,,,,12,,,,士气检定修正：12,2,,,
+HQ,mos-RU-bcec778ce055,RU,将领,本尼希森骑兵【参谋长】,,0,10,,,,,,,,,,,2,1,2,4,,,,"步兵近战修正：2
+骑兵近战修正：1
+炮兵射击修正：2
+士气检定修正：4",2,,,
+HQ,mos-RU-91db1add6da8,RU,将领,维特维茨基二世【军需总监】,,0,10,,,,,,,,,,,1,,,1,,,,"步兵近战修正：1
+士气检定修正：1",2,,,
+HQ,mos-RU-d7eb6fc9b95f,RU,将领,托尔【助理军需总监】,,0,10,,,,,,,,,,,,,,1,,,,步士气检定修正：1,2,,,
+HQ,mos-RU-aa5b8c5b71e3,RU,将领,库泰索夫【炮兵主任】,,0,10,,,,,,,,,,,3,,5,3,,,,"步兵近战修正：3
+炮兵射击修正：5
+士气检定修正：3",2,,,
+HQ,mos-RU-b58f394b8367,RU,特殊,斯摩棱斯克圣像与遗物,,0,5,,,,,,,,,,,,,,,,,,"重组节未与敌方相邻的 PGD 俄军单位，在距离斯摩棱斯克圣像和遗物算子 4 格及以内时自动恢复为混乱。
+他们可以立刻尝试一次士气检定以从混乱中恢复。",2,,,
