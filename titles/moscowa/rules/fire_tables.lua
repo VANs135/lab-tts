@@ -401,6 +401,26 @@ local function supply(api,panel,guid,gun,decl)
     if ammo.status~="ok" then return fail("artillery_supply_unresolved",ammo) end
     return {ok=true,source_guid=sourceGuid,supply=checked}
 end
+-- Optional howitzer detachments are three actual deployed batteries.
+-- Long printed fire applies even at medium range; existing supply proof
+-- is checked but the detachment does not spend the battery's ammunition.
+function M.howitzerParticipant(api,panel,d)
+    local st=panel:unitState(d.guid)
+    if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false
+        or st.assault_target~=false or (st.formation~="line" and st.formation~="column") or st.removed
+        or type(st.nationality)~="string" or type(st.caliber)~="string" or type(st.printed_fire_long)~="number"
+        or type(st.printed_melee)~="number" then return fail("howitzer_detachment_deployed_gun_required",d.guid) end
+    local range=ranges(api.table("anxxx.artillery_fire_range"),st)
+    if not range then return fail("proofread_artillery_range_or_max_missing",d.guid) end
+    local route=panel.adapter.coords.route(st.hex,d.target_hex,panel.adapter.grid)
+    local band=route.ok and api.artillery.band({ranges=range,distance=route.steps})
+    if not band or band.status~="ok" or (band.band~="medium" and band.band~="long") then return fail("howitzer_detachment_target_band_invalid",d.guid) end
+    local ammo=supply(api,panel,d.guid,st,d.supply);if not ammo.ok then return ammo end
+    local derived=api.casualty.derive({id=d.guid,kind="artillery",base=st.base,strength=st.strength,fire=st.printed_fire_long,melee=st.printed_melee})
+    if derived.status~="ok" or type(derived.fire)~="number" or derived.fire<=0 then return fail("howitzer_detachment_long_fire_missing",derived) end
+    return {ok=true,guid=d.guid,hex=st.hex,range=range,distance=route.steps,band=band.band,long_fire=derived.fire,
+        source_guid=ammo.source_guid,supply=ammo.supply}
+end
 function M.artilleryParticipant(api,panel,d)
     local st=panel:unitState(d.guid)
     if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false or st.assault_target~=false
