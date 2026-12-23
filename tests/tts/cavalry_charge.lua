@@ -367,6 +367,50 @@ local failedBounce=bounceBattle(failBounce,11)
 assert(failedBounce.result.rout_pending and LAB.cavalryChargeStatus(failBounce).stage=="bounce_rout_pending")
 assert(not LAB.presentCavalryFinish("Blue",{id=failBounce,marker_flipped=true,evidence="fictional marker premature"}).ok)
 print("PASS cavalry blank bounce actual 5 MP loss, locked morale, passed finish and failed rout gate")
+-- For printed 15, already spent 5; 12.12.2/13.1.1.1 gives 23 full
+-- PGD MP, so 18 remain (not the author bounce result's 20). The example
+-- in 19.9.3 is inconsistent for printed 11; keep nonintegral bounce gated.
+local startRout=ad.positions[a]
+local oldDistance=LAB.coords.route(startRout,ad.positions[b],grid).steps
+local preferred
+for _,dir in ipairs({"NW","W","NE","SW","E","SE"}) do
+    local h=LAB.coords.neighbor(startRout,dir,grid)
+    local distance=h and LAB.coords.route(h,ad.positions[b],grid)
+    if distance and distance.ok and distance.steps>oldDistance then preferred=h;break end
+end
+assert(preferred)
+-- One orchard (2MP) plus four brush (4MP) stays inside 15 hexes.
+local routMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+    terrain=function(hex)return {terrain=hex==preferred and "Orchard" or "Brush",sub=""}end}
+local rr={id=failBounce,context_reviewed=true,evidence="fictional verified ordinary remaining rout after failed bounce",
+    choices={},zones={},harassment_clear=true,map=routMap}
+assert(not LAB.presentCavalryBounceRout("Red",rr).ok)
+local routResult=LAB.presentCavalryBounceRout("Blue",rr)
+for _=1,14 do
+    if routResult.ok then break end
+    assert(routResult.detail and routResult.detail.options and #routResult.detail.options>0,routResult.reason)
+    local choices={}
+    for j=2,#routResult.detail.path do choices[#choices+1]=routResult.detail.path[j] end
+    local chosen=routResult.detail.options[1].next_hex
+    for _,option in ipairs(routResult.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+    choices[#choices+1]=chosen;rr.choices=choices
+    routResult=LAB.presentCavalryBounceRout("Blue",rr)
+end
+assert(routResult.ok,routResult.reason)
+assert(routResult.result.full_allowance.allowance==23 and routResult.result.bounce_spent==5 and routResult.result.budget==18
+    and routResult.result.author_rout_mp==20 and routResult.result.path.total_cost==18)
+assert(ad.positions[a]==startRout and ad.ruleUnits[a].state=="good")
+confirm("Blue",routResult)
+assert(ad.positions[a]==routResult.result.path.final_hex and ad.ruleUnits[a].state=="pgd" and ad.ruleUnits[a].formation=="pgd")
+assert(ad.ruleUnits[a].remaining_mp==0 and ad.ruleUnits[a].facing.all_around and ad.ruleUnits[a].strength==3)
+assert(LAB.cavalryChargeStatus(failBounce).stage=="finish" and LAB.presentCavalryBounceRout("Blue",rr).duplicate)
+assert(p:undoLast().ok and ad.positions[a]==startRout and LAB.cavalryChargeStatus(failBounce).stage=="bounce_rout_pending")
+confirm("Blue",routResult)
+local routFinish=LAB.presentCavalryFinish("Blue",{id=failBounce,marker_flipped=true,evidence="fictional confirmed exhausted rider marker"})
+assert(routFinish.ok and routFinish.result.formation_basis=="confirmed_original_charge",routFinish.reason);confirm("Blue",routFinish)
+assert(LAB.cavalryChargeStatus(failBounce).stage=="complete" and ad.ruleUnits[a].state=="pgd" and ad.ruleUnits[a].readiness=="exhausted")
+print("PASS failed bounce PGD remaining 18 MP from verified 23-minus-5, no author source change, physical movement and undo")
+
 -- Actual AS/DS matrix cells with fictional strong/weak cavalry. The losing
 -- counter must physically leave the calibrated table before advancing or finish.
 local function surrenderBattle(code)
