@@ -26,13 +26,16 @@ local function context()
         stacking={existing_units={},chart={terrains={clear={max_points=6}}}}}
 end
 local failPlace
-local function install(attackerMelee,reserveFacing)
+local function install(attackerMelee,reserveFacing,attackerStrength,defenderStrength)
     local first=unit(a,"FR",ha)
     local reserve=unit(e,"RU",he)
+    local target=unit(b,"RU",hb)
+    if defenderStrength then target.points=defenderStrength;target.strength=defenderStrength;target.base=defenderStrength;target.morale=11 end
     if reserveFacing then reserve.facing=reserveFacing end
     if attackerMelee then first.printed_melee=attackerMelee end
+    if attackerStrength then first.points=attackerStrength;first.strength=attackerStrength;first.base=attackerStrength;first.morale=11 end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=ha,[b]=hb,[e]=he},
-        ruleUnits={[a]=first,[b]=unit(b,"RU",hb),[e]=reserve},moveContext=context,validateObjects=false,
+        ruleUnits={[a]=first,[b]=target,[e]=reserve},moveContext=context,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)if guid==failPlace then return false end objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
         applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
@@ -248,6 +251,72 @@ confirm("Blue",moving)
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
 assert(LAB.assaultStatus(win).stage=="complete")
 print("PASS ordinary defender DD flinch, actual assault advance and 1-hex momentum damage, no MP cost, undo and cleanup")
+-- Simultaneous defensive fire removes the final attacking strength point.
+-- No phantom melee dice, no fabricated surrender, and no cleanup before
+-- the owning side physically removes its now-zero counter.
+ad,p=install(nil,nil,1)
+local fireEnd="ordinary-fire-eliminates-attacker"
+begin(fireEnd)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(fireEnd,"approach",66)))
+local fend=request(fireEnd,"resistance",66);fend.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",fend))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=fireEnd,role="attacker",fire=true,dice=11}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=fireEnd,role="defender",fire=true,dice=oneLoss}))
+local ended=LAB.presentAssaultFireExchange("Blue",{id=fireEnd,context_reviewed=true,evidence="fictional clear-ground casualties",additional_dice_shift=0,map=exchangeSpec.map})
+confirm("Blue",ended)
+assert(ad.ruleUnits[a].strength==0 and ad.ruleUnits[b].strength>0)
+assert(LAB.assaultStatus(fireEnd).stage=="fire_elimination_removal")
+assert(not LAB.presentAssaultMelee("Blue",{id=fireEnd,dice=66,context_reviewed=true,evidence="fictional",commander_dice_modifier=0}).ok)
+assert(not LAB.presentAssaultCleanup("Blue",{id=fireEnd}).ok)
+assert(not LAB.presentElimination("Red",a).ok)
+objects[a].position={x=-100000,y=1,z=-100000}
+confirm("Blue",LAB.presentElimination("Blue",a))
+assert(LAB.assaultStatus(fireEnd).stage=="cleanup")
+assert(onLoad(onSave()).ok and LAB.assaultStatus(fireEnd).stage=="cleanup")
+local fclean=LAB.presentAssaultCleanup("Blue",{id=fireEnd})
+confirm("Blue",fclean)
+assert(LAB.assaultStatus(fireEnd).stage=="complete" and not ad.ruleUnits[b].assault_target)
+assert(p:undoLast().ok and LAB.assaultStatus(fireEnd).stage=="cleanup")
+confirm("Blue",fclean)
+print("PASS actual ordinary assault attacker eliminated by simultaneous fire, physical removal and cleanup without melee")
+-- Fire, not melee, emptied the defender's hex. Initial physical
+-- entry and each free-direction momentum step retain the good state,
+-- cost no MP and cannot be skipped by a fake DS or premature cleanup.
+do
+ad,p=install(nil,nil,nil,1)
+local vacancy="ordinary-defender-fire-vacancy"
+begin(vacancy)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(vacancy,"approach",66)))
+local vres=request(vacancy,"resistance",66);vres.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",vres))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=vacancy,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=vacancy,role="defender",fire=true,dice=11}))
+confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=vacancy,context_reviewed=true,evidence="fictional fire vacancy",additional_dice_shift=0,map=exchangeSpec.map}))
+assert(ad.ruleUnits[b].strength==0 and ad.ruleUnits[a].strength>0)
+assert(LAB.assaultStatus(vacancy).stage=="fire_elimination_removal")
+assert(not LAB.presentAssaultCleanup("Blue",{id=vacancy}).ok)
+objects[b].position={x=-100000,y=1,z=-100000}
+confirm("Red",LAB.presentElimination("Red",b))
+assert(LAB.assaultStatus(vacancy).stage=="post_advance" and LAB.assaultStatus(vacancy).next_sequence==0)
+local vadvance={id=vacancy,sequence=0,to=hb,context_reviewed=true,evidence="fictional verified map and influence",zones={},charge_zone_clear=true,map=retreatMap}
+assert(not LAB.presentAssaultAdvance("Red",vadvance).ok)
+local vent=LAB.presentAssaultAdvance("Blue",vadvance)
+confirm("Blue",vent)
+assert(ad.positions[a]==hb and ad.ruleUnits[a].state=="good" and ad.ruleUnits[a].remaining_mp==2)
+assert(LAB.assaultStatus(vacancy).next_sequence==1 and not LAB.presentAssaultCleanup("Blue",{id=vacancy}).ok)
+vadvance.sequence=1;vadvance.to=nil;vadvance.momentum_die=1
+local vdie=LAB.presentAssaultAdvance("Blue",vadvance);confirm("Blue",vdie)
+assert(vdie.result.progress.spaces==1 and LAB.assaultStatus(vacancy).next_sequence==2)
+assert(onLoad(onSave()).ok and LAB.presentAssaultAdvance("Blue",vadvance).duplicate)
+vadvance.momentum_die=nil;vadvance.sequence=2;vadvance.to=LAB.coords.neighbor(hb,"SE",grid)
+local vstep=LAB.presentAssaultAdvance("Blue",vadvance);confirm("Blue",vstep)
+assert(LAB.assaultStatus(vacancy).stage=="cleanup" and ad.positions[a]==vadvance.to and ad.ruleUnits[a].state=="good")
+assert(p:undoLast().ok and ad.positions[a]==hb and LAB.assaultStatus(vacancy).next_sequence==2)
+confirm("Blue",vstep)
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=vacancy}))
+assert(LAB.assaultStatus(vacancy).stage=="complete" and not ad.ruleUnits[a].in_assault and ad.ruleUnits[b].removed)
+print("PASS actual ordinary fire defender vacancy, mandatory entry without disorder and separately locked free momentum, no fake melee")
+end
 -- Actual AS/DS outcomes use zero-strength removal receipts, not an
 -- invented disappearance. The opponent cannot confirm the removal.
 local off={x=-100000,z=-100000,y=1}
