@@ -572,7 +572,7 @@ end
 
 local function diffFields(before, after)
     local changes = {}
-    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed" }) do
+    for _, key in ipairs({ "strength", "points", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp" }) do
         if after[key] ~= nil and not equalValue(after[key],before[key]) then
             changes[key] = deepcopy(after[key])
         end
@@ -1132,7 +1132,7 @@ end
 
 -- Effects / writeback plan ------------------------------------------------
 
-local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed" }
+local UNIT_FIELDS = { "strength", "formation", "facing", "flipped", "ammo", "state", "first_fire_used", "readiness", "charge_flipped", "removed", "remaining_mp" }
 
 function M:_effectsForSettle()
     if not self.current then
@@ -1381,6 +1381,9 @@ function M:_runWriteback(entry)
     if entry.action and entry.action.rule_commit then
         local record=entry.action.rule_commit
         self.ruleReceipts[entry.action.id]=deepcopy(record)
+        local durable=self.ruleReceipts[entry.action.id]
+        durable.postExpected={}
+        for guid in pairs(record.expected or {}) do durable.postExpected[guid]=deepcopy(self.units[guid]) end
         if record.kind=="elimination" and record.fire_batch_id and self.fireBatch and self.fireBatch.id==record.fire_batch_id then
             self.fireBatch.eliminations=self.fireBatch.eliminations or {}
             self.fireBatch.eliminations[record.guid]=true
