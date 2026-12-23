@@ -86,8 +86,15 @@ local function declaration(panel,id)
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
     local a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
     local applied=panel.ruleReceipts[key(id,"outcome")]
-    if not ordinary(a) or not ordinary(b) or not a.in_assault or not b.assault_target
-        or not bound(panel,d.result.attacker,a) or not bound(panel,d.result.defender,b)
+    local surrendered=applied and applied.result.surrender_guid
+    local function valid(guid,st,flag)
+        if surrendered==guid then
+            return st and st.strength==0 and st.points==0 and st[flag]==false
+                and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and bound(panel,guid,st))
+        end
+        return ordinary(st) and st[flag]==true and bound(panel,guid,st)
+    end
+    if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
         or (not applied and b.hex~=d.result.target_hex) then
         return nil,nil,nil,fail("assault contact changed; special resolver required")
     end
@@ -109,11 +116,23 @@ function M.status(api,panel,id)
     local applied=panel.ruleReceipts[key(id,"outcome")]
     local advance=panel.ruleReceipts[key(id,"advance")]
     local latest=advance or applied or melee or exchange or resistance or approach
+    local surrender=applied and applied.result.surrender_guid
+    local removed
+    if surrender then
+        local st=panel:unitState(surrender)
+        local receipt=panel.ruleReceipts["eliminate-"..surrender]
+        if st.removed then
+            if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[surrender],applied.postExpected[surrender])
+                or not equal(receipt.postExpected[surrender],st) then return fail("assault surrender removal receipt missing") end
+            removed=true
+        elseif receipt then return fail("assault surrender removal snapshot changed") end
+    end
     if latest then
         for guid,st in pairs(latest.postExpected or latest.expected) do
-            if not equal(panel:unitState(guid),st) then return fail("assault check snapshot changed",guid) end
+            if not (guid==surrender and removed) and not equal(panel:unitState(guid),st) then return fail("assault check snapshot changed",guid) end
         end
     end
+    if surrender and not removed then return {ok=true,assault_id=id,round=1,stage="surrender_removal",guid=surrender} end
     local route=panel.adapter.coords.route(a.hex,b.hex,panel.adapter.grid)
     local deps={
         declare=function()return {status="ok",distance=d.result.approach_distance}end,
@@ -127,7 +146,7 @@ function M.status(api,panel,id)
         apply_results=function()return applied and copy(applied.result.applied) or pendingChoice("apply_results")end,
         post_advance=function()
             if advance then return copy(advance.result.applied) end
-            if applied and b.hex==d.result.target_hex then return {status="ok",not_required=true,target_occupied=true} end
+            if applied and b.hex==d.result.target_hex and not b.removed then return {status="ok",not_required=true,target_occupied=true} end
             return pendingChoice("post_advance")
         end,
         cleanup=function()return pendingChoice("cleanup")end
@@ -411,9 +430,10 @@ function M.presentResult(api,panel,player,spec)
     local melee=panel.ruleReceipts[key(spec.id,"melee")]
     if not melee then return fail("confirmed melee result required") end
     local code=melee.result.code
-    local attackerLost=code:match("^AD%d*$")~=nil
-    local defenderLost=code:match("^DD%d*$")~=nil
-    if not attackerLost and not defenderLost and code~="blank" then return fail("rout or surrender requires dedicated resolver",code) end
+    local surrender=code=="AS" or code=="DS"
+    local attackerLost=code:match("^AD%d*$")~=nil or code=="AS"
+    local defenderLost=code:match("^DD%d*$")~=nil or code=="DS"
+    if not attackerLost and not defenderLost and code~="blank" then return fail("rout requires dedicated resolver",code) end
     local guid=attackerLost and d.result.attacker or defenderLost and d.result.defender
     local losing=attackerLost and a or defenderLost and b or a
     if panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong or unmapped melee result player") end
@@ -428,7 +448,7 @@ function M.presentResult(api,panel,player,spec)
     local pathPlan
     local group={id="ordinary",attacker={combatUnit(d.result.attacker,a,"attacker")},defender={combatUnit(d.result.defender,b,"defender")}}
     if not group.attacker[1] or not group.defender[1] then return fail("printed combat data missing") end
-    if guid then
+    if guid and not surrender then
         if losing.state~="good" or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then
             return fail("ordered retreat choices, reviewed influence zones and no harassment required")
         end
@@ -467,7 +487,11 @@ function M.presentResult(api,panel,player,spec)
             return copy(pathPlan)
         end,
         apply_retreat=function(_,stack,plan)stack[1].hex=plan.to;return {status="ok",moved_to=plan.to}end,
-        remove_stack=unsupported,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,
+        remove_stack=function(_,stack,reason)
+            if not surrender or reason~="surrender" or #stack~=1 or stack[1].id~=guid then return unsupported() end
+            stack[1].strength=0
+            return {status="ok",surrendered=true,unit=guid,physical_removal_pending=true}
+        end,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,
         resolve_opportunity=unsupported,
         commander_injury=function()return {status="ok",not_applicable=true,reason="no leader in either single-counter stack"}end})
     local applied=resolver.applyMeleeResults({id=spec.id,state={}},{{code=code,group=group,detail=melee.result.table_result}})
@@ -475,15 +499,21 @@ function M.presentResult(api,panel,player,spec)
     local patches,moves={},{}
     if guid then
         local after=attackerLost and group.attacker[1] or group.defender[1]
-        if after.strength~=losing.strength-pathPlan.verified.retreat_loss or after.hex~=pathPlan.to then return fail("retreat damage or position mismatch") end
-        patches[1]={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
-        if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
+        if surrender then
+            if after.strength~=0 then return fail("surrender rule did not clear strength") end
+            patches[1]={guid=guid,strength=0}
+            patches[1][attackerLost and "in_assault" or "assault_target"]=false
+        else
+            if after.strength~=losing.strength-pathPlan.verified.retreat_loss or after.hex~=pathPlan.to then return fail("retreat damage or position mismatch") end
+            patches[1]={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+            if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
+        end
     end
-    local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code}
+    local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code,surrender_guid=surrender and guid or nil}
     local receipt={kind="assault_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves=moves}
     local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
-        options={{id="apply",label=guid and "落实畏缩至 "..pathPlan.to or "确认空白进入预备队阶段"}},
+        options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and "落实畏缩至 "..pathPlan.to or "确认空白进入预备队阶段"}},
         rule_commit=receipt,effects={units=patches,log="突击 "..spec.id.." 结果 "..code}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
@@ -503,8 +533,9 @@ function M.presentAdvance(api,panel,player,spec)
     if not status.ok or status.stage~="post_advance" then return fail("post assault advance not pending",status) end
     local outcome=panel.ruleReceipts[key(spec.id,"outcome")]
     local retreat=outcome and outcome.result.path
-    if not outcome or not outcome.result.code:match("^DD[1-9]%d*$") or not retreat or #retreat.path<2
-        or retreat.path[1]~=d.result.target_hex or retreat.final_hex~=b.hex then return fail("ordinary defender flinch required") end
+    local surrendered=outcome and outcome.result.code=="DS" and b.removed==true
+    if not surrendered and (not outcome or not outcome.result.code:match("^DD[1-9]%d*$") or not retreat or #retreat.path<2
+        or retreat.path[1]~=d.result.target_hex or retreat.final_hex~=b.hex) then return fail("ordinary defender flinch or confirmed surrender required") end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("advance influence source invalid") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
@@ -521,7 +552,7 @@ function M.presentAdvance(api,panel,player,spec)
         if not info or api.move.edgeRelation(a.facing,info.side)~="front" then return nil,"advance requiring facing change needs resolver" end
         return {from=from,to=to,formation=a.formation,mover={id=d.result.attacker,side=a.side,kind="infantry",state="disorder",formation=a.formation},zones=zones}
     end
-    local initial,why=segment(a.hex,retreat.path[1])
+    local initial,why=segment(a.hex,d.result.target_hex)
     if not initial then return fail(why) end
     local tableDoc=api.table("anxxx.assault_advance")
     if type(tableDoc)~="table" or tableDoc.status~="proofread" or type(tableDoc.rows)~="table" then return fail("proofread momentum table missing") end
@@ -538,9 +569,9 @@ function M.presentAdvance(api,panel,player,spec)
     if needMomentum and chart[spec.momentum_die]==nil then return fail("momentum die required") end
     if not needMomentum and spec.momentum_die~=nil then return fail("momentum not allowed in enemy influence zone") end
     local currentHex=a.hex
-    local defender=combatUnit(d.result.defender,b,"defender")
-    if not defender then return fail("defender combat state missing") end
-    local retreatStack={defender}
+    local defender=not surrendered and combatUnit(d.result.defender,b,"defender") or nil
+    if not surrendered and not defender then return fail("defender combat state missing") end
+    local retreatStack=defender and {defender} or {}
     local function unsupported()return {status="missing",reason="special advance or opportunity resolver required"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=unsupported,apply_retreat=unsupported,remove_stack=unsupported,destroy_artillery=unsupported,
@@ -554,6 +585,7 @@ function M.presentAdvance(api,panel,player,spec)
         momentum_table=chart,plan_momentum=function(_,_,spaces)
             local segments={}
             local from=initial.to
+            if surrendered and spaces>0 then return {status="missing",reason="free direction momentum after surrender requires dedicated resolver"} end
             for n=1,spaces do
                 if influence(from) then break end
                 local to=retreat.path[n+1]
@@ -567,14 +599,15 @@ function M.presentAdvance(api,panel,player,spec)
         end,resolve_opportunity=unsupported})
     local applied=resolver.postAdvance({id=spec.id,state={}},{{code=outcome.result.code}})
     if applied.status~="ok" then return fail("post assault advance unresolved",applied) end
-    local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=b.strength-defender.strength,
+    local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=defender and b.strength-defender.strength or 0,
         momentum_die=spec.momentum_die}
     local receipt={kind="assault_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves={[d.result.attacker]={from=a.hex,to=currentHex}}}
+    local patches={{guid=d.result.attacker,hex=currentHex,state="disorder"}}
+    if defender then patches[#patches+1]={guid=d.result.defender,strength=defender.strength} end
     local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,
         options={{id="apply",label="落实突击后推进至 "..currentHex}},rule_commit=receipt,
-        effects={units={{guid=d.result.attacker,hex=currentHex,state="disorder"},{guid=d.result.defender,strength=defender.strength}},
-            log="突击后推进 "..spec.id.." 至 "..currentHex}})
+        effects={units=patches,log="突击后推进 "..spec.id.." 至 "..currentHex}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -592,9 +625,12 @@ function M.presentCleanup(api,panel,player,spec)
     if not status.ok or status.stage~="cleanup" then return fail("assault cleanup not pending",status) end
     local id=key(spec.id,"cleanup")
     local request={id=spec.id,side=a.side}
-    local receipt={kind="assault_cleanup",request=request,result={status="ok"},expected={[d.result.attacker]=a,[d.result.defender]=b}}
+    local expected,patches={},{}
+    if not a.removed then expected[d.result.attacker]=a;patches[#patches+1]={guid=d.result.attacker,in_assault=false} end
+    if not b.removed then expected[d.result.defender]=b;patches[#patches+1]={guid=d.result.defender,assault_target=false} end
+    local receipt={kind="assault_cleanup",request=request,result={status="ok"},expected=expected}
     local action=panel.session.newAction({id=id,step="assault_cleanup",side=a.side,options={{id="apply",label="清理突击及目标标记"}},
-        rule_commit=receipt,effects={units={{guid=d.result.attacker,in_assault=false},{guid=d.result.defender,assault_target=false}},
+        rule_commit=receipt,effects={units=patches,
         log="突击完成 "..spec.id}})
     local shown=panel:present(action)
     if not shown.ok then return shown end
