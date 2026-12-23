@@ -443,6 +443,7 @@ local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
 local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
+local reactionKillPower=24
 local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
@@ -476,7 +477,7 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" t
     local src="multi-advance-reaction"
     local h=LAB.coords.neighbor(firstContact,"NE",grid)
     positions[src]=h;units[src]=unit(src,"RU",h);units[src].facing="SW"
-    if variant=="reaction-kill" then units[src].printed_fire=24 end
+    if variant=="reaction-kill" then units[src].printed_fire=reactionKillPower end
     multiObjects[src]={position=world(h)}
 end
 local extraDir=more=="three" and "SW" or "NE"
@@ -872,6 +873,22 @@ defenderLoss("DS",false,true,"reaction")
 defenderLoss("DS",false,true,"free")
 defenderLoss("DD2",false,true,"momentum-kill")
 local function interruptedAdvance(variant)
+    if variant=="reaction-kill" then
+        local def=LAB.shooting.fireDefense(LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense")),
+            {personnel={"infantry"},formation="general",terrain="Clear",facing="flank",row_suffix="disorder"})
+        local den=LAB.shooting.density({strength=2},LAB.title_fire_tables.density(LAB.table("anxxx.fire_roll_mods"),2))
+        local chart=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
+        local found
+        for power=8,100,2 do
+            local p0=LAB.artillery.opportunityFire({attackers={{unit="fictional",kind="infantry",base_firepower=power}},adjacent=true})
+            if p0.status=="ok" then for t=1,6 do for o=1,6 do
+                local r0=LAB.fire.resolve({firepower=p0.effective_value,defense=def.defense,column_shift=p0.column_shift,dice=t*10+o,dice_shift=den.modifier,table=chart})
+                if r0.effects and r0.effects.losses==2 then found=power end
+            end end end
+            if found then break end
+        end
+        assert(found,"actual table must contain two-loss cell");reactionKillPower=found
+    end
     defenderLoss("DS",false,false,variant)
     local id="multi-defender-DS-"..variant
     local req={id=id,sequence=0,order={ux,uz},context_reviewed=true,evidence="fictional actual interrupted advance",
