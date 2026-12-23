@@ -1342,4 +1342,127 @@ function M.cancel(panel)
     batch.stage="cancelled"
     return {ok=true,id=batch.id}
 end
+
+-- 18.15.2–3 optional detachment: prepare a genuine three-battery
+-- attack and lock actual scatter dice. The eventual fire/ignition action
+-- is a separate stage: never consume ammo or inflict synthetic losses here.
+function M.presentHowitzerPlan(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not nonempty(spec.id) or spec.id:find("|",1,true)
+        or not nonempty(spec.side) or panel:resolvePlayerSide(player,{})~=spec.side or type(spec.guns)~="table" or #spec.guns~=3
+        or not nonempty(spec.target_hex) or type(spec.directions)~="table" or #spec.directions~=6
+        or spec.context_reviewed~=true or spec.marker_reviewed~=true or not nonempty(spec.evidence) then
+        return fail("reviewed three-battery howitzer plan required")
+    end
+    local option=api.howitzerFire.options(spec.opts)
+    if option.status~="ok" or option.optional.howitzer~=true then return fail("howitzer optional rule not enabled",option) end
+    local command=spec.command_state
+    if type(command)~="table" or type(command.turn)~="number" or command.turn%1~=0 or type(command.hour)~="number"
+        or command.minute~=0 then return fail("actual whole-hour command phase required") end
+    local chit=api.command.currentChit(copy(command))
+    if command.phase~="fire" and not (command.phase=="movement" and chit and chit.kind=="action" and chit.action=="artillery"
+        and (not chit.side or chit.side==spec.side)) then return fail("howitzer attack requires fire phase or actual artillery chit") end
+    local function die(n)return type(n)=="number" and n%1==0 and n>=1 and n<=6 end
+    if not die(spec.direction_die) or not die(spec.distance_die) or spec.directions[1]~=spec.marker_one_edge then
+        return fail("actual scatter marker orientation and two distinct d6 rolls required")
+    end
+    local geometry={"E","SE","SW","W","NW","NE"}
+    local order={};for i,d in ipairs(geometry) do order[d]=i end
+    local step
+    for i,d in ipairs(spec.directions) do
+        if not order[d] then return fail("invalid scatter marker edge",d) end
+        local nextDir=spec.directions[i%6+1]
+        if not order[nextDir] then return fail("invalid scatter marker edge",nextDir) end
+        local n=(order[nextDir]-order[d])%6
+        if (n~=1 and n~=5) or (step and n~=step) then return fail("scatter marker directions must cover six cyclic edges") end
+        step=n
+    end
+    local id="howitzer-plan-"..#spec.id..":"..spec.id
+    local request={id=spec.id,side=spec.side,turn=command.turn,hour=command.hour,phase=command.phase,chit=chit and chit.id or nil,
+        guns=copy(spec.guns),target_hex=spec.target_hex,optional=copy(option.optional),directions=copy(spec.directions),
+        marker_one_edge=spec.marker_one_edge,direction_die=spec.direction_die,distance_die=spec.distance_die,
+        context_reviewed=true,marker_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("howitzer plan receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex or not nonempty(st.side) then return fail("complete actual howitzer board required") end
+        expected[guid]=st
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    if not map or type(map.exists)~="function" or type(map.terrain)~="function" or not map.exists(spec.target_hex) then
+        return fail("verified howitzer target map required")
+    end
+    local seen,hexes,participants={}, {},{}
+    local longFire,noLos,far,special=0,false,false,false
+    for k in pairs(spec.guns) do if type(k)~="number" or k%1~=0 or k<1 or k>3 then return fail("three-battery list must be dense") end end
+    for _,d in ipairs(spec.guns) do
+        if type(d)~="table" or not nonempty(d.guid) then return fail("howitzer gun ID required") end
+        local st=expected[d.guid]
+        if not validGun(st) or seen[d.guid] or st.side~=spec.side or type(d.los)~="boolean"
+            or hexes[st.hex] or not singleBound(panel,d.guid,st) then return fail("distinct bound deployed howitzer detachment guns required",d.guid) end
+        seen[d.guid]=true;hexes[st.hex]=true
+        for _,receipt in pairs(panel.ruleReceipts) do
+            if receipt.kind=="howitzer_plan" and receipt.request.turn==command.turn then
+                for _,old in ipairs(receipt.request.guns) do if old.guid==d.guid then return fail("battery already assigned to howitzer this turn",d.guid) end end
+            end
+        end
+        local part=api.title_fire_tables.howitzerParticipant(api,panel,{guid=d.guid,target_hex=spec.target_hex,supply=d.supply})
+        if not part.ok then return part end
+        for guid,u in pairs(expected) do
+            local arm=u.arm or u.kind
+            if u.side~=st.side and (arm=="infantry" or arm=="artillery" or arm=="cavalry") and not u.removed
+                and type(u.strength)=="number" and u.strength>0 then
+                local route=panel.adapter.coords.route(st.hex,u.hex,panel.adapter.grid)
+                if not route.ok then return fail("howitzer enemy distance unverified",guid) end
+                if route.steps<=part.range.short then return fail("enemy within battery short range",d.guid) end
+            elseif u.side==st.side and (arm=="leader" or arm=="general") and u.hex==st.hex and not u.removed then
+                local desc=panel.adapter:describeGuid(guid)
+                if desc.unitId and u.unitId and desc.unitId~=u.unitId then return fail("howitzer leader binding conflict",guid) end
+                local facts=panel.leaderFacts
+                local key=desc.unitId or u.unitId
+                local fact=type(facts)=="table" and type(facts.byUnitId)=="function" and key and facts.byUnitId(key)
+                if not fact or fact.side~=st.side then return fail("howitzer stacked leader facts unverified",guid) end
+                if fact.special_artillery then special=true end
+            end
+        end
+        participants[#participants+1]=part;longFire=longFire+part.long_fire
+        noLos=noLos or not d.los;far=far or part.distance>=6
+    end
+    -- 18.15.3: raw direction die and a separately modified distance die.
+    -- Only the verified printed drift table determines the distance.
+    local shift=(noLos and 2 or 0)+(far and 1 or 0)-(special and 1 or 0)
+    local modified=spec.distance_die+shift
+    local direction=spec.directions[spec.direction_die]
+    local drift=api.howitzerFire.scatter({opts=spec.opts,dice=modified,dice_scale="zero_to_nine",
+        table=api.table("anxxx.howitzer_drift"),direction=direction,target={hex=spec.target_hex}})
+    if drift.status~="result" or not drift.drift or type(drift.drift.distance)~="number" then return fail("howitzer scatter table unresolved",drift) end
+    local landing=spec.target_hex
+    local path={landing}
+    for _=1,drift.drift.distance do
+        landing=panel.adapter.coords.neighbor(landing,direction,panel.adapter.grid)
+        if not landing or not map.exists(landing) then return fail("howitzer scattered outside verified map",path) end
+        path[#path+1]=landing
+    end
+    local terrain=map.terrain(landing)
+    if type(terrain)~="table" or not nonempty(terrain.terrain) then return fail("howitzer landing terrain unknown") end
+    local occupants={}
+    for guid,u in pairs(expected) do if u.hex==landing then occupants[#occupants+1]=guid end end
+    table.sort(occupants)
+    local result={status="scatter_resolved_fire_pending",participants=participants,long_fire=longFire,ammo_spent=0,
+        original_target=spec.target_hex,target_hex=landing,terrain=copy(terrain),occupants=occupants,path=path,drift=drift.drift,
+        distance_die=spec.distance_die,modified_distance=modified,direction_die=spec.direction_die,shift=shift,
+        modifiers={no_los=noLos,range_six_or_more=far,special_artillery_leader=special},optional=copy(option.optional)}
+    local action=panel.session.newAction({id=id,step="howitzer_plan",side=spec.side,options={{id="apply",label="确认榴弹炮分队散射目标 "..landing}},
+        rule_commit={kind="howitzer_plan",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+        effects={log="榴弹炮散射方案 "..spec.id.." / "..landing}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
 return M
