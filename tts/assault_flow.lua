@@ -174,6 +174,32 @@ function M.status(api,panel,id)
         if #pending>0 then return {ok=true,assault_id=id,round=2,stage="surrender_removal",guid=pending[1],guids=pending,multi_unit=true,participants=copy(participants)} end
         return {ok=true,assault_id=id,round=2,stage="cleanup",multi_unit=true,participants=copy(participants)}
     end
+    if multiRetreat and multiRetreat.kind=="assault_multi_defender_result" then
+        local participants=multiRetreat.result.participants
+        if not participants or #participants.attacker~=2 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-defender participants missing") end
+        local surrender=multiRetreat.result.surrender_guid
+        local removed=false
+        for guid,st in pairs(multiRetreat.postExpected) do
+            local now=panel:unitState(guid)
+            if guid==surrender and now and now.removed then
+                local receipt=panel.ruleReceipts["eliminate-"..guid]
+                if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[guid],st) or not equal(receipt.postExpected[guid],now)
+                    or panel.adapter.positions[guid]~=nil then return fail("multi-defender surrender receipt missing",guid) end
+                removed=true
+            elseif not equal(now,st) or panel.adapter.positions[guid]~=st.hex then
+                return fail("multi-defender result snapshot changed",guid)
+            end
+        end
+        for _,guid in ipairs(participants.attacker) do
+            local st=panel:unitState(guid)
+            if not ordinary(st) or st.in_assault~=true or st.side~=a.side or not bound(panel,guid,st) then return fail("multi-defender attacker changed",guid) end
+        end
+        if surrender and not removed then return {ok=true,assault_id=id,round=2,stage="surrender_removal",guid=surrender,multi_unit=true,participants=copy(participants)} end
+        -- Both attacking stacks must advance under 16.9. We have not
+        -- resolved common-hex capacity, formation/order, or reactions yet.
+        -- Never fall back to the single-counter advance or cleanup.
+        return {ok=true,assault_id=id,round=2,stage="multi_advance_pending",multi_unit=true,participants=copy(participants),target_hex=d.result.target_hex}
+    end
     local function receipt(step,r) return panel.ruleReceipts[roundKey(id,step,r or round)] end
     local approach,resistance,exchange,melee,applied,advance=receipt("approach"),receipt("resistance"),receipt("fire-exchange"),receipt("melee"),receipt("outcome"),receipt("advance")
     local reserveLatest=panel.ruleReceipts[key(id,"reserves-defender")] or panel.ruleReceipts[key(id,"reserves-attacker")]
@@ -674,12 +700,23 @@ function M.presentResult(api,panel,player,spec)
     local duplicate=existing(panel,id,request,losing.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.multi_unit or status.round~=round or status.stage~="apply_results" then return fail("melee result application not pending",status) end
+    if not status.ok or status.round~=round or status.stage~="apply_results" then return fail("melee result application not pending",status) end
+    local multi
+    if status.multi_unit then
+        if round~=2 or not defenderLost then return fail("multi-attacker loss requires dedicated multi-retreat",status) end
+        multi=multiPlan(api,panel,spec.id,d,a,b)
+        if not multi then return fail("multi-defender group changed") end
+    end
     local expected=positionSnapshot(panel)
     if not expected then return fail("complete board occupancy required") end
     local pathPlan
     local group={id="ordinary",attacker={combatUnit(d.result.attacker,a,"attacker")},defender={combatUnit(d.result.defender,b,"defender")}}
     if not group.attacker[1] or not group.defender[1] then return fail("printed combat data missing") end
+    if multi then
+        local second=multi.attacker[2]
+        group.attacker[2]=combatUnit(second,multi.states[second],"attacker")
+        if not group.attacker[2] then return fail("printed second attacker data missing",second) end
+    end
     if guid and not surrender then
         if (losing.state~="good" and losing.state~="disorder") or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then
             return fail("ordered retreat choices, reviewed influence zones and no harassment required")
@@ -774,7 +811,8 @@ function M.presentResult(api,panel,player,spec)
         end
     end
     local result={status="ok",applied=applied,path=pathPlan and pathPlan.verified or nil,code=code,surrender_guid=surrender and guid or nil,rout_guid=rout and guid or nil}
-    local receipt={kind="assault_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+    if multi then result.participants={attacker=copy(multi.attacker),defender=copy(multi.defender)} end
+    local receipt={kind=multi and "assault_multi_defender_result" or "assault_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves=moves}
     local action=panel.session.newAction({id=id,step="assault_result",side=losing.side,
         options={{id="apply",label=surrender and "落实投降，等待实体移除" or guid and (rout and "落实溃退至 " or "落实畏缩至 ")..pathPlan.to or (round==1 and "确认空白进入预备队阶段" or "确认第二轮空白，进入清理")}},
