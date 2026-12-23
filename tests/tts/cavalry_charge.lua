@@ -730,14 +730,14 @@ print("PASS cavalry author module declaration, real forward grid path and cost, 
 local function grandFixture(id,slope,barrier)
     local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
     local startA="012.012"
-    local startB=LAB.coords.neighbor(startA,(barrier=="bypass-contact" or barrier=="bypass-no-route") and "NW" or "E",grid)
+    local startB=LAB.coords.neighbor(startA,barrier=="square-blocked" and "W" or (barrier=="bypass-contact" or barrier=="bypass-no-route") and "NW" or "E",grid)
     local dir="SE"
     local function lane(start,n)
         local hex=start
         for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
         return hex
     end
-    local enemyHex=(barrier=="bypass-contact" or barrier=="bypass-no-route") and lane(startA,1) or barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
+    local enemyHex=(barrier=="bypass-contact" or barrier=="bypass-no-route" or barrier=="square-blocked") and lane(startA,1) or barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
     local function cv(guid,hex)
         local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
         v.facing={front={"SE","NE"}};return v
@@ -745,6 +745,7 @@ local function grandFixture(id,slope,barrier)
     local ux,uy=cv(x,startA),cv(y,startB)
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local ue=target();ue.id=e;ue.hex=enemyHex;ue.facing={front={"E","NE"},rear={"W","SW"}}
+    if barrier=="square-blocked" then ue.formation="square";ue.facing={all_around=true} end
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
     local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
     local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
@@ -758,7 +759,7 @@ local function grandFixture(id,slope,barrier)
     assert(mu.ok,mu.reason)
     cmd.phase="movement";cmd.phase_index=2
     local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
-    local ground={terrain=function(h)return {terrain=(barrier=="bypass-no-route" and h==LAB.coords.neighbor(startB,"NE",grid)) and "Church" or barrier and barrier~="bypass-contact" and barrier~="bypass-no-route" and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
+    local ground={terrain=function(h)return {terrain=(barrier=="square-blocked" and (h==lane(startA,2) or h==LAB.coords.neighbor(startA,"NE",grid))) and "Church" or (barrier=="bypass-no-route" and h==LAB.coords.neighbor(startB,"NE",grid)) and "Church" or barrier and barrier~="bypass-contact" and barrier~="bypass-no-route" and barrier~="square-blocked" and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
         crossing=function(from,to)
             if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
             return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
@@ -780,6 +781,30 @@ local function grandFixture(id,slope,barrier)
     local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional exact fixed direction verified step",map=ground}
     assert(not LAB.presentGrandCavalryChargeStep("Red",tick).ok)
     tick.sequence=2;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok);tick.sequence=1
+    if barrier=="square-blocked" then
+        local rear=lane(startA,2)
+        -- With a legal rear hex, overrun is mandatory; never substitute a
+        -- melee result or move through a square without real opportunity fire.
+        tick.map={terrain=function(h) if h==rear then return {terrain="Clear",sub=""} end return ground.terrain(h) end,crossing=ground.crossing}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[x].charge_contact)
+        tick.map={terrain=ground.terrain,crossing=function(from,to)
+            local e=ground.crossing(from,to);if from==enemyHex and to==rear then e.road=nil end;return e
+        end}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted)
+        tick.map=ground
+        local blocked=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(blocked.ok,tostring(blocked.reason).." / "..tostring(blocked.detail))
+        assert(labPanelClick("Blue",blocked.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[x]==startA and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted and ad.ruleUnits[e].formation=="square")
+        assert(blocked.result.progress.contacts[x].square_blocked and blocked.result.progress.contacts[x].rear_hex==rear
+            and blocked.result.progress.contacts[x].block_reason=="prohibited_rear_terrain")
+        assert(ad.positions[y]==lane(startB,1) and blocked.result.progress.active[y] and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+        assert(p:undoLast().ok and not ad.ruleUnits[x].charge_contact and ad.positions[y]==startB)
+        local replay=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(replay.ok,replay.reason)
+        assert(labPanelClick("Blue",replay.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+        print("PASS grand square contact only after proofread rear and original-front bypass blocked; other part moves; no fake overrun or combat")
+        return
+    end
     if barrier=="bypass-no-route" then
         local blocked=LAB.coords.neighbor(startB,"NE",grid)
         tick.map={terrain=ground.terrain,crossing=function(from,to)
@@ -967,6 +992,7 @@ grandFixture("grand-forced-general-formation",false,"forest")
 grandFixture("grand-officer-redistribution",false,"anchor-church")
 grandFixture("grand-bypass-actual-stopped-member",false,"bypass-contact")
 grandFixture("grand-bypass-no-legal-alternate",false,"bypass-no-route")
+grandFixture("grand-square-blocked-contact",false,"square-blocked")
 print("PASS grand charge enters verified Forest, pays real 7 MP for entire advancing group, forces checked general facing and ends only that part")
 print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
 print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")
