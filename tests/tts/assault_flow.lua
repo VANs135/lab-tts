@@ -1723,7 +1723,7 @@ print("PASS mixed joined column and separate frontal attacker AD/AR/AS: two stac
 -- 12.6.5/16.2.7.2 actual joined line plus independent frontal column:
 -- allocate at most four firing points across the first hex, not one
 -- synthetic source (and not a second roll for the bottom counter).
-do
+;(function()
     local id="joined-line-and-independent-attack"
     local objects=setupMulti(id,"strong","three","join-line")
     local extra="multi-extra-reserve";local extraContact=ad.positions[extra]
@@ -1769,5 +1769,5 @@ do
     assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
     confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
     assert(LAB.assaultStatus(id).stage=="complete")
-end
+end)()
 print("PASS joined line and distinct column: two checks, per-hex four firing points, three authentic shooters in one attack, same three melee participants and real advance")
