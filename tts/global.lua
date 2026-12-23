@@ -538,6 +538,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCavalryComplete(player,spec)
         return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
     end
+    function api.presentCavalryReaction(player,spec)
+        return api.cavalryFlow.presentReactionDecision(api,api.panelRuntime,player,spec)
+    end
 
     function api.beginTitleFirePhase(spec)
         local prepared=api.title_fire_tables.recipeWithArtillery(api,api.panelRuntime,spec)
