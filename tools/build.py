@@ -292,6 +292,20 @@ def tostring_safe(value):
 
 def _callback_blocks():
     blocks = []
+
+    def previous(event):
+        return [
+            "local labPrev_%s = %s" % (event, event),
+            "if labOldWrappers[\"%s\"] ~= nil and labOldWrappers[\"%s\"] == labPrev_%s then" % (event, event, event),
+            "    labPrev_%s = labOldOriginals[\"%s\"]" % (event, event),
+            "end",
+        ]
+
+    def remember(event):
+        return [
+            "LAB._callbackWrappers[\"%s\"] = %s" % (event, event),
+            "LAB._callbackOriginals[\"%s\"] = labPrev_%s" % (event, event),
+        ]
     events = [
         ("onLoad", "saved_state"),
         ("onSave", ""),
@@ -303,8 +317,7 @@ def _callback_blocks():
     for event, args in events:
         forward = '"' + event + '"'
         call_args = ", " + forward_args.get(event, args) if args else ""
-        lines = [
-            "local labPrev_%s = %s" % (event, event),
+        lines = previous(event) + [
             "function %s(%s)" % (event, args),
         ]
         if event == "onLoad":
@@ -336,15 +349,14 @@ def _callback_blocks():
                 "    end",
                 "    return result",
             ])
-        blocks.append("\n".join(lines + ["end"]))
+        blocks.append("\n".join(lines + ["end"] + remember(event)))
     # TTS API spellings used by older saves and by the adapter's short names.
     aliases = [
         ("onObjectPickUp", "player_color, object", "onObjectPickUp"),
         ("onObjectDrop", "player_color, object", "onObjectDrop"),
     ]
     for event, args, forwarded in aliases:
-        blocks.append("\n".join([
-            "local labPrev_%s = %s" % (event, event),
+        blocks.append("\n".join(previous(event) + [
             "function %s(%s)" % (event, args),
             "    local result = nil",
             "    if LAB and LAB.onGlobalEvent then result = LAB.onGlobalEvent(\"%s\", %s) end" % (forwarded, args),
@@ -354,9 +366,8 @@ def _callback_blocks():
             "    end",
             "    return result",
             "end",
-        ]))
-    blocks.append("\n".join([
-        "local labPrev_labPanelClick = labPanelClick",
+        ] + remember(event)))
+    blocks.append("\n".join(previous("labPanelClick") + [
         "function labPanelClick(player_color, value, id)",
         "    local result = nil",
         "    if LAB and LAB.onGlobalEvent then",
@@ -368,7 +379,7 @@ def _callback_blocks():
         "    end",
         "    return result",
         "end",
-    ]))
+    ] + remember("labPanelClick")))
     return blocks
 
 
@@ -487,7 +498,12 @@ def build(title):
     ]
     for name in sorted(modules):
         tts_fields.append(name + " = " + name)
+    # A script reload must not chain our earlier wrappers back into the new LAB.
+    lines.append("local labOldWrappers = LAB and LAB._callbackWrappers or {}")
+    lines.append("local labOldOriginals = LAB and LAB._callbackOriginals or {}")
     lines.append("LAB = compose(dice, night, policy, { " + ", ".join(tts_fields) + " }, bundle)")
+    lines.append("LAB._callbackWrappers = {}")
+    lines.append("LAB._callbackOriginals = {}")
     lines.append("LAB.assembly = assembly")
     lines.append("if LAB.modules then LAB.modules.assembly = assembly end")
     lines.extend(_callback_blocks())
