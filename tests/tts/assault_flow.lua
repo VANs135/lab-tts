@@ -455,7 +455,7 @@ elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
 end
-if variant=="reaction-kill" then x.points=1;x.strength=1;x.base=1 end
+if variant=="reaction-kill" then x.points=2;x.strength=2;x.base=2 end
 if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
 if weak and more=="three" then x.printed_fire=1;z.printed_fire=1 end
@@ -476,6 +476,7 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" t
     local src="multi-advance-reaction"
     local h=LAB.coords.neighbor(firstContact,"NE",grid)
     positions[src]=h;units[src]=unit(src,"RU",h);units[src].facing="SW"
+    if variant=="reaction-kill" then units[src].printed_fire=24 end
     multiObjects[src]={position=world(h)}
 end
 local extraDir=more=="three" and "SW" or "NE"
@@ -587,7 +588,7 @@ confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=ma,role="defender",targe
 local secondEx=LAB.presentAssaultMultiExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional frozen group",map=retreatMap})
 assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==(more=="three" and 3 or 2),secondEx.reason)
 local combined=secondEx.result.exchange.results[1].resolution
-assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(variant=="reaction-kill" and 24 or variant=="momentum-kill" and 16 or (more=="three" and (weak and 6 or 48) or 32)))
+assert(#combined.shooters==(more=="three" and 3 or 2) and combined.firepower==(variant=="momentum-kill" and 16 or (more=="three" and (weak and 6 or 48) or 32)))
 confirm("Blue",secondEx)
 local secondGroup=secondEx.result.exchange.melee_groups[1]
 return multiObjects,secondGroup,onSave()
@@ -882,15 +883,15 @@ local function interruptedAdvance(variant)
     local densTable=LAB.title_fire_tables.density(LAB.table("anxxx.fire_roll_mods"),ad.ruleUnits[ux].strength)
     local den=LAB.shooting.density({strength=ad.ruleUnits[ux].strength},densTable)
     local def=LAB.shooting.fireDefense(defense,{personnel={"infantry"},formation="general",terrain="Clear",facing="flank",row_suffix="disorder"})
-    local pow=LAB.artillery.opportunityFire({attackers={{unit="multi-advance-reaction",kind="infantry",base_firepower=8}},adjacent=true})
+    local pow=LAB.artillery.opportunityFire({attackers={{unit="multi-advance-reaction",kind="infantry",base_firepower=ad.ruleUnits["multi-advance-reaction"].printed_fire}},adjacent=true})
     local chart=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
     assert(def.status=="ok" and den.status=="ok" and pow.status=="ok")
     local die
     for t=1,6 do for o=1,6 do
         local n=t*10+o;local result=LAB.fire.resolve({firepower=pow.effective_value,defense=def.defense,column_shift=pow.column_shift,dice=n,dice_shift=den.modifier,table=chart})
-        if result.effects and result.effects.losses==1 then die=n end
+        if result.effects and result.effects.losses==(variant=="reaction-kill" and ad.ruleUnits[ux].strength or 1) then die=n end
     end end
-    assert(die,"actual one-casualty opportunity cell")
+    assert(die,"actual opportunity casualty cell")
     local shot=LAB.presentOpportunityFire("Red",{shooters={{guid="multi-advance-reaction",target_facing="flank"}},
         dice=die,context_reviewed=true,evidence="fictional actual special opportunity hit",additional_dice_shift=0,decline_others=true,map=retreatMap})
     assert(shot.ok,shot.reason);confirm("Red",shot)
