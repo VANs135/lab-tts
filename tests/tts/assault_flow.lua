@@ -435,6 +435,80 @@ assert(p:undoLast().ok and ad.positions[e]==he and not ad.ruleUnits[e].assault_t
 confirm("Red",passReserve)
 assert(LAB.assaultStatus("reserve-pass").stage=="round2_multi_unit_pending")
 print("PASS actual reserve candidate, front path half MP, failed die no disorder, successful physical commit and guarded multi-unit round")
+-- Two separate frontal attacking counters vs one defender, a real
+-- reserve joins in an empty adjacent hex and all three participate.
+local targetHex="020.020"
+local firstContact=LAB.coords.neighbor(targetHex,"NW",grid)
+local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
+local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
+local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
+local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
+local x=unit(ux,"FR",firstOrigin);x.facing="SE"
+local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
+local z=unit(uz,"FR",reserveOrigin);z.facing="E"
+local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
+ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin},
+    ruleUnits={[ux]=x,[uy]=y,[uz]=z},moveContext=context,validateObjects=false,
+    runtime={getObject=function(guid)return multiObjects[guid]end,place=function(guid,w)multiObjects[guid].position=w;return true end}})
+p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
+    show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+local ma="actual-multi-round"
+confirm("Blue",LAB.presentAssaultDeclaration("Blue",{id=ma,attacker=ux,defender=uy,context_reviewed=true,evidence="fictional real frontal group"}))
+assert(ad:declareMove("Blue",{id="multi-approach",guid=ux,side="FR",to=firstContact}).ok)
+multiObjects[ux].position=world(firstContact)
+assert(ad:onDrop("Blue",ux,world(firstContact)).ok)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(ma,"approach",66)))
+local firstCheck=request(ma,"resistance",66);firstCheck.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",firstCheck))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=ma,role="attacker",fire=true,dice=11}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=ma,role="defender",fire=true,dice=11}))
+local firstEx=LAB.presentAssaultFireExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional first fire",additional_dice_shift=0,map=retreatMap})
+confirm("Blue",firstEx)
+local firstGroup=firstEx.result.exchange.melee_groups[1]
+local firstBlank
+for t=1,6 do for o=1,6 do
+    local dice=t*10+o
+    local result=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},firstGroup,{dice=dice,dice_modifier=LAB.assaultStatus(ma).melee_modifier,defense_shifts=0})
+    if result.code=="blank" then firstBlank=dice end
+end end
+assert(firstBlank)
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=ma,dice=firstBlank,context_reviewed=true,evidence="fictional first blank",commander_dice_modifier=0}))
+confirm("Blue",LAB.presentAssaultResult("Blue",{id=ma,context_reviewed=true,evidence="fictional first blank result"}))
+confirm("Blue",LAB.presentAssaultReserveCommit("Blue",{id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
+    charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap}))
+assert(ad.positions[uz]==reserveContact)
+confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
+local ms=LAB.assaultStatus(ma)
+assert(ms.ok and ms.round==2 and ms.multi_unit and ms.stage=="resistance",ms.reason)
+local ordinaryCheck=request(ma,"resistance",66);ordinaryCheck.round=2
+assert(not LAB.presentAssaultCheck("Red",ordinaryCheck).ok)
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=ma,step="resistance",context_reviewed=true,evidence="fictional independent stack checks",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=ma,step="approach",context_reviewed=true,evidence="fictional two independent attacker checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=ma,role="attacker",target_guid=uy,dice=11,context_reviewed=true,evidence="fictional combined fire"}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=ma,role="defender",target_guid=ux,dice=11,context_reviewed=true,evidence="fictional selected target"}))
+local secondEx=LAB.presentAssaultMultiExchange("Blue",{id=ma,context_reviewed=true,evidence="fictional frozen group",map=retreatMap})
+assert(secondEx.ok and #secondEx.result.exchange.melee_groups[1].attacker==2,secondEx.reason)
+local combined=secondEx.result.exchange.results[1].resolution
+assert(#combined.shooters==2 and combined.firepower==32)
+confirm("Blue",secondEx)
+local secondGroup=secondEx.result.exchange.melee_groups[1]
+local secondBlank
+for t=1,6 do for o=1,6 do
+    local dice=t*10+o
+    local result=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},secondGroup,{dice=dice,dice_modifier=LAB.assaultStatus(ma).melee_modifier,defense_shifts=0})
+    if result.code=="blank" then secondBlank=dice end
+end end
+assert(secondBlank)
+local secondMelee=LAB.presentAssaultMultiMelee("Blue",{id=ma,dice=secondBlank,context_reviewed=true,evidence="fictional combined odds",commander_dice_modifier=0})
+assert(secondMelee.ok and secondMelee.result.code=="blank" and not secondMelee.result.table_result.trace.fire_fight,secondMelee.reason)
+confirm("Blue",secondMelee)
+confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=ma,context_reviewed=true,evidence="fictional blank result"}))
+assert(LAB.assaultStatus(ma).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=ma}))
+assert(LAB.assaultStatus(ma).stage=="complete" and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uy].assault_target)
+print("PASS actual attacker reserve and full second round two frontal attackers vs one defender, combined 32 fire, odds not fire-fight, blank cleanup")
 -- If all attackers fail approach, the defender still rolls, but a failing
 -- defender is not disordered by that check (16.1.1).
 ad,p=install()
