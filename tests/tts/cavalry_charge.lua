@@ -769,11 +769,13 @@ local function grandFixture(id,slope)
     cmd.current_chit=nil;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.current_chit=mu.chit.id
     req.participants={x,"unknown-rider"};assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);req.participants={x,y}
     req.direction="W";assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);req.direction=dir
+    cmd.units_moved[x]=true;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.units_moved[x]=nil
     local d=LAB.presentGrandCavalryCharge("Blue",req)
     assert(d.ok and d.result.zone_mp==12 and d.result.leader.morale_check_modifier==14 and d.result.leader.cavalry_melee_modifier==0,d.reason)
     assert(#d.result.potential_targets==1 and d.result.potential_targets[1].target==e)
     assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.ruleUnits[x].charge_active and ad.ruleUnits[y].charge_active and not ad.ruleUnits[e].charge_targeted)
+    assert(not ad:declareMove("Blue",{id="grand-not-normal",guid=x,side="FR"}).ok)
     assert(LAB.presentGrandCavalryCharge("Blue",req).duplicate)
     local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional exact fixed direction verified step",map=ground}
     assert(not LAB.presentGrandCavalryChargeStep("Red",tick).ok)
@@ -793,6 +795,18 @@ local function grandFixture(id,slope)
     if slope then return end
     for i=2,12 do
         tick.sequence=i
+        if i==2 then
+            tick.map={terrain=ground.terrain,crossing=ground.crossing,exists=function(h)return h~=lane(startA,2)end}
+            assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[x]==lane(startA,1))
+            tick.map=ground
+        elseif i==8 then
+            tick.map={terrain=ground.terrain,crossing=function(from,to)
+                if from==lane(startB,7) and to==enemyHex then return {known=false} end
+                return ground.crossing(from,to)
+            end}
+            assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted and ad.positions[y]==lane(startB,7))
+            tick.map=ground
+        end
         local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
         assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
         assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
