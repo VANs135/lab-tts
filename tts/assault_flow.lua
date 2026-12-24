@@ -610,6 +610,18 @@ function M.status(api,panel,id)
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
     local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(panel,id)
     if terminal then return terminal end
+    local reserveProposal,reserveId,reserveError=pendingReserveReaction(panel,id)
+    if reserveError then return reserveError end
+    if reserveProposal then
+        local decided=panel.ruleReceipts[reserveProposal.result.opportunity.reaction_proposals[1].."-decided"]
+        if decided and decided.decision~="decline" then
+            local board=positionSnapshot(panel)
+            if decided.kind~="cavalry_reaction_decision" or decided.guid~=reserveProposal.result.rider_guid or not board
+                or not equal(board,decided.postExpected) then return fail("successful reserve opportunity contact changed") end
+            return {ok=true,assault_id=id,round=1,stage="reserve_reaction_contact_pending",
+                reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="contact_pending",battle_id=reserveProposal.result.opportunity.reaction_proposals[1].."-decided"}}
+        end
+    end
     local d,a,b,err=declaration(panel,id,api)
     if not d then return err end
     local round=phaseRound(panel,id)
