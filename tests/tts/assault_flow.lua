@@ -519,7 +519,12 @@ if (variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ds") then x
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 local defenderFireZero=variant=="groups-defzero"
-if defenderFireZero then y.points=1;y.strength=1;y.base=1;y.morale=11;variant="groups" end
+local partialDefender=variant=="groups-defzero-first" and "first" or variant=="groups-defzero-second" and "second"
+if defenderFireZero or partialDefender then
+    if defenderFireZero or partialDefender=="first" then y.points=1;y.strength=1;y.base=1;y.morale=11 end
+    if partialDefender=="second" then y.facing={edges={"NW","NE"},front={"NW","NE"},flank={"W","E"},rear={"SW","SE"}} end
+    variant="groups"
+end
 if variant=="groups-firezero" then
     x.points=1;x.strength=1;x.base=1;x.morale=11
     z.points=1;z.strength=1;z.base=1;z.morale=11
@@ -554,7 +559,8 @@ elseif variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or
     z.facing=variant=="groups-rear" and {edge="E",front={"NE","E","SE"}} or {edge="NE",front={"NW","NE","E"}}
     local origin=LAB.coords.neighbor(groupContact,(variant=="groups" or variant=="groups-terrain") and "NW" or "W",grid)
     positions[groupDef]=origin;units[groupDef]=unit(groupDef,"RU",origin);units[groupDef].facing="SE"
-    if defenderFireZero then local u=units[groupDef];u.points=1;u.strength=1;u.base=1;u.morale=11 end
+    if defenderFireZero or partialDefender=="second" then local u=units[groupDef];u.points=1;u.strength=1;u.base=1;u.morale=11 end
+    if partialDefender=="first" then units[groupDef].facing={edge="SW",front={"SE","SW","W"},flank={"E","NW"},rear={"NE"}} end
     if variant=="groups-flank" then
         units[groupDef].formation="line";units[groupDef].facing={edges={"NE","E"},front={"NE","E"},flank={"NW","SE"},rear={"W","SW"}}
     elseif variant=="groups-rear" then
@@ -2161,4 +2167,79 @@ local function run()
     print("PASS grouped second-round actual defender fire vacancy, two mandatory entries and separate momentum, no fake melee")
 end
 run()
+end
+
+-- Mixed fire vacancy: one defender actually eliminated, the other group
+-- still fights its genuine blank melee. The surviving infantry's actual
+-- front geometry must be respected; the vacant group is not a fake DS.
+do
+local function run(lost)
+    local id="actual-partial-defender-fire-vacancy-"..lost
+    local objects=setupMulti(id,false,nil,"groups-defzero-"..lost)
+    local w="multi-defender-reserve";local secondTarget=ad.positions[w]
+    confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
+        groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
+    confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional checks",
+        rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3},[w]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+    confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional checks",
+        rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+    local defenses=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense"))
+    local function one(formation)
+        local d=defenses.rows["infantry|"..formation].cells["Clear|front"].defense
+        for a=1,6 do for b=1,6 do
+            local v=a*10+b
+            local cell=LAB.fire.resolve({firepower=16,defense=d,dice=v,table=combat})
+            if cell.effects and cell.effects.losses==1 then return v end
+        end end
+        error("missing actual fire cell")
+    end
+    confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional actual shots",
+        rolls={first={fire=true,target_guid=uy,dice=lost=="first" and one("line") or 11},second={fire=true,target_guid=w,dice=lost=="second" and one("column") or 11}}}))
+    confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional simultaneous defense",
+        rolls={first={fire=true,target_guid=ux,dice=11},second={fire=true,target_guid=uz,dice=11}}}))
+    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional real ledger",map=retreatMap})
+    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    local gone=lost=="first" and uy or w;local live=lost=="first" and w or uy
+    local mover=lost=="first" and ux or uz;local target=lost=="first" and targetHex or secondTarget
+    local active=lost=="first" and "second" or "first"
+    assert(ad.ruleUnits[gone].strength==0 and ad.ruleUnits[live].strength>0 and ad.ruleUnits[mover].strength>0)
+    local status=LAB.assaultStatus(id);assert(status.ok and status.stage=="fire_elimination_removal" and status.guid==gone,status.reason)
+    assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+    objects[gone].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",gone))
+    assert(LAB.assaultStatus(id).stage=="melee")
+    local req={id=id,round=2,group_id=lost,sequence=0,to=target,context_reviewed=true,evidence="fictional actual vacancy",
+        zones={},charge_zone_clear=true,map=retreatMap}
+    assert(not LAB.presentAssaultAdvance("Blue",req).ok)
+    local group
+    for _,g in ipairs(ex.result.exchange.melee_groups) do if g.id==active then group=g end end
+    local die
+    for a=1,6 do for b=1,6 do
+        local d=a*10+b
+        local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=d,dice_modifier=ex.result.exchange.group_modifiers[active],defense_shifts=0})
+        if cell.code=="blank" then die=d end
+    end end
+    assert(die,"surviving group blank missing")
+    local rolls={[active]={dice=die,commander_dice_modifier=0},[lost]={dice=die,commander_dice_modifier=0}}
+    local mr={id=id,context_reviewed=true,evidence="fictional remaining real melee",rolls=rolls}
+    assert(not LAB.presentAssaultMultiMelee("Blue",mr).ok);rolls[lost]=nil
+    local melee=LAB.presentAssaultMultiMelee("Blue",mr)
+    assert(melee.ok and #melee.result.outcomes==1 and melee.result.all_blank,melee.reason);confirm("Blue",melee)
+    confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=id,context_reviewed=true,evidence="fictional true blank"}))
+    status=LAB.assaultStatus(id);assert(status.ok and status.stage=="post_advance" and status.current_group==lost,status.reason)
+    assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+    local mp=ad.ruleUnits[mover].remaining_mp;local initial=LAB.presentAssaultAdvance("Blue",req)
+    assert(initial.ok,initial.reason);confirm("Blue",initial)
+    assert(ad.positions[mover]==target and ad.ruleUnits[mover].state=="good" and ad.ruleUnits[mover].remaining_mp==mp)
+    if LAB.assaultStatus(id).stage=="post_advance" then
+        req.sequence=1;req.to=nil;req.momentum_die=4
+        confirm("Blue",LAB.presentAssaultAdvance("Blue",req))
+    end
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
+    local done=LAB.presentAssaultCleanup("Blue",{id=id});confirm("Blue",done)
+    assert(LAB.assaultStatus(id).stage=="complete" and ad.ruleUnits[gone].removed and not ad.ruleUnits[live].assault_target
+        and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
+    print("PASS partial grouped defender fire vacancy "..lost..", actual remaining blank and real advance")
+end
+run("first");run("second")
 end
