@@ -748,6 +748,39 @@ assert(type(infDue) == "table" and infDue.ok == true and infDue.cost == 4,
     "步兵收缩到中央 = (地形 1 + 1) × 2 = 4MP，实际 " .. tostring(infDue and (infDue.reason or infDue.cost)))
 print("PASS 12.3.1 contraction pays the longest chain, not the per-cell sum")
 
+do
+-- 12.8.2 / 12.8.2.1：道路纵队的延展标记每格最多 4 点步兵/骑兵，标记随算子一起走。
+local roadA = "010.010"
+local roadB = coords.neighbor(roadA, "E", G)
+local roadC = coords.neighbor(roadB, "E", G)
+local roadD = coords.neighbor(roadC, "E", G)
+local function newMarchAdapter(points)
+    local inst = adapterModule.new({ coords = coords, grid = G, anchors = anchors, runtime = regRuntime,
+        ruleUnits = { [regGuid] = { id = "road-col", arm = "cavalry", side = "FR",
+            formation = "march_column", points = points, hex = roadA, cells = { roadA, roadB },
+            facing = { edges = { "E" } }, state = "good" } } })
+    inst.spans = { [regGuid] = { a = roadA, b = roadB, side = "E", cells = { roadA, roadB } } }
+    inst.extensions = { [regGuid] = { guids = { "mk-road-1" }, hexes = { roadC } } }
+    return inst
+end
+local march = newMarchAdapter(9)
+local grew = march:extendCells(regGuid, { roadC })
+assert(grew.ok == true and grew.max_cells == 3, "9 点骑兵道路纵队至多 3 格：" .. tostring(grew.reason))
+assert(#march.ruleUnits[regGuid].cells == 3, "第三格接上以后并进该单位的 cells")
+local tooFar = march:extendCells(regGuid, { roadD })
+assert(tooFar.ok == false and tooFar.reason == "extension_exceeds_cell_limit",
+    "超过 ceil(兵力/4) 的延展整次退回：" .. tostring(tooFar.reason))
+local follow = newMarchAdapter(9)
+local moved = follow:_followRoadColumnMarkers(regGuid, roadA, roadB)
+assert(type(moved) == "table" and #moved == 1, "道路纵队走一格，标记也走一格")
+assert(follow.extensions[regGuid].hexes[1] == coords.neighbor(roadC, "E", G),
+    "标记落到算子刚空出的格，实际 " .. tostring(follow.extensions[regGuid].hexes[1]))
+-- 横队的延展标记不跟着走（那是阵型宽度，玩家自己摆）
+follow.ruleUnits[regGuid].formation = "line"
+assert(follow:_followRoadColumnMarkers(regGuid, roadA, roadB) == nil, "横队标记不随移动")
+print("PASS 12.8.2 road column extension and marker follow")
+end
+
 
 -- Canonical unit state across movement and the actual panel writeback, not
 -- parallel mirrored properties. Test with the same rule adapter above.

@@ -523,7 +523,8 @@ function M:extendCells(guid, hexes)
         return fail("unit_missing")
     end
     -- 姿态可能还没解析出来（扫盘阶段），这时按横队接；明确不是横队才拒。
-    if unit.formation ~= nil and unit.formation ~= "line" then
+    -- 道路纵队的延展标记是另一套（12.8.2：每格 4 点兵力，尾格可不足 4），也在这里接。
+    if unit.formation ~= nil and unit.formation ~= "line" and unit.formation ~= "march_column" then
         return fail("extension_requires_line")
     end
     local coords, g = self.coords, self.grid
@@ -533,7 +534,16 @@ function M:extendCells(guid, hexes)
     end
     local arm = unit.arm or unit.kind
     local maxCells
-    if arm == "infantry" then
+    if unit.formation == "march_column" then
+        -- 12.8.2：道路纵队每格最多 4 点步兵/骑兵，或 1 点炮兵；尾格可以不足。
+        local points = tonumber(unit.points)
+        if not points or points <= 0 then return fail("march_column_points_missing") end
+        if arm == "artillery" then
+            maxCells = math.max(1, math.ceil(points))
+        else
+            maxCells = math.max(1, math.ceil(points / 4))
+        end
+    elseif arm == "infantry" then
         maxCells = 2
     elseif arm == "cavalry" then
         local points = tonumber(unit.points)
@@ -575,6 +585,43 @@ function M:extendCells(guid, hexes)
     unit.deployed_hexes = #cells
     return { ok = true, guid = guid, cells = cells, unassigned = pending,
         max_cells = maxCells, rule = "12.3 / 12.6.1 / 12.6.2" }
+end
+
+-- 12.8.2.1：道路纵队的延展标记随单位算子一起走，落到算子刚空出的格；
+-- 收缩时相反（标记收回来要付全额移动消耗，那条在变阵账里处理）。
+-- 只在道路纵队上做：横队的延展标记代表阵型宽度，玩家自己摆，不跟着走。
+function M:_followRoadColumnMarkers(guid, from, to)
+    local slot = self.extensions and self.extensions[guid] or nil
+    if type(slot) ~= "table" or type(slot.hexes) ~= "table" or #slot.hexes == 0 then
+        return nil
+    end
+    local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+    if type(unit) ~= "table" or unit.formation ~= "march_column" then
+        return nil
+    end
+    local coords, g = self.coords, self.grid
+    if not coords or not g or type(from) ~= "string" or type(to) ~= "string" then
+        return nil
+    end
+    local dir = nil
+    for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+        local ok, nb = pcall(coords.neighbor, from, side, g)
+        if ok and nb == to then dir = side; break end
+    end
+    if not dir then return nil end
+    local moved = {}
+    for i, hex in ipairs(slot.hexes) do
+        local ok, nextHex = pcall(coords.neighbor, hex, dir, g)
+        if ok and type(nextHex) == "string" then
+            slot.hexes[i] = nextHex
+            local marker = slot.guids and slot.guids[i] or nil
+            if marker then
+                self:_placeObject(marker, nextHex)
+            end
+            moved[#moved + 1] = { guid = marker, from = hex, to = nextHex }
+        end
+    end
+    return moved
 end
 
 -- 跨格阵型读回：该算子压在一条格边上时返回 { a, b, side, cells }，单格单位返回 nil。
@@ -1661,6 +1708,8 @@ function M:_step(guid, from, to, target)
         end
         if receipt and receipt.ok and self.consumeRuleReaction then self.consumeRuleReaction(receipt.ids) end
     end
+    -- 12.8.2.1：道路纵队的延展标记跟着算子走，先搬标记再重挂，否则重挂还按旧格算。
+    self:_followRoadColumnMarkers(guid, from, to)
     for _, g in ipairs(action and self:_actionGuids(action) or {}) do
         local gFrom = self.positions[g]
         if gFrom == from or gFrom == nil then
