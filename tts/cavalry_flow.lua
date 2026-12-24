@@ -1812,7 +1812,7 @@ function M.grandChargeStatus(api,panel,id)
     local now=board(panel)
     local snap=copy(latest.postExpected or latest.expected)
     local removed=false
-    local source=(bounceRout and bounceRout.result.eliminated_guid and bounceRout) or (pursuit and pursuit.result.eliminated_guid and pursuit) or outcome or (fired and fired.result.eliminated_guid and fired)
+    local source=(bounceRout and bounceRout.result.eliminated_guid and bounceRout) or (pursuit and pursuit.result.eliminated_guid and pursuit) or outcome or (fired and fired.result.eliminated_guid and fired) or (pendingSquare and pendingSquare.result.eliminated_guid and pendingSquare)
     local loser=source and source.result.eliminated_guid
     if loser then
         local st=panel:unitState(loser)
@@ -1829,12 +1829,12 @@ function M.grandChargeStatus(api,panel,id)
     if not now or not equal(now,snap) then return fail("grand charge board changed; real reaction resolver required") end
     local stage
     if finish then stage="complete"
+    elseif regroup then stage="grand_finish_pending"
     elseif pendingSquare then
-        stage=pendingSquare.result.eliminated_guid and "grand_square_removal_pending"
+        stage=pendingSquare.result.eliminated_guid and (removed and "grand_regroup_pending" or "grand_square_removal_pending")
             or pendingSquare.result.morale_required and (not squareMorale and "grand_square_morale_pending"
                 or not squareMorale.result.passed and "grand_square_disorder_pending" or "grand_movement")
             or "grand_movement"
-    elseif regroup then stage="grand_finish_pending"
     elseif bounceRout then stage=bounceRout.result.eliminated_guid and not removed and "grand_bounce_removal_pending" or "grand_regroup_pending"
     elseif bounceMorale then stage=bounceMorale.result.passed and "grand_regroup_pending" or "grand_bounce_rout_pending"
     elseif outcome and outcome.result.bounce then
@@ -1941,7 +1941,13 @@ function M.presentGrandChargeSquareReaction(api,panel,player,spec)
         result.morale_required=allocated.morale.required==true and remaining>0
         result.eliminated_guid=remaining==0 and spec.rider or nil
         patches={{guid=spec.rider,strength=remaining},{guid=spec.target,first_fire_used=true}}
-        if remaining==0 then patches[1].charge_active=false;patches[1].charge_contact=false end
+        if remaining==0 then
+            patches[1].charge_active=false;patches[1].charge_contact=false
+            -- The first square shot eliminated the sole still-moving rider.
+            -- No entry or melee is possible; require its actual removal.
+            result.progress.active[spec.rider]=nil
+            result.progress.stopped[spec.rider]="square_opportunity_eliminated"
+        end
     elseif spec.dice~=nil then return fail("grand square owner decline must not roll") end
     local receipt={kind="grand_square_window",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=key0,step="grand_square_window",side=target.side,
