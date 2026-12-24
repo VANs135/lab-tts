@@ -453,17 +453,41 @@ return function(dice, night, policy, tts, bundle)
         end
         local listed = runtime.listObjects()
         local positions, outside = {}, {}
-        local scanned = 0
-        for _, obj in pairs(listed or {}) do
-            local guid = type(obj) == "table" and (obj.guid or obj.getGUID) or obj
-            if type(guid) == "function" then
-                guid = obj:getGUID()
+        local scanned, unbound = 0, 0
+        -- 有 rosterState 时只认它登记过的 guid（棋子）；否则按"全部有坐标对象"处理，
+        -- 由调用方自行判断结果是否可信。已装配的 adapter 自带的 rosterState 也算数。
+        local boundState = adapterOpts.rosterState or ad.rosterState
+        local byGuid = boundState and boundState.byGuid or nil
+
+        -- TTS 的物件是 userdata，取 GUID 只能走方法；写死 type(obj)=="table" 会一个都取不到。
+        local function guidOf(obj)
+            if type(obj) == "string" then
+                return obj
             end
-            if type(guid) == "string" and guid ~= "" then
-                local point = type(runtime.position) == "function" and runtime.position(guid) or nil
-                if point then
-                    scanned = scanned + 1
-                    local world = point3(point)
+            if obj == nil then
+                return nil
+            end
+            local okField, field = pcall(function() return obj.guid end)
+            if okField and type(field) == "string" and field ~= "" then
+                return field
+            end
+            local okMeth, meth = pcall(function() return obj:getGUID() end)
+            if okMeth and type(meth) == "string" and meth ~= "" then
+                return meth
+            end
+            return nil
+        end
+
+        for _, obj in pairs(listed or {}) do
+            local guid = guidOf(obj)
+            if guid then
+                scanned = scanned + 1
+                if byGuid and not byGuid[guid] then
+                    -- 地图 tile、桌面、骰子、盒子里没绑定的物件：不算棋子，只计数
+                    unbound = unbound + 1
+                else
+                    local point = type(runtime.position) == "function" and runtime.position(guid) or nil
+                    local world = point and point3(point) or nil
                     local located = world and ad:_hexFromWorld(world) or nil
                     if located and located.ok then
                         positions[guid] = located.hex
@@ -474,11 +498,16 @@ return function(dice, night, policy, tts, bundle)
             end
         end
         local onBoard = 0
+        -- positions 表示"盘面此刻在哪"，重复扫盘必须重建，否则旧的落格会累积成脏数据。
+        if opts.merge ~= true then
+            ad.positions = {}
+        end
         for guid, hex in pairs(positions) do
             ad.positions[guid] = hex
             onBoard = onBoard + 1
         end
-        ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside }
+        ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside,
+            unbound = unbound, rosterBound = byGuid ~= nil }
         return ad.bootScan
     end
 

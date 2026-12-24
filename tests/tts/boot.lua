@@ -34,20 +34,32 @@ local runtime = {
 }
 
 local ad = LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false,
-    rosterState = { byGuid = { g1 = "inst1" }, instances = { inst1 = { id = "inst1", unitId = "u1" } },
-        units = { u1 = { id = "u1", side = "FR" } } },
+    rosterState = { byGuid = { g1 = "inst1", g2 = "inst2", g3 = "inst3" },
+        instances = { inst1 = { id = "inst1", unitId = "u1" }, inst2 = { id = "inst2", unitId = "u2" },
+            inst3 = { id = "inst3", unitId = "u3" } },
+        units = { u1 = { id = "u1", side = "FR" }, u2 = { id = "u2", side = "RU" },
+            u3 = { id = "u3", side = "FR" } } },
     runtime = runtime })
 local scan = LAB.bootBoard()
 
 yes(scan.ok, "扫盘应成功")
 eq(scan.scanned, 4, "应扫到 4 枚有坐标的对象")
-eq(scan.onBoard, 3, "应落下 3 枚到格")
-eq(scan.outside, 1, "桌外对象应只记录在 outside")
+eq(scan.rosterBound, true, "有 rosterState 时应按棋子白名单过滤")
+eq(scan.onBoard, 3, "应落下 3 枚已绑定的棋子到格")
+eq(scan.unbound, 1, "未绑定对象（g4）只计数")
+eq(scan.outside, 0, "未绑定对象不再进 outside")
 eq(ad.positions.g1, onBoard[1], "g1 落格")
 eq(ad.positions.g2, onBoard[2], "g2 落格")
 eq(ad.positions.g3, onBoard[3], "g3 落格")
-eq(ad.positions.g4, nil, "桌外对象不得落格")
+eq(ad.positions.g4, nil, "未绑定对象不得落格")
 eq(ad.rosterState.byGuid.g1, "inst1", "rosterState 应原样挂上")
+
+-- 没有 rosterState 时退化为"全部有坐标对象"，桌外进 outside
+local loose = LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false, runtime = runtime })
+local looseScan = LAB.bootBoard()
+eq(looseScan.rosterBound, false, "无 rosterState 时应标记未经白名单过滤")
+eq(looseScan.onBoard, 3, "无白名单时 3 枚在盘对象落格")
+eq(looseScan.outside, 1, "桌外对象应进 outside")
 
 -- 宿主没有扫盘能力时必须明确失败，不能假装装配成功
 local blind = LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false,
@@ -56,4 +68,14 @@ local res = LAB.bootBoard()
 eq(res.ok, false, "无法列盘面时应返回失败")
 eq(res.reason, "board listing unavailable", "失败原因应说明扫盘不可用")
 
-print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、无扫盘能力明确失败")
+-- 重复扫盘必须重建 positions，不能累积旧落格
+local rescanAd = LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false, runtime = runtime })
+objects.g5 = { guid = "g5", position = worldOf("034.062") }
+list[#list + 1] = objects.g5
+local again = LAB.bootBoard()
+eq(again.onBoard, 4, "第二次扫盘应把新对象算进来")
+local count = 0
+for _ in pairs(rescanAd.positions) do count = count + 1 end
+eq(count, again.onBoard, "positions 条数应等于本次扫到的格数，不得累积旧值")
+
+print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力明确失败")
