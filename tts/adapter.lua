@@ -570,6 +570,11 @@ function M:_placeObject(guid, hex)
     end
 end
 
+-- 被动标记要摆到单位所在格的格心，这里对外给出该格的 world 坐标。
+function M:worldOfHex(hex)
+    return self:_worldOfHex(hex)
+end
+
 -- Removal preserves the physical counter and binding. The user moves it
 -- off the calibrated board; only that observed location permits removal.
 function M:checkElimination(guid,opts)

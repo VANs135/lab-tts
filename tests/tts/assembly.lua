@@ -663,4 +663,40 @@ do
     assertTruthy(rendered.xml:find('color="#F0E6D0"', 1, true), "default text color preserved")
 end
 
+-- 13. 士气状态掉档（good → disorder）自动生成混乱标记；缺资产时只跳过盘面贴片。
+do
+    local rt = newRuntime()
+    rt.markerAssets = { disorder = "g-bag-disorder" }
+    local a = assembly.new(baseOpts(rt))
+    local action = session.newAction({
+        id = "tst-auto-marker", step = "combat", side = "FR",
+        options = { { id = "apply", label = "结算" } },
+        effects = { units = { { guid = "g-fr-inf", state = "disorder" } } },
+    })
+    a:present(action)
+    local res = a:onButtonClick("Blue", "tst-auto-marker|option:apply", "labBtn1")
+    assertTruthy(res.writeback and res.writeback.ok, "auto marker writeback ok")
+    assertEq(#rt.calls.adds, 1, "disorder marker spawned once")
+    assertEq(rt.calls.adds[1].asset, "disorder", "marker carries pack asset")
+    assertEq(rt.calls.adds[1].target, "g-fr-inf", "marker bound to the unit")
+    assertEq(a:unitState("g-fr-inf").state, "disorder", "unit state written")
+    assertEq(a:markerState("disorder|g-fr-inf").present, true, "marker recorded as present")
+end
+
+-- 14. 没有注册标记资产时，状态照样写回，只是不生成盘面贴片。
+do
+    local rt = newRuntime()
+    local a = assembly.new(baseOpts(rt))
+    local action = session.newAction({
+        id = "tst-auto-marker-gap", step = "combat", side = "FR",
+        options = { { id = "apply", label = "结算" } },
+        effects = { units = { { guid = "g-fr-inf", state = "pgd" } } },
+    })
+    a:present(action)
+    local res = a:onButtonClick("Blue", "tst-auto-marker-gap|option:apply", "labBtn1")
+    assertTruthy(res.writeback and res.writeback.ok, "state writeback ok without assets")
+    assertEq(#rt.calls.adds, 0, "no marker op without registered asset")
+    assertEq(a:unitState("g-fr-inf").state, "pgd", "state still written")
+end
+
 print("PASS: Issue #30 TTS panel assembly -- real UI.setXml/show, side colors and authorization, unit/marker/ammo writeback, failure retry, save/load, undo with preserved roll")

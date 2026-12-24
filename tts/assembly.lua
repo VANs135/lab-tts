@@ -483,7 +483,83 @@ local function defaultRuntime(opts)
         return { ok = true }
     end
 
+    -- 被动产生的单位状态标记（disorder / pgd）在图包里是无限袋里的贴片：
+    -- 取一枚出来摆到该单位所在的格，状态消掉时再收回去。玩家自己拖的标记
+    -- 不走这条路（record 里没有 asset）。
+    function runtime.spawnMarker(asset, position, rotation)
+        local bagGuid = runtime.markerAssets and runtime.markerAssets[asset]
+        if not bagGuid then
+            return fail("marker asset not registered: " .. tostring(asset))
+        end
+        local bag = runtime.getObject(bagGuid)
+        if not bag then
+            return fail("marker asset object not found: " .. tostring(bagGuid))
+        end
+        local take = methodOf(bag, "takeObject")
+        if not take then
+            return fail("marker asset cannot be taken: " .. tostring(bagGuid))
+        end
+        -- Infinite 袋的 takeObject 在无 callback 时直接返回物件；position 参数
+        -- 不生效（物件会落回袋口），所以取到之后再 setPosition 摆到目标格。
+        local ok, obj = pcall(take, { position = position, rotation = rotation })
+        if not ok or obj == nil then
+            return fail("marker take failed: " .. tostring(ok and "nil" or obj))
+        end
+        local guid = nil
+        local okG, g = pcall(function() return obj.guid end)
+        if okG then guid = g end
+        if not guid then
+            return fail("spawned marker has no guid")
+        end
+        local setPosition = methodOf(obj, "setPosition")
+        if setPosition and position then
+            pcall(setPosition, position)
+        end
+        local setRotation = methodOf(obj, "setRotation")
+        if setRotation and rotation then
+            pcall(setRotation, rotation)
+        end
+        return { ok = true, guid = guid }
+    end
+
+    function runtime.releaseMarker(guid)
+        local obj = guid and runtime.getObject(guid) or nil
+        if not obj then
+            return { ok = true, alreadyAbsent = true }
+        end
+        local destroy = methodOf(obj, "destroy")
+        if not destroy then
+            return fail("marker object cannot be released: " .. tostring(guid))
+        end
+        local ok, err = pcall(destroy)
+        if not ok then
+            return fail("marker release failed: " .. tostring(err))
+        end
+        return { ok = true }
+    end
+
     function runtime.addMarker(record)
+        if record and record.asset then
+            local existing = record.guid and runtime.getObject(record.guid) or nil
+            if existing then
+                -- 同一枚贴片被状态复活时（例如上一轮撤掉后又掉档），要把物件挪回
+                -- 目标格，不能只在逻辑里标 present。
+                local setPosition = methodOf(existing, "setPosition")
+                if setPosition and record.position then
+                    pcall(setPosition, record.position)
+                end
+                local setRotation = methodOf(existing, "setRotation")
+                if setRotation and record.rotation then
+                    pcall(setRotation, record.rotation)
+                end
+                return { ok = true, guid = record.guid, reused = true }
+            end
+            local spawned = runtime.spawnMarker(record.asset, record.position, record.rotation)
+            if not spawned.ok then
+                return spawned
+            end
+            return { ok = true, guid = spawned.guid, spawned = true }
+        end
         local guid = record and record.guid
         local obj = guid and runtime.getObject(guid) or nil
         if not obj then
@@ -497,19 +573,24 @@ local function defaultRuntime(opts)
 
     function runtime.removeMarker(record)
         local guid = record and record.guid
+        if record and record.asset then
+            return runtime.releaseMarker(guid)
+        end
         local obj = guid and runtime.getObject(guid) or nil
         if not obj then
             return { ok = true, alreadyAbsent = true }
         end
-        if record and record.destroy == true and type(obj.destroy) == "function" then
-            local ok, err = pcall(obj.destroy, obj)
+        local destroy = methodOf(obj, "destroy")
+        if record and record.destroy == true and destroy then
+            local ok, err = pcall(destroy)
             if not ok then
                 return fail("marker destroy failed: " .. tostring(err))
             end
             return { ok = true }
         end
-        if type(obj.setVar) == "function" then
-            pcall(obj.setVar, obj, "lab_present", false)
+        local setVar = methodOf(obj, "setVar")
+        if setVar then
+            pcall(setVar, "lab_present", false)
             return { ok = true }
         end
         return fail("marker object cannot be removed: " .. tostring(guid))
@@ -665,6 +746,10 @@ function M.new(opts)
     self.panel = opts.panel
     assert(type(self.panel) == "table", "panel module required")
     self.runtime = opts.runtime or defaultRuntime(opts)
+    -- 被动状态标记用的图包资产（无限袋 guid）来自扫盘；注入 runtime 时也要带上。
+    if self.runtime and self.runtime.markerAssets == nil and opts.markerAssets ~= nil then
+        self.runtime.markerAssets = opts.markerAssets
+    end
     self.adapter = opts.adapterInstance or opts.adapter
     self.roster = opts.roster or opts.rosterModule
     self.rosterState = opts.rosterState or opts.state
@@ -1257,6 +1342,9 @@ function M:_buildPlan(entry)
 
     local spendApplied = false
     local units = recordList(effects.units or effects.objects, "guid")
+    -- 士气状态掉档（good → disorder / pgd）是被动产生的，玩家不该自己去标记
+    -- 堆里找贴片；这里按状态变化自动补一条混乱标记，状态恢复时由 remove 回收。
+    local autoStateMarkers = {}
     for _, patch in ipairs(units) do
         if type(patch) == "table" then
             local guid = self:_resolveGuid(patch)
@@ -1297,6 +1385,17 @@ function M:_buildPlan(entry)
                 spendApplied = true
             end
             local changes = diffFields(before, after)
+            local stateBefore = type(before.state) == "string" and before.state or "good"
+            local stateAfter = type(after.state) == "string" and after.state or "good"
+            if stateAfter ~= stateBefore and (stateAfter == "disorder" or stateAfter == "pgd") then
+                autoStateMarkers[#autoStateMarkers + 1] = {
+                    id = "disorder",
+                    target = guid,
+                    hex = after.hex or before.hex,
+                    asset = "disorder",
+                    cause = stateAfter,
+                }
+            end
             if next(changes) ~= nil then
                 ops[#ops + 1] = {
                     kind = "unit",
@@ -1358,6 +1457,41 @@ function M:_buildPlan(entry)
         end
     end
 
+    -- 状态掉档产生的混乱标记：位置取单位所在格格心，写回时从无限袋取贴片。
+    -- 没注册对应资产（例如纯规则测试环境、或图包缺这枚贴片）时不生成标记 op：
+    -- 士气状态本身照样写回，缺的只是盘面贴片，但要记下缺口便于排查。
+    local stateMarkerSkipped = 0
+    for _, rec in ipairs(autoStateMarkers) do
+        local asset = rec.asset
+        local haveAsset = (self.runtime and self.runtime.markerAssets and asset
+            and self.runtime.markerAssets[asset] ~= nil)
+        if not haveAsset then
+            stateMarkerSkipped = stateMarkerSkipped + 1
+        else
+            local key = markerKey(rec)
+            local existing = self.markers[key]
+            if not existing or existing.present == false then
+                local after = deepcopy(rec)
+                after.present = true
+                local world = self.adapter and self.adapter.worldOfHex and self.adapter:worldOfHex(after.hex)
+                if world then
+                    after.position = world
+                    after.rotation = { x = 0, y = 0, z = 0 }
+                end
+                ops[#ops + 1] = {
+                    kind = "marker.add",
+                    key = key,
+                    record = after,
+                    before = existing,
+                    applied = false,
+                }
+            end
+        end
+    end
+    if stateMarkerSkipped > 0 then
+        entry.stateMarkerSkipped = stateMarkerSkipped
+    end
+
     if effects.log then
         entry.message = tostring(effects.log)
     end
@@ -1412,6 +1546,11 @@ function M:_runOp(op)
         local res = self:_markerCall("addMarker", "add", op.record)
         if not res.ok then
             return res
+        end
+        -- 从无限袋取出来的贴片是新物件，把它的 guid 记进标记记录，
+        -- 状态恢复时才能按同一枚回收。
+        if res.guid then
+            op.record.guid = res.guid
         end
         self.markers[op.key] = deepcopy(op.record)
         op.applied = true

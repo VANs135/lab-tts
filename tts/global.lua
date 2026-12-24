@@ -458,6 +458,7 @@ return function(dice, night, policy, tts, bundle)
         end
         local listed = runtime.listObjects()
         local positions, outside = {}, {}
+        local markerAssets = {}
         local scanned, unbound = 0, 0
         -- 有 rosterState 时只认它登记过的 guid（棋子）；否则按"全部有坐标对象"处理，
         -- 由调用方自行判断结果是否可信。已装配的 adapter 自带的 rosterState 也算数。
@@ -487,6 +488,15 @@ return function(dice, night, policy, tts, bundle)
             local guid = guidOf(obj)
             if guid then
                 scanned = scanned + 1
+                -- 图包把被动状态标记做成无限袋（"大混乱"等），取贴片要靠它的 guid。
+                local okTag, tag = pcall(function() return obj.tag end)
+                if okTag and tag == "Infinite" then
+                    local okName, name = pcall(function() return obj.getName() end)
+                    local nm = okName and tostring(name) or ""
+                    if nm:find("混乱") and markerAssets.disorder == nil then
+                        markerAssets.disorder = guid
+                    end
+                end
                 if byGuid and not byGuid[guid] then
                     -- 地图 tile、桌面、骰子、盒子里没绑定的物件：不算棋子，只计数
                     unbound = unbound + 1
@@ -513,6 +523,10 @@ return function(dice, night, policy, tts, bundle)
         end
         ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside,
             unbound = unbound, rosterBound = byGuid ~= nil }
+        if next(markerAssets) ~= nil then
+            ad.markerAssets = markerAssets
+            ad.bootScan.markerAssets = markerAssets
+        end
         return ad.bootScan
     end
 
@@ -706,6 +720,9 @@ return function(dice, night, policy, tts, bundle)
         end
         if merged.rosterState == nil and api.adapterInstance then
             merged.rosterState = api.adapterInstance.rosterState
+        end
+        if merged.markerAssets == nil and api.adapterInstance then
+            merged.markerAssets = api.adapterInstance.markerAssets
         end
         local runtime = api.assembly.new(merged)
         api.panelRuntime = runtime
