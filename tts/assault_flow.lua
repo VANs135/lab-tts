@@ -621,6 +621,7 @@ function M.status(api,panel,id)
             local proof=api.reactionFlow.completedOpportunityAS(panel,reserveId,reserveProposal.guid)
             if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,reserveId,reserveProposal.guid) end
             if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityAD(panel,reserveId,reserveProposal.guid) end
+            if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityAR(panel,reserveId,reserveProposal.guid) end
             if proof.ok then
                 return {ok=true,assault_id=id,round=1,stage="reserve_reaction_result_pending",
                     reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="battle_complete",battle_id=battleId}}
@@ -1280,6 +1281,7 @@ function M.presentReserveCommit(api,panel,player,spec)
             local proof=api.reactionFlow.completedOpportunityAS(panel,proposalId,spec.guid)
             if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,proposalId,spec.guid) end
             if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityAD(panel,proposalId,spec.guid) end
+            if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityAR(panel,proposalId,spec.guid) end
             if status.stage~="reserve_reaction_result_pending" or not proof.ok then return fail("successful reserve opportunity contact requires actual battle",status.reserve_reaction) end
             -- 19.18.3 step 6: even if the reacting rider surrendered,
             -- the target may not continue the voluntary reserve entry.
@@ -1291,7 +1293,7 @@ function M.presentReserveCommit(api,panel,player,spec)
                 if not st.removed or st.strength~=0 or panel.adapter.positions[spec.guid]~=nil then return fail("reserve DS physical removal changed") end
             elseif not ordinary(st) or st.in_assault~=false or st.assault_target~=false or st.charge_targeted~=false
                 or panel.adapter.positions[spec.guid]~=proposal.result.from then return fail("reserve interruption survivor changed") end
-            local result={status="ok",committed={},failed={},interrupted={{id=spec.guid,reason=proof.ds and "opportunity_combat_DS" or proof.ad and ("opportunity_combat_"..proof.code) or "opportunity_combat_AS",battle_id=proof.decision_id}},
+            local result={status="ok",committed={},failed={},interrupted={{id=spec.guid,reason=proof.ds and "opportunity_combat_DS" or (proof.ad or proof.ar) and ("opportunity_combat_"..proof.code) or "opportunity_combat_AS",battle_id=proof.decision_id}},
                 reserve_reaction_decision=proof.decision_id,opportunity_finish=proof.finish_id}
             if intermediate then result.sequence=#attempts+1 end
             local receipt={kind=intermediate and "assault_reserve_attempt" or "assault_reserve_commit",request=request,result=result,
