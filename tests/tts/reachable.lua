@@ -56,6 +56,12 @@ assert(r.budget == 3 and r.advisory == true)
 local tight = reachable.compute({ map = map, movement = movement, doc = doc, unit = infantry, from = a, budget = 2 })
 assert(tight.ok and tight.hexes[b] == 2 and tight.hexes[c] == nil)
 
+-- 12.9.2：方阵每进入一格另付 1 点，可达域必须同步，否则高亮会比实际能走的更远。
+local square = { id = "u1s", arm = "infantry", points = 6, formation = "square" }
+local sq = reachable.compute({ map = map, movement = movement, doc = doc, unit = square, from = a, budget = 3 })
+assert(sq.ok and sq.hexes[b] == 3, "square pays +1 on top of brush, got " .. tostring(sq.hexes[b]))
+assert(sq.hexes[c] == nil, "square must not reach C within 3 MP")
+
 -- 表里没有的兵种列：不给域，也不当 0
 local odd = { id = "u2", arm = "elephant", points = 3 }
 local noColumn = reachable.compute({ map = map, movement = movement, doc = doc, unit = odd, from = a, budget = 3 })

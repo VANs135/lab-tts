@@ -10,9 +10,9 @@ local M = {}
 
 local SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
 
--- 标题明确按普通地形处理的五种；森林与沼泽是 4.16 的通用阵型地形，进入只付
--- 地形代价并自动转通用阵型，离开另付 12.2 的阵型变更代价。其余（教堂/土垒/
--- 大多面堡/水）走专规，自动可达域不替它们做决定。
+-- 标题明确按普通地形处理的五种；森林、沼泽（4.11/4.15）与特殊建筑（4.10）是
+-- 4.16 的通用阵型地形，进入只付地形代价并自动转通用阵型，离开另付 12.2 的
+-- 阵型变更代价。其余（土垒/大多面堡/水）走专规，自动可达域不替它们做决定。
 local OPEN = { Clear = true, Brush = true, Orchard = true, Cultivated = true, Village = true }
 local GENERAL_ORDER = { Forest = true, Marsh = true, Church = true }
 -- 4.11.2/4.15.2：只有森林与沼泽额外要求结阵单位；特殊建筑（4.10）没有这条。
@@ -185,7 +185,9 @@ function M.compute(opts)
                 return nil, "formationChange"
             end
         end
-        return base + extra + change
+        -- 12.9.2：处于方阵的步兵每进入一格另付 1 点。
+        local square = (arm == "infantry" and unit.formation == "square") and 1 or 0
+        return base + extra + change + square
     end
 
     while #heap > 0 do
