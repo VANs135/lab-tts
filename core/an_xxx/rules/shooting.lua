@@ -286,6 +286,14 @@ local function make(deps)
         if not FORMATIONS[spec.formation] then
             return result("invalid", "unknown_target_formation", trace, { formation = spec.formation })
         end
+        -- 12.8.4：道路纵队的射击防御按纵队算（原文「射击防御同纵队」）。防御表里没有
+        -- 独立的道路纵队行，所以查表时换到纵队行，并在 trace 里留痕。
+        local row_formation = spec.formation
+        if row_formation == "march_column" then
+            row_formation = "column"
+            trace.defense_formation = row_formation
+            trace.formation_rule = "12.8.4"
+        end
         if not nonEmpty(spec.terrain) then
             return result("missing", "target_terrain_missing", trace)
         end
@@ -309,12 +317,12 @@ local function make(deps)
         end
         -- 行键 = 兵种列表 + 阵型。单兵种时两种顺序一致；多兵种（15.7.1 第 4 项步炮同格）
         -- 先按调用方给出的顺序查，再退回通规的规范顺序，避免调用方顺序改变结果。
-        local printed_key = table.concat(kinds, "+") .. "|" .. spec.formation .. suffix
+        local printed_key = table.concat(kinds, "+") .. "|" .. row_formation .. suffix
         local canonical_kinds = {}
         for _, kind in ipairs({ "infantry", "cavalry", "artillery", "caisson" }) do
             if seen[kind] then canonical_kinds[#canonical_kinds + 1] = kind end
         end
-        local canonical_key = table.concat(canonical_kinds, "+") .. "|" .. spec.formation .. suffix
+        local canonical_key = table.concat(canonical_kinds, "+") .. "|" .. row_formation .. suffix
         trace.printed_row_key = printed_key
         trace.canonical_row_key = canonical_key
 
@@ -362,6 +370,7 @@ local function make(deps)
         end
         return result("ok", nil, {
             row_key = key, cell_key = cell_key, formation = spec.formation,
+            row_formation = row_formation, formation_rule = trace.formation_rule,
             terrain = spec.terrain, facing = spec.facing, row_suffix = spec.row_suffix,
             table_id = lookup.id, table_version = lookup.version
         }, { defense = defense, cell_key = cell_key, row_key = key, rule = "15.2" })

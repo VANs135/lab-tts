@@ -165,6 +165,14 @@ local mixedReversed = shooting.fireDefense(defenseTable(), {
     personnel = { "infantry", "artillery" }, formation = "line", terrain = "open", facing = "front"
 })
 assert(mixedReversed.row_key == mixedDefense.row_key and mixedReversed.defense == 7)
+-- 12.8.4：道路纵队的射击防御同纵队，防御表没有独立道路纵队行，取纵队行。
+local roadColumnDefense = shooting.fireDefense(defenseTable(), {
+    personnel = { "infantry" }, formation = "march_column", terrain = "open", facing = "front"
+})
+assert(roadColumnDefense.status == "ok" and roadColumnDefense.defense == 4
+    and roadColumnDefense.row_key == "infantry|column"
+    and roadColumnDefense.trace.row_formation == "column"
+    and roadColumnDefense.trace.formation_rule == "12.8.4")
 -- T21：缺表、缺行、缺格、缺朝向、缺地形都显式报缺。
 assert(shooting.fireDefense(nil, { personnel = { "infantry" }, formation = "line",
     terrain = "open" }).reason == "fire_defense_table_missing")
