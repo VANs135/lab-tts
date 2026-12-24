@@ -1884,7 +1884,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     blockedBy[guid]=enemy
                     squareBlocked[guid]={target=enemy,from=st.hex,target_hex=to,rear_hex=behind,
                         square_blocked=true,block_reason=reason,rear_combatant=blocker,rule="19.16.6.1"}
-                else contacts[guid]={target=enemy,from=st.hex,target_hex=to} end
+                else contacts[guid]={target=enemy,from=st.hex,target_hex=to,entry_cost=edge.cost} end
             else
                 local cost=api.title_movement.grandChargeEntry(api,map,st,st.hex,to)
                 if not cost.ok then return fail("grand charge terrain/edge unresolved; do not treat as a legal stop",cost) end
@@ -2221,20 +2221,35 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     if direction~=resist.result.direction then return fail("grand melee contact direction changed") end
     -- Reconstruct the actual movement receipt chain, including the final
     -- adjacent contact edge. Count only its final straight segment.
-    local path={};local from=d.result.origins[riderGuid]
+    local path,costs={},{};local from=d.result.origins[riderGuid]
     for i=1,n-1 do
         local rec=panel.ruleReceipts[grandKey(spec.id,"step-"..i)]
         local m=rec and rec.result.moves[riderGuid]
         if m then
             if m.from~=from or not panel.adapter.coords.adjacent(m.from,m.to,panel.adapter.grid) then return fail("grand actual movement chain changed") end
-            path[#path+1]=m.to;from=m.to
+            local paid=rec.result.group_mp
+            if type(paid)~="number" or paid%1~=0 or paid<=0 then return fail("actual grand group movement cost missing") end
+            path[#path+1]=m.to;costs[#costs+1]=paid;from=m.to
         end
     end
     if from~=rider.hex then return fail("grand melee movement endpoint changed") end
     local straight=measuredCharge(panel,{result={origin=d.result.origins[riderGuid],target_hex=target.hex}},{result={path=path}})
     if not straight or straight<1 then return fail("grand straight charge distance unresolved") end
+    -- 19.14.4, 19.16.4.2: the actual highest entering MP paid by
+    -- the group, not merely the number of straight edges, qualifies
+    -- heavy momentum. An expensive straight approach is not a short
+    -- charge: suppress only the x2 momentum, never invent the x1/2.
+    local contact=resist.result.progress.contacts[riderGuid]
+    local momentum=false
+    local lastCosts={}
+    if straight>=3 then
+        if not contact or type(contact.entry_cost)~="number" or contact.entry_cost%1~=0 or contact.entry_cost<=0
+            or #costs<2 then return fail("grand final three charge costs require verified contact and movement receipts") end
+        lastCosts={costs[#costs-1],costs[#costs],contact.entry_cost}
+        momentum=lastCosts[1]<=1 and lastCosts[2]<=1 and lastCosts[3]<=1
+    end
     local attack,attackErr=meleeValue(api,rider,riderGuid,{role="attacker",target_direction=direction,target_formation=target.formation,
-        short_charge=straight<3,straight_charge_hexes=straight,maintained_readiness=d.request.keep_readiness[riderGuid],
+        short_charge=straight<3,straight_charge_hexes=momentum and straight or nil,maintained_readiness=d.request.keep_readiness[riderGuid],
         time_of_day=spec.time_of_day,require_complete=true,is_stack_top=true},normalized(targetGuid,target))
     local defend,defendErr=meleeValue(api,target,targetGuid,{role="defender",target_formation=rider.formation,
         require_complete=true,is_stack_top=true},normalized(riderGuid,rider))
@@ -2250,7 +2265,8 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     local rolled=api.cavalry.meleeRoll({dice=spec.dice,dice_shift=fire.result.melee_dice_shift,leader_modifier=0,column=odds.column,table=chart})
     if rolled.status~="ok" then return fail("grand melee roll unresolved",rolled) end
     local result={status="ok",progress=copy(resist.result.progress),rider=riderGuid,target=targetGuid,direction=direction,
-        code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,odds=odds,rolled=rolled,source_status=chart.status}
+        code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,
+        last_charge_costs=lastCosts,momentum_eligible=momentum,odds=odds,rolled=rolled,source_status=chart.status}
     local receipt={kind="grand_charge_melee",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_melee",side=rider.side,
@@ -2360,8 +2376,10 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
     local status=M.grandChargeStatus(api,panel,spec.id)
     local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
     local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
-    if not status.ok or status.stage~="grand_regroup_pending" or not (outcome or fire and fire.result.eliminated_guid) then
-        return fail("grand surrender or defensive elimination aftermath not complete",status)
+    local progress=status.ok and status.result.progress
+    local noContact=progress and not next(progress.active) and not next(progress.contacts) and not outcome and not fire
+    if not status.ok or status.stage~="grand_regroup_pending" or not (noContact or outcome or fire and fire.result.eliminated_guid) then
+        return fail("grand movement or battle aftermath not complete",status)
     end
     local expected=board(panel)
     local liveEnemy=false
@@ -2440,8 +2458,8 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
     for _,u in ipairs(completed.updates) do
         patches[#patches+1]={guid=u.unit,readiness=u.to,charge_flipped=true,charge_active=false,charge_contact=false}
     end
-    local target=melee and melee.result.target or fire.result.target
-    if expected[target] then patches[#patches+1]={guid=target,charge_targeted=false} end
+    local target=melee and melee.result.target or fire and fire.result.target
+    if target and expected[target] then patches[#patches+1]={guid=target,charge_targeted=false} end
     local result={status="complete",progress=copy(regroup.result.progress),readiness=completed,removed_guid=status.removed_guid}
     local receipt={kind="grand_charge_finish",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_finish",side=d.result.side,
