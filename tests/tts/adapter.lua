@@ -746,8 +746,11 @@ assert(plainPick.ok and plainPick.declared == false and plainAdapter.action == n
 
 print("PASS pickup-driven move: domain highlight, out-of-domain rebound, origin cancel, MP refresh")
 
--- ⑥ 阵型/朝向是盘面状态：缺阵型先问阵型再声明，缺朝向在落格被拒时问朝向 -------------
+-- ⑥ 阵型/朝向是盘面状态：拾起先按盘面重读，读不出来才 pending；
+--    落格被判缺朝向时同样只把盘面交回面板，不替玩家选阵型。---------------
 local statePrompts = {}
+local postureReads = {}
+local postureAnswer = { ok = false, undetermined = "facing_ambiguous" }
 local stateAdapter = adapterModule.new({
     coords = coords, grid = G, anchors = anchors, runtime = pickRuntime,
     positions = { [pickGuid] = "020.020" },
@@ -769,22 +772,32 @@ stateAdapter.panel = {
     promptUnitState = function(_panel, guid, kind)
         statePrompts[#statePrompts + 1] = tostring(guid) .. ":" .. tostring(kind)
     end,
+    readPosture = function(_panel, guid)
+        postureReads[#postureReads + 1] = tostring(guid)
+        return postureAnswer
+    end,
 }
-local noFormation = stateAdapter:onPickUp("Blue", objects[pickGuid])
-assert(not noFormation.declared and noFormation.autoMove.pending == "formation",
-    "missing formation is asked before declaring")
-assert(statePrompts[1] == "pick-guid-01:formation", "panel asked for the formation")
-assert(stateAdapter.action == nil, "nothing is declared before the player answers")
-assert(pickHigh.last and pickHigh.last.pending == "formation", "domain is still drawn while asking")
+local unreadable = stateAdapter:onPickUp("Blue", objects[pickGuid])
+assert(not unreadable.declared and unreadable.autoMove.needsPosture == true,
+    "unreadable posture blocks the declaration")
+assert(unreadable.autoMove.pending == "posture"
+    and unreadable.autoMove.postureReason == "facing_ambiguous",
+    "the pending reason is the board posture")
+assert(postureReads[1] == "pick-guid-01", "the panel re-reads the board on pickup")
+assert(statePrompts[1] == "pick-guid-01:posture", "panel is told to put the counter straight, not to pick a formation")
+assert(stateAdapter.action == nil, "nothing is declared while the board is unreadable")
+assert(pickHigh.last and pickHigh.last.pending == "posture", "domain is still drawn while asking")
 
-stateAdapter.ruleUnits[pickGuid].formation = "line"
+-- 玩家在盘面上把算子摆正后再点「重新读取」：读得出来就恢复声明。
+postureAnswer = { ok = true, formation = "line", facing = { edges = { "SE", "SW" } } }
 local formed = stateAdapter:retryAutoMove(pickGuid, "Blue")
 assert(type(formed) == "table" and formed.ok == true and formed.actionId ~= nil,
-    "answering the formation resumes the declaration")
+    "a readable board resumes the declaration")
 assert(stateAdapter.action and stateAdapter.action.player == "Blue",
     "the resumed declaration keeps the picking player")
+assert(postureReads[#postureReads] == "pick-guid-01", "the retry re-reads the board")
 
--- 落格被判缺朝向：声明与位置都不动，只把朝向交回面板。
+-- 落格被判缺朝向：声明与位置都不动，只把盘面交回面板。
 local facingRules = pickRules.prepare
 pickRules.prepare = function(_move, request, unit, context)
     if type(unit) == "table" and unit.facing == nil then
@@ -792,17 +805,21 @@ pickRules.prepare = function(_move, request, unit, context)
     end
     return facingRules(_move, request, unit, context)
 end
+postureAnswer = { ok = false, undetermined = "facing_edge_for_vertex_formation" }
+stateAdapter.ruleUnits[pickGuid].facing = nil
+stateAdapter.ruleUnits[pickGuid].formation = "line"
 local needFacing = stateAdapter:onDrop("Blue", pickGuid, worldAt("021.020"))
-assert(needFacing.ok == false and needFacing.needsFacing == true, "missing facing asks the panel")
-assert(statePrompts[#statePrompts] == "pick-guid-01:facing", "panel asked for the facing")
+assert(needFacing.ok == false and needFacing.needsPosture == true, "missing facing asks the panel")
+assert(statePrompts[#statePrompts] == "pick-guid-01:posture", "panel asked to straighten the counter")
 assert(stateAdapter.action and stateAdapter.action.status == "declared",
     "the declaration survives the facing question")
 assert(stateAdapter.positions[pickGuid] == "020.020", "counter stays put while facing is unknown")
 
-stateAdapter.ruleUnits[pickGuid].facing = "E"
+postureAnswer = { ok = true, formation = "line", facing = { edges = { "SE", "SW" } } }
+stateAdapter.ruleUnits[pickGuid].facing = { edges = { "SE", "SW" } }
 local afterFacing = stateAdapter:onDrop("Blue", pickGuid, worldAt("021.020"))
-assert(afterFacing.ok == true and afterFacing.to == "021.020", "facing answer lets the step through")
-assert(stateAdapter.ruleUnits[pickGuid].hex == "021.020", "rule unit moved after the answer")
+assert(afterFacing.ok == true and afterFacing.to == "021.020", "a readable facing lets the step through")
+assert(stateAdapter.ruleUnits[pickGuid].hex == "021.020", "rule unit moved after the re-read")
 pickRules.prepare = facingRules
 
-print("PASS unit state questions: formation before declaring, facing on a rejected step")
+print("PASS board posture: pickup re-reads the counter, unreadable posture asks the panel")

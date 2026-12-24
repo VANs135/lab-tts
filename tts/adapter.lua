@@ -766,14 +766,23 @@ end
 -- 拾起即开始移动：能走规则通道的单位自动声明一次移动并算出可达域，
 -- 落格交给 _moveDrop 逐格结算（反应射击在同一处中断）。
 -- 通道不齐（没有相对移动规则或上下文）就不自动声明，保持原来的自由摆放。
--- 阵型是盘面状态，图包两面是图片哈希、单位表也没有这一列，程序不推断：
--- 缺阵型就把可达域画出来、把选项交给面板，玩家点完由 retryAutoMove 再走一次。
--- 朝向不在这一步问——声明移动不需要它，等落格被判"缺朝向"时再问（见 _moveDrop）。
-local function unitStatePending(unit)
-    if type(unit.formation) ~= "string" then
-        return "formation"
+-- 阵型与朝向都是盘面状态（标记/翻面/朝向由玩家按规则摆出来），程序不推断：
+-- 拾起时先让面板按盘面重读一次（tts/posture.lua），读得出来就直接声明移动；
+-- 读不出来才 pending，由面板提示玩家摆正后点「重新读取」。
+local function readBoardPosture(panel, guid, unit)
+    local arm = unit and (unit.arm or unit.kind) or nil
+    if arm ~= "infantry" and arm ~= "cavalry" and arm ~= "artillery" then
+        -- 将领不决定阵型与朝向（9.1），不需要读。
+        return nil
     end
-    return nil
+    if not panel or type(panel.readPosture) ~= "function" then
+        return nil
+    end
+    local ok, res = pcall(panel.readPosture, panel, guid)
+    if ok and type(res) == "table" and res.ok == true then
+        return nil
+    end
+    return (ok and type(res) == "table" and res.undetermined) or "posture_read_failed"
 end
 
 -- 阶段闸门的宿主入口：由 tts/global.lua 在装配时注入（读 panelRuntime.turnState
@@ -834,9 +843,10 @@ function M:_beginAutoMove(player, guid, hex)
     if not ok or type(reach) ~= "table" or reach.ok ~= true then
         return nil
     end
-    -- 阵型/朝向是盘面状态，图包与单位表里都没有来源。缺哪样就把可达域画出来，
--- 但不声明移动——否则一放下就被规则层拒掉，玩家只会看到弹回。
-    local pending = unitStatePending(unit)
+    -- 阵型/朝向是盘面状态：先按盘面重读一次。读出来了就照旧往下声明移动；
+    -- 读不出来就 pending，把可达域画出来让玩家看到能走哪，同时提示摆正。
+    local postureGap = readBoardPosture(self.panel, guid, unit)
+    local pending = postureGap and "posture" or nil
     if pending ~= nil then
         self.reach = {
             guid = guid,
@@ -851,18 +861,19 @@ function M:_beginAutoMove(player, guid, hex)
         if type(self.opts.highlighter) == "table" and type(self.opts.highlighter.show) == "function" then
             pcall(self.opts.highlighter.show, self.reach, self)
         end
-        self:_log(pending == "formation" and "move.auto_need_formation" or "move.auto_need_facing", {
-            guid = guid, player = player, hex = hex,
+        self:_log("move.auto_need_posture", {
+            guid = guid, player = player, hex = hex, reason = postureGap,
             budget = reach.budget, reachable = #(reach.list or {}),
         })
-        -- 选项交给面板；玩家选完后 retryAutoMove 会再走一次声明。
+        -- 提示交给面板（只在盘面上摆正 + 重读，不给玩家选阵型）；
+        -- 玩家点「重新读取」后 refreshPosture 会再走一次声明。
         if self.panel and type(self.panel.promptUnitState) == "function" then
-            pcall(self.panel.promptUnitState, self.panel, guid, pending)
+            pcall(self.panel.promptUnitState, self.panel, guid, "posture")
         end
         return {
             ok = false,
-            needsFormation = pending == "formation",
-            needsFacing = pending == "facing",
+            needsPosture = true,
+            postureReason = postureGap,
             pending = pending,
             reach = self.reach,
             reachable = #(reach.list or {}),
@@ -1319,9 +1330,13 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
         return p
     end
     self.held = nil
+    -- 落格前先按盘面重读姿态：玩家可能刚刚转过算子或翻了面（9.2 朝向不耗 MP）。
+    if self.panel and type(self.panel.readPosture) == "function" then
+        pcall(self.panel.readPosture, self.panel, guid)
+    end
     local step = self:_step(guid, from, hex, targetInfo)
     if not step.ok then
-        -- 缺朝向是盘面状态问题，不是路线问题：把朝向交给玩家点一次，
+        -- 朝向读不出来是盘面状态问题，不是路线问题：让玩家在盘面上摆正再重读，
         -- 已声明的移动与可达高亮都留着，点完原地再落一次即可。
         local unit = self.ruleUnits and self.ruleUnits[guid] or nil
         local hasFacing = type(unit) == "table" and (
@@ -1330,10 +1345,10 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
         if type(step.reason) == "string" and step.reason:find("facing", 1, true)
             and type(unit) == "table" and not hasFacing
             and self.panel and type(self.panel.promptUnitState) == "function" then
-            pcall(self.panel.promptUnitState, self.panel, guid, "facing")
+            pcall(self.panel.promptUnitState, self.panel, guid, "posture")
             local out = {}
             for k, v in pairs(step) do out[k] = v end
-            out.needsFacing = true
+            out.needsPosture = true
             out.hex = from
             return out
         end
@@ -1452,8 +1467,9 @@ function M:onDrop(player, object, world)
     -- 放回原格等于放弃这次移动，顺带撤掉声明与高亮。
     local reach = self.reach
     if reach and reach.guid == guid then
-        if reach.pending == "formation" then
-            -- 阵型未定：不接受落格，物件回原位，等高亮收起后由玩家先设阵型。
+        if reach.pending == "posture" then
+            -- 盘面摆得读不出阵型/朝向：不接受落格，物件回原位，
+            -- 等玩家在盘面上摆正、点「重新读取」后再走。
             self.held = nil
             if from then
                 self:_placeObject(guid, from)
@@ -1461,8 +1477,8 @@ function M:onDrop(player, object, world)
             end
             self:_clearReach()
             self:rebuildStacks()
-            return fail("unit formation not set; set the formation before moving", {
-                guid = guid, from = from, to = hex,
+            return fail("unit posture unreadable; put the counter in formation on the board first", {
+                guid = guid, from = from, to = hex, reason = reach.postureReason,
                 budget = reach.budget, reachable = #(reach.list or {}),
             })
         end

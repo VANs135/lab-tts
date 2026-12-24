@@ -1023,6 +1023,10 @@ return function(dice, night, policy, tts, bundle)
         if merged.turnFlow == nil then
             merged.turnFlow = api.turnFlow
         end
+        -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
+        if merged.posture == nil then
+            merged.posture = api.posture
+        end
         if merged.turnModule == nil then
             merged.turnModule = api.command
         end

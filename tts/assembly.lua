@@ -932,6 +932,8 @@ function M.new(opts)
     self.turnFlow = opts.turnFlow
     self.turnModule = opts.turnModule or opts.command
     self.turnState = opts.turnState
+    -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
+    self.posture = opts.posture
 
     self.units = {}
     self.guidByInstance = {}
@@ -1116,6 +1118,150 @@ end
 
 function M:unitState(guid)
     return deepcopy(self.units[guid])
+end
+
+-- 盘面姿态（阵型/朝向）----------------------------------------------------
+--
+-- 阵型与朝向是盘面状态，按规则由玩家摆出来：
+--   12.9.1 / 5.3.4  方阵靠方阵标记（图包里是「法军空心方阵」「俄军空心方阵」）
+--   12.10 段首       散兵靠翻面（具体面朝上）
+--   18.2            炮兵挂车=通用面朝上，放列=具体面（火炮面）朝上
+--   12.4.1/12.6.3   纵队朝格边、横队朝格角；9.0 末段朝向不明确按纵队
+-- 判据与几何都在 tts/posture.lua；这里只负责取物件的 rotation、找同格标记、写回单位表。
+--
+-- 标记归属：一格半径约 1.21 世界单位，标记压在算子上时水平距离≈0，取 1.0 作上限。
+local POSTURE_MARKER_RADIUS = 1.0
+-- 全盘有近两千个物件，逐个 getName() 是跨 Lua/C# 调用；拾起与落格都会读一次姿态，
+-- 所以把「哪些物件是姿态标记」缓存半秒，玩家刚放上去的标记最多晚半秒生效。
+local POSTURE_MARKER_TTL = 0.5
+
+function M:_postureMarkerObjects()
+    local cached = self._postureMarkerCache
+    local now = os.clock()
+    if cached and (now - cached.t) >= 0 and (now - cached.t) < POSTURE_MARKER_TTL then
+        return cached.list
+    end
+    local list = {}
+    local okAll, all = pcall(function() return _G.getObjects() end)
+    if okAll and type(all) == "table" then
+        for _, obj in ipairs(all) do
+            local okTag, tag = pcall(function() return obj.tag end)
+            if okTag and tag == "Tile" then
+                local okName, name = pcall(function() return obj.getName() end)
+                local kind = okName and self.posture.markerKind(name) or nil
+                if kind then
+                    list[#list + 1] = { kind = kind, obj = obj }
+                end
+            end
+        end
+    end
+    self._postureMarkerCache = { t = now, list = list }
+    return list
+end
+
+function M:_postureMarkersAt(point)
+    local found = {}
+    if type(point) ~= "table" or type(self.posture) ~= "table" then
+        return found
+    end
+    local px, pz = tonumber(point.x) or 0, tonumber(point.z) or 0
+    for _, mark in ipairs(self:_postureMarkerObjects()) do
+        if not found[mark.kind] then
+            local okPos, pos = pcall(function() return mark.obj.getPosition() end)
+            if okPos and type(pos) == "table" then
+                local dx = (tonumber(pos.x) or 0) - px
+                local dz = (tonumber(pos.z) or 0) - pz
+                if math.sqrt(dx * dx + dz * dz) <= POSTURE_MARKER_RADIUS then
+                    found[mark.kind] = true
+                end
+            end
+        end
+    end
+    return found
+end
+
+-- 读一枚算子的盘面姿态并写回单位表（只写 formation/facing/flipped，其余字段不动）。
+-- 返回 { ok, formation, facing, flipped, deg, sources, assumed, undetermined, markers }。
+function M:readPosture(guid, opts)
+    local unit = self.units and self.units[guid] or nil
+    if type(unit) ~= "table" then
+        return fail("unit not registered: " .. tostring(guid))
+    end
+    if type(self.posture) ~= "table" then
+        return fail("posture module missing")
+    end
+    local adapter = self.adapter
+    if type(adapter) ~= "table" or type(adapter._object) ~= "function" then
+        return fail("adapter required for board posture")
+    end
+    local _, obj, point = adapter:_object(guid)
+    -- TTS 的物件是 userdata（不是 table），所以只判有没有拿到东西、方法能不能调。
+    if obj == nil then
+        return fail("counter object required: " .. tostring(guid))
+    end
+    local okRot, rot = pcall(function() return obj.getRotation() end)
+    if not okRot or type(rot) ~= "table" then
+        return fail("counter rotation unavailable: " .. tostring(guid))
+    end
+    if type(point) ~= "table" or point.x == nil then
+        -- _object 对 userdata 不取位置，这里自己读一次（找同格标记要用）。
+        local okPos, pos = pcall(function() return obj.getPosition() end)
+        if okPos and type(pos) == "table" then
+            point = { x = tonumber(pos.x) or 0, z = tonumber(pos.z) or 0 }
+        else
+            point = nil
+        end
+    end
+    local deg, normalY = self.posture.angleFromRotation(rot)
+    local markers = self:_postureMarkersAt(point)
+    local res = self.posture.resolve({
+        arm = unit.arm or unit.kind,
+        flipped = (tonumber(normalY) or 1) < 0,
+        normalY = normalY,
+        deg = deg,
+        markers = markers,
+        -- 12.2.2 / 专规 4.16：地形强制通用阵型要在地形效果表与"移入即变阵"那条链路上判，
+        -- 这里（读玩家摆放）不替玩家认定通用阵型，留给移动钩子。
+        terrain_general = nil,
+    })
+    res.guid = guid
+    res.markers = markers
+    if res.ok ~= true then
+        self:_log("posture.undetermined", {
+            guid = guid, reason = res.undetermined, deg = math.floor(deg), flipped = res.flipped,
+        })
+        return res
+    end
+    local before = { formation = unit.formation, facing = unit.facing, flipped = unit.flipped }
+    unit.formation = res.formation
+    unit.facing = res.facing
+    unit.flipped = res.flipped == true
+    self:_log("posture.read", {
+        guid = guid, formation = res.formation, deg = math.floor(deg),
+        flipped = res.flipped, assumed = res.assumed,
+        before_formation = before.formation,
+    })
+    return res
+end
+
+-- 供面板按钮与落格后重读用：重读后再试一次移动声明。
+function M:refreshPosture(guid, playerColor)
+    local res = self:readPosture(guid)
+    if res.ok ~= true then
+        return res
+    end
+    if type(self.adapter) == "table" and type(self.adapter.retryAutoMove) == "function" then
+        local resumed = self.adapter:retryAutoMove(guid, playerColor)
+        if type(resumed) == "table" and resumed.ok == true then
+            res.declared = true
+            res.actionId = resumed.actionId
+            res.reachable = resumed.reachable
+        else
+            res.declared = false
+            res.pending = type(resumed) == "table" and resumed.pending or nil
+        end
+    end
+    return res
 end
 
 function M:markerState(id)
@@ -2034,51 +2180,48 @@ end
 
 -- Button callback ---------------------------------------------------------
 
--- 盘面缺阵型/朝向时的可选项。按通规：步兵只能处于横队/纵队/方阵（散兵另有连级前提，
--- 不在这里给），炮兵分挂车/放列，朝向取六个格边。骑兵的堆叠口径还没校读，暂不给阵型。
-local STATE_CHOICES = {
-    formation = {
-        infantry = { { "line", "横队" }, { "column", "纵队" }, { "square", "方阵" } },
-        artillery = { { "limbered", "挂车" }, { "unlimbered", "放列" } },
-    },
-    facing = {
-        all = {
-            { "E", "东" }, { "SE", "东南" }, { "SW", "西南" },
-            { "W", "西" }, { "NW", "西北" }, { "NE", "东北" },
-        },
-    },
+-- 盘面摆得读不出来时的提示。阵型与朝向都由玩家在盘面上摆出来（标记/翻面/朝向），
+-- 所以这里不给"选一个阵型"的选项——只说明按规则该怎么摆，然后让玩家点「重新读取」。
+-- 规则：12.4.1 纵队朝格边、12.6.3 横队朝格角、12.10 散兵翻面且朝格角、
+-- 5.3.4/12.9.1 方阵放方阵标记、18.2 挂车通用面朝上/放列具体面朝上。
+local POSTURE_HINTS = {
+    facing_ambiguous = "棋子顶端既不对格边也不对格角：请按阵型转到正对一条格边（纵队/通用阵型/行军队列）或正对一个格角（横队/散兵）",
+    facing_vertex_for_edge_formation = "这个阵型要正对一条格边，现在摆在格角上了，请转正",
+    facing_edge_for_vertex_formation = "这个阵型要正对一个格角，现在摆在格边上了，请转正",
+    rotation_missing = "读不到这枚算子的朝向，请确认它还在盘面上",
+    counter_not_flat = "算子被竖起来了：请先把它平放在格内，再按阵型摆朝向",
 }
 
-local STATE_LABELS = { formation = "阵型", facing = "朝向" }
-
--- 这些是程序推不出来的盘面状态（图包两面是图片哈希、单位表没有这些列），
--- 所以由玩家在面板上点一次；点完立刻用同一枚棋子重开移动。
 function M:promptUnitState(guid, kind)
     local unit = self.units and self.units[guid] or nil
     if type(unit) ~= "table" then
         return fail("unit not registered: " .. tostring(guid))
     end
-    kind = kind or "formation"
-    local byArm = STATE_CHOICES[kind]
-    if type(byArm) ~= "table" then
-        return fail("unknown unit state " .. tostring(kind))
+    -- 先按当前盘面读一次：读得出来就不需要打扰玩家。
+    local read = nil
+    if type(self.readPosture) == "function" then
+        read = self:readPosture(guid)
     end
-    local choices = byArm[unit.arm or unit.kind] or byArm.all
-    if not choices then
-        return fail("no " .. kind .. " set for arm " .. tostring(unit.arm or unit.kind))
+    if type(read) == "table" and read.ok == true then
+        self.unitStatePrompt = nil
+        return { ok = true, kind = "posture_read", guid = guid, formation = read.formation,
+            facing = read.facing, declared = false }
     end
-    local list = {}
-    for _, choice in ipairs(choices) do
-        list[#list + 1] = { id = "state|" .. kind .. "|" .. choice[1] .. "|" .. guid, label = choice[2] }
-    end
+    local reason = type(read) == "table" and read.undetermined or "rotation_missing"
+    local note = POSTURE_HINTS[reason] or "盘面状态读不出来，请按规则把算子摆正"
+    local list = {
+        { id = "posture|reread|" .. guid, label = "重新读取盘面阵型" },
+    }
     local result = {
         kind = "choice",
-        actionId = STATE_LABELS[kind] or kind,
-        step = "选择" .. (STATE_LABELS[kind] or kind),
+        actionId = "阵型",
+        step = "请在盘面摆好",
         side = unit.side,
         options = list,
-        notes = { tostring(unit.instance or guid) .. " 还没定" .. (STATE_LABELS[kind] or kind)
-            .. "；选定后即可开始移动" },
+        notes = {
+            tostring(unit.instance or guid) .. "：" .. note,
+            "摆好之后点下面的按钮，程序按盘面重新判定阵型与朝向并接着走移动。",
+        },
     }
     local color = self:colorForSide(unit.side)
     local rendered = self.panel.render(result, { color = color, panelId = M.PANEL_ID })
@@ -2103,12 +2246,12 @@ function M:promptUnitState(guid, kind)
         panelId = rendered.panelId or M.PANEL_ID,
     }
     self.panelVisible = true
-    self.unitStatePrompt = { guid = guid, side = unit.side, kind = kind }
-    return { ok = true, kind = "unit_state_prompt", state = kind, guid = guid, options = list }
+    self.unitStatePrompt = { guid = guid, side = unit.side, kind = kind or "posture", reason = reason }
+    return { ok = false, kind = "posture_prompt", guid = guid, reason = reason, options = list }
 end
 
 function M:promptFormation(guid)
-    return self:promptUnitState(guid, "formation")
+    return self:promptUnitState(guid, "posture")
 end
 
 -- 移动被判"先结算机会反应"：盘面上不给玩家任何提示就等于哑掉。这里只挂操作条，
@@ -2176,61 +2319,47 @@ function M:_resolveUnitStateClick(event)
     if type(prompt) ~= "table" then
         return nil
     end
-    -- 面板把动作编码成 "<动作>|<kind>:<值>"，这里只认 option 段里的状态编码。
-    local kind, value, guid = tostring(event.value or "")
-        :match("|option:state|([a-z]+)|([%w_]+)|([%w_%.%-]+)$")
-    if not kind or kind ~= prompt.kind or guid ~= prompt.guid then
-        return nil
-    end
-    local auth = self:authorizeClick(prompt.side, event)
-    if not auth.ok then
-        return auth
-    end
-    local unit = self.units and self.units[guid] or nil
-    self.unitStatePrompt = nil
-    if type(unit) ~= "table" then
-        return fail("unit not registered: " .. tostring(guid))
-    end
-    unit[kind] = value
-    self:_log("unit." .. kind .. "_set", { guid = guid, [kind] = value })
-    self:_hide(M.PANEL_ID)
-    self.panelVisible = false
-    local resumed = self.adapter and type(self.adapter.retryAutoMove) == "function"
-        and self.adapter:retryAutoMove(guid, event.player_color) or nil
-    if type(resumed) == "table" and resumed.ok == true then
+    local value = tostring(event.value or "")
+    -- 盘面摆好后重读：「重新读取盘面阵型」按钮。
+    -- 面板把 option.id 原样当 value（`posture|reread|<guid>`），个别面板会加
+    -- `选项名|option:` 前缀，所以从子串起匹配，两种写法都认。
+    local rereadGuid = value:match("posture|reread|([%w_%.%-]+)$")
+    if rereadGuid then
+        if rereadGuid ~= prompt.guid then
+            return nil
+        end
+        local auth = self:authorizeClick(prompt.side, event)
+        if not auth.ok then
+            return auth
+        end
+        self.unitStatePrompt = nil
+        local res = self:refreshPosture(rereadGuid, event.player_color)
+        if type(res) ~= "table" or res.ok ~= true then
+            -- 还是读不出来：把面板换成新原因接着提示，别静默丢掉。
+            local again = self:promptUnitState(rereadGuid, "posture")
+            return {
+                ok = false,
+                kind = "posture_still_undetermined",
+                guid = rereadGuid,
+                reason = type(res) == "table" and res.undetermined or nil,
+                prompt = again,
+            }
+        end
+        self:_hide(M.PANEL_ID)
+        self.panelVisible = false
         return {
             ok = true,
-            kind = "unit_state_set",
-            state = kind,
-            guid = guid,
-            value = value,
-            declared = true,
-            actionId = resumed.actionId,
+            kind = "posture_read",
+            guid = rereadGuid,
+            formation = res.formation,
+            facing = res.facing,
+            flipped = res.flipped,
+            assumed = res.assumed,
+            declared = res.declared == true,
+            actionId = res.actionId,
         }
     end
-    -- 还缺另一样（例如刚定完阵型又要朝向）：面板已经换成下一个问题，这里只记结果。
-    local nextState = type(resumed) == "table" and resumed.pending or nil
-    if nextState then
-        return {
-            ok = true,
-            kind = "unit_state_set",
-            state = kind,
-            guid = guid,
-            value = value,
-            declared = false,
-            pending = nextState,
-        }
-    end
-    self:_broadcast((STATE_LABELS[kind] or kind) .. "已设：" .. value .. "；移动未开始")
-    return {
-        ok = true,
-        kind = "unit_state_set",
-        state = kind,
-        guid = guid,
-        value = value,
-        declared = false,
-        reason = "移动通道未就绪",
-    }
+    return nil
 end
 
 function M:onButtonClick(playerColor, value, buttonId)
