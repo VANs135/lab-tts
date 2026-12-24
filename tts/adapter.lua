@@ -525,10 +525,7 @@ function M:lineSides(guid)
         return nil, "unit_missing"
     end
     local facing = unit.facing
-    if type(facing) == "table" then
-        facing = facing.edge or (type(facing.edges) == "table" and facing.edges[1]) or nil
-    end
-    if type(facing) ~= "string" then
+    if type(facing) ~= "string" and type(facing) ~= "table" then
         return nil, "facing_missing"
     end
     local rules = self.opts and self.opts.formation or nil

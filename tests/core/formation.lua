@@ -144,14 +144,29 @@ eq(r2.can_voluntary_move, false); eq(r2.has_zone, false)
 local r3 = f.restrictions("square", "good")
 eq(r3.zone_all_directions, true); eq(r3.has_zone, true)
 
-print("formation PASS")-- 12.6.3：两格横队的受击面。两格共享一条边，外露 10 条边按朝向分。
+-- 12.6.3：两格横队的受击面。横队朝格角，每个格两条前方边（和单格横队一样），
+-- 两格合计 4 前、4 后，沿轴向的两个端边是侧翼，10 条外露边全部分完。
 local ld = f.lineDefenseSides({ axis = "E", facing = "NE", cells = 2 })
 eq(ld.status, "ok")
-eq(#ld.front, 2); eq(ld.front[1].cell, "a"); eq(ld.front[1].side, "NE"); eq(ld.front[2].side, "NE")
-eq(#ld.rear, 2); eq(ld.rear[1].side, "SW")
+eq(#ld.front, 4)
+eq(ld.front[1].cell, "a"); eq(ld.front[1].side, "NE")
+eq(ld.front[2].cell, "a"); eq(ld.front[2].side, "NW")
+eq(ld.front[3].cell, "b"); eq(ld.front[3].side, "NE")
+eq(ld.front[4].cell, "b"); eq(ld.front[4].side, "NW")
+eq(#ld.rear, 4)
+eq(ld.rear[1].side, "SW"); eq(ld.rear[2].side, "SE")
+eq(ld.rear[3].side, "SW"); eq(ld.rear[4].side, "SE")
 eq(#ld.flank, 2); eq(ld.flank[1].side, "W"); eq(ld.flank[2].side, "E")
-eq(#ld.oblique, 4)
--- 轴向与朝向重合时两格是前后排，不是横队。
+eq(ld.oblique, nil)
+-- 给了两条边：必须夹出同一个角
+local ld2 = f.lineDefenseSides({ axis = "E", facing = { edges = { "SE", "SW" } }, cells = 2 })
+eq(ld2.status, "ok"); eq(#ld2.front, 4)
+eq(ld2.front[1].side, "SE"); eq(ld2.front[2].side, "SW")
+eq(ld2.rear[1].side, "NW"); eq(ld2.rear[2].side, "NE")
+-- 两条边相隔 120° 不构成一个角
+eq(f.lineDefenseSides({ axis = "E", facing = { edges = { "NE", "SW" } }, cells = 2 }).reason,
+   "line_facing_edges_not_adjacent")
+-- 朝向落在轴上时两格是前后排，不是横队
 eq(f.lineDefenseSides({ axis = "E", facing = "E", cells = 2 }).reason, "line_facing_parallel_to_axis")
 eq(f.lineDefenseSides({ axis = "E", facing = "NE", cells = 1 }).reason, "line_defense_sides_requires_two_cells")
 

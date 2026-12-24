@@ -106,11 +106,19 @@ function M.checkFacing(spec)
     })
 end
 
--- 12.6.3：两格横队的受击面。两格共享一条边（axis 是前一格指向后一格的方向），
--- 外露 10 条边按朝向分：每格 1 条与朝向同向的边是正面（共 2）、反向的 2 条是背面、
--- 两格沿轴向的两个端边是侧翼（共 2），其余 4 条斜向边单列为 oblique，不硬塞进前/后。
+-- 12.6.3：两格横队的受击面。两格共享一条边（axis 是前一格指向后一格的方向）。
+-- 横队朝格角，所以每个格各有两条前方边（夹住朝向那个角的两条边，和单格横队一样），
+-- 每格另有两条后方边与之相对；两格沿轴向的两个端边是侧翼。
+-- 10 条外露边全部分完：4 前、4 后、2 侧。
 local OPPOSITE = { E = "W", W = "E", NE = "SW", SW = "NE", NW = "SE", SE = "NW" }
 local HEX_SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
+
+local function sideIndex(side)
+    for i, s in ipairs(HEX_SIDES) do
+        if s == side then return i end
+    end
+    return nil
+end
 
 function M.lineDefenseSides(spec)
     if type(spec) ~= "table" then return missing("spec_missing") end
@@ -119,32 +127,60 @@ function M.lineDefenseSides(spec)
     if type(axis) ~= "string" or not OPPOSITE[axis] then
         return missing("line_axis_missing")
     end
-    if type(facing) ~= "string" or not OPPOSITE[facing] then
-        return missing("line_facing_missing")
-    end
     local cells = spec.cells or 2
     if cells ~= 2 then
         return invalid("line_defense_sides_requires_two_cells", { cells = cells })
     end
-    if facing == axis or facing == OPPOSITE[axis] then
-        -- 朝向与轴向重合时，两格是前后排而不是横队。
-        return invalid("line_facing_parallel_to_axis", { axis = axis, facing = facing })
-    end
-    local rear = OPPOSITE[facing]
-    -- 每格剩下两条斜边：既不朝前也不朝后、也不在轴向两端。
-    local excluded = { [axis] = true, [OPPOSITE[axis]] = true, [facing] = true, [rear] = true }
-    local oblique = {}
-    for _, s in ipairs(HEX_SIDES) do
-        if not excluded[s] then
-            oblique[#oblique + 1] = { cell = "a", side = s }
-            oblique[#oblique + 1] = { cell = "b", side = s }
+    -- 朝向按格角取：两条相邻的边夹出一个角（12.6.3）。
+    local given = {}
+    if type(facing) == "string" then
+        given[1] = facing
+    elseif type(facing) == "table" then
+        if type(facing.edges) == "table" then
+            for _, e in ipairs(facing.edges) do given[#given + 1] = e end
+        elseif facing.edge ~= nil then
+            given[1] = facing.edge
         end
     end
+    if #given == 0 then return missing("line_facing_missing") end
+    if #given > 2 then
+        return invalid("vertex_facing_requires_two_edges", { edge_count = #given })
+    end
+    for _, e in ipairs(given) do
+        if type(e) ~= "string" or not OPPOSITE[e] then
+            return invalid("facing_edge_invalid", { side = e })
+        end
+        if e == axis or e == OPPOSITE[axis] then
+            -- 朝向落在轴上：两格是前后排，不是横队。
+            return invalid("line_facing_parallel_to_axis", { axis = axis, facing = e })
+        end
+    end
+    local e1, e2
+    if #given == 2 then
+        e1, e2 = given[1], given[2]
+        local d = (sideIndex(e2) - sideIndex(e1)) % 6
+        if d ~= 1 and d ~= 5 then
+            return invalid("line_facing_edges_not_adjacent", { edges = { e1, e2 } })
+        end
+    else
+        -- 只给了一条边：横队的前后必垂直于轴，所以同一个角上的另一条边
+        -- 就是该边的相邻边里不落在轴上的那条。
+        e1 = given[1]
+        local i = sideIndex(e1)
+        for _, c in ipairs({ HEX_SIDES[(i - 2) % 6 + 1], HEX_SIDES[i % 6 + 1] }) do
+            if c ~= axis and c ~= OPPOSITE[axis] then e2 = c end
+        end
+        if e2 == nil then
+            return invalid("line_facing_parallel_to_axis", { axis = axis, facing = e1 })
+        end
+    end
+    local r1, r2 = OPPOSITE[e1], OPPOSITE[e2]
+    local side = function(cell, s) return { cell = cell, side = s } end
     return result("ok", nil, {
-        front = { { cell = "a", side = facing }, { cell = "b", side = facing } },
-        rear = { { cell = "a", side = rear }, { cell = "b", side = rear } },
-        flank = { { cell = "a", side = OPPOSITE[axis] }, { cell = "b", side = axis } },
-        oblique = oblique,
+        front = { side("a", e1), side("a", e2), side("b", e1), side("b", e2) },
+        rear = { side("a", r1), side("a", r2), side("b", r1), side("b", r2) },
+        flank = { side("a", OPPOSITE[axis]), side("b", axis) },
+        facing_edges = { e1, e2 },
         rule = "12.6.3",
     })
 end

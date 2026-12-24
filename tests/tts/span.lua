@@ -207,7 +207,8 @@ ad.spans = { [guid] = { a = "034.061", b = "035.061", side = "E" } }
 ad.ruleUnits[guid].facing = "NE"
 local sides = ad:lineSides(guid)
 assert(type(sides) == "table", "两格横队应能给出受击面：" .. tostring(sides))
-assert(#sides.front == 2 and #sides.flank == 2 and #sides.rear == 2 and #sides.oblique == 4)
+assert(#sides.front == 4 and #sides.flank == 2 and #sides.rear == 4 and sides.oblique == nil)
+assert(sides.front[1].cell == "a" and sides.front[1].side == "NE" and sides.front[2].side == "NW")
 assert(sides.flank[1].side == "W" and sides.flank[2].side == "E")
 print("span PASS")
 
