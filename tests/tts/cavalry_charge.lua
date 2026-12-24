@@ -746,6 +746,7 @@ local function grandFixture(id,slope,barrier,failResistance)
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local ue=target();ue.id=e;ue.hex=enemyHex;ue.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}}
     if barrier=="square-blocked" then ue.formation="square";ue.facing={all_around=true} end
+    if barrier=="anchor-church" then ue.facing={front={"NW","NE"},rear={"SE","SW"},flank={"E","W"}} end
     if not barrier and not slope then ue.morale=21 end -- -24 shifts 66 to 26; a 21 target passes.
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
     local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
@@ -905,6 +906,39 @@ local function grandFixture(id,slope,barrier,failResistance)
             end
         end
         assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending" and ad.ruleUnits[y].charge_contact)
+        local rr={id=id,target=e,dice=66,defensive_die=3,context_reviewed=true,
+            evidence="fictional verified front contact",modifiers={},map=ground}
+        local resistance=LAB.presentGrandCavalryChargeResist("Red",rr)
+        assert(resistance.ok and resistance.result.resistance.passed,resistance.reason)
+        assert(labPanelClick("Red",resistance.action_id.."|option:apply","labBtn1").writeback.ok)
+        local shot={id=id,fire=true,context_reviewed=true,evidence="fictional front fire",
+            additional_dice_shift=0,map=ground}
+        local die
+        for first=1,6 do for second=1,6 do
+            local d=first*10+second
+            local cell=LAB.fire.resolve({firepower=24,defense=8,dice=d,table=combat})
+            if cell.effects and cell.effects.losses==1 then die=d end
+        end end
+        assert(die);shot.dice=die
+        assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+        shot.fire=false;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.fire=true
+        local fire=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+        assert(fire.ok,fire.reason)
+        assert(fire.result.losses==1 and fire.result.melee_dice_shift==-6,tostring(fire.result.losses).." / "..tostring(fire.result.firepower))
+        assert(labPanelClick("Red",fire.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[y].strength==4 and ad.ruleUnits[e].first_fire_used and ad.ruleUnits[y].state=="good")
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).duplicate)
+        assert(p:undoLast().ok and ad.ruleUnits[y].strength==5 and not ad.ruleUnits[e].first_fire_used)
+        assert(labPanelClick("Red",fire.action_id.."|option:apply","labBtn1").writeback.ok)
+        local melee={id=id,dice=55,context_reviewed=true,evidence="fictional actual post-fire grand melee",time_of_day="day"}
+        assert(not LAB.presentGrandCavalryChargeMelee("Red",melee).ok)
+        local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee)
+        assert(hit.ok,hit.reason)
+        assert(hit.result.straight_charge_hexes==10 and hit.result.code==hit.result.rolled.result)
+        assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_apply_results_pending" and ad.ruleUnits[y].strength==4)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeMelee("Blue",melee).duplicate)
+        print("PASS actual frontal grand defensive fire casualty, no casualty morale, actual melee matrix, physical state, save and undo")
         print("PASS actual grand officer redistribution after original anchor blocked, clear title officer MP, adjacency, undo and reload")
         return
     end
@@ -1020,6 +1054,26 @@ local function grandFixture(id,slope,barrier,failResistance)
     assert(ad.ruleUnits[e].state==expectedState and ad.positions[y]==lane(startB,7)
         and ad.positions[x]==lane(startA,12) and LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending")
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    local shot={id=id,fire=false,context_reviewed=true,evidence="fictional actual nonfrontal grand contact",
+        additional_dice_shift=0,map=ground}
+    assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+    shot.dice=66;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.dice=nil
+    local fired=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+    assert(fired.ok and not fired.result.fired and fired.result.losses==0,fired.reason)
+    assert(labPanelClick("Red",fired.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(not ad.ruleUnits[e].first_fire_used and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_roll_pending")
+    local melee={id=id,dice=55,context_reviewed=true,evidence="fictional actual flanking grand melee",time_of_day="day"}
+    assert(not LAB.presentGrandCavalryChargeMelee("Red",melee).ok)
+    local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee)
+    assert(hit.ok,hit.reason)
+    assert(hit.result.direction=="flank" and hit.result.straight_charge_hexes==8 and hit.result.code==hit.result.rolled.result)
+    assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_apply_results_pending")
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeMelee("Blue",melee).duplicate)
+    melee.dice=11;assert(not LAB.presentGrandCavalryChargeMelee("Blue",melee).ok);melee.dice=55
+    assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_roll_pending")
+    assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+    print("PASS grand actual nonfrontal defensive no-fire and subsequent matrix roll without fabricated ordinary action")
     print("PASS grand resistance after all movement, actual contact flank, -12 grand without cavalry type, save undo and no reroll")
 end
 grandFixture("grand-clear-full-mp",false)
