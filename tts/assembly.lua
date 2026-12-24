@@ -52,15 +52,77 @@ local function finite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
 end
 
+-- 键按字符串形式升序：和旧实现（table.sort + 比较器里 tostring）结果完全一致。
+-- 两次实测（TTS 里 1MB 存档）显示，比较器里现算 tostring 的插入排序在
+-- 上千键的表（rosterState.byGuid 1237 键）上是 O(n²)，占了 encode 的大半时间，
+-- 所以这里先一次性把键名转成字符串，再用下标数组排序，最后还原成键。
 local function sortedKeys(t)
-    local keys = {}
-    for k in pairs(t or {}) do
-        keys[#keys + 1] = k
+    local keys, n = {}, 0
+    for k in pairs(t) do
+        n = n + 1
+        keys[n] = k
     end
-    table.sort(keys, function(a, b)
-        return tostring(a) < tostring(b)
+    if n < 2 then
+        return keys, n
+    end
+    local strs, idx = {}, {}
+    for i = 1, n do
+        strs[i] = tostring(keys[i])
+        idx[i] = i
+    end
+    table.sort(idx, function(a, b)
+        local sa, sb = strs[a], strs[b]
+        if sa == sb then
+            return a < b
+        end
+        return sa < sb
     end)
-    return keys
+    local out = {}
+    for i = 1, n do
+        out[i] = keys[idx[i]]
+    end
+    return out, n
+end
+
+local JSON_ESCAPES = {
+    ['"'] = '\\"', ["\\"] = "\\\\", ["\n"] = "\\n", ["\r"] = "\\r",
+    ["\t"] = "\\t", ["\b"] = "\\b", ["\f"] = "\\f",
+}
+
+-- 存档里的短字符串高度重复（兵种、方、阵型、脚本名、状态键），而 TTS 的
+-- string.find 每次调用有 ~20µs 的固定开销，逐值检测成了 encode 的主要成本。
+-- 这里缓存"已确认无需转义"的短串结果，容量到顶就整体丢弃，避免无界增长。
+local STRING_CACHE_LIMIT = 8192
+local stringCache, stringCacheN = {}, 0
+
+local function jsonString(value)
+    local cached = stringCache[value]
+    if cached then
+        return cached
+    end
+    local out
+    -- 绝大多数存档字符串不含需要转义的字符，先 find 一遍比 gsub 快得多。
+    if not string.find(value, '[%c"\\]') then
+        out = '"' .. value .. '"'
+    else
+        local escaped = string.gsub(value, '[%c"\\]', function(ch)
+            local known = JSON_ESCAPES[ch]
+            if known then
+                return known
+            end
+            return string.format("\\u%04x", string.byte(ch))
+        end)
+        out = '"' .. escaped .. '"'
+    end
+    local n = #value
+    if n > 0 and n <= 48 then
+        if stringCacheN >= STRING_CACHE_LIMIT then
+            stringCache, stringCacheN = {}, 0
+        end
+        stringCache[value] = out
+        stringCacheN = stringCacheN + 1
+    end
+    return out
 end
 
 local function jsonEncode(value)
@@ -78,17 +140,9 @@ local function jsonEncode(value)
         end
         return tostring(value)
     elseif t == "string" then
-        return '"' .. value:gsub('[%c"\\]', function(ch)
-            if ch == '"' then return '\\"' end
-            if ch == "\\" then return "\\\\" end
-            if ch == "\n" then return "\\n" end
-            if ch == "\r" then return "\\r" end
-            if ch == "\t" then return "\\t" end
-            if ch == "\b" then return "\\b" end
-            if ch == "\f" then return "\\f" end
-            return string.format("\\u%04x", string.byte(ch))
-        end) .. '"'
+        return jsonString(value)
     elseif t == "table" then
+        -- 一遍扫完：既判定是否数组，又收集键，省掉第二遍 pairs。
         local count, maxIndex, isArray = 0, 0, true
         for k in pairs(value) do
             count = count + 1
@@ -105,14 +159,21 @@ local function jsonEncode(value)
             end
             return "[" .. table.concat(parts, ",") .. "]"
         end
+        local keys, keyCount = sortedKeys(value)
         local parts = {}
-        for _, k in ipairs(sortedKeys(value)) do
-            parts[#parts + 1] = jsonEncode(tostring(k)) .. ":" .. jsonEncode(value[k])
+        for i = 1, keyCount do
+            local k = keys[i]
+            parts[i] = jsonString(tostring(k)) .. ":" .. jsonEncode(value[k])
         end
         return "{" .. table.concat(parts, ",") .. "}"
     end
     error("cannot encode " .. t)
 end
+
+local JSON_DECODE_UNESCAPES = {
+    ['"'] = '"', ["\\"] = "\\", ["/"] = "/",
+    b = "\b", f = "\f", n = "\n", r = "\r", t = "\t",
+}
 
 local function jsonDecode(text)
     if type(text) ~= "string" then
@@ -120,72 +181,95 @@ local function jsonDecode(text)
     end
     local pos = 1
     local length = #text
+    local byte, sub = string.byte, string.sub
     local function err(msg)
         error("json: " .. msg .. " at " .. tostring(pos), 0)
     end
+    -- JSON 的空白只有 0x20/0x09/0x0A/0x0D，都比 33 小，直接比字节比建子串再匹配快很多。
     local function skip()
-        while pos <= length and text:sub(pos, pos):match("%s") do
+        while pos <= length and byte(text, pos) <= 32 do
             pos = pos + 1
         end
     end
     local parseValue
+    -- 字符串逐字节扫描：TTS 的 string.find 每次调用都有接近毫秒级的固定开销
+    -- （实测 200KB 文本逐次 find 要 23 秒，而同样工作逐字节 byte 只要 0.5 秒），
+    -- 所以这里不用 find 定位引号，命中后一次 sub 取出整段原文。
     local function parseString()
-        if text:sub(pos, pos) ~= '"' then
+        if byte(text, pos) ~= 34 then
             err("string expected")
         end
         pos = pos + 1
-        local out = {}
-        while pos <= length do
-            local ch = text:sub(pos, pos)
-            if ch == '"' then
-                pos = pos + 1
-                return table.concat(out)
-            elseif ch == "\\" then
-                pos = pos + 1
-                local esc = text:sub(pos, pos)
-                local map = { ['"'] = '"', ["\\"] = "\\", ["/"] = "/",
-                    b = "\b", f = "\f", n = "\n", r = "\r", t = "\t" }
-                if esc == "u" then
-                    local hex = text:sub(pos + 1, pos + 4)
-                    local code = tonumber(hex, 16)
-                    if not code or #hex ~= 4 then
-                        err("bad unicode escape")
-                    end
-                    pos = pos + 4
-                    if code < 0x80 then
-                        out[#out + 1] = string.char(code)
-                    elseif code < 0x800 then
-                        out[#out + 1] = string.char(0xC0 + math.floor(code / 0x40), 0x80 + code % 0x40)
-                    else
-                        out[#out + 1] = string.char(0xE0 + math.floor(code / 0x1000),
-                            0x80 + math.floor((code % 0x1000) / 0x40), 0x80 + code % 0x40)
-                    end
-                elseif map[esc] then
-                    out[#out + 1] = map[esc]
-                    pos = pos + 1
-                else
-                    err("bad escape")
+        local start = pos
+        local out, n = nil, 0
+        while true do
+            local b = 0
+            while pos <= length do
+                b = byte(text, pos)
+                if b == 34 or b == 92 then
+                    break
                 end
-            else
-                out[#out + 1] = ch
                 pos = pos + 1
             end
+            if pos > length then
+                err("unterminated string")
+            end
+            if b == 34 then
+                local tail = sub(text, start, pos - 1)
+                pos = pos + 1
+                if not out then
+                    return tail
+                end
+                n = n + 1
+                out[n] = tail
+                return table.concat(out)
+            end
+            -- b == 92：反斜杠转义
+            n = n + 1
+            out = out or {}
+            out[n] = sub(text, start, pos - 1)
+            local esc = sub(text, pos + 1, pos + 1)
+            if esc == "u" then
+                local hex = sub(text, pos + 2, pos + 5)
+                local code = #hex == 4 and tonumber(hex, 16) or nil
+                if not code then
+                    err("bad unicode escape")
+                end
+                n = n + 1
+                if code < 0x80 then
+                    out[n] = string.char(code)
+                elseif code < 0x800 then
+                    out[n] = string.char(0xC0 + math.floor(code / 0x40), 0x80 + code % 0x40)
+                else
+                    out[n] = string.char(0xE0 + math.floor(code / 0x1000),
+                        0x80 + math.floor((code % 0x1000) / 0x40), 0x80 + code % 0x40)
+                end
+                pos = pos + 6
+            else
+                local mapped = JSON_DECODE_UNESCAPES[esc]
+                if not mapped then
+                    err("bad escape")
+                end
+                n = n + 1
+                out[n] = mapped
+                pos = pos + 2
+            end
+            start = pos
         end
-        err("unterminated string")
     end
     parseValue = function(depth)
         if depth > 64 then
             err("nesting too deep")
         end
         skip()
-        local ch = text:sub(pos, pos)
-        if ch == '"' then
+        local b = byte(text, pos)
+        if b == 34 then
             return parseString()
-        elseif ch == "{" then
+        elseif b == 123 then
             pos = pos + 1
             local obj = {}
             skip()
-            if text:sub(pos, pos) == "}" then
+            if byte(text, pos) == 125 then
                 pos = pos + 1
                 return obj
             end
@@ -193,61 +277,77 @@ local function jsonDecode(text)
                 skip()
                 local key = parseString()
                 skip()
-                if text:sub(pos, pos) ~= ":" then
+                if byte(text, pos) ~= 58 then
                     err("colon expected")
                 end
                 pos = pos + 1
                 obj[key] = parseValue(depth + 1)
                 skip()
-                local sep = text:sub(pos, pos)
-                if sep == "," then
+                local sep = byte(text, pos)
+                if sep == 44 then
                     pos = pos + 1
-                elseif sep == "}" then
+                elseif sep == 125 then
                     pos = pos + 1
                     return obj
                 else
                     err("object separator expected")
                 end
             end
-        elseif ch == "[" then
+        elseif b == 91 then
             pos = pos + 1
-            local arr = {}
+            local arr, n = {}, 0
             skip()
-            if text:sub(pos, pos) == "]" then
+            if byte(text, pos) == 93 then
                 pos = pos + 1
                 return arr
             end
             while true do
-                arr[#arr + 1] = parseValue(depth + 1)
+                n = n + 1
+                arr[n] = parseValue(depth + 1)
                 skip()
-                local sep = text:sub(pos, pos)
-                if sep == "," then
+                local sep = byte(text, pos)
+                if sep == 44 then
                     pos = pos + 1
-                elseif sep == "]" then
+                elseif sep == 93 then
                     pos = pos + 1
                     return arr
                 else
                     err("array separator expected")
                 end
             end
-        elseif text:sub(pos, pos + 3) == "true" then
-            pos = pos + 4
-            return true
-        elseif text:sub(pos, pos + 4) == "false" then
-            pos = pos + 5
-            return false
-        elseif text:sub(pos, pos + 3) == "null" then
-            pos = pos + 4
-            return nil
+        elseif b == 116 then
+            if sub(text, pos, pos + 3) == "true" then
+                pos = pos + 4
+                return true
+            end
+            err("value expected")
+        elseif b == 102 then
+            if sub(text, pos, pos + 4) == "false" then
+                pos = pos + 5
+                return false
+            end
+            err("value expected")
+        elseif b == 110 then
+            if sub(text, pos, pos + 3) == "null" then
+                pos = pos + 4
+                return nil
+            end
+            err("value expected")
         else
             local start = pos
-            while pos <= length and text:sub(pos, pos):match("[-+0-9%.eE]") do
-                pos = pos + 1
+            while pos <= length do
+                local nb = byte(text, pos)
+                if (nb >= 48 and nb <= 57) or nb == 45 or nb == 43 or nb == 46
+                    or nb == 101 or nb == 69 then
+                    pos = pos + 1
+                else
+                    break
+                end
             end
             if pos == start then
                 err("value expected")
             end
-            local num = tonumber(text:sub(start, pos - 1))
+            local num = tonumber(sub(text, start, pos - 1))
             if not num then
                 err("bad number")
             end
@@ -261,6 +361,10 @@ local function jsonDecode(text)
     end
     return value
 end
+
+-- 存档编解码的自测入口（tests/tts/save_json.lua）；运行时只有
+-- encodeSave / _decodeSave 会走这两个函数。
+M._json = { encode = jsonEncode, decode = jsonDecode }
 
 -- Functions cannot be serialized; drop them instead of failing a save.
 local function sanitize(value, seen)
@@ -342,21 +446,31 @@ local function defaultRuntime(opts)
         return fail("UI.setXml unavailable")
     end
 
-    -- 存档编解码优先用宿主的 JSON（TTS 的 JSON.encode/decode 是 C 实现）。
-    -- 纯 Lua 的逐字符拼接在 431 单位 + 1600 条 roster 上会把 onSave/onLoad
-    -- 拖到一分钟以上，实机上等于卡死。
+    -- 宿主 JSON 默认不启用：实测 TTS 的 JSON.encode/decode 只认它自己的序列化结构
+    -- （普通表会抛 "cannot access field ... of userdata<LuaObject>"），而且万一它
+    -- 编出来的不是标准 JSON，存档就会读不回来。要用就显式把 runtime.useHostJson 置 true。
     function runtime.encode(value)
+        if not runtime.useHostJson or runtime.hostJsonBroken then return nil end
         local lib = _G.JSON
         if type(lib) == "table" and type(lib.encode) == "function" then
-            return lib.encode(value)
+            local ok, res = pcall(lib.encode, value)
+            if ok and type(res) == "string" and res ~= "" then
+                return res
+            end
+            runtime.hostJsonBroken = true
         end
         return nil
     end
 
     function runtime.decode(text)
+        if not runtime.useHostJson or runtime.hostJsonBroken then return nil end
         local lib = _G.JSON
         if type(lib) == "table" and type(lib.decode) == "function" then
-            return lib.decode(text)
+            local ok, res = pcall(lib.decode, text)
+            if ok and type(res) == "table" then
+                return res
+            end
+            runtime.hostJsonBroken = true
         end
         return nil
     end
@@ -812,6 +926,12 @@ function M.new(opts)
     self.allowUnmappedPlayers = opts.allowUnmappedPlayers ~= false
     self.showOnLoad = opts.showOnLoad ~= false
     self.autoSpendAmmo = opts.autoSpendAmmo ~= false
+    -- 回合流程（通规 7.0–7.6）：turnState 来自 core command.newState，
+    -- turnFlow 是 tts/turn_flow.lua。两者都在才算启用；缺省时全部放行，
+    -- 这样旧存档、单测和纯摆盘不会被闸门挡住。
+    self.turnFlow = opts.turnFlow
+    self.turnModule = opts.turnModule or opts.command
+    self.turnState = opts.turnState
 
     self.units = {}
     self.guidByInstance = {}
@@ -1168,6 +1288,144 @@ function M:_currentSubject()
     end
     return self.current.action, "action"
 end
+
+-- 回合流程（通规 7.0–7.6）-----------------------------------------------------
+
+-- 阶段闸门：把"这个动作现在能不能做"交给 turn_flow 判，判不过返回带原因的
+-- fail，调用方直接把它回给玩家（面板/日志里能看到需要哪个阶段、通规条号）。
+function M:_phaseGate(kind)
+    if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
+        return nil
+    end
+    local checked = self.turnFlow.gate(self.turnState, kind)
+    if checked == nil or checked.ok then
+        return nil
+    end
+    return checked
+end
+
+function M:phaseInfo()
+    if type(self.turnFlow) ~= "table" then
+        return { ok = true, enabled = false }
+    end
+    return self.turnFlow.info(self.turnModule, self.turnState)
+end
+
+-- 阶段条的正文与按钮：初设→"开始第 1 回合"，其余→"推进到下一阶段"。
+function M:phaseResult()
+    if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
+        return nil
+    end
+    local state = self.turnState
+    local label = self.turnFlow.label(state) or ""
+    local notes = {}
+    local button
+    if state.ended then
+        notes[#notes + 1] = "剧本已结束，" .. tostring((state.scenario_result or {}).winner or "") .. "（7.6）"
+    else
+        local info = self.turnFlow.info(self.turnModule, state)
+        if state.setup then
+            button = { value = "turn|advance", label = "开始第 1 回合" }
+            notes[#notes + 1] = "摆好初设后开始；开局进入指挥阶段（7.1）"
+        elseif info.at_last_turn then
+            notes[#notes + 1] = "已到最后一回合，结算后按 7.6 判定胜利"
+        else
+            local nextPhase = self:_nextPhaseName(state.phase)
+            button = { value = "turn|advance", label = "推进到" .. tostring(nextPhase) }
+        end
+        if info.hour ~= nil then
+            notes[#notes + 1] = string.format("时间 %02d:%02d", tonumber(info.hour) or 0, tonumber(info.minute) or 0)
+        end
+    end
+    local buttons = {}
+    if button then buttons[#buttons + 1] = button end
+    return {
+        kind = "status",
+        actionId = "turn",
+        title = notes[1] or "回合流程",
+        text = label,
+        notes = {},
+        buttons = buttons,
+        side = nil,
+    }
+end
+
+function M:_nextPhaseName(phase)
+    local flow = self.turnFlow
+    if type(flow) ~= "table" or type(flow.PHASES) ~= "table" then
+        return "下一阶段"
+    end
+    for index, name in ipairs(flow.PHASES) do
+        if name == phase then
+            if index < #flow.PHASES then
+                return flow.phaseName(flow.PHASES[index + 1])
+            end
+            return "下一回合"
+        end
+    end
+    return "下一阶段"
+end
+
+-- 常驻阶段条：只在没有待答动作时显示，免得把阵型/射击面板顶掉。
+function M:showPhase()
+    local result = self:phaseResult()
+    if result == nil then
+        return { ok = true, noop = true, reason = "turn flow not enabled" }
+    end
+    if self.current then
+        return { ok = true, noop = true, reason = "action panel active" }
+    end
+    local rendered = self.panel.render(result, { panelId = M.PANEL_ID })
+    local setRes = self:_setXml(rendered.xml)
+    if not setRes.ok then
+        return fail("ui write failed: " .. tostring(setRes.reason or "setXml"))
+    end
+    local showRes = self:_show(rendered.panelId or M.PANEL_ID)
+    if not showRes.ok then
+        return fail("ui show failed: " .. tostring(showRes.reason or "show"))
+    end
+    self.buttonData = {}
+    for _, record in ipairs(rendered.buttonData or {}) do
+        self.buttonData[record.id] = record.value
+    end
+    self.lastPanel = {
+        xml = rendered.xml,
+        result = result,
+        buttons = rendered.buttons,
+        buttonData = self.buttonData,
+        panelId = rendered.panelId or M.PANEL_ID,
+    }
+    self.panelVisible = true
+    return { ok = true, xml = rendered.xml, result = result, buttons = rendered.buttons }
+end
+
+-- 玩家点"推进阶段"：阶段末的固定收尾交给 turn_flow 与各流程，这里只落状态、
+-- 记日志、刷新面板。规则没给"本阶段做完"的自动判据，所以推进一定是玩家发起。
+function M:advancePhase(playerColor)
+    if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
+        return fail("turn flow not enabled")
+    end
+    if self.current then
+        return fail("action panel pending")
+    end
+    local res = self.turnFlow.advance(self.turnModule, self.turnState)
+    if res == nil or res.ok == false then
+        return fail(tostring((res or {}).reason or "phase advance rejected"), res)
+    end
+    self:_log("turn.phase", {
+        player = playerColor,
+        turn = self.turnState.turn,
+        phase = self.turnState.phase,
+        setup = self.turnState.setup == true,
+        events = res.events,
+        label = res.label,
+    })
+    self:_broadcast("回合流程：" .. tostring(res.label or ""))
+    local shown = self:showPhase()
+    return { ok = true, status = "ok", phase = res, panel = shown, label = res.label }
+end
+
+-- 回合流程（通规 7.0–7.6）结束 -------------------------------------------------
 
 function M:_computeResult()
     if not self.current then
@@ -1984,6 +2242,10 @@ function M:onButtonClick(playerColor, value, buttonId)
         local data = self.buttonData[event.button_id]
         if data then event.value = data end
     end
+    -- 常驻阶段条的"推进阶段"按钮：没有活动动作，直接走回合流程。
+    if tostring(event.value or "") == "turn|advance" then
+        return self:advancePhase(event.player_color)
+    end
     -- 机会射击提示面板没有活动动作，按钮在这里直接转投全局链路。
     local reactionCmd = tostring(event.value or ""):match("|option:reaction|([a-z]+)$")
     if reactionCmd then
@@ -2459,12 +2721,19 @@ function M:snapshot()
         fireHistory = sanitize(self.fireHistory),
         ruleReceipts = sanitize(self.ruleReceipts),
         rosterState = self.rosterState and sanitize(deepcopy(self.rosterState)) or nil,
+        -- 回合流程状态（turn/phase/cp/mu/抽取杯…）必须进档：不然读档后阶段回到
+        -- 第 1 回合指挥阶段，闸门会把玩家挡在错误阶段里。
+        turn = self.turnState and sanitize(deepcopy(self.turnState)) or nil,
         adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
         panel = self.lastPanel and {
             panelId = self.lastPanel.panelId,
             color = self.lastPanel.color,
             visible = self.panelVisible,
             result = deepcopy(self.lastPanel.result),
+            -- 存整段 XML 与按钮编码：读档后直接贴回去，按钮才点得动。
+            -- （只存 result 的话按钮动作编码在 buttonData 里，读档就丢了。）
+            xml = self.panelVisible and self.lastPanel.xml or nil,
+            buttonData = self.panelVisible and sanitize(deepcopy(self.lastPanel.buttonData)) or nil,
         } or nil,
     }
 end
@@ -2511,6 +2780,11 @@ function M:encodeSave()
 end
 
 function M:onSave()
+    -- 可达高亮是 spawn 出来的辅助块，TTS 会把桌面物件一起存进档：
+    -- 存档前先清掉，读档后再拾起会重画（adapter:onLoad 也会清 reach）。
+    if self.adapter and type(self.adapter._clearReach) == "function" then
+        pcall(self.adapter._clearReach, self.adapter)
+    end
     local ok, res = pcall(self.encodeSave, self)
     if not ok then
         return nil
@@ -2643,11 +2917,55 @@ function M:onLoad(saved)
         self.current = nil
         self.result = nil
     end
+    -- 回合流程状态：旧存档没有这一段，保持 nil（= 不启用闸门），不硬塞默认值。
+    if type(data.turn) == "table" then
+        self.turnState = deepcopy(data.turn)
+    end
 
     local ui = nil
     if self.current and self.showOnLoad then
         local rendered = self:renderCurrent()
         ui = rendered
+    elseif self.showOnLoad and type(data.panel) == "table" and data.panel.visible
+            and type(data.panel.xml) == "string" and data.panel.xml ~= "" then
+        -- 读档后把存档时的面板原样贴回去：XML 和按钮编码都在档里，
+        -- 玩家看到的就是存档那一刻的面板，按钮也还能点（点回时按 id 查 buttonData）。
+        local setRes = self:_setXml(data.panel.xml)
+        if setRes.ok then
+            local showRes = self:_show(data.panel.panelId or M.PANEL_ID)
+            if showRes.ok then
+                self.buttonData = {}
+                for id, code in pairs(data.panel.buttonData or {}) do
+                    self.buttonData[id] = code
+                end
+                self.lastPanel = {
+                    xml = data.panel.xml,
+                    result = deepcopy(data.panel.result),
+                    color = data.panel.color,
+                    buttonData = self.buttonData,
+                    panelId = data.panel.panelId or M.PANEL_ID,
+                }
+                self.panelVisible = true
+                ui = { ok = true, xml = data.panel.xml, result = data.panel.result,
+                    panelId = data.panel.panelId or M.PANEL_ID, restored = true }
+            end
+        end
+        if ui == nil then
+            -- XML 贴不回去（旧档没存 xml / UI 不可用）就按当前状态重画一次阶段条，
+            -- 至少不能读档后面板整块消失。
+            local shown = self:showPhase()
+            if shown and shown.ok and not shown.noop then
+                ui = shown
+            end
+        end
+    elseif self.showOnLoad then
+        -- 存档时面板本来就没显示：给回合流程补一条阶段条，玩家一读档就知道在第几回合。
+        if type(self.turnState) == "table" then
+            local shown = self:showPhase()
+            if shown and shown.ok and not shown.noop then
+                ui = shown
+            end
+        end
     end
     return {
         ok = true,
@@ -2657,6 +2975,11 @@ function M:onLoad(saved)
         pending = self.current ~= nil and self.result ~= nil and self.result.kind ~= "done" or false,
         action = self.current and self.current.action or nil,
         violation = self.current and self.current.violation or nil,
+        turn = self.turnState and {
+            turn = self.turnState.turn,
+            phase = self.turnState.phase,
+            setup = self.turnState.setup == true,
+        } or nil,
     }
 end
 

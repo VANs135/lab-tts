@@ -776,9 +776,31 @@ local function unitStatePending(unit)
     return nil
 end
 
+-- 阶段闸门的宿主入口：由 tts/global.lua 在装配时注入（读 panelRuntime.turnState
+-- 与 turnFlow）。没有注入 = 这一局没启用回合流程，一律放行。
+function M:_phaseGate(kind)
+    if type(self.opts.phaseGate) ~= "function" then
+        return nil
+    end
+    local ok, res = pcall(self.opts.phaseGate, kind)
+    if not ok or type(res) ~= "table" then
+        return nil
+    end
+    if res.ok then
+        return nil
+    end
+    return res
+end
+
 function M:_beginAutoMove(player, guid, hex)
     if self.opts.autoMove == false then
         return nil
+    end
+    -- 通规 7.0「每个行动只有在被允许时才发生」：不在机动阶段就不许拾起移动。
+    -- 已经开着的行动不重复拦（它本来就是在合法阶段起的）。
+    local phaseGate = self:_phaseGate("move")
+    if phaseGate then
+        return phaseGate
     end
     if type(self.opts.reachable) ~= "function"
         or type(self.opts.ruleMove) ~= "table"
@@ -983,6 +1005,20 @@ function M:_actionGuids(action)
 end
 
 function M:_freeDrop(player, guid, from, hex, reason)
+    -- 自由摆放是绕过规则通道的入口，所以也要闸：不在机动阶段（且不是初设摆盘）
+    -- 就把算子放回原格再回绝，否则玩家拖一下就能白走一格。
+    local phaseGate = self:_phaseGate("move")
+    if phaseGate and from and from ~= hex then
+        self:_placeObject(guid, from)
+        self.held = nil
+        self:_clearReach()
+        phaseGate.from = from
+        phaseGate.to = hex
+        phaseGate.kind = "phase"
+        phaseGate.declared = false
+        phaseGate.changed = false
+        return phaseGate
+    end
     local wasSelected = self.selected and contains(self.selected.guids, guid)
     self.held = nil
     -- 自由摆放也吸附到格心：算子停在半格上，后面所有按格判断都会跟着歪。
@@ -1960,6 +1996,9 @@ function M:onLoad(data)
     self.action = deepcopy(snap.action)
     self.preview = deepcopy(snap.preview)
     self.held = nil
+    -- 可达高亮是 spawn 出来的辅助块，读档后桌面上的那一批已经不在了：
+    -- 留着的 reach 会让下一枚棋子以为上次的预算还在（高亮也不显示），清掉重来。
+    self.reach = nil
     self.mode = snap.mode or ((self:_actionActive() and "move") or "free")
     self.log = deepcopy(snap.log or {})
     self.seq = snap.seq or #self.log

@@ -64,11 +64,22 @@ function M.render(result, opts)
     local panelId = opts.panelId or "labPanel"
     local background = opts.background or "#1E1E1E"
     local actionId = result.actionId or ""
-    local title = string.format("行动 %s · 步骤 %s · 作答方 %s",
-        tostring(actionId), tostring(result.step), tostring(result.side))
+    -- 阶段条不是"行动"，标题别写成"行动 turn · 步骤 …"。
+    local title
+    if result.kind == "status" then
+        title = result.title or "回合流程"
+    else
+        title = string.format("行动 %s · 步骤 %s · 作答方 %s",
+            tostring(actionId), tostring(result.step), tostring(result.side))
+    end
     local buttons = {}
     local body
-    if result.kind == "missing" then
+    if result.kind == "status" then
+        body = tostring(result.text or "")
+        for _, button in ipairs(result.buttons or {}) do
+            buttons[#buttons + 1] = button
+        end
+    elseif result.kind == "missing" then
         local names = {}
         for _, item in ipairs(result.missing or {}) do
             local key = type(item) == "table" and item.key or item
@@ -139,7 +150,12 @@ function M.render(result, opts)
     end
 
     for _, button in ipairs(buttons) do
-        emit(actionId .. "|" .. button.kind .. ":" .. button.value, button.label)
+        -- 阶段条这类常驻控件自带完整编码（"turn|advance"），不再拼行动前缀。
+        local value = button.value
+        if not (type(value) == "string" and value:find("|", 1, true)) then
+            value = actionId .. "|" .. button.kind .. ":" .. tostring(button.value)
+        end
+        emit(value, button.label)
     end
     xml[#xml + 1] = '</VerticalLayout>'
     xml[#xml + 1] = '</Panel>'

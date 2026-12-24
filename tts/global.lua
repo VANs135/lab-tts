@@ -433,6 +433,10 @@ return function(dice, night, policy, tts, bundle)
         opts = opts or {}
         local limit = opts.limit or 160
         local size = opts.size or 0.16
+        -- 高亮块是辅助物件。TTS 会把桌面上的物件一起存进存档，所以：
+        -- ① 生成时统一命名，读档后能按名字把上一次留下的清掉；
+        -- ② onSave 前由 assembly 主动 clear，别让上百个绿块撑大存档。
+        local markName = opts.name or "labReachHighlight"
         local live = {}
         local highlighter = {}
         local function clearAll()
@@ -446,6 +450,20 @@ return function(dice, night, policy, tts, bundle)
         end
         function highlighter.clear()
             clearAll()
+        end
+        -- 读档/重开时扫一遍桌面，把上次没清干净的高亮块删掉（live 表本身不进存档）。
+        function highlighter.purge()
+            clearAll()
+            local all = type(_G.getObjects) == "function" and _G.getObjects() or nil
+            if type(all) ~= "table" then return 0 end
+            local removed = 0
+            for _, obj in ipairs(all) do
+                local ok, name = pcall(function() return obj.getName() end)
+                if ok and name == markName and type(obj.destruct) == "function" then
+                    if pcall(obj.destruct) then removed = removed + 1 end
+                end
+            end
+            return removed
         end
         function highlighter.show(reach, adapter)
             clearAll()
@@ -471,6 +489,7 @@ return function(dice, night, policy, tts, bundle)
                         pcall(function()
                             obj.lock()
                             obj.interactable = false
+                            obj.setName(markName)
                         end)
                         live[#live + 1] = obj
                         drawn = drawn + 1
@@ -550,6 +569,14 @@ return function(dice, night, policy, tts, bundle)
             local booted = api.autoBootIfConfigured()
             if booted then
                 api.lastBoot = booted
+            end
+            -- 上一次会话可能没来得及清可达高亮：那些绿块是辅助物件，会跟着存档
+            -- 一起被读回来（旧档里就有）。这里按名字扫一遍删掉，免得盘上一片绿。
+            local ad = api.adapterInstance
+            local hl = ad and ad.opts and ad.opts.highlighter
+            if type(hl) == "table" and type(hl.purge) == "function" then
+                local okPurge, purged = pcall(hl.purge)
+                if okPurge then api.purgedHighlights = purged end
             end
             if saved ~= nil and saved ~= "" then
                 if not instance then
@@ -631,6 +658,16 @@ return function(dice, night, policy, tts, bundle)
         end
         if merged.highlighter == nil then
             merged.highlighter = api.makeHighlighter({})
+        end
+        -- 阶段闸门：adapter 只认一个回调，真正的判定在 panelRuntime 的 turn 状态上。
+        -- 渲染期 panelRuntime 可能还没建，所以回调里每次现取，不缓存状态引用。
+        if merged.phaseGate == nil then
+            merged.phaseGate = function(kind)
+                local runtime = api.panelRuntime
+                if runtime == nil then return nil end
+                if type(runtime.phaseGate) ~= "function" then return nil end
+                return runtime.phaseGate(kind)
+            end
         end
         if merged.grid == nil then
             merged.grid = bindings.grid
@@ -933,6 +970,15 @@ return function(dice, night, policy, tts, bundle)
             if panelOpts.units == nil then panelOpts.units = units end
             local ok, res = pcall(api.createPanelRuntime, panelOpts)
             scan.panel = ok and "ready" or tostring(res)
+            -- 起好面板就先把阶段条贴出来：玩家一进图就知道现在第几回合、该点哪里开局。
+            if ok and api.panelRuntime then
+                local shown = api.panelRuntime:showPhase()
+                if shown and shown.ok then
+                    scan.phase = shown.noop and tostring(shown.reason or "noop") or "shown"
+                else
+                    scan.phase = shown and tostring(shown.reason) or "failed"
+                end
+            end
         else
             scan.panel = api.panelRuntime ~= nil and "existing" or "skipped"
         end
@@ -972,6 +1018,25 @@ return function(dice, night, policy, tts, bundle)
         if merged.markerAssets == nil and api.adapterInstance then
             merged.markerAssets = api.adapterInstance.markerAssets
         end
+        -- 回合流程（通规 7.0–7.6）：调用方可以自带 turnState（存档/剧本初设），
+        -- 否则按 bootConfig.turn 建一份；两个都没给就不启用闸门，行为与以前一致。
+        if merged.turnFlow == nil then
+            merged.turnFlow = api.turnFlow
+        end
+        if merged.turnModule == nil then
+            merged.turnModule = api.command
+        end
+        if merged.turnState == nil then
+            local boot = api.bootConfig and api.bootConfig.turn
+            if type(boot) == "table" then
+                local made, err = api.turnFlow.new(api.command, boot)
+                if made then
+                    merged.turnState = made
+                else
+                    api.turnBootError = err
+                end
+            end
+        end
         -- 面板与 adapter 必须共用同一份单位表：移动/消灭这类收据校验走的是
         -- sharedRuleUnits 分支，若 adapter.ruleUnits 是 nil，面板会退回"注册模式"，
         -- 于是所有带 position_moves 的移动都会被拒成 "validated rule move required"。
@@ -980,6 +1045,11 @@ return function(dice, night, policy, tts, bundle)
         end
         local runtime = api.assembly.new(merged)
         api.panelRuntime = runtime
+        -- adapter 通过 createAdapter 注入的 phaseGate 回调转到这里：判定口径只有一套
+        -- （tts/turn_flow.lua），盘面与面板不会各说各话。
+        runtime.phaseGate = function(kind)
+            return runtime:_phaseGate(kind)
+        end
         -- 盘面缺阵型时由面板问玩家：adapter 拾起后要能直接弹这块面板。
         if runtime.adapter and runtime.adapter.panel == nil then
             runtime.adapter.panel = runtime
