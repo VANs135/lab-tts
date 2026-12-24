@@ -383,19 +383,30 @@ local function defaultRuntime(opts)
         return nil
     end
 
+    -- TTS 的 LuaObject 访问不存在的字段会直接抛错（不是返回 nil），
+    -- 所以取方法一律走这里；调用时也不要再传 obj 当 self。
+    local function methodOf(obj, name)
+        if obj == nil then return nil end
+        local ok, fn = pcall(function() return obj[name] end)
+        if ok and type(fn) == "function" then return fn end
+        return nil
+    end
+
     local function setFields(obj, state)
         local wrote = false
         local keys = { "strength", "points", "formation", "facing", "flipped", "ammo", "present", "state", "first_fire_used", "remaining_mp", "readiness", "charge_flipped", "removed", "in_assault", "assault_target", "charge_active", "charge_contact", "charge_targeted", "ammo_status" }
-        if type(obj.setVar) == "function" then
+        local setVar = methodOf(obj, "setVar")
+        if setVar then
             for _, key in ipairs(keys) do
                 if state[key] ~= nil then
-                    local ok = pcall(obj.setVar, obj, "lab_" .. key, state[key])
+                    local ok = pcall(setVar, "lab_" .. key, state[key])
                     if ok then wrote = true end
                 end
             end
         end
-        if type(obj.setTable) == "function" then
-            local ok = pcall(obj.setTable, obj, "lab_state", deepcopy(state))
+        local setTable = methodOf(obj, "setTable")
+        if setTable then
+            local ok = pcall(setTable, "lab_state", deepcopy(state))
             if ok then
                 wrote = true
             end
@@ -410,14 +421,19 @@ local function defaultRuntime(opts)
         end
         if changes and changes.flipped ~= nil and beforeState
                 and beforeState.flipped ~= nil
-                and changes.flipped ~= beforeState.flipped
-                and type(obj.flip) == "function" then
-            local ok, err = pcall(obj.flip, obj)
-            if not ok then
-                return fail("flip failed: " .. tostring(err))
+                and changes.flipped ~= beforeState.flipped then
+            -- 实机验证：对叠放的算子调用 LuaObject.flip() 会让 TTS 整局失联重载，
+            -- 所以这里不碰物理翻转，只用 setState 在物件确实支持多面时切面。
+            local setState = methodOf(obj, "setState")
+            local getState = methodOf(obj, "getState")
+            if setState and getState then
+                local okCur, current = pcall(getState)
+                if okCur and type(current) == "number" then
+                    pcall(setState, current == 1 and 2 or 1)
+                end
             end
         end
-        if changes and changes.facing ~= nil and type(obj.setRotation) == "function" then
+        if changes and changes.facing ~= nil then
             local angle = nil
             if finite(changes.facing) then
                 angle = changes.facing
@@ -425,7 +441,11 @@ local function defaultRuntime(opts)
                 angle = facingAngles[changes.facing]
             end
             if angle ~= nil then
-                local ok, err = pcall(obj.setRotation, obj, { x = 0, y = angle, z = 0 })
+                local setRotation = methodOf(obj, "setRotation")
+                if not setRotation then
+                    return fail("rotation unavailable on object: " .. tostring(guid))
+                end
+                local ok, err = pcall(setRotation, { x = 0, y = angle, z = 0 })
                 if not ok then
                     return fail("rotation failed: " .. tostring(err))
                 end

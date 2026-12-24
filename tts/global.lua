@@ -561,6 +561,84 @@ return function(dice, night, policy, tts, bundle)
 
     -- 图包注入侧把装配数据放在 LAB.bootConfig（rosterState/ruleUnits/panelOpts），
     -- 没配置就什么都不做，不猜任何单位数据。
+    -- 静态 OOB 属性 × 图包 guid 清单 × 扫盘位置 -> 面板的单位状态表。
+    -- 只写有依据的字段：没有定义或不在盘上的 guid 进 skipped，朝向/阵型等盘面状态
+    -- 不在这里凭空给默认值。
+    function api.buildRuleUnits(defs, byGuid, positions)
+        local ad = api.adapterInstance
+        local pos = positions or (ad and ad.positions) or {}
+        local state = ad and ad.rosterState
+        local byId = {}
+        for _, def in ipairs(defs or {}) do
+            if type(def) == "table" and def.id then byId[def.id] = def end
+        end
+        -- rosterState.byGuid 存的是 instance id（如 "mos-RU-xxx/copy-1"），
+        -- 要从实例上取回 OOB 的 unitId，不能直接拿去和 def.id 比。
+        local function unitIdOf(value)
+            if type(value) ~= "string" then return nil end
+            local inst = state and state.instances and state.instances[value]
+            if inst and inst.unitId then return inst.unitId end
+            return value:match("^([^/]+)")
+        end
+        local units = {}
+        local skipped, reasons = 0, { noUnit = 0, noDef = 0, noPosition = 0 }
+        -- 初始面状态从物件自身读（TTS 双面棋子 state 2 = 背面），读不到就不设，
+        -- 不拿"默认正面"顶替。
+        local rt = ad and ad.runtime
+        -- TTS 的 LuaObject 访问不存在的字段会直接抛错，不是返回 nil，
+-- 所以任何属性探测都要包 pcall。
+        local function methodOf(obj, name)
+            local ok, fn = pcall(function() return obj[name] end)
+            if ok and type(fn) == "function" then return fn end
+            return nil
+        end
+        local function flippedOf(guid)
+            if not (rt and type(rt.getObject) == "function") then return nil end
+            local okObj, obj = pcall(rt.getObject, guid)
+            if not okObj or not obj then return nil end
+            local fn = methodOf(obj, "getState")
+            if not fn then return nil end
+            local okState, state = pcall(fn)
+            if not okState or type(state) ~= "number" then return nil end
+            return state == 2
+        end
+        for guid, value in pairs(byGuid or {}) do
+            local unitId = unitIdOf(value)
+            local def = unitId and byId[unitId] or nil
+            local hex = pos[guid]
+            if unitId and def and hex then
+                units[guid] = {
+                    guid = guid,
+                    unitId = unitId,
+                    side = def.side,
+                    kind = def.kind,
+                    strength = def.strength,
+                    fire = def.fire,
+                    melee = def.melee,
+                    morale = def.morale,
+                    range = def.range,
+                    mp = def.mp,
+                    hex = hex,
+                    flipped = flippedOf(guid),
+                }
+            else
+                skipped = skipped + 1
+                if not unitId then reasons.noUnit = reasons.noUnit + 1
+                elseif not def then reasons.noDef = reasons.noDef + 1
+                else reasons.noPosition = reasons.noPosition + 1 end
+            end
+        end
+        local count = 0
+        for _ in pairs(units) do count = count + 1 end
+        return units, {
+            count = count,
+            skipped = skipped,
+            skippedNoUnit = reasons.noUnit,
+            skippedNoDef = reasons.noDef,
+            skippedNoPosition = reasons.noPosition,
+        }
+    end
+
     function api.autoBootIfConfigured()
         local cfg = api.bootConfig
         if type(cfg) ~= "table" then
@@ -570,8 +648,17 @@ return function(dice, night, policy, tts, bundle)
         if not scan or not scan.ok then
             return scan
         end
+        -- 面板要有单位状态才谈得上写回：静态属性来自注入的 defs，
+        -- hex 来自刚扫出来的盘面位置。
+        local rosterState = api.adapterInstance and api.adapterInstance.rosterState
+        local byGuid = rosterState and rosterState.byGuid or nil
+        local units, summary = api.buildRuleUnits(cfg.unitDefs, byGuid)
+        scan.ruleUnits = summary
         if cfg.panel ~= false and api.panelRuntime == nil then
-            local ok, res = pcall(api.createPanelRuntime, cfg.panelOpts or {})
+            local panelOpts = {}
+            for k, v in pairs(cfg.panelOpts or {}) do panelOpts[k] = v end
+            if panelOpts.units == nil then panelOpts.units = units end
+            local ok, res = pcall(api.createPanelRuntime, panelOpts)
             scan.panel = ok and "ready" or tostring(res)
         else
             scan.panel = api.panelRuntime ~= nil and "existing" or "skipped"
