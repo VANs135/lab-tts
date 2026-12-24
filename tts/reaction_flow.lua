@@ -679,7 +679,7 @@ function M.completedOpportunityDS(panel,proposalId,guid)
         rider_state=copy(actualRider),mover_state=copy(actualMover),ids={proposalId,decisionId,battleKey("finish")}}
 end
 -- Actual one-step reserve AD: surviving rider physically flinched; original target may not resume voluntary movement.
-function M.completedReserveOpportunityAD(panel,proposalId,guid)
+local function completedReserveOpportunityRetreat(panel,proposalId,guid,wantRout)
     local proposal=panel.ruleReceipts[proposalId]
     local op=proposal and proposal.result and proposal.result.opportunity
     if not proposal or proposal.kind~="assault_reserve_reaction_proposal" or proposal.used
@@ -711,10 +711,13 @@ function M.completedReserveOpportunityAD(panel,proposalId,guid)
     local finish=panel.ruleReceipts[battleKey("finish")]
     local code=melee and melee.result.code
     local distance=type(code)=="string" and tonumber(code:match("^AD(%d+)$"))
+    local rout=code=="AR"
+    if wantRout~=rout or not rout and (not distance or distance<=0) then return fail("reserve retreat outcome type mismatch") end
     if not resist or resist.kind~="cavalry_charge_resist" or not fire or fire.kind~="cavalry_defensive_fire"
         or not melee or melee.kind~="cavalry_charge_melee" or melee.result.opportunity_source~=decisionId
-        or not distance or distance<=0 or not outcome or outcome.kind~="cavalry_charge_outcome"
-        or outcome.result.code~=code or outcome.result.retreat_eliminated or outcome.result.rout_guid or outcome.result.surrender_guid
+        or not outcome or outcome.kind~="cavalry_charge_outcome"
+        or outcome.result.code~=code or outcome.result.retreat_eliminated or outcome.result.surrender_guid
+        or (rout and outcome.result.rout_guid~=rider) or (not rout and outcome.result.rout_guid~=nil)
         or type(outcome.result.automatic_retreat_zones)~="table" or not outcome.result.applied or outcome.result.applied.status~="ok"
         or not finish or finish.kind~="cavalry_charge_finish" or finish.used
         or finish.result.readiness_already_recorded~=true or finish.result.opportunity_source~=decisionId then
@@ -730,16 +733,38 @@ function M.completedReserveOpportunityAD(panel,proposalId,guid)
     local path=outcome.result.path
     local retreat=outcome.position_moves and outcome.position_moves[rider]
     local start=decision.postExpected[rider].hex
-    if not path or path.status~="ok" or path.retreated_hexes~=distance or type(path.path)~="table"
-        or #path.path~=distance+1 or path.path[1]~=start or path.path[#path.path]~=path.final_hex
+    if not path or path.status~="ok" or type(path.retreated_hexes)~="number" or path.retreated_hexes<=0
+        or (not rout and (path.mode~="flinch" or path.retreated_hexes~=distance)) or type(path.path)~="table"
+        or #path.path~=path.retreated_hexes+1 or path.path[1]~=start or path.path[#path.path]~=path.final_hex
         or not retreat or retreat.from~=start or retreat.to~=path.final_hex
-        or not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.formation~="line"
+        or not actualRider or actualRider.removed or actualRider.state~=(rout and "pgd" or "disorder") or actualRider.formation~=(rout and "pgd" or "line")
         or actualRider.readiness~="fatigued" or not actualRider.charge_flipped or actualRider.charge_active or actualRider.charge_contact
         or actualRider.hex~=retreat.to or panel.adapter.positions[rider]~=actualRider.hex
         or type(path.retreat_loss)~="number" or actualRider.strength~=outcome.expected[rider].strength-path.retreat_loss
         or actualRider.strength<=0 or not equal(finish.postExpected[rider],actualRider) then return fail("reserve AD actual retreat or finish changed") end
     for i=2,#path.path do
         if not panel.adapter.coords.adjacent(path.path[i-1],path.path[i],panel.adapter.grid) then return fail("reserve AD actual retreat path changed") end
+    end
+    if rout then
+        local printed=outcome.expected[rider].printed_movement or outcome.expected[rider].printed_mp
+        if type(printed)~="number" or printed<=0 or type(path.allowance)~="table" or path.allowance.allowance~=math.floor(printed*1.5+0.5)
+            or path.mode~="rout" or type(path.total_cost)~="number" or type(path.remaining_mp)~="number"
+            or path.total_cost<=0 or path.remaining_mp<0 or path.total_cost+path.remaining_mp~=path.allowance.allowance
+            or actualRider.remaining_mp~=0 or type(actualRider.facing)~="table" or actualRider.facing.all_around~=true then
+            return fail("reserve AR actual budget or PGD state changed")
+        end
+        local nearest
+        for uid,state in pairs(proposal.expected) do
+            if state.side~=actualRider.side and (state.arm or state.kind)=="infantry" and state.strength>0 then
+                local route=panel.adapter.coords.route(state.hex,actualRider.hex,panel.adapter.grid)
+                if not route.ok then return fail("reserve AR enemy distance unresolved",uid) end
+                nearest=not nearest and route.steps or math.min(nearest,route.steps)
+            end
+        end
+        if not nearest or nearest~=path.final_distance then return fail("reserve AR actual final distance changed") end
+        if path.ended=="cover_reached" or path.ended=="distance_15" then
+            if nearest<15 or (path.cover_reached==true)~=(path.ended=="cover_reached") then return fail("reserve AR verified cover threshold required") end
+        elseif path.remaining_mp~=0 or nearest>=15 then return fail("reserve AR actual movement incomplete") end
     end
     local unchanged=copy(proposal.expected[guid])
     if not unchanged then return fail("opportunity mover snapshot missing") end
@@ -753,7 +778,13 @@ function M.completedReserveOpportunityAD(panel,proposalId,guid)
         end
     end
     for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
-    return {ok=true,ad=true,code=code,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),rider_state=copy(actualRider)}
+    return {ok=true,ad=not rout,ar=rout,code=code,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),rider_state=copy(actualRider)}
+end
+function M.completedReserveOpportunityAD(panel,proposalId,guid)
+    return completedReserveOpportunityRetreat(panel,proposalId,guid,false)
+end
+function M.completedReserveOpportunityAR(panel,proposalId,guid)
+    return completedReserveOpportunityRetreat(panel,proposalId,guid,true)
 end
 local REACTION_CANCELS={reaction_charge=true,opportunity_charge=true}
 local function reactionDecisions(panel,op,ids)
