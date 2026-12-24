@@ -515,6 +515,7 @@ local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
 local reactionKillPower=24
 local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
+if variant=="reaction-cavalry-charge" then x.facing={edge="SE",front={"E","SE","SW"},flank={"NE","W"},rear={"NW"}} end
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 if (variant=="join" or variant=="join-line") then
@@ -561,6 +562,8 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
     if variant=="reaction-cavalry" or variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-failed" then
         units[src].arm="cavalry";units[src].formation="line";units[src].readiness="ready";units[src].cavalry_class="light"
         units[src].charge_active=false;units[src].charge_contact=false;units[src].charge_flipped=false;units[src].printed_movement=14
+        units[src].nationality="俄罗斯";units[src].lance="-";units[src].echelon="regiment"
+        if variant=="reaction-cavalry-charge" then units[src].printed_melee=1 end
     end
     multiObjects[src]={position=world(h)}
 end
@@ -924,7 +927,37 @@ local function defenderLoss(code,three,advance,variant)
                     assert(not blocked.ok and blocked.reason=="cavalry contact interrupts advance; actual combat resolution pending",blocked.reason)
                     assert(ad.positions[guid]==firstContact and not p.ruleReceipts[declined.action_id].used)
                     assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
-                    print("PASS actual #92 opportunity charge locks #98 advance pending combat, no fake forward movement")
+                    -- The battle is opened with the actual decision ID,
+                    -- not a manufactured ordinary declaration or movement.
+                    local battle=declined.action_id
+                    local status=LAB.cavalryChargeStatus(battle)
+                    assert(status.ok and status.stage=="reaction" and #status.options==1 and status.options[1].kind=="resist_roll",status.reason)
+                    local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual opportunity contact",modifiers={}}
+                    assert(not LAB.presentCavalryResist("Red",resist).ok)
+                    local stood=LAB.presentCavalryResist("Blue",resist);confirm("Blue",stood)
+                    assert(stood.result.resistance.passed and ad.ruleUnits[guid].state=="disorder")
+                    local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual flank contact",additional_dice_shift=0,map=retreatMap}
+                    local shot=LAB.presentCavalryDefensiveFire("Blue",fire);confirm("Blue",shot)
+                    assert(onLoad(onSave()).ok and LAB.cavalryChargeStatus(battle).stage=="melee")
+                    local mreq={id=battle,dice=11,context_reviewed=true,evidence="fictional actual opportunity melee",target_direction="front",time_of_day="day",leader_modifier=0}
+                    assert(not LAB.presentCavalryMelee("Red",mreq).ok)
+                    mreq.target_direction="flank"
+                    local fought=LAB.presentCavalryMelee("Red",mreq)
+                    confirm("Red",fought)
+                    assert(fought.result.opportunity_source==battle and fought.result.target_direction=="flank" and fought.result.code=="AS",fought.result.code)
+                    local factors={};for _,factor in ipairs(fought.result.attack.trace.factors) do factors[factor.id]=factor.factor end
+                    assert(factors.cavalry_charge_flank==2 and factors.short_charge==0.5 and not factors.fatigued)
+                    local loss=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+                    confirm("Red",loss)
+                    assert(LAB.cavalryChargeStatus(battle).stage=="surrender_removal")
+                    local cavalry="multi-advance-reaction"
+                    assert(not LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional not removed"}).ok)
+                    objects[cavalry].position={x=-100000,y=1,z=-100000}
+                    confirm("Red",LAB.presentElimination("Red",cavalry))
+                    confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional actual removal"}))
+                    assert(LAB.cavalryChargeStatus(battle).stage=="complete" and ad.ruleUnits[cavalry].removed and not ad.ruleUnits[guid].charge_targeted)
+                    assert(ad.positions[guid]==firstContact and not p.ruleReceipts[declined.action_id].used)
+                    print("PASS opportunity contact actual resistance, defensive decision, canonical melee, surrender/removal/finish; original movement still blocked")
                     return
                 end
                 assert(declined.result.decision=="decline")

@@ -193,9 +193,45 @@ function M.declareCharge(api,panel,player,spec)
     if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
+-- 19.18.3: a successful adjacent opportunity charge is already in
+-- contact. Derive the combat context from its actual confirmed decision;
+-- do not insert fictional ordinary declare/move receipts or charge twice.
+local function opportunityContact(panel,id)
+    local rec=panel.ruleReceipts[id]
+    if not rec or rec.kind~="cavalry_reaction_decision" or rec.decision~="opportunity_charge"
+        or rec.used==true or type(rec.expected)~="table" or type(rec.postExpected)~="table" then return nil end
+    local guid=rec.guid
+    local pre=rec.expected[guid];local post=rec.postExpected[guid]
+    if not eligibleRider(pre) or not post or not post.charge_active or not post.charge_contact or not post.charge_flipped
+        or post.readiness~="fatigued" or post.hex~=pre.hex then return nil end
+    local suffix="-"..pre.side
+    if type(rec.proposal_id)~="string" or rec.proposal_id:sub(-#suffix)~=suffix
+        or id~=rec.proposal_id.."-decided" then return nil end
+    local pid=rec.proposal_id:sub(1,#rec.proposal_id-#suffix)
+    local proposal=panel.ruleReceipts[pid]
+    if not proposal or proposal.kind~="assault_advance_proposal" or proposal.used==true or not proposal.result
+        or not proposal.result.opportunity or not proposal.result.opportunity.opportunity_reactions then return nil end
+    local listed=false
+    for _,source in ipairs(proposal.result.opportunity.reaction_sources or {}) do
+        local sourceGuid=type(source.unit)=="table" and source.unit.id or source.unit
+        if sourceGuid==guid and source.side==pre.side then listed=true end
+    end
+    if not listed then return nil end
+    local target=proposal.result.mover_guid
+    local beforeTarget=rec.expected[target];local afterTarget=rec.postExpected[target]
+    if not beforeTarget or not afterTarget or beforeTarget.side==pre.side or (beforeTarget.arm or beforeTarget.kind)~="infantry"
+        or beforeTarget.formation~="line" and beforeTarget.formation~="column"
+        or beforeTarget.state~="good" and beforeTarget.state~="disorder"
+        or afterTarget.hex~=beforeTarget.hex or afterTarget.charge_targeted~=true then return nil end
+    if not panel.adapter.coords.adjacent(pre.hex,beforeTarget.hex,panel.adapter.grid) or not rec.result or not rec.result.core or rec.result.core.move_hexes~=0
+        or not rec.result.morale or not rec.result.morale.results or not rec.result.morale.results[1]
+        or rec.result.morale.results[1].outcome~="pass" or rec.result.core.readiness_loss~=1 then return nil end
+    return {opportunity=true,source_id=id,source=rec,request={id=id,guid=guid,target=target,keep_readiness=false},
+        result={origin=pre.hex,target_hex=beforeTarget.hex},postExpected=rec.postExpected}
+end
 local function charge(panel,id)
-    local d=panel.ruleReceipts[key(id,"declare")]
-    if not d then return nil,nil,nil,fail("confirmed charge declaration required") end
+    local d=panel.ruleReceipts[key(id,"declare")] or opportunityContact(panel,id)
+    if not d then return nil,nil,nil,fail("confirmed charge declaration or actual adjacent opportunity contact required") end
     local rider,target=panel:unitState(d.request.guid),panel:unitState(d.request.target)
     local outcome=panel.ruleReceipts[key(id,"outcome")]
     local bounce=panel.ruleReceipts[key(id,"bounce-morale")]
@@ -226,10 +262,15 @@ local function charge(panel,id)
         riderValid=validSurrender(d.request.guid,rider) and rider.charge_active==false and rider.charge_contact==false
     elseif (outcome and outcome.result.rout_guid==d.request.guid) or bounceRout then
         riderValid=rider and rider.strength>0 and rider.points==rider.strength and rider.state=="pgd" and rider.formation=="pgd"
-            and rider.readiness=="ready" and rider.charge_active and rider.charge_contact and not rider.charge_flipped
+            and rider.readiness==(d.opportunity and d.postExpected[d.request.guid].readiness or "ready")
+            and rider.charge_active and rider.charge_contact and rider.charge_flipped==(d.opportunity==true)
             and single(panel,d.request.guid,rider)
     else
-        riderValid=eligibleRider(rider,outcome~=nil or bounce~=nil) and rider.charge_active and (single(panel,d.request.guid,rider) or terminalPair)
+        local basis=copy(rider)
+        if d.opportunity and basis and basis.readiness==d.postExpected[d.request.guid].readiness and basis.charge_flipped==true then
+            basis.readiness=d.source.expected[d.request.guid].readiness;basis.charge_flipped=false
+        end
+        riderValid=eligibleRider(basis,outcome~=nil or bounce~=nil) and rider.charge_active and (single(panel,d.request.guid,rider) or terminalPair)
     end
     local targetValid
     if surrendered==d.request.target or pursuitEliminated==d.request.target then
@@ -362,7 +403,7 @@ function M.chargeStatus(api,panel,id)
         elseif not equal(rider,post[d.request.guid]) or not equal(target,post[d.request.target]) then return fail("charge bounce snapshot changed") end
         return {ok=true,stage=(bounceRemoval or bounceRout) and "finish" or bounceMorale and (bounceMorale.result.passed and "finish" or "bounce_rout_pending") or "bounce_morale",result=copy(latest.result)}
     end
-    local moved=panel.ruleReceipts[key(id,"move")]
+    local moved=panel.ruleReceipts[key(id,"move")] or (d.opportunity and d.source)
     if not moved then return {ok=true,stage="charge_movement",stages=copy(d.result.stages)} end
     if not rider.charge_contact or not target.charge_targeted or not panel.adapter.coords.adjacent(rider.hex,target.hex,panel.adapter.grid) then return fail("charge contact changed") end
     local resisted=panel.ruleReceipts[key(id,"resist")]
@@ -374,9 +415,21 @@ function M.chargeStatus(api,panel,id)
     if melee then return {ok=true,stage="apply_results",result=copy(melee.result)} end
     if fired then return {ok=true,stage="melee",result=copy(fired.result)} end
     if resisted then return {ok=true,stage="defensive_fire",result=copy(resisted.result)} end
-    local options=api.cavalry.reactions({charge={id=id,kind="cavalry",unit=normalized(d.request.guid,rider)},
+    if d.opportunity then
+        local front=false
+        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if panel.adapter.coords.neighbor(rider.hex,dir,panel.adapter.grid)==target.hex and api.move.edgeRelation(rider.facing,dir)=="front" then front=true end
+        end
+        if not front then return fail("opportunity charge actual rider front not verified") end
+    end
+    local options=api.cavalry.reactions({charge={id=id,kind=d.opportunity and "opportunity" or "cavalry",unit=normalized(d.request.guid,rider)},
         target=normalized(d.request.target,target),distance=1})
     if options.status~="ok" then return fail("charge reactions unresolved",options) end
+    if d.opportunity then
+        local choices={};for _,candidate in ipairs(options.candidates) do if candidate.kind=="resist_roll" then choices[#choices+1]=candidate end end
+        if #choices~=1 then return fail("ordinary opportunity target resistance unresolved") end
+        return {ok=true,stage="reaction",options=choices,opportunity_source=d.source_id}
+    end
     return {ok=true,stage="reaction",options=copy(options.candidates)}
 end
 function M.presentResist(api,panel,player,spec)
@@ -390,7 +443,7 @@ function M.presentResist(api,panel,player,spec)
     local duplicate=existing(panel,id,request,player,target.side)
     if duplicate then return duplicate end
     local status=M.chargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="reaction" or target.state~="good" then return fail("ordinary formed resistance not pending") end
+    if not status.ok or status.stage~="reaction" or target.state~="good" and not (d.opportunity and target.state=="disorder") then return fail("ordinary formed resistance not pending") end
     local allowed
     for _,candidate in ipairs(status.options) do if candidate.kind=="resist_roll" then allowed=true end end
     if not allowed then return fail("resistance not offered by cavalry rules") end
@@ -402,7 +455,7 @@ function M.presentResist(api,panel,player,spec)
         if not api.morale.addReason(event,{unit=d.request.target,source=mod.source,value=mod.value}).ok then return fail("invalid resistance modifier") end
     end
     local morale=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.target,morale=target.morale,state=target.state}}})
-    local resisted=api.cavalry.resistCheck({unit=normalized(d.request.target,target),morale=morale,auto_resist=false,dice=spec.defensive_die,charge_kind="cavalry"})
+    local resisted=api.cavalry.resistCheck({unit=normalized(d.request.target,target),morale=morale,auto_resist=false,dice=spec.defensive_die,charge_kind=d.opportunity and "opportunity" or "cavalry"})
     if resisted.status~="ok" then return fail("charge resistance unresolved",resisted) end
     local result={status="ok",morale=morale,resistance=resisted}
     local receipt={kind="cavalry_charge_resist",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}}
@@ -415,6 +468,13 @@ function M.presentResist(api,panel,player,spec)
 end
 -- 19.1.2: defensive fire takes place before melee and causes -6 per
 -- casualty. Only a verified ordinary frontal infantry shot is supported.
+local function actualContactDirection(api,panel,defender,attacker)
+    for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+        if panel.adapter.coords.neighbor(defender.hex,dir,panel.adapter.grid)==attacker.hex then
+            return api.move.edgeRelation(defender.facing,dir)
+        end
+    end
+end
 function M.presentDefensiveFire(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.fire)~="boolean"
         or type(spec.defender_front_verified)~="boolean" or spec.context_reviewed~=true
@@ -428,7 +488,12 @@ function M.presentDefensiveFire(api,panel,player,spec)
     local duplicate=existing(panel,id,request,player,target.side)
     if duplicate then return duplicate end
     local status=M.chargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="defensive_fire" or target.state~="good" then return fail("ordinary defensive fire not pending; disorder rules required") end
+    if not status.ok or status.stage~="defensive_fire" or target.state~="good" and not (d.opportunity and target.state=="disorder") then return fail("ordinary defensive fire not pending; disorder rules required") end
+    if d.opportunity then
+        local direction=actualContactDirection(api,panel,target,rider)
+        if direction~="front" and direction~="flank" and direction~="rear" then return fail("opportunity defender actual facing incomplete") end
+        if (direction=="front")~=spec.defender_front_verified then return fail("opportunity defensive fire actual facing mismatch") end
+    end
     if spec.fire~=spec.defender_front_verified then return fail("defensive fire requires frontal contact") end
     local result={status="ok",fired=false,losses=0,melee_dice_shift=0}
     local patches={}
@@ -505,7 +570,7 @@ local function meleeValue(api,st,guid,context,other)
 end
 function M.presentMelee(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
-        or spec.target_direction~="front" or (spec.time_of_day~="day" and spec.time_of_day~="dusk" and spec.time_of_day~="night")
+        or (spec.target_direction~="front" and spec.target_direction~="flank" and spec.target_direction~="rear") or (spec.time_of_day~="day" and spec.time_of_day~="dusk" and spec.time_of_day~="night")
         or type(spec.leader_modifier)~="number" or spec.leader_modifier%1~=0 then return fail("reviewed frontal cavalry melee context required") end
     local d,rider,target,err=charge(panel,spec.id)
     if not d then return err end
@@ -517,12 +582,17 @@ function M.presentMelee(api,panel,player,spec)
     if duplicate then return duplicate end
     local status=M.chargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="melee" then return fail("charge melee not pending") end
+    if d.opportunity then
+        if actualContactDirection(api,panel,target,rider)~=spec.target_direction then return fail("opportunity melee actual target direction mismatch") end
+    elseif spec.target_direction~="front" then return fail("ordinary charge side/rear entry requires separate resolver") end
     local moved=panel.ruleReceipts[key(spec.id,"move")]
-    local straight=measuredCharge(panel,d,moved)
+    local straight=d.opportunity and 1 or measuredCharge(panel,d,moved)
     if not straight then return fail("straight charge distance unresolved") end
     local fire=panel.ruleReceipts[key(spec.id,"defensive-fire")]
     local resist=panel.ruleReceipts[key(spec.id,"resist")]
-    local attack,attackErr=meleeValue(api,rider,d.request.guid,{role="attacker",target_direction="front",target_formation=target.formation,
+    local combatRider=copy(rider)
+    if d.opportunity then combatRider.readiness=d.source.expected[d.request.guid].readiness end
+    local attack,attackErr=meleeValue(api,combatRider,d.request.guid,{role="attacker",target_direction=spec.target_direction,target_formation=target.formation,
         short_charge=straight<3,straight_charge_hexes=straight,maintained_readiness=d.request.keep_readiness,
         time_of_day=spec.time_of_day,require_complete=true,is_stack_top=true},normalized(d.request.target,target))
     local defend,defendErr=meleeValue(api,target,d.request.target,{role="defender",target_formation=rider.formation,
@@ -542,7 +612,7 @@ function M.presentMelee(api,panel,player,spec)
         leader_modifier=spec.leader_modifier,column=odds.column,table=chart})
     if rolled.status~="ok" then return fail("cavalry melee table unresolved",rolled) end
     local result={status="ok",code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,
-        odds=odds,rolled=rolled,source_status=chart.status}
+        odds=odds,rolled=rolled,source_status=chart.status,opportunity_source=d.source_id,target_direction=spec.target_direction}
     local receipt={kind="cavalry_charge_melee",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}}
     local action=panel.session.newAction({id=id,step="cavalry_charge_melee",side=rider.side,
         options={{id="apply",label="记录骑兵近战结果，等待后续落实"}},
@@ -1343,6 +1413,12 @@ function M.presentFinish(api,panel,player,spec)
         result={status="ok",updates={},attacker_removed=true}
         patches={{guid=d.request.target,charge_targeted=false}}
         expected={[d.request.target]=target}
+    elseif d.opportunity then
+        if rider.readiness~=d.postExpected[d.request.guid].readiness or not rider.charge_flipped then return fail("opportunity readiness receipt changed") end
+        result={status="ok",updates={},readiness_already_recorded=true,opportunity_source=d.source_id}
+        patches={{guid=d.request.guid,charge_active=false,charge_contact=false}}
+        expected={[d.request.guid]=rider}
+        if not defenderSurrender then patches[#patches+1]={guid=d.request.target,charge_targeted=false};expected[d.request.target]=target end
     else
         local chargedUnit=normalized(d.request.guid,rider)
         local bouncedRout=panel.ruleReceipts[key(spec.id,"bounce-rout")]
