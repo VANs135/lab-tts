@@ -1450,6 +1450,7 @@ local function grandSquareCrossing(decision)
     ux.id=x;ux.hex=startA;ux.cavalry_class="heavy";ux.printed_movement=12
     uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=decision=="zero" and 15 or 14
     if blocked then uy.printed_melee=1 end
+    if decision=="fatal" then uy.strength=1;uy.points=1;uy.base=1 end
     ue.id=e;ue.hex=squareHex;ue.formation="square";ue.facing={all_around=true};ue.strength=9;ue.points=9;ue.base=9
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=squareHex}
@@ -1541,7 +1542,7 @@ local function grandSquareCrossing(decision)
         evidence="fictional actual square defending owner",fire=decision~="decline",map=ground}
     if react.fire then
         local value=LAB.title_fire_tables.grandSquareFire(LAB,ad.ruleUnits[e]);assert(value.ok and value.value==9,value.reason)
-        local loss=decision=="loss" and 1 or 0
+        local loss=(decision=="loss" or decision=="fatal") and 1 or 0
         for a=1,6 do for b=1,6 do
             local dice=a*10+b
             local result=LAB.fire.resolve({firepower=4.5,defense=8,dice=dice,table=combat})
@@ -1553,10 +1554,37 @@ local function grandSquareCrossing(decision)
     react.rider=x;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok);react.rider=y
     react.sequence=12;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok);react.sequence=11
     local result=LAB.presentGrandCavalryChargeSquareReaction("Red",react);assert(result.ok,result.reason)
-    if react.fire then assert(result.result.power.effective_value==4.5 and result.result.losses==(decision=="loss" and 1 or 0)) end
+    if react.fire then assert(result.result.power.effective_value==4.5 and result.result.losses==((decision=="loss" or decision=="fatal") and 1 or 0)) end
     assert(onLoad(onSave()).ok)
     assert(labPanelClick("Red",result.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(LAB.presentGrandCavalryChargeSquareReaction("Red",react).duplicate)
+    if decision=="fatal" then
+        assert(result.result.eliminated_guid==y and ad.ruleUnits[y].strength==0 and ad.positions[y]==lane(startB,10))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_square_removal_pending")
+        local regroup={id=id,context_reviewed=true,evidence="fictional survivor declines",paths={[x]={}},zones={},charge_zone_clear=true,map=ground}
+        local fin={id=id,evidence="fictional removed rider has no flipped marker",marker_flipped={[x]=true,[y]=false}}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok and not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+        assert(not LAB.presentElimination("Blue",y).ok)
+        objects[y].position={x=-100000,z=-100000,y=1}
+        local removal=LAB.presentElimination("Blue",y);assert(removal.ok,removal.reason)
+        assert(labPanelClick("Blue",removal.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending" and ad.positions[y]==nil)
+        assert(onLoad(onSave()).ok)
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        fin.marker_flipped[y]=true;assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok);fin.marker_flipped[y]=false
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued" and ad.ruleUnits[y].removed)
+        assert(ad.positions[e]==squareHex and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[y].charge_flipped)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        print("PASS actual grand square fatal first shot, physical removal, no fabricated entry or melee and group finish")
+        return
+    end
     if decision=="loss" then
         assert(ad.ruleUnits[y].strength==4 and LAB.grandCavalryChargeStatus(id).stage=="grand_square_morale_pending")
         assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
@@ -1615,3 +1643,5 @@ grandSquareCrossing("zero")
 grandSquareCrossing("loss")
 grandSquareCrossing("blocked-pass")
 grandSquareCrossing("blocked-fail")
+
+grandSquareCrossing("fatal")
