@@ -527,6 +527,15 @@ return function(dice, night, policy, tts, bundle)
     function api.presentEmptyFireExtinguish(player,spec)
         return api.fireFlow.presentEmptyFireExtinguish(api,api.panelRuntime,player,spec)
     end
+    function api.presentHowitzerOccupiedResult(player,spec)
+        return api.fireFlow.presentHowitzerOccupiedResult(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerOccupiedMorale(player,spec)
+        return api.fireFlow.presentHowitzerOccupiedMorale(api,api.panelRuntime,player,spec)
+    end
+    function api.howitzerOccupiedStatus(planId)
+        return api.fireFlow.howitzerOccupiedStatus(api.panelRuntime,planId)
+    end
     function api.presentHowitzerEmptyResult(player,spec)
         return api.fireFlow.presentHowitzerEmptyResult(api,api.panelRuntime,player,spec)
     end
