@@ -673,6 +673,57 @@ local function bounceBudget(printed)
     return math.floor(printed/3+0.5)
 end
 -- Actual blank-melee bounce precedes the separately locked morale roll.
+-- Derive real ordinary infantry influence for actual one-step reserve battle retreats.
+local function reserveRetreatZones(api,panel,expected,enemies,map,spec)
+    if #spec.zones~=0 or spec.cover_hex~=nil or spec.collapse_hex~=nil or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then
+        return nil,fail("reserve opportunity retreat uses verified automatic influence and cover")
+    end
+    local zones={}
+    for _,enemy in ipairs(enemies) do
+        local u=expected[enemy.id]
+        if enemy.kind~="infantry" or u.multi_hex or u.state~="good"
+            or (u.formation~="line" and u.formation~="column") then
+            return nil,fail("reserve opportunity flinch special enemy influence pending",enemy.id)
+        end
+        local dirs={"E","SE","SW","W","NW","NE"}
+        local actualFronts={}
+        if u.formation=="column" then
+            local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
+            for i,dir in ipairs(dirs) do if dir==center then
+                actualFronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
+            end end
+            if type(u.facing)=="table" and u.facing.front then for _,dir in ipairs(dirs) do
+                if (api.move.edgeRelation(u.facing,dir)=="front")~=(actualFronts[dir]==true) then
+                    return nil,fail("reserve opportunity conflicting column facing",enemy.id)
+                end
+            end end
+        else
+            local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+            if not list(front) or #front~=2 then return nil,fail("reserve opportunity line facing unverified",enemy.id) end
+            for i,dir in ipairs(dirs) do
+                local second=dirs[i%6+1]
+                if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then actualFronts={[dir]=true,[second]=true} end
+            end
+        end
+        local fronts=0
+        for _,dir in ipairs(dirs) do
+            if actualFronts[dir] then
+                fronts=fronts+1
+                local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                if h then
+                    local terrain=map.terrain(h);local edge=map.crossing(u.hex,h)
+                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                        or type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0 or edge.river~=0 then
+                        return nil,fail("reserve opportunity flinch enemy front terrain unverified",enemy.id)
+                    end
+                    zones[#zones+1]={unit={id=enemy.id},side=u.side,arm="infantry",hex=h}
+                end
+            end
+        end
+        if fronts~=(u.formation=="line" and 2 or 3) then return nil,fail("reserve opportunity flinch enemy facing unverified",enemy.id) end
+    end
+    return zones
+end
 function M.presentBounceMove(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.choices) or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed bounce retreat context required") end
@@ -701,6 +752,13 @@ function M.presentBounceMove(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
+    local automaticRetreatZones
+    if d.opportunity and d.result.opportunity_straight==2 then
+        local why
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec)
+        if not zones then return why end
+        automaticRetreatZones=copy(zones)
+    end
     local ctx=api.title_movement.retreatContext(api,map,rider)
     if not ctx.ok then return ctx end
     local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=rider,start=rider.hex,mode="bounce",
@@ -724,7 +782,7 @@ function M.presentBounceMove(api,panel,player,spec)
         if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce loss allocation unresolved",allocated) end
     end
     local result={status="ok",code="blank",budget=budget,printed=printed,budget_basis="13.1.1.1/19.9.3",author_floor=math.floor(printed/3),path=planned,allocation=allocated,
-        eliminated_guid=eliminated and d.request.guid or nil,retreat_reason=removal and removal.reason or nil,actual_path=copy(actualPath),actual_final_hex=finalHex}
+        automatic_retreat_zones=automaticRetreatZones,eliminated_guid=eliminated and d.request.guid or nil,retreat_reason=removal and removal.reason or nil,actual_path=copy(actualPath),actual_final_hex=finalHex}
     local patch={guid=d.request.guid,hex=finalHex,strength=eliminated and 0 or rider.strength-planned.retreat_loss}
     if eliminated then patch.charge_active=false;patch.charge_contact=false end
     local moves={};if finalHex~=rider.hex then moves[d.request.guid]={from=rider.hex,to=finalHex} end
@@ -746,6 +804,16 @@ function M.presentBounceMorale(api,panel,player,spec)
     local status=M.chargeStatus(api,panel,spec.id)
     local moved=panel.ruleReceipts[key(spec.id,"bounce-move")]
     if not status.ok or status.stage~="bounce_morale" or not moved then return fail("bounce morale not pending") end
+    if d.opportunity and d.result.opportunity_straight==2 then
+        if #spec.modifiers~=0 or moved.result.path.retreat_loss~=0 or rider.strength~=rider.base then
+            return fail("reserve bounce morale other modifiers pending")
+        end
+        for _,u in pairs(board(panel) or {}) do
+            if u.side==rider.side and ((u.arm or u.kind)=="general" or (u.arm or u.kind)=="leader") then
+                return fail("reserve bounce leader morale modifier pending")
+            end
+        end
+    end
     local event=api.morale.newEvent({id=id,cause="cavalry_bounce"})
     local known={}
     for _,reason in ipairs(spec.modifiers) do
@@ -811,6 +879,13 @@ function M.presentBounceRout(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
+    local automaticRetreatZones
+    if d.opportunity and d.result.opportunity_straight==2 then
+        local why
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec)
+        if not zones then return why end
+        automaticRetreatZones=copy(zones)
+    end
     local ctx=api.title_movement.retreatContext(api,map,rider,{cover_ok=true});if not ctx.ok then return ctx end
     local mover=copy(rider);mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
@@ -850,7 +925,7 @@ function M.presentBounceRout(api,panel,player,spec)
         if allocated.status~="ok" or allocated.applied~=planned.retreat_loss then return fail("bounce rout loss allocation unresolved",allocated) end
     end
     local result={status="ok",budget=budget,printed=printed,bounce_spent=spent,full_allowance=allowance,author_rout_mp=morale.result.rule.rout_mp,
-        budget_basis="12.12.2/13.1.1.1/19.9.3/24.0",path=planned,allocation=allocated,cover_reached=cover,
+        budget_basis="12.12.2/13.1.1.1/19.9.3/24.0",automatic_retreat_zones=automaticRetreatZones,path=planned,allocation=allocated,cover_reached=cover,
         eliminated_guid=eliminated and d.request.guid or nil,
         retreat_reason=removal and removal.reason or nil,actual_path=copy(actualPath),actual_final_hex=finalHex}
     local patch={guid=d.request.guid,hex=finalHex,strength=eliminated and 0 or rider.strength-planned.retreat_loss,
@@ -901,56 +976,10 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    -- For actual one-step reserve AD/AR, derive live infantry fronts from
-    -- the board. Empty caller zones cannot omit actual enemy influence.
     if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout) then
-        if #spec.zones~=0 or spec.cover_hex~=nil or spec.collapse_hex~=nil or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then
-            return fail("reserve opportunity retreat uses verified automatic influence and cover")
-        end
-        zones={}
-        for _,enemy in ipairs(enemies) do
-            local u=expected[enemy.id]
-            if enemy.kind~="infantry" or u.multi_hex or u.state~="good"
-                or (u.formation~="line" and u.formation~="column") then
-                return fail("reserve opportunity flinch special enemy influence pending",enemy.id)
-            end
-            local dirs={"E","SE","SW","W","NW","NE"}
-            local actualFronts={}
-            if u.formation=="column" then
-                local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
-                for i,dir in ipairs(dirs) do if dir==center then
-                    actualFronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
-                end end
-                if type(u.facing)=="table" and u.facing.front then for _,dir in ipairs(dirs) do
-                    if (api.move.edgeRelation(u.facing,dir)=="front")~=(actualFronts[dir]==true) then
-                        return fail("reserve opportunity conflicting column facing",enemy.id)
-                    end
-                end end
-            else
-                local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
-                if not list(front) or #front~=2 then return fail("reserve opportunity line facing unverified",enemy.id) end
-                for i,dir in ipairs(dirs) do
-                    local second=dirs[i%6+1]
-                    if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then actualFronts={[dir]=true,[second]=true} end
-                end
-            end
-            local fronts=0
-            for _,dir in ipairs(dirs) do
-                if actualFronts[dir] then
-                    fronts=fronts+1
-                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
-                    if h then
-                        local terrain=map.terrain(h);local edge=map.crossing(u.hex,h)
-                        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
-                            or type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0 or edge.river~=0 then
-                            return fail("reserve opportunity flinch enemy front terrain unverified",enemy.id)
-                        end
-                        zones[#zones+1]={unit={id=enemy.id},side=u.side,arm="infantry",hex=h}
-                    end
-                end
-            end
-            if fronts~=(u.formation=="line" and 2 or 3) then return fail("reserve opportunity flinch enemy facing unverified",enemy.id) end
-        end
+        local why
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec)
+        if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
     local ctx=api.title_movement.retreatContext(api,map,losing,{cover_ok=rout})
