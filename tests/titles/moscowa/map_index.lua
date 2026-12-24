@@ -60,3 +60,45 @@ for _,h in ipairs(hexes) do
     end
 end
 print("PASS packed map matches CSV cell by cell and side by side")
+
+-- 边表的对面格必须以图板格网为准，不能照抄 CSV 的 hex_b：外部生成器若用错
+-- 行偏移方向，整表会差半格，同列行间边还会整列缺失。这里用合成格网锁住
+-- normalize() 的口径，并检查真实盘面上每条边都有对偶、不出现单端孤边。
+local gg={stagger={parity="odd",offset=-0.5}}
+local cells2={{hex="901.000",on_map="1"},{hex="901.001",on_map="1"}}
+local _,rows2=loader.normalize(cells2,{},gg)
+local seen2={}
+for _,r in ipairs(rows2) do seen2[r.hex_a.."|"..r.side_a]=r end
+assert(seen2["901.000|SW"] and seen2["901.000|SW"].hex_b=="901.001"
+    and seen2["901.000|SW"].side_b=="NE",
+    "normalize: 同列行间边必须按格网补出来且对侧方向闭合")
+assert(seen2["901.000|SE"] and seen2["901.000|SE"].hex_b==""
+    and seen2["901.000|SE"].border=="1", "normalize: 出界侧必须是边界边")
+local m2=loader.new(cells2,rows2)
+assert(m2.neighbour("901.000","SW")=="901.001", "normalize: 同列行间边没接上")
+assert(m2.neighbour("901.001","NE")=="901.000", "normalize: 对侧方向没闭合")
+assert(m2.edge("901.000","SE").border==1, "normalize: 出界侧没标边界")
+assert(m2.edge("901.000","SW").border==0, "normalize: 相邻侧被误标成边界")
+local _,same=loader.normalize(cells2,{},nil)
+assert(#same==0, "normalize: 没有 stagger 时不得改写")
+
+local holes,odd=0,0
+for _,h in ipairs(production.hexes()) do
+    for _,s in ipairs(sides) do
+        local e=production.edge(h,s)
+        if not e then holes=holes+1
+        else
+            local n=production.neighbour(h,s)
+            if n then
+                local back=false
+                for _,s2 in ipairs(sides) do
+                    if production.neighbour(n,s2)==h then back=true end
+                end
+                if not back then odd=odd+1 end
+            end
+        end
+    end
+end
+assert(holes==0, "production map: 存在没有边对象的格侧 "..holes)
+assert(odd==0, "production map: 存在不成对的邻接 "..odd)
+print("PASS edge neighbour follows the board grid; every hex side is paired")

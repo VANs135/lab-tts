@@ -248,7 +248,8 @@ return function(dice, night, policy, tts, bundle)
         assert(api.title_map, "title map module not bundled")
         -- 实机走预索引：CSV 在 TTS 里解析要一分钟以上，盘面等不起。
         if type(api.packedMap) == "table" and type(api.title_map.fromPacked) == "function" then
-            local ok, map = pcall(api.title_map.fromPacked, api.packedMap, review)
+            local grid = api.titleBindings and api.titleBindings.grid
+            local ok, map = pcall(api.title_map.fromPacked, api.packedMap, review, grid)
             if ok and map then
                 api.titleMapSource = "packed"
                 return map
