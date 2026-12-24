@@ -420,7 +420,10 @@ function M.howitzerColumnLookups(api,target,terrain)
     local defenses=M.defense(api.table("moscowa.fire_defense"))
     local densities=M.density(api.table("anxxx.fire_roll_mods"),target.strength)
     if not combat.ok or not defenses.ok or not densities.ok then return fail("proofread howitzer combat lookups required") end
-    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation="column",terrain=terrain,facing="front"})
+    local formation,suffix="column",nil
+    if target.state=="disorder" then formation="general";suffix="disorder"
+    elseif target.state~="good" then return fail("occupied howitzer target morale state unresolved") end
+    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation=formation,row_suffix=suffix,terrain=terrain,facing="front"})
     local density=api.shooting.density({strength=target.strength},densities)
     if defense.status~="ok" or density.status~="ok" then return fail("occupied howitzer defense or density unresolved") end
     return {ok=true,combat=combat,defense=defense.defense,density=density.modifier}
