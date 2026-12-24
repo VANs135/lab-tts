@@ -141,4 +141,61 @@ local atCenter = scanAd.coords.spanAtWorld(worldAt("035.030"), scanAd.transform,
 yes(atCenter == nil, "扫盘用 spanAtWorld 判格心为单格")
 yes(spanAd ~= nil, "adapter 可重复构造")
 
+-- ⑦ 跨格资格：摆成两格必须满足 12.6.1/12.6.2 的格数规则
+local formation = dofile("core/an_xxx/rules/formation.lua")
+local function spanCheck(unit, _span)
+    local res = formation.validateFormation({
+        arm = unit.arm, strength = unit.points, formation = unit.formation or "line", cells = 2,
+        terrains = { { name = "Clear" }, { name = "Clear" } },
+    })
+    if res.status == "violation" then
+        return false, res.reason
+    end
+    return true
+end
+
+local function spanAdapter(guid, unit, hex)
+    objects[guid] = makeObject(guid, worldAt(hex))
+    local units = { [guid] = unit }
+    local a = adapterModule.new({ coords = coords, grid = G, anchors = anchors, runtime = runtime,
+        ruleUnits = units, positions = {}, validateObjects = false, spanCheck = spanCheck })
+    a:syncPosition(guid, hex)
+    return a
+end
+
+-- 3 点步兵摆两格横队：12.6.1 至少要 5 点，不得跨格
+local weak = spanAdapter("span-guid-02", { id = "u2", arm = "infantry", points = 3, formation = "line" }, "036.040")
+local weakNb = coords.neighbor("036.040", "E", G)
+objects["span-guid-02"]._world = worldBetween("036.040", weakNb)
+weak:onDrop("FR", objects["span-guid-02"])
+yes(weak:spanOf("span-guid-02") == nil, "3 点步兵不得摆成两格横队")
+eq(weak.spanRejects["span-guid-02"], "line_infantry_two_cells_requires_5", "拒收原因应为 12.6.1 的两格至少 5 点")
+
+-- 6 点步兵：可以两格
+local strong = spanAdapter("span-guid-03", { id = "u3", arm = "infantry", points = 6, formation = "line" }, "036.040")
+local strongNb = coords.neighbor("036.040", "E", G)
+objects["span-guid-03"]._world = worldBetween("036.040", strongNb)
+strong:onDrop("FR", objects["span-guid-03"])
+yes(strong:spanOf("span-guid-03") ~= nil, "6 点步兵应可摆两格横队")
+
+-- 骑兵 6 点最多 ceil(6/4)=2 格：允许；3 点最多 1 格：拒绝
+local cav = spanAdapter("span-guid-04", { id = "u4", arm = "cavalry", points = 6, formation = "line" }, "037.040")
+local cavNb = coords.neighbor("037.040", "E", G)
+objects["span-guid-04"]._world = worldBetween("037.040", cavNb)
+cav:onDrop("FR", objects["span-guid-04"])
+yes(cav:spanOf("span-guid-04") ~= nil, "6 点骑兵应可摆两格横队")
+
+local weakCav = spanAdapter("span-guid-05", { id = "u5", arm = "cavalry", points = 3, formation = "line" }, "037.040")
+local weakCavNb = coords.neighbor("037.040", "E", G)
+objects["span-guid-05"]._world = worldBetween("037.040", weakCavNb)
+weakCav:onDrop("FR", objects["span-guid-05"])
+yes(weakCav:spanOf("span-guid-05") == nil, "3 点骑兵最多 1 格，不得跨格")
+
+-- 炮兵没有多格横队：一律单格
+local gun = spanAdapter("span-guid-06", { id = "u6", arm = "artillery", points = 4, formation = "line" }, "038.040")
+local gunNb = coords.neighbor("038.040", "E", G)
+objects["span-guid-06"]._world = worldBetween("038.040", gunNb)
+gun:onDrop("FR", objects["span-guid-06"])
+yes(gun:spanOf("span-guid-06") == nil, "炮兵不得摆成两格横队")
+
 print("span: ok")

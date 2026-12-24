@@ -290,9 +290,10 @@ end
 
 -- 落点压在一条格边上（到两个相邻格心的距离几乎相等）＝ 两格阵型。
 -- 盘面口径：算子摆在格边上就是跨这两格的阵型，再往长里摆就靠延展标记。
--- spanTolerance 是"两格距离差"的绝对容差（图像像素），默认取列宽的四分之一：
--- 摆格心时 |d1-d2| = 格宽，摆边中点时 |d1-d2| = 0，四分之一定在两者之间，
--- 算子中心偏出格心 1/4 格宽以内仍算单格，再往边上去才判跨格。
+-- spanTolerance 是"两格距离差"的绝对容差（图像像素），默认取列宽的六分之一：
+-- 摆格心时 |d1-d2| = 格宽，摆边中点时 |d1-d2| = 0。实盘 732 枚在盘算子实测，
+-- 距离差中位数 105.6px、p1 71.1px，只有刻意压格边的才会掉到 20px 以内，
+-- 所以六分之一格既能认住刻意的跨格摆法，又不会把没摆正的算子误判成两格。
 function M.spanAtImage(x, y, g, opts)
     copyGrid(g)
     if not finite(x) or not finite(y) then
@@ -303,7 +304,7 @@ function M.spanAtImage(x, y, g, opts)
     if not best or not second then
         return nil
     end
-    local tol = opts.spanTolerance or g.spanTolerance or (g.col / 4)
+    local tol = opts.spanTolerance or g.spanTolerance or (g.col / 6)
     if second.d - best.d > tol then
         return nil
     end

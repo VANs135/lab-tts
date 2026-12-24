@@ -686,6 +686,44 @@ return function(dice, night, policy, tts, bundle)
             and api.calibration and api.calibration.transform then
             merged.transform = api.calibration.transform
         end
+        -- 跨格阵型的盘面资格：摆成两格就要满足横队/散兵的格数规则
+        -- （12.6.1 步兵两格至少 5 点、12.6.2 骑兵最多 ceil(点/4) 格、纵队与方阵只能单格）。
+        -- 缺兵力/缺地形属于数据待核，不在这里拦，交给规则面板。
+        if merged.spanCheck == nil then
+            merged.spanCheck = function(unit, span)
+                local formation = api.formation
+                if type(formation) ~= "table" or type(formation.validateFormation) ~= "function" then
+                    return true
+                end
+                local arm = unit.arm or unit.kind
+                local strength = unit.points
+                if arm == nil or type(strength) ~= "number" then
+                    return true
+                end
+                local terrains = nil
+                local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
+                if map and type(map.terrain) == "function" then
+                    local t1 = map.terrain(span.a)
+                    local t2 = map.terrain(span.b)
+                    local n1 = t1 and t1.terrain or nil
+                    local n2 = t2 and t2.terrain or nil
+                    if n1 and n2 then
+                        -- 只带地形名：开阔地 formation 模块直接放行并继续查格数，
+                        -- 其他地形缺"允许哪些阵型"的数据时会显式 missing（放行），不猜。
+                        terrains = { { name = n1 }, { name = n2 } }
+                    end
+                end
+                local res = formation.validateFormation({
+                    arm = arm, strength = strength,
+                    formation = unit.formation or "line",
+                    cells = 2, terrains = terrains, facing = unit.facing,
+                })
+                if res and res.status == "violation" then
+                    return false, res.reason
+                end
+                return true
+            end
+        end
         local instance = api.adapter.new(merged)
         api.adapterInstance = instance
         if api.pendingLoad ~= nil then

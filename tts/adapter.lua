@@ -348,6 +348,8 @@ function M.new(opts)
     self.calibration = nil
     self.positions = {}
     self.spans = {}
+    self.spanCheck = opts.spanCheck
+    self.spanRejects = {}
     self.ruleUnits = opts.ruleUnits and deepcopy(opts.ruleUnits) or nil
     self.stacks = {}
     self.selected = nil
@@ -509,6 +511,23 @@ function M:spanOf(guid)
         return nil
     end
     return deepcopy(span)
+end
+
+-- 跨格资格：交给装配时注入的 spanCheck（走 12.6.1/12.6.2 的格数规则）。
+-- 没有注入就一律放行——adapter 自己不懂规则，不擅自拦。
+function M:checkSpan(guid, span)
+    if type(self.spanCheck) ~= "function" then
+        return true
+    end
+    local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+    if type(unit) ~= "table" then
+        return true
+    end
+    local ok, why = self.spanCheck(unit, span)
+    if ok == false then
+        return false, why or "span_not_allowed"
+    end
+    return true
 end
 
 function M:describeGuid(guid)
@@ -1466,6 +1485,17 @@ function M:onDrop(player, object, world)
     local span = nil
     if self.coords and self.transform and self.grid then
         span = self.coords.spanAtWorld(point, self.transform, self.grid)
+        -- 摆成两格却不符合横队/散兵的格数规则（例如 3 点步兵摆两格横队），
+        -- 不认这次跨格：落回单格，并把原因留给面板显示。
+        if span ~= nil then
+            local allowed, why = self:checkSpan(guid, span)
+            if not allowed then
+                self.spanRejects[guid] = why
+                span = nil
+            else
+                self.spanRejects[guid] = nil
+            end
+        end
         if span and located.ok and span.a == located.hex then
             self.spanPending = self.spanPending or {}
             self.spanPending[guid] = { hex = span.a, span = span }
