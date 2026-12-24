@@ -957,7 +957,26 @@ local function defenderLoss(code,three,advance,variant)
                     confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional actual removal"}))
                     assert(LAB.cavalryChargeStatus(battle).stage=="complete" and ad.ruleUnits[cavalry].removed and not ad.ruleUnits[guid].charge_targeted)
                     assert(ad.positions[guid]==firstContact and not p.ruleReceipts[declined.action_id].used)
-                    print("PASS opportunity contact actual resistance, defensive decision, canonical melee, surrender/removal/finish; original movement still blocked")
+                    -- A completed battle is not a decline, even though
+                    -- the reacting cavalry surrendered. Cancel this original
+                    -- advance and keep the other stack's actual entry.
+                    assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                    req.interruption=true
+                    local stopped=LAB.presentAssaultMultiAdvance("Blue",req)
+                    assert(stopped.ok,stopped.reason);confirm("Blue",stopped)
+                    assert(stopped.result.progress.interrupted[guid]=="cavalry_stopped" and ad.positions[guid]==firstContact
+                        and ad.ruleUnits[guid].remaining_mp==0 and ad.ruleUnits[guid].state=="disorder")
+                    assert(p.ruleReceipts[declined.action_id].used and p.ruleReceipts[proposed.action_id].used)
+                    assert(onLoad(onSave()).ok and LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
+                    req.interruption=nil;req.sequence=req.sequence+1
+                    local nextEntry=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",nextEntry)
+                    assert(ad.positions[order[2]]==targetHex and ad.positions[guid]==firstContact)
+                    req.sequence=req.sequence+1;req.momentum_die=4
+                    local momentum=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",momentum)
+                    assert(LAB.assaultStatus(id).stage=="cleanup")
+                    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+                    assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[guid].in_assault and not ad.ruleUnits[order[2]].in_assault)
+                    print("PASS opportunity AS physical battle completion cancels original step, locks MP, removes verified source and another attacker proceeds")
                     return
                 end
                 assert(declined.result.decision=="decline")
