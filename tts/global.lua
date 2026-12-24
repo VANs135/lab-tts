@@ -736,6 +736,19 @@ return function(dice, night, policy, tts, bundle)
         if merged.formation == nil then
             merged.formation = api.formation
         end
+        -- 12.6.6.1：横队受击面要按格地形判"有没有侧翼"，村庄、农舍与房屋格没有。
+        if merged.terrainOf == nil then
+            merged.terrainOf = function(hex)
+                local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
+                if map and type(map.terrain) == "function" then
+                    local t = map.terrain(hex)
+                    if type(t) == "table" then
+                        return t.terrain or t.name
+                    end
+                end
+                return nil
+            end
+        end
         local instance = api.adapter.new(merged)
         api.adapterInstance = instance
         if api.pendingLoad ~= nil then

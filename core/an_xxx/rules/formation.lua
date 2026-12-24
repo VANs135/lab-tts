@@ -106,12 +106,15 @@ function M.checkFacing(spec)
     })
 end
 
--- 12.6.3：两格横队的受击面。两格共享一条边（axis 是前一格指向后一格的方向）。
--- 横队朝格角，所以每个格各有两条前方边（夹住朝向那个角的两条边，和单格横队一样），
--- 每格另有两条后方边与之相对；两格沿轴向的两个端边是侧翼。
--- 10 条外露边全部分完：4 前、4 后、2 侧。
+-- 12.6.3：横队的受击面。横队朝格角，所以每个格各有两条前方边（夹住朝向那个角的
+-- 两条边）和与之相对的两条后方边；两格横队沿轴向的两个端边是侧翼。
+-- 两格外露 10 条边全部分完：4 前、4 后、2 侧；单格 6 条：2 前、2 后、2 侧。
+-- 12.6.6.1：村庄、农舍及房屋格内的横队没有侧翼格边，侧翼视同前方格边。
 local OPPOSITE = { E = "W", W = "E", NE = "SW", SW = "NE", NW = "SE", SE = "NW" }
 local HEX_SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
+local NO_FLANK_TERRAINS = {
+    Village = true, Farm = true, Farmhouse = true, Cottage = true, House = true, Building = true,
+}
 
 local function sideIndex(side)
     for i, s in ipairs(HEX_SIDES) do
@@ -120,18 +123,15 @@ local function sideIndex(side)
     return nil
 end
 
-function M.lineDefenseSides(spec)
-    if type(spec) ~= "table" then return missing("spec_missing") end
-    local axis = spec.axis
-    local facing = spec.facing
-    if type(axis) ~= "string" or not OPPOSITE[axis] then
-        return missing("line_axis_missing")
-    end
-    local cells = spec.cells or 2
-    if cells ~= 2 then
-        return invalid("line_defense_sides_requires_two_cells", { cells = cells })
-    end
-    -- 朝向按格角取：两条相邻的边夹出一个角（12.6.3）。
+local function terrainName(t)
+    if type(t) == "string" then return t end
+    if type(t) == "table" then return t.name or t.terrain end
+    return nil
+end
+
+-- 朝向按格角取：两条相邻的边夹出一个角。只给一条边时，两格横队按"前后垂直于轴"
+-- 补出同角上的另一条；单格横队没有轴，补不出，交回数据层。
+local function facingEdges(facing, axis)
     local given = {}
     if type(facing) == "string" then
         given[1] = facing
@@ -142,47 +142,112 @@ function M.lineDefenseSides(spec)
             given[1] = facing.edge
         end
     end
-    if #given == 0 then return missing("line_facing_missing") end
-    if #given > 2 then
-        return invalid("vertex_facing_requires_two_edges", { edge_count = #given })
-    end
+    if #given == 0 then return nil, "line_facing_missing" end
+    if #given > 2 then return nil, "vertex_facing_requires_two_edges" end
     for _, e in ipairs(given) do
-        if type(e) ~= "string" or not OPPOSITE[e] then
-            return invalid("facing_edge_invalid", { side = e })
-        end
-        if e == axis or e == OPPOSITE[axis] then
+        if type(e) ~= "string" or not OPPOSITE[e] then return nil, "facing_edge_invalid" end
+        if axis ~= nil and (e == axis or e == OPPOSITE[axis]) then
             -- 朝向落在轴上：两格是前后排，不是横队。
-            return invalid("line_facing_parallel_to_axis", { axis = axis, facing = e })
+            return nil, "line_facing_parallel_to_axis"
         end
     end
-    local e1, e2
     if #given == 2 then
-        e1, e2 = given[1], given[2]
-        local d = (sideIndex(e2) - sideIndex(e1)) % 6
-        if d ~= 1 and d ~= 5 then
-            return invalid("line_facing_edges_not_adjacent", { edges = { e1, e2 } })
-        end
-    else
-        -- 只给了一条边：横队的前后必垂直于轴，所以同一个角上的另一条边
-        -- 就是该边的相邻边里不落在轴上的那条。
-        e1 = given[1]
-        local i = sideIndex(e1)
-        for _, c in ipairs({ HEX_SIDES[(i - 2) % 6 + 1], HEX_SIDES[i % 6 + 1] }) do
-            if c ~= axis and c ~= OPPOSITE[axis] then e2 = c end
-        end
-        if e2 == nil then
-            return invalid("line_facing_parallel_to_axis", { axis = axis, facing = e1 })
-        end
+        local d = (sideIndex(given[2]) - sideIndex(given[1])) % 6
+        if d ~= 1 and d ~= 5 then return nil, "line_facing_edges_not_adjacent" end
+        return { given[1], given[2] }
     end
+    if axis == nil then return nil, "line_facing_edges_ambiguous" end
+    local i = sideIndex(given[1])
+    for _, c in ipairs({ HEX_SIDES[(i - 2) % 6 + 1], HEX_SIDES[i % 6 + 1] }) do
+        if c ~= axis and c ~= OPPOSITE[axis] then return { given[1], c } end
+    end
+    return nil, "line_facing_parallel_to_axis"
+end
+
+function M.lineSides(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local cells = spec.cells or 2
+    if cells ~= 1 and cells ~= 2 then
+        return invalid("line_sides_requires_one_or_two_cells", { cells = cells })
+    end
+    local axis = spec.axis
+    if cells == 2 and (type(axis) ~= "string" or not OPPOSITE[axis]) then
+        return missing("line_axis_missing")
+    end
+    local edges, why = facingEdges(spec.facing, cells == 2 and axis or nil)
+    if not edges then
+        if why == "line_facing_parallel_to_axis" then
+            return invalid(why, { axis = axis })
+        elseif why == "line_facing_edges_ambiguous" then
+            return missing(why)
+        end
+        return invalid(why)
+    end
+    local e1, e2 = edges[1], edges[2]
     local r1, r2 = OPPOSITE[e1], OPPOSITE[e2]
     local side = function(cell, s) return { cell = cell, side = s } end
+    local front, rear, flank = {}, {}, {}
+    for _, cell in ipairs(cells == 2 and { "a", "b" } or { "a" }) do
+        front[#front + 1] = side(cell, e1)
+        front[#front + 1] = side(cell, e2)
+        rear[#rear + 1] = side(cell, r1)
+        rear[#rear + 1] = side(cell, r2)
+    end
+    if cells == 2 then
+        flank[1] = side("a", OPPOSITE[axis])
+        flank[2] = side("b", axis)
+    else
+        for _, s in ipairs(HEX_SIDES) do
+            if s ~= e1 and s ~= e2 and s ~= r1 and s ~= r2 then
+                flank[#flank + 1] = side("a", s)
+            end
+        end
+    end
+    local no_flank = NO_FLANK_TERRAINS[terrainName(spec.terrain) or ""] == true
+    if no_flank then
+        for _, f in ipairs(flank) do front[#front + 1] = { cell = f.cell, side = f.side } end
+        flank = {}
+    end
     return result("ok", nil, {
-        front = { side("a", e1), side("a", e2), side("b", e1), side("b", e2) },
-        rear = { side("a", r1), side("a", r2), side("b", r1), side("b", r2) },
-        flank = { side("a", OPPOSITE[axis]), side("b", axis) },
-        facing_edges = { e1, e2 },
-        rule = "12.6.3",
+        cells = cells, front = front, rear = rear, flank = flank,
+        facing_edges = { e1, e2 }, no_flank = no_flank,
+        rule = no_flank and "12.6.3,12.6.6.1" or "12.6.3",
     })
+end
+
+-- 旧入口：只做两格横队，12.6.3 的收尾用它。
+function M.lineDefenseSides(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local cells = spec.cells or 2
+    if cells ~= 2 then
+        return invalid("line_defense_sides_requires_two_cells", { cells = cells })
+    end
+    local copy = {}
+    for k, v in pairs(spec) do copy[k] = v end
+    copy.cells = 2
+    return M.lineSides(copy)
+end
+
+-- 12.6.6：防御侧翼。侧翼格若正是相邻友军横队的前方格，该侧翼格在所有方面
+-- 按前方格边处理。side 是本单位朝侧翼格看过去的边名，友军那张表里的格边
+-- 方向与之相反，所以比 opp(side)。
+function M.refusedFlank(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local side = spec.side
+    if type(side) ~= "string" or not OPPOSITE[side] then
+        return invalid("side_invalid", { side = side })
+    end
+    local front = spec.friend_front
+    if type(front) ~= "table" then return missing("friend_front_missing") end
+    local want = OPPOSITE[side]
+    for _, f in ipairs(front) do
+        local s = f
+        if type(f) == "table" then s = f.side end
+        if s == want then
+            return result("ok", nil, { refused = true, as = "front", rule = "12.6.6" })
+        end
+    end
+    return result("ok", nil, { refused = false, as = "flank", rule = "12.6.6" })
 end
 
 -- 9.1 堆叠朝向由最上方战斗单位决定；朝向不明确按纵队。

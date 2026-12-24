@@ -212,3 +212,38 @@ assert(sides.front[1].cell == "a" and sides.front[1].side == "NE" and sides.fron
 assert(sides.flank[1].side == "W" and sides.flank[2].side == "E")
 print("span PASS")
 
+-- 12.6.6 防御侧翼：侧翼格内是朝本单位张开的友军横队时，这条侧翼按前方处理。
+objects[guid]._world = worldBetween("034.060", sideHex)
+ad:onDrop("FR", objects[guid])
+local spA = ad:spanOf(guid)
+yes(spA ~= nil and coords.adjacent(spA.a, spA.b, G), "两格横队跨 034.060 与其邻格")
+ad.ruleUnits[guid].side = "FR"
+ad.ruleUnits[guid].facing = "NE"
+local dsA = ad:defenseSides(guid)
+eq(type(dsA), "table", "两格横队应能给出受击面：" .. tostring(dsA))
+eq(#dsA.flank, 2, "没友军掩护时两条侧翼都还是侧翼")
+eq(dsA.flank[1].side, ({ E = "W", W = "E", NE = "SW", SW = "NE", NW = "SE", SE = "NW" })[spA.side],
+   "a 的侧翼是轴向的反方向")
+eq(dsA.flank[2].side, spA.side, "b 的侧翼就是轴向")
+local friendHex = dsA.flank[1].hex
+yes(friendHex ~= nil, "侧翼格要能算出邻格")
+local friendGuid = "span-guid-friend"
+objects[friendGuid] = makeObject(friendGuid, worldAt(friendHex))
+ad.ruleUnits[friendGuid] = {
+    id = "span-friend", side = "FR", arm = "infantry", points = 6, formation = "line",
+    facing = { edges = { "NW", "W" } }, hex = friendHex,
+}
+ad:syncPosition(friendGuid, friendHex)
+local dsB = ad:defenseSides(guid)
+eq(#dsB.refused_flank, 1, "侧翼格内的友军横队朝它张开，这条侧翼应为防御侧翼")
+eq(dsB.refused_flank[1].side, dsA.flank[1].side, "防御侧翼仍是 a 的那条边")
+eq(dsB.refused_flank[1].by, friendGuid, "掩护方记在 by")
+eq(#dsB.flank, 1, "另一条侧翼没人掩护，仍是侧翼")
+eq(#dsB.front, 5, "防御侧翼并入前方后前方为 5 条")
+-- 12.6.6.1 村庄格内横队整格没有侧翼
+ad.opts.terrainOf = function() return "Village" end
+local dsV = ad:defenseSides(guid)
+eq(dsV.no_flank, true, "村庄格内横队没有侧翼")
+eq(#dsV.flank, 0, "村庄格内不剩侧翼边")
+eq(#dsV.refused_flank, 0, "村庄格内不需要防御侧翼掩护")
+ad.opts.terrainOf = nil

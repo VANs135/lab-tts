@@ -171,3 +171,19 @@ eq(f.lineDefenseSides({ axis = "E", facing = "E", cells = 2 }).reason, "line_fac
 eq(f.lineDefenseSides({ axis = "E", facing = "NE", cells = 1 }).reason, "line_defense_sides_requires_two_cells")
 
 print("formation PASS")
+
+-- 12.6.3 单格横队：2 前 / 2 后 / 2 侧（朝格角，两侧是剩下的两条边）
+local one = f.lineSides({ cells = 1, facing = { edges = { "NE", "NW" } } })
+eq(one.status, "ok"); eq(#one.front, 2); eq(#one.rear, 2); eq(#one.flank, 2)
+eq(one.front[1].side, "NE"); eq(one.front[2].side, "NW")
+eq(one.flank[1].side, "E"); eq(one.flank[2].side, "W")
+-- 单格只给一条边定不出格角，交回数据层补两条
+eq(f.lineSides({ cells = 1, facing = "NE" }).reason, "line_facing_edges_ambiguous")
+-- 12.6.6.1 村庄、农舍、房屋格内的横队没有侧翼，侧翼视同前方
+local vil = f.lineSides({ cells = 2, axis = "E", facing = "NE", terrain = "Village" })
+eq(vil.status, "ok"); eq(#vil.flank, 0); eq(#vil.front, 6); eq(vil.no_flank, true)
+local vil1 = f.lineSides({ cells = 1, facing = { edges = { "NE", "NW" } }, terrain = { name = "Village" } })
+eq(#vil1.flank, 0); eq(#vil1.front, 4)
+-- 12.6.6 防御侧翼：侧翼格是相邻友军横队的前方格时按前方格边处理
+eq(f.refusedFlank({ side = "W", friend_front = { { side = "E" } } }).refused, true)
+eq(f.refusedFlank({ side = "W", friend_front = { { side = "NE" }, { side = "NW" } } }).refused, false)

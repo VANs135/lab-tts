@@ -513,13 +513,12 @@ function M:spanOf(guid)
     return deepcopy(span)
 end
 
--- 12.6.3：两格横队的受击面。轴向取 span 的 a→b 方向，朝向取算子盘面朝向。
--- 规则判定在 core formation.lineDefenseSides，这里只做盘面到规则的转接。
+-- 12.6.3 / 12.6.6.1：横队的受击面。两格时轴向取 span 的 a→b 方向，单格时没有轴；
+-- 朝向取算子盘面朝向，地形由装配时注入的 terrainOf 交给规则层（村庄等格没有侧翼）。
+-- 规则判定在 core formation.lineSides，这里只做盘面到规则的转接。
 function M:lineSides(guid)
     local span = self.spans and self.spans[guid] or nil
-    if type(span) ~= "table" then
-        return nil, "not_multi_hex"
-    end
+    local cells = type(span) == "table" and 2 or 1
     local unit = self.ruleUnits and self.ruleUnits[guid] or nil
     if type(unit) ~= "table" then
         return nil, "unit_missing"
@@ -529,14 +528,87 @@ function M:lineSides(guid)
         return nil, "facing_missing"
     end
     local rules = self.opts and self.opts.formation or nil
-    if type(rules) ~= "table" or type(rules.lineDefenseSides) ~= "function" then
+    if type(rules) ~= "table" or type(rules.lineSides) ~= "function" then
         return nil, "formation_module_missing"
     end
-    local res = rules.lineDefenseSides({ axis = span.side, facing = facing, cells = 2 })
+    local hex = (type(span) == "table" and span.a) or (self.positions and self.positions[guid]) or unit.hex
+    local terrain = nil
+    if type(self.opts.terrainOf) == "function" and hex then
+        terrain = self.opts.terrainOf(hex)
+    end
+    local res = rules.lineSides({
+        cells = cells,
+        axis = type(span) == "table" and span.side or nil,
+        facing = facing,
+        terrain = terrain,
+    })
     if type(res) ~= "table" or res.status ~= "ok" then
         return nil, (type(res) == "table" and res.reason) or "line_sides_failed"
     end
     return res
+end
+
+-- 12.6.6：把横队的每条侧翼边判成"防御侧翼（按前方）"还是真侧翼。
+-- 侧翼格内若是同为横队的相邻友军，且该格正是它的前方格，这条边就算防御侧翼。
+function M:defenseSides(guid)
+    local base, reason = self:lineSides(guid)
+    if type(base) ~= "table" then
+        return nil, reason
+    end
+    local rules = self.opts and self.opts.formation or nil
+    if type(rules) ~= "table" or type(rules.refusedFlank) ~= "function" then
+        return nil, "formation_module_missing"
+    end
+    local coords = self.coords
+    local grid = self.grid
+    if type(coords) ~= "table" or type(coords.neighbor) ~= "function" or type(grid) ~= "table" then
+        return nil, "coords_missing"
+    end
+    local span = self.spans and self.spans[guid] or nil
+    local out = {
+        cells = base.cells, front = {}, rear = base.rear, flank = {},
+        refused_flank = {}, facing_edges = base.facing_edges,
+        no_flank = base.no_flank, rule = base.rule,
+    }
+    for _, f in ipairs(base.front) do
+        out.front[#out.front + 1] = { cell = f.cell, side = f.side }
+    end
+    for _, f in ipairs(base.flank) do
+        local hex
+        if type(span) == "table" then
+            hex = f.cell == "b" and span.b or span.a
+        else
+            hex = (self.positions and self.positions[guid])
+                or (self.ruleUnits[guid] and self.ruleUnits[guid].hex)
+        end
+        local to = hex and coords.neighbor(hex, f.side, grid) or nil
+        local verdict = { cell = f.cell, side = f.side, refused = false, by = nil, hex = to }
+        local mine = self.ruleUnits[guid] and self.ruleUnits[guid].side or nil
+        if to then
+            local stack = self:stackAt(to)
+            for _, other in ipairs(stack.guids) do
+                local u = self.ruleUnits and self.ruleUnits[other] or nil
+                if u and u.formation == "line" and mine ~= nil and u.side == mine then
+                    local theirs = self:lineSides(other)
+                    if type(theirs) == "table" then
+                        local fr = rules.refusedFlank({ side = f.side, friend_front = theirs.front })
+                        if type(fr) == "table" and fr.status == "ok" and fr.refused then
+                            verdict.refused = true
+                            verdict.by = other
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if verdict.refused then
+            out.front[#out.front + 1] = { cell = f.cell, side = f.side }
+            out.refused_flank[#out.refused_flank + 1] = verdict
+        else
+            out.flank[#out.flank + 1] = verdict
+        end
+    end
+    return out
 end
 
 -- 跨格资格：交给装配时注入的 spanCheck（走 12.6.1/12.6.2 的格数规则）。
