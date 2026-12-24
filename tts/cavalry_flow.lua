@@ -1964,6 +1964,11 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local expected=board(panel);local progress=copy(latest.result.progress)
     local map=spec.map or api.newTitleMap(spec.edge_review)
     if not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return fail("grand charge verified map required") end
+    local squareWindow=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n)]
+    if squareWindow then
+        local actual,why=grandSquareInfo(api,panel,d,latest,map,squareWindow.result.window.rider)
+        if not actual or not equal(actual,squareWindow.result.window) then return fail(why or "grand square verified firing window changed") end
+    end
     local anchor=d.request.leader_stack
     local leader=expected[d.request.leader]
     local moving,contacts,patches,moves,targets={}, {},{}, {},{}
@@ -1976,6 +1981,16 @@ function M.presentGrandChargeStep(api,panel,player,spec)
             return fail("grand moving participant changed",guid)
         end
         local to=panel.adapter.coords.neighbor(st.hex,d.request.direction,panel.adapter.grid)
+        local inside
+        for _,window in pairs(progress.square_overruns or {}) do if window.rider==guid and not window.exited then inside=window end end
+        if inside then
+            if st.hex~=inside.hex or to~=inside.rear or (map.exists and not map.exists(to)) then return fail("grand square mandatory rear exit changed",guid) end
+            for other,u in pairs(expected) do if other~=guid and u.hex==to then return fail("grand square mandatory rear exit occupied",guid) end end
+            local verified=api.title_movement.chargeStep(api,map,st,st.hex,to)
+            if not verified.ok or verified.cost~=inside.exit_cost or verified.cost>progress.remaining[guid] then
+                return fail("grand square mandatory rear exit cost changed",guid)
+            end
+        end
         if not to then
             progress.active[guid]=nil;progress.stopped[guid]="board_edge"
         elseif map.exists and not map.exists(to) then
@@ -2045,8 +2060,6 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     progress.blocked=progress.blocked or {};progress.blocked[guid]={hex=to,terrain=cost.terrain,entry=cost.entry}
                 elseif cost.cost>progress.remaining[guid] then progress.active[guid]=nil;progress.stopped[guid]="insufficient_mp"
                 else
-                    local inside
-                    for _,window in pairs(progress.square_overruns or {}) do if window.rider==guid and not window.exited then inside=window end end
                     if inside and (st.hex~=inside.hex or to~=inside.rear or cost.cost~=inside.exit_cost or cost.general_formation) then
                         return fail("grand square mandatory exit changed",guid)
                     end

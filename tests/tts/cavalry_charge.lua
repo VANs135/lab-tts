@@ -1446,7 +1446,7 @@ local function grandSquareCrossing(decision)
     local squareHex=lane(startB,11);local rear=lane(startB,12)
     local ux,uy,ue=rider(),rider(),target()
     ux.id=x;ux.hex=startA;ux.cavalry_class="heavy";ux.printed_movement=12
-    uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=14
+    uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=decision=="zero" and 15 or 14
     ue.id=e;ue.hex=squareHex;ue.formation="square";ue.facing={all_around=true};ue.strength=9;ue.points=9;ue.base=9
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=squareHex}
@@ -1478,7 +1478,7 @@ local function grandSquareCrossing(decision)
         assert(labPanelClick("Blue",nextStep.action_id.."|option:apply","labBtn1").writeback.ok)
     end
     local st=LAB.grandCavalryChargeStatus(id)
-    assert(st.ok and st.result.progress.remaining[x]==0 and st.result.progress.remaining[y]==2
+    assert(st.ok and st.result.progress.remaining[x]==0 and st.result.progress.remaining[y]==(decision=="zero" and 3 or 2)
         and not st.result.progress.active[x] and st.result.progress.active[y])
     tick.sequence=11;tick.leader_to=lane(startA,11)
     assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted)
@@ -1512,6 +1512,10 @@ local function grandSquareCrossing(decision)
         assert(labPanelClick("Blue",checked.action_id.."|option:apply","labBtn1").writeback.ok)
     end
     assert(ad.positions[y]==lane(startB,10) and ad.positions[e]==squareHex)
+    local blockedMap={terrain=function(h)return {terrain=h==rear and "Church" or "Clear",sub=""}end,crossing=ground.crossing}
+    tick.map=blockedMap
+    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[y].charge_contact)
+    tick.map=ground
     local entered=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(entered.ok,entered.reason)
     assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.positions[y]==squareHex and ad.positions[e]==squareHex and ad.positions[l]~=squareHex)
@@ -1525,10 +1529,20 @@ local function grandSquareCrossing(decision)
     -- no second opportunity window for the square in this grand charge.
     tick.sequence=12;tick.leader_to=nil
     react.sequence=12;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok)
+    tick.map=blockedMap
+    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==squareHex)
+    tick.map=ground
     local exited=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(exited.ok,exited.reason)
     assert(labPanelClick("Blue",exited.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.positions[y]==rear and ad.positions[e]==squareHex
-        and exited.result.progress.square_overruns[e].exited and exited.result.progress.remaining[y]==0)
+        and exited.result.progress.square_overruns[e].exited and exited.result.progress.remaining[y]==(decision=="zero" and 1 or 0))
+    if decision=="zero" then
+        tick.sequence=13;tick.leader_to=lane(startA,12)
+        react.sequence=13;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok)
+        local beyond=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(beyond.ok,beyond.reason)
+        assert(labPanelClick("Blue",beyond.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==lane(startB,13) and beyond.result.progress.remaining[y]==0 and ad.positions[e]==squareHex)
+    end
     local regroup={id=id,context_reviewed=true,evidence="fictional no movement after crossing",paths={[x]={},[y]={}},
         zones={},charge_zone_clear=true,map=ground}
     local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
