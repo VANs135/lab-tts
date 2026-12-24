@@ -78,6 +78,7 @@ local ruleUnits = { [guid] = { id = "span-unit", arm = "infantry", points = 6, f
 local ad = adapterModule.new({
     coords = coords, grid = G, anchors = anchors, runtime = runtime,
     ruleUnits = ruleUnits, positions = {}, validateObjects = false,
+    formation = dofile("core/an_xxx/rules/formation.lua"),
 })
 
 -- ① 摆格心：单格，没有跨格记录
@@ -199,3 +200,14 @@ gun:onDrop("FR", objects["span-guid-06"])
 yes(gun:spanOf("span-guid-06") == nil, "炮兵不得摆成两格横队")
 
 print("span: ok")
+-- 12.6.3：adapter 从盘面两格与算子朝向给出受击面。
+local sp = ad:spanOf(guid)
+assert(sp == nil, "单格单位没有跨格信息")
+ad.spans = { [guid] = { a = "034.061", b = "035.061", side = "E" } }
+ad.ruleUnits[guid].facing = "NE"
+local sides = ad:lineSides(guid)
+assert(type(sides) == "table", "两格横队应能给出受击面：" .. tostring(sides))
+assert(#sides.front == 2 and #sides.flank == 2 and #sides.rear == 2 and #sides.oblique == 4)
+assert(sides.flank[1].side == "W" and sides.flank[2].side == "E")
+print("span PASS")
+

@@ -144,4 +144,15 @@ eq(r2.can_voluntary_move, false); eq(r2.has_zone, false)
 local r3 = f.restrictions("square", "good")
 eq(r3.zone_all_directions, true); eq(r3.has_zone, true)
 
+print("formation PASS")-- 12.6.3：两格横队的受击面。两格共享一条边，外露 10 条边按朝向分。
+local ld = f.lineDefenseSides({ axis = "E", facing = "NE", cells = 2 })
+eq(ld.status, "ok")
+eq(#ld.front, 2); eq(ld.front[1].cell, "a"); eq(ld.front[1].side, "NE"); eq(ld.front[2].side, "NE")
+eq(#ld.rear, 2); eq(ld.rear[1].side, "SW")
+eq(#ld.flank, 2); eq(ld.flank[1].side, "W"); eq(ld.flank[2].side, "E")
+eq(#ld.oblique, 4)
+-- 轴向与朝向重合时两格是前后排，不是横队。
+eq(f.lineDefenseSides({ axis = "E", facing = "E", cells = 2 }).reason, "line_facing_parallel_to_axis")
+eq(f.lineDefenseSides({ axis = "E", facing = "NE", cells = 1 }).reason, "line_defense_sides_requires_two_cells")
+
 print("formation PASS")

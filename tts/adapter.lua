@@ -513,6 +513,35 @@ function M:spanOf(guid)
     return deepcopy(span)
 end
 
+-- 12.6.3：两格横队的受击面。轴向取 span 的 a→b 方向，朝向取算子盘面朝向。
+-- 规则判定在 core formation.lineDefenseSides，这里只做盘面到规则的转接。
+function M:lineSides(guid)
+    local span = self.spans and self.spans[guid] or nil
+    if type(span) ~= "table" then
+        return nil, "not_multi_hex"
+    end
+    local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+    if type(unit) ~= "table" then
+        return nil, "unit_missing"
+    end
+    local facing = unit.facing
+    if type(facing) == "table" then
+        facing = facing.edge or (type(facing.edges) == "table" and facing.edges[1]) or nil
+    end
+    if type(facing) ~= "string" then
+        return nil, "facing_missing"
+    end
+    local rules = self.opts and self.opts.formation or nil
+    if type(rules) ~= "table" or type(rules.lineDefenseSides) ~= "function" then
+        return nil, "formation_module_missing"
+    end
+    local res = rules.lineDefenseSides({ axis = span.side, facing = facing, cells = 2 })
+    if type(res) ~= "table" or res.status ~= "ok" then
+        return nil, (type(res) == "table" and res.reason) or "line_sides_failed"
+    end
+    return res
+end
+
 -- 跨格资格：交给装配时注入的 spanCheck（走 12.6.1/12.6.2 的格数规则）。
 -- 没有注入就一律放行——adapter 自己不懂规则，不擅自拦。
 function M:checkSpan(guid, span)

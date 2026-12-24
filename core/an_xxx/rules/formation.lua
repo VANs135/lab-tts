@@ -106,6 +106,49 @@ function M.checkFacing(spec)
     })
 end
 
+-- 12.6.3：两格横队的受击面。两格共享一条边（axis 是前一格指向后一格的方向），
+-- 外露 10 条边按朝向分：每格 1 条与朝向同向的边是正面（共 2）、反向的 2 条是背面、
+-- 两格沿轴向的两个端边是侧翼（共 2），其余 4 条斜向边单列为 oblique，不硬塞进前/后。
+local OPPOSITE = { E = "W", W = "E", NE = "SW", SW = "NE", NW = "SE", SE = "NW" }
+local HEX_SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
+
+function M.lineDefenseSides(spec)
+    if type(spec) ~= "table" then return missing("spec_missing") end
+    local axis = spec.axis
+    local facing = spec.facing
+    if type(axis) ~= "string" or not OPPOSITE[axis] then
+        return missing("line_axis_missing")
+    end
+    if type(facing) ~= "string" or not OPPOSITE[facing] then
+        return missing("line_facing_missing")
+    end
+    local cells = spec.cells or 2
+    if cells ~= 2 then
+        return invalid("line_defense_sides_requires_two_cells", { cells = cells })
+    end
+    if facing == axis or facing == OPPOSITE[axis] then
+        -- 朝向与轴向重合时，两格是前后排而不是横队。
+        return invalid("line_facing_parallel_to_axis", { axis = axis, facing = facing })
+    end
+    local rear = OPPOSITE[facing]
+    -- 每格剩下两条斜边：既不朝前也不朝后、也不在轴向两端。
+    local excluded = { [axis] = true, [OPPOSITE[axis]] = true, [facing] = true, [rear] = true }
+    local oblique = {}
+    for _, s in ipairs(HEX_SIDES) do
+        if not excluded[s] then
+            oblique[#oblique + 1] = { cell = "a", side = s }
+            oblique[#oblique + 1] = { cell = "b", side = s }
+        end
+    end
+    return result("ok", nil, {
+        front = { { cell = "a", side = facing }, { cell = "b", side = facing } },
+        rear = { { cell = "a", side = rear }, { cell = "b", side = rear } },
+        flank = { { cell = "a", side = OPPOSITE[axis] }, { cell = "b", side = axis } },
+        oblique = oblique,
+        rule = "12.6.3",
+    })
+end
+
 -- 9.1 堆叠朝向由最上方战斗单位决定；朝向不明确按纵队。
 function M.stackFacing(units)
     if type(units) ~= "table" or #units == 0 then return missing("units_missing") end

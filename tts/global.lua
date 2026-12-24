@@ -733,6 +733,9 @@ return function(dice, night, policy, tts, bundle)
                 return true
             end
         end
+        if merged.formation == nil then
+            merged.formation = api.formation
+        end
         local instance = api.adapter.new(merged)
         api.adapterInstance = instance
         if api.pendingLoad ~= nil then
