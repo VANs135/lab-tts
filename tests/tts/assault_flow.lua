@@ -2001,3 +2001,75 @@ local function run()
 end
 run()
 end
+
+
+-- One real attacking group is extinguished in fire, while the other
+-- must still roll its genuine melee. Test both original and reserve loss.
+do
+local function run(lost)
+    local id="actual-partial-group-fire-"..lost
+    local objects=setupMulti(id,false,nil,"groups-firezero")
+    local w="multi-defender-reserve"
+    confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
+        groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
+    confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional checks",
+        rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3},[w]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+    confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional checks",
+        rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+    local function dieFor(power,loss)
+        for a=1,6 do for b=1,6 do
+            local d=a*10+b
+            local cell=LAB.fire.resolve({firepower=power,defense=defense,dice=d,table=combat})
+            if cell.effects and cell.effects.losses==loss then return d end
+        end end
+        error("fire cell missing")
+    end
+    confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional attack shots",
+        rolls={first={fire=true,target_guid=uy,dice=11},second={fire=true,target_guid=w,dice=11}}}))
+    confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional defense shots",
+        rolls={first={fire=true,target_guid=ux,dice=dieFor(24,lost=="first" and 1 or 0)},
+            second={fire=true,target_guid=uz,dice=dieFor(16,lost=="second" and 1 or 0)}}}))
+    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional real four-shot ledger",map=retreatMap})
+    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    local gone=lost=="first" and ux or uz
+    local live=lost=="first" and uz or ux
+    local active=lost=="first" and "second" or "first"
+    assert(ad.ruleUnits[gone].strength==0 and ad.ruleUnits[live].strength>0)
+    local status=LAB.assaultStatus(id)
+    assert(status.ok and status.stage=="fire_elimination_removal" and status.guid==gone and status.fire_excluded_groups[lost],status.reason)
+    assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+    assert(not LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional early melee",rolls={}}).ok)
+    assert(not LAB.presentElimination("Red",gone).ok)
+    objects[gone].position={x=-100000,y=1,z=-100000};local removal=LAB.presentElimination("Blue",gone);confirm("Blue",removal)
+    assert(LAB.assaultStatus(id).stage=="melee")
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="melee")
+    assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="fire_elimination_removal")
+    objects[gone].position={x=-100000,y=1,z=-100000};confirm("Blue",removal)
+    local group
+    for _,g in ipairs(ex.result.exchange.melee_groups) do if g.id==active then group=g end end
+    local chosen
+    for a=1,6 do for b=1,6 do
+        local d=a*10+b
+        local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=d,dice_modifier=ex.result.exchange.group_modifiers[active],defense_shifts=0})
+        if cell.code=="blank" then chosen=d end
+    end end
+    assert(chosen,"surviving melee blank cell missing")
+    local req={id=id,context_reviewed=true,evidence="fictional survivor melee",rolls={[active]={dice=chosen,commander_dice_modifier=0}}}
+    req.rolls[lost]={dice=chosen,commander_dice_modifier=0}
+    assert(not LAB.presentAssaultMultiMelee("Blue",req).ok)
+    req.rolls[lost]=nil
+    assert(not LAB.presentAssaultMultiMelee("Red",req).ok)
+    local melee=LAB.presentAssaultMultiMelee("Blue",req)
+    assert(melee.ok and #melee.result.outcomes==1 and melee.result.outcomes[1].group.id==active and melee.result.all_blank,melee.reason)
+    confirm("Blue",melee)
+    confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=id,context_reviewed=true,evidence="fictional survivor blank"}))
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    local done=LAB.presentAssaultCleanup("Blue",{id=id});confirm("Blue",done)
+    assert(LAB.assaultStatus(id).stage=="complete" and ad.ruleUnits[gone].removed and not ad.ruleUnits[live].in_assault
+        and not ad.ruleUnits[uy].assault_target and not ad.ruleUnits[w].assault_target)
+    assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",done)
+    print("PASS actual partial grouped second-round fire elimination "..lost..", surviving group only melee and cleanup")
+end
+run("first");run("second")
+end

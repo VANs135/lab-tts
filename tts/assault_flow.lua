@@ -214,6 +214,42 @@ local function verifiedPendingInterruption(panel,id,guid,st,api)
     end
     return false
 end
+-- 16.1.1: an independent group without an attacker after simultaneous
+-- fire has no melee. Preserve its original members for cleanup, and only
+-- exclude a fully extinguished, single-counter attack when every other
+-- counter in its independent group is still present. Other zero-strength
+-- layouts (including a vacant defender hex) require separate resolvers.
+local function partialGroupedFire(panel,id)
+    if phaseRound(panel,id)~=2 then return nil end
+    local grouped=panel.ruleReceipts[key(id,"group-plan")]
+    local ex=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
+    if not grouped or grouped.kind~="assault_group_plan" or not ex or ex.kind~="assault_multi_exchange"
+        or not ex.postExpected then return nil end
+    local dead,excluded,pending={},{},{}
+    local live=0
+    for _,g in ipairs(grouped.result.groups) do
+        if #g.attacker~=1 or #g.defender~=1 or g.special_building then return nil end
+        local a,b=ex.postExpected[g.attacker[1]],ex.postExpected[g.defender[1]]
+        if not a or not b or b.strength<=0 then return nil end
+        if a.strength==0 then dead[g.attacker[1]]=a;excluded[g.id]=true
+        elseif a.strength>0 then live=live+1 else return nil end
+    end
+    if not next(dead) or live==0 then return nil end
+    for guid,expected in pairs(dead) do
+        local now=panel:unitState(guid)
+        local gone=panel.ruleReceipts["eliminate-"..guid]
+        if now and now.removed then
+            if not gone or gone.kind~="elimination" or panel.adapter.positions[guid]~=nil
+                or not equal(gone.expected[guid],expected) or not equal(gone.postExpected[guid],now) then
+                return nil,fail("partial group fire removal proof missing",guid)
+            end
+        elseif gone or not equal(now,expected) or panel.adapter.positions[guid]~=expected.hex then
+            return nil,fail("partial group fire casualty changed",guid)
+        else pending[#pending+1]=guid end
+    end
+    table.sort(pending)
+    return {dead=dead,excluded=excluded,pending=pending}
+end
 local function declaration(panel,id,api)
     local d=panel.ruleReceipts[key(id,"declare")]
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
@@ -245,7 +281,10 @@ local function declaration(panel,id,api)
     local momentumRemoval=advance and advance.progress and advance.progress.defender_eliminated
     if momentumRemoval then surrendered=d.result.defender end
     if advance then for guid,kind in pairs(advance.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true elseif kind=="pgd" then groupRouted[guid]=true end end end
+    local fire,fireError=partialGroupedFire(panel,id)
+    if fireError then return nil,nil,nil,fireError end
     local function valid(guid,st,flag)
+        if flag=="in_assault" and fire and fire.dead[guid] then return true end
         if flag=="in_assault" and verifiedPendingInterruption(panel,id,guid,st,api) then return true end
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
             local position=st and (assaultBound(panel,id,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
@@ -606,6 +645,12 @@ function M.status(api,panel,id)
             end
         end
         local now=positionSnapshot(panel);local expected=copy(latest.postExpected)
+        local fire,fireError=partialGroupedFire(panel,id)
+        if fireError then return fireError end
+        if fire then
+            if #fire.pending>0 and (melee or outcome or attack or defend) then return fail("partial group removal required before melee") end
+            for guid in pairs(fire.dead) do if panel:unitState(guid).removed then expected[guid]=nil end end
+        end
         local pending={}
         for _,rec in ipairs({attack or false,defend or false}) do
             if rec then
@@ -638,12 +683,18 @@ function M.status(api,panel,id)
             if proposal.used or proposal.kind~="assault_advance_proposal" then return fail("group advance proposal invalid") end
         elseif not now or not equal(now,expected) then return fail("grouped assault board changed") end
         table.sort(pending)
+        if fire and #fire.pending>0 then
+            return {ok=true,assault_id=id,round=2,stage="fire_elimination_removal",multi_unit=true,multi_group=true,
+                groups=copy(grouped.result.groups),participants=copy(grouped.result.participants),guid=fire.pending[1],guids=copy(fire.pending),
+                fire_excluded_groups=copy(fire.excluded)}
+        end
         local stage=not checkD and "resistance" or not checkA and "approach" or not exchange and "fire_exchange" or not melee and "melee"
             or outcome and "cleanup" or melee.result.all_blank and "apply_results" or #pending>0 and "surrender_removal"
             or not attack and "round2_group_results_pending" or not defend and "group_defender_results"
             or currentGroup and "group_advances_pending" or "cleanup"
         return {ok=true,assault_id=id,round=2,stage=stage,multi_unit=true,multi_group=true,use_fire_fight=false,
             groups=copy(grouped.result.groups),participants=copy(grouped.result.participants),
+            fire_excluded_groups=fire and copy(fire.excluded) or nil,
             guid=pending[1],guids=pending,winning_groups=defend and copy(defend.result.winning_groups) or nil,
             current_group=currentGroup,next_sequence=currentProgress and currentProgress.next_sequence or currentGroup and 0 or nil,
             advance_progress=currentProgress and currentProgress.progress or nil}
@@ -1804,11 +1855,16 @@ local function multiContext(api,panel,player,spec,stage,role)
     if grouped then
         plan=copy(grouped.result.participants);plan.groups=copy(grouped.result.groups);plan.directions=copy(grouped.result.directions);plan.stack_orders=copy(grouped.result.stack_orders);plan.states={};plan.special_buildings={}
         for _,g in ipairs(plan.groups) do if g.special_building then plan.special_buildings[g.defender[1]]=g.building_terrain end end
+        local fire,fireError=partialGroupedFire(panel,spec.id)
+        if fireError then return nil,nil,fireError end
+        if fire and #fire.pending>0 then return nil,nil,fail("physical fire casualty removal required") end
         for _,role0 in ipairs({"attacker","defender"}) do
             for _,guid in ipairs(plan[role0]) do
-                local st=panel:unitState(guid)
-                if not ordinary(st,plan.special_buildings[guid]~=nil) or not assaultBound(panel,spec.id,guid,st) then return nil,nil,fail("group participant no longer ordinary",guid) end
-                plan.states[guid]=st
+                if not (fire and fire.dead[guid]) then
+                    local st=panel:unitState(guid)
+                    if not ordinary(st,plan.special_buildings[guid]~=nil) or not assaultBound(panel,spec.id,guid,st) then return nil,nil,fail("group participant no longer ordinary",guid) end
+                    plan.states[guid]=st
+                end
             end
         end
     else plan=multiPlan(api,panel,spec.id,d,a,b) end
@@ -2117,6 +2173,7 @@ function M.presentMultiMelee(api,panel,player,spec)
         local checked=panel.ruleReceipts[roundKey(spec.id,"resistance",2)]
         local outcomes,seen,allBlank={},{},true
         for _,group in ipairs(exchange.result.exchange.melee_groups) do
+            if not (status.fire_excluded_groups and status.fire_excluded_groups[group.id]) then
             local roll=spec.rolls[group.id]
             if type(roll)~="table" or type(roll.commander_dice_modifier)~="number" or roll.commander_dice_modifier%1~=0 then return fail("group melee modifier missing",group.id) end
             seen[group.id]=true
@@ -2129,7 +2186,9 @@ function M.presentMultiMelee(api,panel,player,spec)
             local code=resolved.code or resolved.kind or resolved.result
             if code~="blank" then allBlank=false end
             outcomes[#outcomes+1]={group=copy(group),code=code,detail=resolved}
+            end
         end
+        if #outcomes==0 then return fail("no surviving melee groups") end
         for id0 in pairs(spec.rolls) do if not seen[id0] then return fail("unexpected melee group dice",id0) end end
         local result={status="ok",outcomes=outcomes,all_blank=allBlank}
         local action=panel.session.newAction({id=id,step="assault_group_melee",side=side,options={{id="apply",label="锁定所有独立近战组结果"}},
