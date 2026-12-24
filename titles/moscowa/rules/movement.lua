@@ -81,31 +81,49 @@ function M.context(api,step,unit,opts)
         return missing("title_occupancy_or_zones_missing")
     end
     local inf=row(stacking,"unit_type","步兵")
+    local cav=row(stacking,"unit_type","骑兵")
     local art=row(stacking,"unit_type","炮兵^4")
     local key="平地、耕地、城镇、果园、灌木"
     local infText=inf and inf.cells and inf.cells[key]
+    local cavText=cav and cav.cells and cav.cells[key]
     local artText=art and art.cells and art.cells[key]
     local infMax=infText and tonumber(infText:match("或(%d+)点纵队"))
     local skiMax=infText and tonumber(infText:match("或(%d+)点散兵"))
+    local cavMax=cavText and tonumber(cavText:match("或(%d+)点纵队"))
+    local cavSki=cavText and tonumber(cavText:match("或(%d+)点散兵"))
     local artMax=artText and tonumber(artText:match("^(%d+)点牵引炮兵"))
-    if not infMax or not skiMax or not artMax then return missing("title_stacking_cell_missing") end
+    if not infMax or not skiMax or not artMax or not cavMax or not cavSki then return missing("title_stacking_cell_missing") end
     local all={unit}
     for _,u in ipairs(opts.existing_units) do all[#all+1]=u end
-    local infantry,artillery,skirmish,combat=0,0,0,0
+    local infantry,cavalry,artillery,skirmish,cavSkirmish,combat=0,0,0,0,0,0
     for _,u in ipairs(all) do
         local a=u.arm or u.kind
         if a=="infantry" then
             infantry=infantry+1; combat=combat+1
             if u.formation=="skirmish" then skirmish=skirmish+1
             elseif u.formation~="column" and u.formation~="line" and u.formation~="square" then return missing("title_infantry_formation_limit_required") end
+        elseif a=="cavalry" then
+            cavalry=cavalry+1; combat=combat+1
+            if u.formation=="skirmish" then cavSkirmish=cavSkirmish+1
+            elseif u.formation~="column" and u.formation~="line" and u.formation~="square"
+                and u.formation~="cavalry_column" and u.formation~="march_column" then
+                return missing("title_cavalry_formation_limit_required")
+            end
         elseif a=="artillery" then
             artillery=artillery+1; combat=combat+1
             if u.formation~="limbered" and u.formation~="unlimbered" then return missing("title_artillery_formation_required") end
         elseif a~="leader" and a~="general" then return missing("title_other_arm_stacking_required") end
     end
-    if skirmish>0 and (infantry~=skirmish or artillery>0) then return missing("title_mixed_skirmish_stack_required") end
+    -- 堆叠表按兵种分行，没有一行同时给出骑兵与步兵/炮兵的混堆上限。
+    if cavalry>0 and (infantry>0 or artillery>0) then return missing("title_cavalry_mixed_stack_required") end
+    if skirmish>0 and (infantry~=skirmish or artillery>0 or cavalry>0) then return missing("title_mixed_skirmish_stack_required") end
+    if cavSkirmish>0 and (cavalry~=cavSkirmish or infantry>0 or artillery>0) then return missing("title_mixed_skirmish_stack_required") end
     if infantry>0 and artillery>0 then return missing("title_mixed_artillery_stack_required") end
-    local limit={max_points=infantry>0 and (skirmish>0 and skiMax or infMax) or artMax}
+    local maxPoints
+    if cavalry>0 then maxPoints=cavSkirmish>0 and cavSki or cavMax
+    elseif infantry>0 then maxPoints=skirmish>0 and skiMax or infMax
+    else maxPoints=artMax end
+    local limit={max_points=maxPoints}
     if combat==1 and infantry==1 and skirmish==0 then
         for _,u in ipairs(all) do if (u.arm or u.kind)=="infantry" and u.echelon=="regiment" then limit.max_battalions=1 end end
     end

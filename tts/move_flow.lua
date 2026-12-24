@@ -15,10 +15,10 @@ end
 function M.prepare(move,step,unit,context)
     if type(unit)~="table" or unit.hex~=step.from then return fail("missing","unit_position_or_state_missing") end
     local arm=unit.arm or unit.kind
-    if arm~="infantry" and arm~="artillery" and arm~="leader" and arm~="general" then
-        return fail("missing","single_unit_non_cavalry_move_only")
+    if arm~="infantry" and arm~="cavalry" and arm~="artillery" and arm~="leader" and arm~="general" then
+        return fail("missing","single_hex_move_unsupported_arm")
     end
-    if (arm=="infantry" or arm=="artillery") and type(unit.points)=="number" and unit.points<=0 then
+    if (arm=="infantry" or arm=="cavalry" or arm=="artillery") and type(unit.points)=="number" and unit.points<=0 then
         return fail("invalid","destroyed_unit_cannot_move")
     end
     if type(context)=="table" and context.ok==false then return fail(context.kind or "missing",context.reason) end

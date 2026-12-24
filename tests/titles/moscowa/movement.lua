@@ -24,3 +24,28 @@ assert(m.context(LAB,step,unit,opts).reason=="title_edge_review_pending")
 edge.known=true;edge.stream=1
 assert(m.context(LAB,step,unit,opts).reason=="title_water_crossing_rule_required")
 print("PASS proofread title movement values, fractions, directional slope and special-rule missing gates")
+
+-- 骑兵普通移动：堆叠表的骑兵行同样给出"18 点纵队 / 3 点散兵"的每格上限，
+-- 不能把骑兵当"其它兵种"一律报缺；但表里没有骑兵与步兵/炮兵的混堆上限，
+-- 这种组合必须显式报缺，不许放行。
+local cav={id="cav",hex=step.from,arm="cavalry",side="FR",formation="line",state="good",
+    facing="E",points=5,remaining_mp=12}
+local flat={known=true,side="E",slope=0,uphill=false,downhill=false}
+local flatMap={crossing=function()return flat end,terrain=function()return {terrain="Clear"} end}
+local function cavCtx(units)
+    return m.context(LAB,step,cav,{map=flatMap,zones={},enemy_combat_hexes={},existing_units=units or {}})
+end
+local single=cavCtx()
+assert(single.ok~=false, tostring(single.reason))
+local moved=LAB.moveFlow.prepare(LAB.move,step,cav,single)
+assert(moved.ok and moved.spent==1 and moved.after.remaining_mp==11, tostring(moved.reason))
+assert(cavCtx({{id="cav2",arm="cavalry",formation="line",points=13}}).ok~=false,
+    "13+5 点骑兵仍在 18 点上限内")
+local twenty=cavCtx({{id="cav2",arm="cavalry",formation="line",points=14}})
+local blocked=LAB.moveFlow.prepare(LAB.move,step,cav,twenty)
+assert(not blocked.ok and blocked.kind=="choice", "19 点骑兵堆叠必须被拦下："..tostring(blocked.reason))
+local mixed=cavCtx({{id="inf2",arm="infantry",formation="column",points=3}})
+assert(mixed.reason=="title_cavalry_mixed_stack_required", tostring(mixed.reason))
+local skimCtx=cavCtx({{id="cav3",arm="cavalry",formation="skirmish",points=3}})
+assert(skimCtx.reason=="title_mixed_skirmish_stack_required", "散兵骑兵不能与横队骑兵同格："..tostring(skimCtx.reason))
+print("PASS cavalry ordinary move: stacking chart cavalry row, mixed-stack and formation gates")
