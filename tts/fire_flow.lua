@@ -39,14 +39,17 @@ local function nonempty(s) return type(s)=="string" and s~="" end
 local function current(panel)
     return panel and panel.fireBatch
 end
+-- 12.8.4：道路纵队不能射击、不能突击或冲锋，所以摆成道路纵队的单位进不了射击批次。
 local function validUnit(st)
     return type(st)=="table" and (st.arm or st.kind)=="infantry" and not st.multi_hex
+        and st.formation~="march_column"
         and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex) and nonempty(st.side)
         and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and (st.points==nil or st.points==st.strength)
 end
 local function validGun(st)
     return type(st)=="table" and (st.arm or st.kind)=="artillery" and st.artillery_state=="deployed"
+        and st.formation~="march_column"
         and st.state=="good" and not st.multi_hex and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex)
         and nonempty(st.side) and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and st.points==st.strength and nonempty(st.nationality) and nonempty(st.caliber)

@@ -92,3 +92,15 @@ assert(labPanelClick("Blue",click,"labBtn1").writeback.ok)
 assert(ad.ruleUnits[a].points==4 and ad.ruleUnits[b].points==4)
 assert(not LAB.beginFirePhase(spec).ok) -- phase ID cannot be reused
 print("PASS generated simultaneous fire: frozen return fire, numeric table recipes, two-save continuation, side authorization, retry, undo and followups")
+
+-- 12.8.4：道路纵队不能射击，摆成道路纵队的步兵/炮兵都不进射击批次。
+do
+    ad,panel=install()
+    panel.units[a].formation="march_column"
+    local roadColumn=LAB.beginFirePhase({id="batch-road-column",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
+    assert(not roadColumn.ok,"road column unit must not join a fire batch")
+    assert(roadColumn.reason and roadColumn.reason:find("shooter"),tostring(roadColumn.reason))
+    print("PASS 12.8.4 road column cannot fire")
+end
