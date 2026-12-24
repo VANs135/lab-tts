@@ -414,12 +414,13 @@ function M.howitzerFlammable(api,t)
 end
 -- The sole supported occupied scatter formation (ordinary column) has
 -- direction-independent defense. Title data remains the only source.
-function M.howitzerColumnLookups(api,target)
+function M.howitzerColumnLookups(api,target,terrain)
+    if terrain~="Clear" and terrain~="Village" then return fail("ordinary howitzer column terrain required") end
     local combat=M.combat(api.table("anxxx.fire_combat"))
     local defenses=M.defense(api.table("moscowa.fire_defense"))
     local densities=M.density(api.table("anxxx.fire_roll_mods"),target.strength)
     if not combat.ok or not defenses.ok or not densities.ok then return fail("proofread howitzer combat lookups required") end
-    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation="column",terrain="Clear",facing="front"})
+    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation="column",terrain=terrain,facing="front"})
     local density=api.shooting.density({strength=target.strength},densities)
     if defense.status~="ok" or density.status~="ok" then return fail("occupied howitzer defense or density unresolved") end
     return {ok=true,combat=combat,defense=defense.defense,density=density.modifier}

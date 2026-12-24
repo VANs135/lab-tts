@@ -533,6 +533,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentHowitzerOccupiedMorale(player,spec)
         return api.fireFlow.presentHowitzerOccupiedMorale(api,api.panelRuntime,player,spec)
     end
+    function api.presentHowitzerOccupiedRout(player,spec)
+        return api.fireFlow.presentHowitzerOccupiedRout(api,api.panelRuntime,player,spec)
+    end
     function api.howitzerOccupiedStatus(planId)
         return api.fireFlow.howitzerOccupiedStatus(api.panelRuntime,planId)
     end
