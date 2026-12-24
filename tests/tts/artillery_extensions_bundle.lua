@@ -19,7 +19,7 @@ print("PASS packaged #94/#95 artillery extension APIs retain explicit data block
 -- The packaged title leader facts are now available without a fixture-only
 -- setLeaderFacts call. Actual detached howitzer declarations use them.
 assert(LAB.leaderFacts==LAB.title_leader_facts and LAB.leaderFacts.byUnitId("mos-FR-2423b2d99cb3").special_artillery)
-local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarget)
+local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarget,village)
     local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
         radius=70.14805770653952,half=60.75,colMin=1,colMax=68,rowMin=0,rowMax=120,edgeTolerance=0.75}
     local function world(hex)local p=LAB.coords.hexCenter(hex,grid);return {x=p.x,z=p.y,y=1} end
@@ -38,7 +38,7 @@ local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarg
     if not occupiedStrength then positions[leader]=positions[decl[1].guid];units[leader]={id=leader,unitId="mos-FR-2423b2d99cb3",arm="general",side="FR",hex=positions[leader],state="good",strength=0,points=0} end
     if not emptyLanding then
         positions["fiction-friendly-drift"]=landing
-        units["fiction-friendly-drift"]={id="fiction-friendly-drift",arm="infantry",side=enemyTarget and "RU" or "FR",hex=landing,formation=occupiedStrength and "column" or "line",facing="E",state="good",strength=occupiedStrength or 4,points=occupiedStrength or 4,base=occupiedStrength or 4,echelon="battalion",morale=33,in_assault=false,assault_target=false}
+        units["fiction-friendly-drift"]={id="fiction-friendly-drift",arm="infantry",side=enemyTarget and "RU" or "FR",hex=landing,formation=occupiedStrength and "column" or "line",facing="E",state="good",strength=occupiedStrength or 4,points=occupiedStrength or 4,base=occupiedStrength or 4,echelon="battalion",morale=33,printed_movement=4,in_assault=false,assault_target=false}
     end
     if nearEnemy then
         local hex=LAB.coords.neighbor(positions[decl[2].guid],"NE",grid)
@@ -56,7 +56,12 @@ local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarg
     local req={id="fictional-howitzer-plan",side="FR",guns=decl,target_hex=target,context_reviewed=true,marker_reviewed=true,
         evidence="fictional physical marker orientation and individual LOS decisions",marker_one_edge="E",directions={"E","SE","SW","W","NW","NE"},
         direction_die=1,distance_die=occupiedStrength and 3 or 4,opts={optional={howitzer=true}},command_state=state,
-        map={exists=function(h)return LAB.coords.parseHex(h)~=nil end,terrain=function(h)return {terrain=h==landing and not occupiedStrength and "Village" or "Clear",sub=""} end}}
+        map={sides={"E","SE","SW","W","NW","NE"},neighbour=function(h,d)return LAB.coords.neighbor(h,d,grid) end,
+            exists=function(h)local c,r=LAB.coords.parseHex(h);return c and LAB.coords.inGrid(c,r,grid) end,
+            terrain=function(h)return {terrain=h==landing and (not occupiedStrength or village) and "Village" or "Clear",sub=""} end,
+            crossing=function(from,to)for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+                if LAB.coords.neighbor(from,dir,grid)==to then return {known=true,side=dir,slope=0,river=0,stream=0,bridge=0,ferry=0} end end
+                return {known=false} end}}
     return ad,p,req,landing,objects,fireMarker
 end
 local ad,p,near=howitzerFixture(true)
@@ -83,7 +88,7 @@ print("PASS actual detached howitzer declaration: whole hour, three supplied dep
 -- no counter present, using one actual reviewed marker and natural dice.
 assert(not LAB.presentHowitzerEmptyResult("Blue",{plan_id="fictional-howitzer-plan",dice=65,context_reviewed=true,evidence="fictional occupied rejection"}).ok)
 local occupiedIgnition=LAB.presentHowitzerOccupiedResult("Blue",{plan_id="fictional-howitzer-plan",dice=65,context_reviewed=true,evidence="fictional occupied ignition pending",map=req.map})
-assert(not occupiedIgnition.ok and occupiedIgnition.reason=="occupied special terrain or ignition requires dedicated resolver",occupiedIgnition.reason)
+assert(not occupiedIgnition.ok and occupiedIgnition.reason=="single ordinary bound good infantry column required",occupiedIgnition.reason)
 local ad,p,req,landing,physical,markerGuid=howitzerFixture(false,true)
 local empty=LAB.presentHowitzerPlan("Blue",req);assert(empty.ok and #empty.result.occupants==0,empty.reason)
 assert(labPanelClick("Blue",empty.action_id.."|option:apply","labBtn1").writeback.ok)
@@ -181,4 +186,67 @@ occupied(6,true,false)
 occupied(1,false,false)
 occupied(4,false,true)
 print("PASS actual occupied howitzer scatter: combined long fire, enemy surviving morale, friendly elimination/no loss, save/load and no ammunition or first-fire debit")
+end
+
+do
+local function burningColumn(strength,moraleDie)
+    local ad,p,req,landing,objects,marker=howitzerFixture(false,false,strength,true,true)
+    local plan=LAB.presentHowitzerPlan("Blue",req);assert(plan.ok and plan.result.target_hex==landing,plan.reason)
+    assert(labPanelClick("Blue",plan.action_id.."|option:apply","labBtn1").writeback.ok)
+    local guid=plan.result.occupants[1]
+    local fireReq={plan_id=req.id,dice=65,context_reviewed=true,evidence="fictional natural occupied Village ignition",map=req.map}
+    assert(not LAB.presentHowitzerOccupiedResult("Blue",fireReq).ok)
+    fireReq.marker_guid=marker;fireReq.marker_reviewed=true
+    local old=objects[marker].position;objects[marker].position=objects[req.guns[1].guid].position
+    assert(not LAB.presentHowitzerOccupiedResult("Blue",fireReq).ok);objects[marker].position=old
+    local burn=LAB.presentHowitzerOccupiedResult("Blue",fireReq)
+    assert(burn.ok and burn.result.ignition.marker_added and burn.result.allocation.applied==1 and burn.result.defense==7,burn.reason)
+    assert(labPanelClick("Blue",burn.action_id.."|option:apply","labBtn1").writeback.ok)
+    local markerId=burn.result.ignition.marker_key
+    assert(objects[marker].present and p:markerState(markerId).hex==landing and ad.ruleUnits[guid].strength==strength-1)
+    assert(onLoad(onSave()).ok and LAB.presentHowitzerOccupiedResult("Blue",fireReq).duplicate)
+    if strength==1 then
+        assert(LAB.howitzerOccupiedStatus(req.id).stage=="removal_pending")
+        objects[guid].position={x=-100000,y=1,z=-100000}
+        local removed=LAB.presentElimination("Red",guid);assert(removed.ok,removed.reason)
+        assert(labPanelClick("Red",removed.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.howitzerOccupiedStatus(req.id).stage=="complete" and objects[marker].present)
+        return
+    end
+    assert(ad.ruleUnits[guid].state=="disorder" and LAB.howitzerOccupiedStatus(req.id).stage=="morale_pending")
+    local mr={plan_id=req.id,dice=moraleDie,context_reviewed=true,evidence="fictional actual fire disorder then casualty morale",modifiers={}}
+    local checked=LAB.presentHowitzerOccupiedMorale("Red",mr);assert(checked.ok,checked.reason)
+    assert(labPanelClick("Red",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(checked.result.results[1].total_modifier==-3 and onLoad(onSave()).ok)
+    if moraleDie==66 then
+        assert(ad.ruleUnits[guid].state=="disorder" and LAB.howitzerOccupiedStatus(req.id).stage=="complete")
+        return
+    end
+    assert(ad.ruleUnits[guid].state=="pgd" and LAB.howitzerOccupiedStatus(req.id).stage=="rout_pending")
+    local route={plan_id=req.id,context_reviewed=true,evidence="fictional actual ordinary retreat",harassment_clear=true,choices={},zones={},map=req.map}
+    assert(not LAB.presentHowitzerOccupiedRout("Blue",route).ok)
+    local moved=LAB.presentHowitzerOccupiedRout("Red",route)
+    for _=1,12 do
+        if moved.ok then break end
+        assert(moved.detail and moved.detail.options and #moved.detail.options>0,moved.reason)
+        local choices={}
+        for i=2,#moved.detail.path do choices[#choices+1]=moved.detail.path[i] end
+        local preferred=req.map.neighbour(moved.detail.path[#moved.detail.path],"E")
+        local chosen=moved.detail.options[1].next_hex
+        for _,option in ipairs(moved.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+        choices[#choices+1]=chosen;route.choices=choices
+        moved=LAB.presentHowitzerOccupiedRout("Red",route)
+    end
+    assert(moved.ok,moved.reason)
+    assert(moved.result.path.total_cost==6 and moved.result.path.remaining_mp==0)
+    assert(labPanelClick("Red",moved.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[guid]~=landing and ad.ruleUnits[guid].state=="pgd" and LAB.howitzerOccupiedStatus(req.id).stage=="complete")
+    assert(objects[marker].present and onLoad(onSave()).ok)
+    assert(p:undoLast().ok and ad.positions[guid]==landing and LAB.howitzerOccupiedStatus(req.id).stage=="rout_pending")
+    assert(labPanelClick("Red",moved.action_id.."|option:apply","labBtn1").writeback.ok)
+end
+burningColumn(6,66)
+burningColumn(6,11)
+burningColumn(1,nil)
+print("PASS actual occupied Village ignition, physical marker, auto disorder, actual casualty morale and full PGD retreat, elimination keeps fire")
 end
