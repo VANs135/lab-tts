@@ -151,10 +151,13 @@ assert(type(savedAgain) == "string" and savedAgain:find("lab-panel-runtime", 1, 
 -- 机会射击"点炮即指定"：先筛出真能打的炮并高亮，玩家点哪门就记哪门。
 local reachModule = dofile("tts/reaction_reach.lua")
 local pickHits = { highlighted = 0, cleared = 0, menus = 0 }
+local pickScriptText = ""
 local pickObject = {
     highlightOn = function() pickHits.highlighted = pickHits.highlighted + 1 end,
     highlightOff = function() pickHits.cleared = pickHits.cleared + 1 end,
     addContextMenu = function() pickHits.menus = pickHits.menus + 1 end,
+    setLuaScript = function(_, text) pickScriptText = text end,
+    getLuaScript = function() return pickScriptText end,
 }
 local pickPanel = {
     adapter = {
@@ -195,7 +198,7 @@ PICK.panelRuntime = pickPanel
 
 local armed = PICK.armReactionPick()
 assert(armed.ok and #armed.can == 1 and armed.can[1].guid == "gun", "arm keeps only the shootable gun")
-assert(pickHits.highlighted == 1, "arm highlights the gun")
+assert(pickScriptText:find("LAB 机会射击", 1, true), "arm installs the left-click script on the gun")
 assert(pickHits.menus == 1, "arm wires the click entry")
 
 assert(not PICK.reactionPick("unknown", "FR_player").ok, "unknown gun cannot be picked")
@@ -208,7 +211,7 @@ assert(PICK.reactionUnpick("gun").ok and #PICK.reactionPickState.picks == 0, "un
 PICK.reactionPick("gun", "FR_player")
 local closed = PICK.closeReactionPick()
 assert(closed.ok and #closed.shots == 1 and closed.target == "b", "close hands back the picked shooters")
-assert(pickHits.cleared == 1, "close clears the highlight")
+assert(pickScriptText == "", "close writes the original script back")
 assert(not PICK.reactionPick("gun", "FR_player").ok, "picking after close is refused")
 
 -- 面板"机会射击"操作条与盘面点击共用 pick| 通道

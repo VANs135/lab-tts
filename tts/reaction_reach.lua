@@ -146,39 +146,49 @@ M.CLICK_SCRIPT = table.concat({
     "end",
 }, "\n")
 
--- 给可反应的炮装上左键脚本；已装过的不重装，避免把玩家自己写的东西冲掉。
+-- 给可反应的炮装上左键脚本。别人的脚本一律保留：装之前先存原文，收尾按原文写回。
+-- 返回 originals 就是"这台机器上由我们改动过"的 GUID→原文，没改动的不会出现在里面。
 function M.attachClick(panel, guids)
-    local attached, skipped = {}, {}
+    local attached, skipped, originals = {}, {}, {}
     for _, guid in ipairs(guids or {}) do
         local obj = objectOf(panel, guid)
         if not obj or type(obj.setLuaScript) ~= "function" then
             skipped[#skipped + 1] = guid
         else
-            local existing = type(obj.getLuaScript) == "function" and select(2, pcall(obj.getLuaScript, obj)) or ""
-            if type(existing) == "string" and existing:find("LAB 机会射击", 1, true) then
+            local existing = ""
+            if type(obj.getLuaScript) == "function" then
+                local ok, text = pcall(obj.getLuaScript, obj)
+                if ok and type(text) == "string" then
+                    existing = text
+                end
+            end
+            if existing:find("LAB 机会射击", 1, true) then
                 attached[#attached + 1] = guid
             else
-                local ok = pcall(obj.setLuaScript, obj, M.CLICK_SCRIPT)
-                if ok then
+                local merged = existing == "" and M.CLICK_SCRIPT or (existing .. "\n" .. M.CLICK_SCRIPT)
+                if pcall(obj.setLuaScript, obj, merged) then
                     attached[#attached + 1] = guid
+                    originals[guid] = existing
                 else
                     skipped[#skipped + 1] = guid
                 end
             end
         end
     end
-    return { ok = true, attached = attached, skipped = skipped }
+    return { ok = true, attached = attached, skipped = skipped, originals = originals }
 end
 
--- 收尾时把脚本撤掉，别在图包里留下无人认领的点击入口。
-function M.detachClick(panel, guids)
+-- 收尾时按原文写回（原先没有脚本的写空），不在图包里留下无人认领的点击入口。
+function M.detachClick(panel, originals)
     local detached = {}
-    for _, guid in ipairs(guids or {}) do
+    if type(originals) ~= "table" then
+        return { ok = true, detached = detached }
+    end
+    for guid, restore in pairs(originals) do
         local obj = objectOf(panel, guid)
         if obj and type(obj.setLuaScript) == "function" then
-            local existing = type(obj.getLuaScript) == "function" and select(2, pcall(obj.getLuaScript, obj)) or ""
-            if type(existing) == "string" and existing:find("LAB 机会射击", 1, true) then
-                pcall(obj.setLuaScript, obj, "")
+            local ok = pcall(obj.setLuaScript, obj, type(restore) == "string" and restore or "")
+            if ok then
                 detached[#detached + 1] = guid
             end
         end

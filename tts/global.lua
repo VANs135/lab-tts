@@ -797,6 +797,7 @@ return function(dice, night, policy, tts, bundle)
         -- 左键点炮：给这几门炮装物件脚本，点一下即转投 labPanelClick。
         local clicks = api.reactionReach.attachClick(panel, guids)
         api.reactionPickState.clickScripts = clicks.attached
+        api.reactionPickState.clickOriginals = clicks.originals
         -- 面板上挂操作条：点亮了几门炮、点了几门、确认或取消。
         panel.reactionControls = {
             text = table.concat({ "机会射击：点亮的炮点一下即指定（已点 ", tostring(#api.reactionPickState.picks),
@@ -905,13 +906,14 @@ return function(dice, night, policy, tts, bundle)
 
     -- 收尾：清高亮并交回本次点选结果，交给 presentFire 的 shooters。
     function api.closeReactionPick()
+        local panel = api.panelRuntime
         local state = api.reactionPickState
         if not state then
             return { ok = false, reason = "reaction_pick_not_armed" }
         end
         api.clearShooters(state.highlighted)
-        if type(state.clickScripts) == "table" then
-            api.reactionReach.detachClick(panel, state.clickScripts)
+        if type(state.clickOriginals) == "table" then
+            api.reactionReach.detachClick(panel, state.clickOriginals)
         end
         if panel then
             panel.reactionControls = nil

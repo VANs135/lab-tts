@@ -91,7 +91,7 @@ faked.adapter.runtime = { getObject = function() return counter end }
 assert(#reach.highlight(faked, { "gun" }).marked == 1 and hits.on == 1, "highlight reaches the object")
 assert(#reach.clear(faked, { "gun" }).cleared == 1 and hits.off == 1, "clear turns the highlight off")
 
--- 左键脚本：装上、不重装、收尾撤掉
+-- 左键脚本：装上、不重装、收尾按原文写回
 local scripts = { current = "" }
 local scripted = {
     getGUID = function() return "gun" end,
@@ -100,11 +100,23 @@ local scripted = {
 }
 local clickPanel = panelWith(gun)
 clickPanel.adapter.runtime = { getObject = function() return scripted end }
-assert(#reach.attachClick(clickPanel, { "gun" }).attached == 1, "attach writes the click script")
-assert(scripts.current:find("Lab 机会射击", 1, true) or scripts.current:find("LAB 机会射击", 1, true), "script is the click entry")
+local attached = reach.attachClick(clickPanel, { "gun" })
+assert(#attached.attached == 1 and attached.originals.gun == "", "attach writes the click script and remembers the empty original")
+assert(scripts.current:find("LAB 机会射击", 1, true), "script is the click entry")
 assert(scripts.current:find('"pick|"', 1, true) and scripts.current:find("labPanelClick", 1, true),
     "script forwards pick|<guid> through the panel click channel")
 local markedBefore = scripts.current
-reach.attachClick(clickPanel, { "gun" })
-assert(scripts.current == markedBefore, "already attached script is not rewritten")
-assert(#reach.detachClick(clickPanel, { "gun" }).detached == 1 and scripts.current == "", "detach clears the click script")
+local again = reach.attachClick(clickPanel, { "gun" })
+assert(scripts.current == markedBefore and again.originals.gun == nil, "already attached script is not rewritten nor re-backed-up")
+assert(#reach.detachClick(clickPanel, { gun = "" }).detached == 1 and scripts.current == "", "detach restores the empty original")
+
+-- 玩家自己写过脚本的炮：追加而不是覆盖，收尾原样写回
+scripts.current = "-- 玩家自己的脚本\nfunction onLoad() end"
+local ownPanel = panelWith(gun)
+ownPanel.adapter.runtime = { getObject = function() return scripted end }
+local own = reach.attachClick(ownPanel, { "gun" })
+assert(own.originals.gun == "-- 玩家自己的脚本\nfunction onLoad() end", "player script is backed up verbatim")
+assert(scripts.current:find("玩家自己的脚本", 1, true) and scripts.current:find("LAB 机会射击", 1, true),
+    "player script is kept and the click entry appended")
+reach.detachClick(ownPanel, own.originals)
+assert(scripts.current == "-- 玩家自己的脚本\nfunction onLoad() end", "detach writes the player script back exactly")
