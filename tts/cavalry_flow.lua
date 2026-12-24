@@ -1833,7 +1833,7 @@ function M.grandChargeStatus(api,panel,id)
     elseif pendingSquare then
         stage=pendingSquare.result.eliminated_guid and (removed and "grand_regroup_pending" or "grand_square_removal_pending")
             or pendingSquare.result.morale_required and (not squareMorale and "grand_square_morale_pending"
-                or not squareMorale.result.passed and "grand_square_disorder_pending" or "grand_movement")
+                or not squareMorale.result.passed and not squareMorale.result.disorder_crossing and "grand_square_disorder_pending" or "grand_movement")
             or "grand_movement"
     elseif bounceRout then stage=bounceRout.result.eliminated_guid and not removed and "grand_bounce_removal_pending" or "grand_regroup_pending"
     elseif bounceMorale then stage=bounceMorale.result.passed and "grand_regroup_pending" or "grand_bounce_rout_pending"
@@ -1857,15 +1857,16 @@ end
 -- rider, single enemy square, clear approach/exit, no other enemies.
 -- Real need for both steps and ordinary combined capacity checked before
 -- a firing window is shown. A leader may not cross with the rider.
-local function grandSquareInfo(api,panel,d,latest,map,guid)
+local function grandSquareInfo(api,panel,d,latest,map,guid,morale)
     local expected=board(panel)
-    local progress=latest.result.progress
+    local disorder=morale and morale.result.disorder_crossing and morale.result.window.rider==guid
+    local progress=disorder and morale.result.progress or latest.result.progress
     if not expected or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return nil,"grand square verified map required" end
     local active=0
     for _ in pairs(progress.active) do active=active+1 end
     if active~=1 or not progress.active[guid] then return nil,"grand square crossing with other active riders pending" end
     local rider=expected[guid]
-    if not eligibleRider(rider) or rider.multi_hex or not rider.charge_active or rider.charge_contact then return nil,"grand square rider changed" end
+    if not eligibleRider(rider,disorder) or disorder and rider.state~="disorder" or rider.multi_hex or not rider.charge_active or rider.charge_contact then return nil,"grand square rider changed" end
     local hex=panel.adapter.coords.neighbor(rider.hex,d.request.direction,panel.adapter.grid)
     local rear=hex and panel.adapter.coords.neighbor(hex,d.request.direction,panel.adapter.grid)
     if not hex or not rear or map.exists and (not map.exists(hex) or not map.exists(rear)) then return nil,"grand square rear unverified" end
@@ -1979,9 +1980,18 @@ function M.presentGrandChargeSquareMorale(api,panel,player,spec)
     local passed=checked.results[1].outcome=="pass"
     local result={status="ok",progress=copy(shot.result.progress),window=copy(shot.result.window),passed=passed,
         checked=checked,leader_modifier=modifier}
+    if not passed then
+        -- 12.11.2 and 13.1.1.1 halve remaining MP, rounding halves up.
+        -- First implement the exact affordable entry and mandatory exit
+        -- under 19.7.4; never fake a pass or leave a rider inside a square.
+        local before=result.progress.remaining[guid]
+        result.remaining_before_disorder=before
+        result.progress.remaining[guid]=math.floor(before/2+0.5)
+        result.disorder_crossing=result.progress.remaining[guid]==result.window.entry_cost+result.window.exit_cost
+    end
     local receipt={kind="grand_square_morale",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=key0,step="grand_square_morale",side=d.result.side,
-        options={{id="apply",label=passed and "方阵机会射击士气通过" or "方阵机会射击士气失败，等待特殊混乱碾越"}},
+        options={{id="apply",label=passed and "方阵机会射击士气通过" or result.disorder_crossing and "方阵机会射击士气失败，剩余MP减半继续碾越" or "方阵机会射击士气失败，等待特殊混乱碾越"}},
         rule_commit=receipt,effects={units=passed and {} or {{guid=guid,state="disorder"}},log="大冲锋方阵伤亡士气 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=key0,result=copy(result),panel=shown}
@@ -2008,8 +2018,10 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local map=spec.map or api.newTitleMap(spec.edge_review)
     if not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return fail("grand charge verified map required") end
     local squareWindow=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n)]
+    local squareMorale=panel.ruleReceipts[grandKey(spec.id,"square-morale-"..n)]
+    if squareMorale and squareMorale.result.disorder_crossing then progress=copy(squareMorale.result.progress) end
     if squareWindow then
-        local actual,why=grandSquareInfo(api,panel,d,latest,map,squareWindow.result.window.rider)
+        local actual,why=grandSquareInfo(api,panel,d,latest,map,squareWindow.result.window.rider,squareMorale)
         if not actual or not equal(actual,squareWindow.result.window) then return fail(why or "grand square verified firing window changed") end
     end
     local anchor=d.request.leader_stack
@@ -2019,13 +2031,15 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local function sameSideAdjacent(x,y)return x==y or panel.adapter.coords.adjacent(x,y,panel.adapter.grid) end
     for _,guid in ipairs(d.request.participants) do if progress.active[guid] then
         local st=expected[guid]
-        if not eligibleRider(st) or not st.charge_active or st.charge_contact or st.multi_hex
+        local inside
+        for _,window in pairs(progress.square_overruns or {}) do if window.rider==guid and not window.exited then inside=window end end
+        local disorderCrossing=squareMorale and squareMorale.result.disorder_crossing and squareMorale.result.window.rider==guid
+            or inside and inside.disorder_crossing==true
+        if not eligibleRider(st,disorderCrossing) or disorderCrossing and st.state~="disorder" or not st.charge_active or st.charge_contact or st.multi_hex
             or not sameSideAdjacent(st.hex,leader.hex) or api.move.edgeRelation(st.facing,d.request.direction)~="front" then
             return fail("grand moving participant changed",guid)
         end
         local to=panel.adapter.coords.neighbor(st.hex,d.request.direction,panel.adapter.grid)
-        local inside
-        for _,window in pairs(progress.square_overruns or {}) do if window.rider==guid and not window.exited then inside=window end end
         if inside then
             if st.hex~=inside.hex or to~=inside.rear or (map.exists and not map.exists(to)) then return fail("grand square mandatory rear exit changed",guid) end
             for other,u in pairs(expected) do if other~=guid and u.hex==to then return fail("grand square mandatory rear exit occupied",guid) end end
@@ -2084,11 +2098,11 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                         end
                     end
                     if not reason then
-                        local window,why=grandSquareInfo(api,panel,d,latest,map,guid)
+                        local window,why=grandSquareInfo(api,panel,d,latest,map,guid,squareMorale)
                         local shot=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n)]
                         if not window then return fail(why,enemy) end
                         if not shot or not equal(window,shot.result.window) then return fail("grand square mandatory overrun opportunity fire pending",enemy) end
-                        moving[guid]={from=st.hex,to=to,cost=edge.cost,terrain="Clear",square_enter=window}
+                        moving[guid]={from=st.hex,to=to,cost=edge.cost,terrain="Clear",square_enter=window,disorder_crossing=disorderCrossing==true}
                     else
                         blockedBy[guid]=enemy
                         squareBlocked[guid]={target=enemy,from=st.hex,target_hex=to,rear_hex=behind,
@@ -2271,6 +2285,10 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 progress.square_overruns=progress.square_overruns or {}
                 progress.square_overruns[m.square_enter.target]=copy(m.square_enter)
                 progress.square_overruns[m.square_enter.target].first_window=grandKey(spec.id,"square-window-"..n)
+                if m.disorder_crossing then
+                    progress.square_overruns[m.square_enter.target].disorder_crossing=true
+                    progress.square_overruns[m.square_enter.target].morale_receipt=grandKey(spec.id,"square-morale-"..n)
+                end
             elseif m.square_exit then
                 progress.square_overruns[m.square_exit.target].exited=true
                 progress.square_overruns[m.square_exit.target].exit_sequence=n

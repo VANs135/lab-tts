@@ -1448,7 +1448,7 @@ local function grandSquareCrossing(decision)
     local alternate=LAB.coords.neighbor(lane(startB,10),"NE",grid)
     local ux,uy,ue=rider(),rider(),target()
     ux.id=x;ux.hex=startA;ux.cavalry_class="heavy";ux.printed_movement=12
-    uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=decision=="zero" and 15 or 14
+    uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=decision=="disorder" and 16 or decision=="zero" and 15 or 14
     if blocked then uy.printed_melee=1 end
     if decision=="fatal" then uy.strength=1;uy.points=1;uy.base=1 end
     ue.id=e;ue.hex=squareHex;ue.formation="square";ue.facing={all_around=true};ue.strength=9;ue.points=9;ue.base=9
@@ -1482,7 +1482,7 @@ local function grandSquareCrossing(decision)
         assert(labPanelClick("Blue",nextStep.action_id.."|option:apply","labBtn1").writeback.ok)
     end
     local st=LAB.grandCavalryChargeStatus(id)
-    assert(st.ok and st.result.progress.remaining[x]==0 and st.result.progress.remaining[y]==(decision=="zero" and 3 or 2)
+    assert(st.ok and st.result.progress.remaining[x]==0 and st.result.progress.remaining[y]==(decision=="disorder" and 4 or decision=="zero" and 3 or 2)
         and not st.result.progress.active[x] and st.result.progress.active[y])
     if blocked then
         tick.sequence=11
@@ -1542,7 +1542,7 @@ local function grandSquareCrossing(decision)
         evidence="fictional actual square defending owner",fire=decision~="decline",map=ground}
     if react.fire then
         local value=LAB.title_fire_tables.grandSquareFire(LAB,ad.ruleUnits[e]);assert(value.ok and value.value==9,value.reason)
-        local loss=(decision=="loss" or decision=="fatal") and 1 or 0
+        local loss=(decision=="loss" or decision=="fatal" or decision=="disorder") and 1 or 0
         for a=1,6 do for b=1,6 do
             local dice=a*10+b
             local result=LAB.fire.resolve({firepower=4.5,defense=8,dice=dice,table=combat})
@@ -1554,7 +1554,7 @@ local function grandSquareCrossing(decision)
     react.rider=x;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok);react.rider=y
     react.sequence=12;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok);react.sequence=11
     local result=LAB.presentGrandCavalryChargeSquareReaction("Red",react);assert(result.ok,result.reason)
-    if react.fire then assert(result.result.power.effective_value==4.5 and result.result.losses==((decision=="loss" or decision=="fatal") and 1 or 0)) end
+    if react.fire then assert(result.result.power.effective_value==4.5 and result.result.losses==((decision=="loss" or decision=="fatal" or decision=="disorder") and 1 or 0)) end
     assert(onLoad(onSave()).ok)
     assert(labPanelClick("Red",result.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(LAB.presentGrandCavalryChargeSquareReaction("Red",react).duplicate)
@@ -1585,14 +1585,21 @@ local function grandSquareCrossing(decision)
         print("PASS actual grand square fatal first shot, physical removal, no fabricated entry or melee and group finish")
         return
     end
-    if decision=="loss" then
+    if decision=="loss" or decision=="disorder" then
         assert(ad.ruleUnits[y].strength==4 and LAB.grandCavalryChargeStatus(id).stage=="grand_square_morale_pending")
         assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
-        local morale={id=id,sequence=11,dice=66,context_reviewed=true,evidence="fictional actual special officer morale",modifiers={}}
+        local morale={id=id,sequence=11,dice=decision=="disorder" and 11 or 66,context_reviewed=true,evidence="fictional actual special officer morale",modifiers={}}
         assert(not LAB.presentGrandCavalryChargeSquareMorale("Red",morale).ok)
         local checked=LAB.presentGrandCavalryChargeSquareMorale("Blue",morale)
-        assert(checked.ok and checked.result.passed and checked.result.leader_modifier==14,checked.reason)
+        assert(checked.ok and checked.result.passed==(decision~="disorder") and checked.result.leader_modifier==14,checked.reason)
         assert(labPanelClick("Blue",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+        if decision=="disorder" then
+            assert(checked.result.remaining_before_disorder==4 and checked.result.progress.remaining[y]==2 and checked.result.disorder_crossing)
+            assert(ad.ruleUnits[y].state=="disorder" and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareMorale("Blue",morale).duplicate)
+            assert(p:undoLast().ok and ad.ruleUnits[y].state=="good" and LAB.grandCavalryChargeStatus(id).stage=="grand_square_morale_pending")
+            assert(labPanelClick("Blue",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+        end
     end
     assert(ad.positions[y]==lane(startB,10) and ad.positions[e]==squareHex)
     local blockedMap={terrain=function(h)return {terrain=h==rear and "Church" or "Clear",sub=""}end,crossing=ground.crossing}
@@ -1604,6 +1611,7 @@ local function grandSquareCrossing(decision)
     assert(ad.positions[y]==squareHex and ad.positions[e]==squareHex and ad.positions[l]~=squareHex)
     assert(not ad.ruleUnits[y].charge_contact and not ad.ruleUnits[e].charge_targeted)
     assert(entered.result.progress.square_overruns[e].first_window==result.action_id and not entered.result.progress.square_overruns[e].exited)
+    if decision=="disorder" then assert(entered.result.progress.square_overruns[e].disorder_crossing and ad.ruleUnits[y].state=="disorder" and entered.result.progress.remaining[y]==1) end
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
     assert(p:undoLast().ok and ad.positions[y]==lane(startB,10) and ad.positions[e]==squareHex)
     assert(LAB.presentGrandCavalryChargeSquareReaction("Red",react).duplicate)
@@ -1619,6 +1627,7 @@ local function grandSquareCrossing(decision)
     assert(labPanelClick("Blue",exited.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.positions[y]==rear and ad.positions[e]==squareHex
         and exited.result.progress.square_overruns[e].exited and exited.result.progress.remaining[y]==(decision=="zero" and 1 or 0))
+    if decision=="disorder" then assert(ad.ruleUnits[y].state=="disorder" and exited.result.progress.square_overruns[e].disorder_crossing) end
     if decision=="zero" then
         tick.sequence=13;tick.leader_to=lane(startA,12)
         react.sequence=13;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok)
@@ -1645,3 +1654,5 @@ grandSquareCrossing("blocked-pass")
 grandSquareCrossing("blocked-fail")
 
 grandSquareCrossing("fatal")
+
+grandSquareCrossing("disorder")
