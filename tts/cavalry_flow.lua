@@ -915,9 +915,7 @@ function M.presentOutcome(api,panel,player,spec)
         and (losing.artillery_state=="unlimbered" or losing.artillery_state=="deployed" or losing.formation=="unlimbered") then
         local reason="deployed_artillery_forced_displacement"
         local patch={guid=guid,strength=0}
-        if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false
-            if d.opportunity then patch.in_assault=false;patch.remaining_mp=0 end
-        end
+        if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
         if collapse then patch.cells={startHex};patch.multi_hex=false end
         local result={status="ok",code=code,retreat_eliminated=true,retreat_reason=reason,retreat_guid=guid,path=nil}
         local receipt={kind="cavalry_charge_outcome",request=request,result=result,expected=expected,
@@ -1011,7 +1009,9 @@ function M.presentOutcome(api,panel,player,spec)
     local moves,patch={}, {guid=guid,strength=after.strength}
     if surrender then
         if after.strength~=0 then return fail("charge surrender failed to clear strength") end
-        if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
+        if attacker then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false
+            if d.opportunity then patch.in_assault=false;patch.remaining_mp=0 end
+        end
     else
         if after.strength~=losing.strength-planned.retreat_loss or after.hex~=planned.final_hex then return fail("charge retreat damage or position mismatch") end
         patch.state=after.state;patch.hex=after.hex
