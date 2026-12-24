@@ -86,7 +86,6 @@ print("PASS real pending movement morale then defender decline, wrong sides, imm
 -- 12.8.5：道路纵队的单位做士气检定，骰点自动 -12。同一个 66（12 点）在横队下通过，
 -- 摆成道路纵队就压成失败，不需要调用方记得补这条修正。
 ad,p=install()
-local boardRead=p.readPosture
 p.readPosture=function() return { ok = true, formation = "march_column", facing = { edges = { "E" } } } end
 ad.ruleUnits[mover].formation="march_column"
 p.units[mover].formation="march_column"

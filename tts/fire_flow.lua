@@ -39,20 +39,23 @@ local function nonempty(s) return type(s)=="string" and s~="" end
 local function current(panel)
     return panel and panel.fireBatch
 end
--- 12.8.4：道路纵队不能射击、不能突击或冲锋，所以摆成道路纵队的单位进不了射击批次。
 local function validUnit(st)
     return type(st)=="table" and (st.arm or st.kind)=="infantry" and not st.multi_hex
-        and st.formation~="march_column"
         and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex) and nonempty(st.side)
         and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and (st.points==nil or st.points==st.strength)
 end
 local function validGun(st)
     return type(st)=="table" and (st.arm or st.kind)=="artillery" and st.artillery_state=="deployed"
-        and st.formation~="march_column"
         and st.state=="good" and not st.multi_hex and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex)
         and nonempty(st.side) and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and st.points==st.strength and nonempty(st.nationality) and nonempty(st.caliber)
+end
+-- 12.8.4：道路纵队的单位不能射击、不能突击或冲锋。这条只管射手；同一单位作为
+-- 受击方完全合法（后半句「射击防御同纵队」），所以不能塞进 validUnit/validGun，
+-- 那两个判据也用于受击方与战后幸存单位的复核。
+local function roadColumn(st)
+    return type(st)=="table" and st.formation=="march_column"
 end
 -- 11.1.5/18.10.4: displacement can move displaced infantry, cavalry,
 -- limbered/unlimbered artillery (including PGD guns awaiting elimination),
@@ -207,6 +210,7 @@ function M.begin(shooting,panel,spec)
         local gun=d.artillery~=nil
         if gun and type(d.artillery)~="table" then return fail("artillery_declaration_invalid",d.guid) end
         local group=d.stack or {d.guid}
+        if roadColumn(st) then return fail("road_column_cannot_fire_12_8_4",d.guid) end
         if (gun and not validGun(st) or not gun and not validUnit(st)) or type(group)~="table" or not includes(group,d.guid)
             or not groupBound(panel,group,st.hex) or not nonempty(d.fire_row) or not nonempty(d.facing)
             or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"

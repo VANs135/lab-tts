@@ -93,7 +93,8 @@ assert(ad.ruleUnits[a].points==4 and ad.ruleUnits[b].points==4)
 assert(not LAB.beginFirePhase(spec).ok) -- phase ID cannot be reused
 print("PASS generated simultaneous fire: frozen return fire, numeric table recipes, two-save continuation, side authorization, retry, undo and followups")
 
--- 12.8.4：道路纵队不能射击，摆成道路纵队的步兵/炮兵都不进射击批次。
+-- 12.8.4：道路纵队不能射击。这条只管射手：同一支部队作为受击方是合法的，
+-- 否则道路纵队挨打之后连战后士气复核都过不去。
 do
     ad,panel=install()
     panel.units[a].formation="march_column"
@@ -101,6 +102,13 @@ do
         {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
     },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
     assert(not roadColumn.ok,"road column unit must not join a fire batch")
-    assert(roadColumn.reason and roadColumn.reason:find("shooter"),tostring(roadColumn.reason))
-    print("PASS 12.8.4 road column cannot fire")
+    assert(roadColumn.reason=="road_column_cannot_fire_12_8_4",tostring(roadColumn.reason))
+    -- 反过来：道路纵队作为目标必须进得了批次（12.8.4 后半句，防御按纵队算）。
+    ad,panel=install()
+    panel.units[b].formation="march_column"
+    local asTarget=LAB.beginFirePhase({id="batch-road-column-target",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
+    assert(asTarget.ok,tostring(asTarget.reason))
+    print("PASS 12.8.4 road column cannot fire but can be fired at")
 end

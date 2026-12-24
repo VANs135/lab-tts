@@ -774,7 +774,9 @@ function M.moraleModifier(spec)
         total = total + 6
     end
     if formation == "march_column" then
-        sources[#sources + 1] = { source = "march_column", value = -12, rule = "12.8.5" }
+        -- 12.8.5 的 -12 已由 morale.resolve 按单位的 formation 自动计入，这里只作面板
+        -- 提示与单选查询用；不要再把这一项塞进 resolve 的 sources，否则会扣两次。
+        sources[#sources + 1] = { source = "march_column", value = -12, rule = "12.8.5", auto_in_resolve = true }
         total = total - 12
     end
     if formation == "disorder" or state == "disorder" then
