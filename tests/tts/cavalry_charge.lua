@@ -1205,7 +1205,10 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         local coverHex=enemyHex
         for _=1,15 do coverHex=LAB.coords.neighbor(coverHex,"NW",grid) end
         local bounceMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,
-            crossing=retreatMap.crossing,terrain=function(hex)return {terrain=hex==coverHex and "Forest" or "Clear",sub=""}end}
+            crossing=retreatMap.crossing,terrain=function(hex)
+                local route=LAB.coords.route(hex,enemyHex,grid)
+                return {terrain=route.ok and route.steps>=15 and "Cultivated" or "Clear",sub=""}
+            end}
         local out={id=id,context_reviewed=true,evidence="fictional actual blank bounce",choices={},map=bounceMap}
         local morale={id=id,context_reviewed=true,evidence="fictional actual special leader",dice=finishCode=="bouncepass" and 66 or 11,modifiers={}}
         local rout={id=id,context_reviewed=true,evidence="fictional actual failed bounce PGD",choices={},map=bounceMap}
