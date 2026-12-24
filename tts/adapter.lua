@@ -282,6 +282,30 @@ local function defaultRuntime()
         end
         return false
     end
+    -- 扫盘用：盘面全部对象与各自的位置。宿主未提供时返回空表，
+    -- 由调用方据空结果判定"无法扫盘"，不静默假装装配成功。
+    function runtime.listObjects()
+        if type(_G.getAllObjects) == "function" then
+            local ok, list = pcall(_G.getAllObjects)
+            if ok then
+                return list
+            end
+        end
+        return {}
+    end
+    function runtime.position(guid)
+        local obj = runtime.getObject(guid)
+        if obj == nil then
+            return nil
+        end
+        if type(obj.getPosition) == "function" then
+            local ok, point = pcall(obj.getPosition, obj)
+            if ok then
+                return point
+            end
+        end
+        return obj.position
+    end
     return runtime
 end
 

@@ -425,6 +425,13 @@ def build(title):
     core = ROOT / "core" / "an_xxx"
     title_bindings = package / "bindings" / "tts.lua"
     bindings_expr = module(title_bindings) if title_bindings.exists() else "{}"
+    # 图板像素 <-> 世界坐标的标定（分段映射）随 bindings 一起内联；
+    # 有它就不必依赖 private/ 的锚点，锚点只作可选覆盖。
+    title_calibration = package / "bindings" / "calibration.lua"
+    calibration_expr = module(title_calibration) if title_calibration.exists() else "nil"
+    # 编成（unit 实例/拆分/损耗）是作品层模块，装配 rosterState 时要用。
+    title_roster = package / "bindings" / "roster.lua"
+    roster_expr = module(title_roster) if title_roster.exists() else "nil"
     # Consume the same packaged, sanitized table data as LAB.table().
     morale_tracks = {
         "french": documents["tables/db/moscowa.morale_track_french.json"],
@@ -492,6 +499,8 @@ def build(title):
     for name, path in modules.items():
         lines.append("local %s = %s" % (name, module(path)))
     lines.append("local bindings = " + bindings_expr)
+    lines.append("local calibration = " + calibration_expr)
+    lines.append("local roster = " + roster_expr)
     lines.append("local files = {")
     for rel in sorted(files):
         lines.append("    [%s] = %s," % (_lua_string(rel), _lua_long_string(files[rel])))
@@ -542,6 +551,8 @@ def build(title):
         "reactionFlow = reactionFlow",
         "assaultFlow = assaultFlow",
         "bindings = bindings",
+        "calibration = calibration",
+        "roster = roster",
         "action = action",
         "command = command",
         "formation = formation",

@@ -396,6 +396,13 @@ return function(dice, night, policy, tts, bundle)
         if merged.edgeTolerance == nil then
             merged.edgeTolerance = bindings.edgeTolerance
         end
+        -- 作品自带的分段标定（bindings/calibration.lua，作为 api.calibration 注入）
+        -- 优先于 private/ 锚点。bindings 只放数据，函数不放进去。
+        -- 调用方自定 grid 时不套用作品标定：两套坐标系混用会把格判成图外。
+        if merged.transform == nil and opts.grid == nil
+            and api.calibration and api.calibration.transform then
+            merged.transform = api.calibration.transform
+        end
         local instance = api.adapter.new(merged)
         api.adapterInstance = instance
         if api.pendingLoad ~= nil then
@@ -409,6 +416,70 @@ return function(dice, night, policy, tts, bundle)
 
     function api.installAdapter(opts)
         return api.createAdapter(opts)
+    end
+
+    -- 加载即装配：扫一遍盘面，把每枚棋子的世界坐标落成格号（positions），
+    -- 再以 rosterState 建立 guid -> OOB 单位映射，最后交 createAdapter。
+    -- 盘外对象（盒里、桌上散放）只记录不报错；无法扫盘时明确返回失败。
+    function api.bootBoard(opts)
+        opts = opts or {}
+        local function point3(p)
+            if type(p) ~= "table" or type(p.x) ~= "number" then
+                return nil
+            end
+            if type(p.z) == "number" then
+                return { x = p.x, z = p.z, y = p.y }
+            end
+            if type(p.y) == "number" then
+                return { x = p.x, z = p.y, y = p.y }
+            end
+            return nil
+        end
+        local adapterOpts = opts.adapter or {}
+        if adapterOpts.rosterState == nil then
+            adapterOpts.rosterState = opts.rosterState
+        end
+        if adapterOpts.roster == nil then
+            adapterOpts.roster = opts.roster or api.roster
+        end
+        if adapterOpts.ruleUnits == nil then
+            adapterOpts.ruleUnits = opts.ruleUnits
+        end
+        adapterOpts.validateObjects = opts.validateObjects ~= nil and opts.validateObjects or false
+        local ad = api.adapterInstance or api.createAdapter(adapterOpts)
+        local runtime = ad.runtime or {}
+        if type(runtime.listObjects) ~= "function" then
+            return { ok = false, reason = "board listing unavailable" }
+        end
+        local listed = runtime.listObjects()
+        local positions, outside = {}, {}
+        local scanned = 0
+        for _, obj in pairs(listed or {}) do
+            local guid = type(obj) == "table" and (obj.guid or obj.getGUID) or obj
+            if type(guid) == "function" then
+                guid = obj:getGUID()
+            end
+            if type(guid) == "string" and guid ~= "" then
+                local point = type(runtime.position) == "function" and runtime.position(guid) or nil
+                if point then
+                    scanned = scanned + 1
+                    local world = point3(point)
+                    local located = world and ad:_hexFromWorld(world) or nil
+                    if located and located.ok then
+                        positions[guid] = located.hex
+                    else
+                        outside[#outside + 1] = guid
+                    end
+                end
+            end
+        end
+        local onBoard = 0
+        for guid, hex in pairs(positions) do
+            ad.positions[guid] = hex
+            onBoard = onBoard + 1
+        end
+        ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside }
+        return ad.bootScan
     end
 
     -- 新增真实 TTS 面板装配（Issue #30）：注入 session/panel/runtime，

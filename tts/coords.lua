@@ -64,9 +64,20 @@ function M.inGrid(col, row, g)
 end
 
 -- 图面像素坐标（底图左上为原点，y 向下）。
+-- 真实六角图板相邻行错开半格（下方 SE/SW 两个邻格才与正下方等距），
+-- 用 g.stagger = { parity = "odd"|"even", offset = <列宽的比例> } 描述。
 function M.center(col, row, g)
     copyGrid(g)
-    return g.ox + g.col * col, g.oy - g.row * row
+    local x = g.ox + g.col * col
+    local st = g.stagger
+    if type(st) == "table" and st.offset and st.offset ~= 0 then
+        local parity = st.parity or "odd"
+        local odd = (row % 2) == 1
+        if (parity == "odd" and odd) or (parity == "even" and not odd) then
+            x = x + st.offset * g.col
+        end
+    end
+    return x, g.oy - g.row * row
 end
 
 -- 接受 hex 字符串或 (col, row)。
@@ -85,9 +96,52 @@ function M.hexCenter(hexOrCol, rowOrGrid, maybeGrid)
     return { x = x, y = y }
 end
 
+-- 斜向邻格的列差随行偏移方向变化：错位图里从"偏移行"出发与从"不偏移行"
+-- 出发，SE/SW 与 NE/NW 的列差各差一格。M.STEP 是无错位图的符号表（按偏移行
+-- 写定），有 stagger 时在此按行修正列差，不改 M.STEP 本身（area.lua 等仍用它）。
+local function staggerSign(g)
+    local st = g and g.stagger
+    if type(st) ~= "table" or not st.offset or st.offset == 0 then
+        return nil
+    end
+    return (st.offset < 0) and -1 or 1
+end
+
+local function isShiftedRow(row, g)
+    local st = g and g.stagger
+    if type(st) ~= "table" or not st.offset or st.offset == 0 then
+        return false
+    end
+    local odd = (row % 2) == 1
+    return (st.parity or "odd") == "odd" and odd or (st.parity == "even" and not odd)
+end
+
+-- 返回 { dcol, drow }：side 在 (row, g) 处实际生效的步长。
+function M.step(side, row, g)
+    local s = M.STEP[side]
+    if not s then
+        return nil
+    end
+    local dc, dr = s[1], s[2]
+    local sign = staggerSign(g)
+    if not sign or dr == 0 then
+        return { dc, dr }
+    end
+    if isShiftedRow(row, g) then
+        if dr > 0 then
+            dc = dc + sign
+        end
+    else
+        if dr < 0 then
+            dc = dc - sign
+        end
+    end
+    return { dc, dr }
+end
+
 function M.neighbor(hex, side, g)
     local col, row = M.parseHex(hex)
-    local step = M.STEP[side]
+    local step = M.step(side, row, g)
     if not col or not step then
         return nil
     end
@@ -374,6 +428,15 @@ function M.imageToWorld(image, tf)
     if not finite(x) or not finite(y) then
         return nil
     end
+    -- 图板被非等比拼接时（如上下两块扫描图排版高度不一致），单一仿射不够，
+    -- 允许调用方给分段映射：tf.imageToWorld({x=,y=}) -> {x=,z=}。
+    if type(tf.imageToWorld) == "function" then
+        local p = tf.imageToWorld({ x = x, y = y })
+        if type(p) ~= "table" or not finite(p.x) or not finite(p.z) then
+            return nil
+        end
+        return { x = p.x, z = p.z }
+    end
     return {
         x = tf.a * x + tf.b * y + tf.c,
         z = tf.d * x + tf.e * y + tf.f,
@@ -387,6 +450,13 @@ function M.worldToImage(world, tf)
     local x, z = world.x, world.z
     if not finite(x) or not finite(z) then
         return nil
+    end
+    if type(tf.worldToImage) == "function" then
+        local p = tf.worldToImage({ x = x, z = z })
+        if type(p) ~= "table" or not finite(p.x) or not finite(p.y) then
+            return nil
+        end
+        return { x = p.x, y = p.y }
     end
     local det = tf.determinant or (tf.a * tf.e - tf.b * tf.d)
     if not finite(det) or math.abs(det) < 1e-14 then

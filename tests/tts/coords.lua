@@ -1,0 +1,119 @@
+-- T19：六角格标定（行间半格错位 + 图板分段映射）。
+-- 数据全部自造，不含真实地图资料；真实误差核在 private 的标定脚本里单独跑。
+local coords = dofile("tts/coords.lua")
+local calib = dofile("titles/moscowa/bindings/calibration.lua")
+
+local function yes(v, msg) assert(v, msg) end
+local function near(got, want, tol, msg)
+    local d = math.abs(got - want)
+    assert(d <= tol, string.format("%s：期望 %.4f±%.4f，实际 %.4f", msg, want, tol, got))
+end
+
+local flat = { ox = 138.1236, oy = 12813.3178, col = 121.5, row = 105.22208655980927, radius = 70.14805770653952 }
+local hex = { ox = flat.ox, oy = flat.oy, col = flat.col, row = flat.row, radius = flat.radius,
+    stagger = { parity = "odd", offset = -0.5 } }
+
+local function dist(g, a, b)
+    local ax, ay = coords.center(coords.parseHex(a), select(2, coords.parseHex(a)), g)
+    local bx, by = coords.center(coords.parseHex(b), select(2, coords.parseHex(b)), g)
+    return math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2)
+end
+
+-- ① 没有错位时六角拓扑不成立：正下方两个邻格与右侧邻格不等距
+near(dist(flat, "034.060", "035.060"), flat.col, 1e-6, "无错位时 E 邻格仍应为列宽")
+yes(math.abs(dist(flat, "034.060", "035.061") - flat.col) > 30,
+    "无错位时 SE 邻格不应与 E 邻格等距（说明矩形网格模型与该图的六角拓扑不符）")
+
+-- ② 加上"偶数行左半格"后，六个邻格全部等距，且等于列宽
+for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+    local nb = coords.neighbor("034.060", side, hex)
+    yes(nb ~= nil, side .. " 邻格应存在")
+    near(dist(hex, "034.060", nb), hex.col, 1e-6, side .. " 邻格距离应等于列宽")
+end
+-- 奇数行出发同样成立
+for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+    local nb = coords.neighbor("034.061", side, hex)
+    yes(nb ~= nil, "奇数行 " .. side .. " 邻格应存在")
+    near(dist(hex, "034.061", nb), hex.col, 1e-6, "奇数行 " .. side .. " 邻格距离应等于列宽")
+end
+
+-- ③ 六角外接半径与 grid.radius 自洽
+near(hex.col / math.sqrt(3), hex.radius, 1e-3, "列宽应等于 sqrt(3)*radius")
+near(hex.row, 1.5 * hex.radius, 1e-3, "行距应等于 1.5*radius")
+
+-- ④ 图面点落格：格心自己必须落回本格（含错位行）
+for _, id in ipairs({ "034.060", "035.061", "035.059", "001.000", "068.120" }) do
+    local c, r = coords.parseHex(id)
+    local x, y = coords.center(c, r, hex)
+    local hit = coords.hexAtImage(x, y, hex, { edgeTolerance = 1e-6 })
+    yes(hit.ok, id .. " 格心应落格")
+    assert(hit.hex == id, string.format("%s 格心落回了 %s", id, tostring(hit.hex)))
+    yes(not hit.ambiguous, id .. " 格心不应判为模糊")
+end
+
+-- ⑤ 奇数行向左半格，偶数行不动
+local x_even = coords.center(1, 0, hex)
+local x_odd = coords.center(1, 1, hex)
+near(x_even, flat.ox + flat.col, 1e-6, "偶数行 001.000 不应偏移")
+near(x_odd, flat.ox + flat.col - flat.col / 2, 1e-6, "奇数行 001.001 应左移半格")
+
+-- ⑥ 分段映射：往返一致
+local tf = calib.transform
+yes(tf.ok, "标定变换应标记 ok")
+for _, p in ipairs({ { x = 259.6, y = 12813.3 }, { x = 4269.1, y = 186.7 }, { x = 8400.1, y = 6500 },
+    { x = 1000, y = 6535 }, { x = 1000, y = 6536 } }) do
+    local w = coords.imageToWorld(p, tf)
+    yes(w ~= nil, "imageToWorld 应给出世界坐标")
+    local back = coords.worldToImage(w, tf)
+    near(back.x, p.x, 1e-6, "x 往返一致")
+    near(back.y, p.y, 1e-6, "y 往返一致")
+end
+
+-- ⑦ 分界两侧的世界坐标必须连续（差小于 0.05 英寸）
+local up = coords.imageToWorld({ x = 1000, y = calib.constants.splitCy }, tf)
+local down = coords.imageToWorld({ x = 1000, y = calib.constants.splitCy + 1 }, tf)
+yes(math.abs(up.z - down.z) < 0.05, string.format("分界处 z 跳变 %.4f 英寸过大", math.abs(up.z - down.z)))
+
+-- ⑧ 世界坐标 -> 格：用 calibration 的圆心反推，落在同一格
+local c2, r2 = coords.parseHex("034.060")
+local cx, cy = coords.center(c2, r2, hex)
+local world = coords.imageToWorld({ x = cx, y = cy }, tf)
+local got = coords.worldToHex(world, tf, hex, { edgeTolerance = 1e-6 })
+yes(got.ok and got.hex == "034.060", "世界坐标应换算回 034.060，实际 " .. tostring(got.hex))
+
+-- ⑨ 反向保护：把 parity 换成错的一侧，落格残差必须明显变大（半格量级）
+-- 做法：取奇数行格心作为"真实棋子位置"，在错误 parity 的网格里找回最近格心。
+local wrong = { ox = flat.ox, oy = flat.oy, col = flat.col, row = flat.row, radius = flat.radius,
+    stagger = { parity = "even", offset = -0.5 } }
+local worst = 0
+for c = 10, 60 do
+    for _, r in ipairs({ 61, 63, 65 }) do
+        local gx, gy = coords.center(c, r, hex)
+        local hit = coords.hexAtImage(gx, gy, wrong, { edgeTolerance = 1e-6 })
+        yes(hit.ok, "错误 parity 下仍应能返回一个格")
+        local wx, wy = coords.center(coords.parseHex(hit.hex), select(2, coords.parseHex(hit.hex)), wrong)
+        local d = math.sqrt((wx - gx) ^ 2 + (wy - gy) ^ 2)
+        if d > worst then worst = d end
+    end
+end
+yes(worst > hex.col * 0.4, string.format("换错 parity 后残差应到半格量级，实际最大仅 %.1fpx", worst))
+
+-- ⑩ 装配：不自定 grid 时采用作品标定（api.calibration），自定 grid 时不覆盖
+yes(type(LAB) == "table" and type(LAB.calibration) == "table", "打包产物应带 calibration 模块")
+local bind = LAB.titleBindings.grid
+local world_hex = function(id)
+    local c = LAB.coords.hexCenter(id, bind)
+    local w = LAB.calibration.imageToWorld(c)
+    return { x = w.x, z = w.z, y = 1 }
+end
+for _, id in ipairs({ "034.060", "035.061", "001.000", "068.120" }) do
+    local w = world_hex(id)
+    local hit = LAB.coords.worldToHex(w, LAB.calibration.transform, bind, { edgeTolerance = 1e-6 })
+    yes(hit.ok and hit.hex == id, string.format("装配路径应把 %s 的世界坐标换算回本格，实际 %s", id, tostring(hit.hex)))
+end
+local ad = LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false,
+    runtime = { getObject = function() return nil end, place = function() return true end } })
+yes(ad.transform == LAB.calibration.transform, "不自定 grid 时应采用作品标定")
+local ad2 = LAB.installAdapter({ grid = flat, positions = {}, ruleUnits = {}, validateObjects = false,
+    runtime = { getObject = function() return nil end, place = function() return true end } })
+yes(ad2.transform == nil, "自定 grid 时不得套用作品标定")
