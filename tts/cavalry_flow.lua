@@ -1760,10 +1760,15 @@ function M.grandChargeStatus(api,panel,id)
     local d,latest,n=grandLatest(panel,id)
     if not d then return fail("grand charge declaration required") end
     local resistance=panel.ruleReceipts[grandKey(id,"resist")]
-    if resistance then latest=resistance end
+    local fired=panel.ruleReceipts[grandKey(id,"defensive-fire")]
+    local melee=panel.ruleReceipts[grandKey(id,"melee")]
+    latest=melee or fired or resistance or latest
     local now=board(panel)
     if not now or not equal(now,latest.postExpected or latest.expected) then return fail("grand charge board changed; real reaction resolver required") end
-    return {ok=true,stage=resistance and "grand_defensive_fire_pending" or grandStage(latest.result.progress),sequence=n,result=copy(latest.result),participants=copy(d.request.participants)}
+    local stage=melee and "grand_apply_results_pending" or fired and
+        (fired.result.eliminated_guid and "grand_defensive_removal_pending" or "grand_melee_roll_pending") or
+        resistance and "grand_defensive_fire_pending" or grandStage(latest.result.progress)
+    return {ok=true,stage=stage,sequence=n,result=copy(latest.result),participants=copy(d.request.participants)}
 end
 function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
@@ -2095,6 +2100,132 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     local action=panel.session.newAction({id=id,step="grand_charge_resist",side=target.side,
         options={{id="apply",label="落实大冲锋抵抗检定"}},rule_commit=receipt,
         effects={units={{guid=spec.target,state=resisted.state_after}},log="大冲锋抵抗 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+-- 19.1.2/19.16.11: actual defensive fire and melee use the one
+-- completed grand resistance, with no fabricated ordinary charge ID.
+function M.presentGrandChargeDefensiveFire(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true
+        or not token(spec.evidence) or type(spec.fire)~="boolean" or spec.additional_dice_shift~=0 then
+        return fail("reviewed grand defensive fire decision required")
+    end
+    local resist=panel.ruleReceipts[grandKey(spec.id,"resist")]
+    if not resist then return fail("actual grand resistance required") end
+    local targetGuid,riderGuid=resist.result.target,resist.result.rider
+    local target,rider=panel:unitState(targetGuid),panel:unitState(riderGuid)
+    if not target or not rider or panel:resolvePlayerSide(player,{})~=target.side then return fail("wrong grand defender") end
+    local id=grandKey(spec.id,"defensive-fire")
+    local request={id=spec.id,fire=spec.fire,dice=spec.dice,additional_dice_shift=0,context_reviewed=true,evidence=spec.evidence}
+    local duplicate=existing(panel,id,request,player,target.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_defensive_fire_pending" then return fail("grand defensive fire not pending",status) end
+    local direction=actualContactDirection(api,panel,target,rider)
+    if direction~=resist.result.direction or spec.fire~=(direction=="front") then return fail("actual grand contact requires frontal defensive fire only") end
+    local expected=board(panel)
+    local result={status="ok",progress=copy(resist.result.progress),rider=riderGuid,target=targetGuid,direction=direction,
+        fired=false,losses=0,melee_dice_shift=0}
+    local patches={}
+    if spec.fire then
+        if target.state~="good" then return fail("disordered frontal grand defensive fire pending") end
+        local map=spec.map or api.newTitleMap(spec.edge_review)
+        local ft=api.title_fire_tables
+        local terrain=map and type(map.terrain)=="function" and map.terrain(rider.hex)
+        local edge=map and type(map.crossing)=="function" and map.crossing(rider.hex,target.hex)
+        if type(terrain)~="table" or terrain.terrain~="Clear" or type(edge)~="table" or edge.known~=true
+            or edge.slope~=0 or edge.stream~=0 then return fail("grand defensive fire terrain changed or unverified") end
+        local defense=ft.cavalryDefense(api,rider,terrain)
+        local lookups=ft.assaultLookups(api,{[targetGuid]=target})
+        if not defense.ok or not lookups.ok then return fail("grand cavalry defense or fire table missing") end
+        local v=lookups.values[targetGuid]
+        local row=copy(v.row);local printed=v.printed_fire
+        local mult=resist.result.resistance.firepower_multiplier
+        if row.mode=="multiplier" then row.multiplier=row.multiplier*mult
+        elseif row.mode=="printed" then printed=printed*mult
+        else return fail("grand defensive fire value unsupported") end
+        local value=api.shooting.fireValue({rows={[targetGuid]=row}},{kind="infantry",formation=target.formation,
+            row_key=targetGuid,firing_points=v.firing_points,strength=target.strength,printed_fire=printed,
+            state=target.state,first_fire_used=target.first_fire_used,in_assault=false})
+        if value.status~="ok" then return fail("grand defensive fire value unresolved") end
+        local shot=api.fire.resolve({firepower=value.value,defense=defense.defense,dice=spec.dice,table=lookups.combat})
+        if shot.status~="result" and shot.status~="no_loss" then return fail("grand defensive fire result unresolved",shot) end
+        local loss=shot.effects and shot.effects.losses
+        if type(loss)~="number" or loss%1~=0 or loss<0 then return fail("grand defensive fire loss missing") end
+        local allocated=api.casualty.allocate({event=id,cause="defensive_fire",losses=loss,
+            stack={{id=riderGuid,kind="cavalry",strength=rider.strength,base=rider.base,echelon=rider.echelon,capabilities=rider.capabilities}}})
+        if allocated.status~="ok" or allocated.unallocated~=0 then return fail("grand defensive casualty allocation unresolved",allocated) end
+        result.fired=true;result.losses=loss;result.melee_dice_shift=-6*loss
+        result.firepower=value.value;result.defense=defense;result.shot=shot;result.allocation=allocated
+        if loss==rider.strength then result.eliminated_guid=riderGuid end
+        patches={{guid=riderGuid,strength=rider.strength-loss},{guid=targetGuid,first_fire_used=true}}
+    elseif spec.dice~=nil then return fail("non-frontal grand target must not roll defensive fire") end
+    local receipt={kind="grand_charge_defensive_fire",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=id,step="grand_charge_defensive_fire",side=target.side,
+        options={{id="apply",label=spec.fire and "落实大冲锋防御火力" or "确认大冲锋无正面防御火力"}},
+        rule_commit=receipt,effects={units=patches,log="大冲锋防御火力 "..spec.id.." 伤亡 "..result.losses}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+function M.presentGrandChargeMelee(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or spec.time_of_day~="day" then return fail("reviewed daytime grand charge melee required") end
+    local d,movement,n=grandLatest(panel,spec.id)
+    local resist=panel.ruleReceipts[grandKey(spec.id,"resist")]
+    local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
+    if not d or not resist or not fire then return fail("actual grand resistance and fire required") end
+    if panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand attacker") end
+    local id=grandKey(spec.id,"melee")
+    local request={id=spec.id,dice=spec.dice,time_of_day=spec.time_of_day,context_reviewed=true,evidence=spec.evidence}
+    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_melee_roll_pending" then return fail("grand melee not pending",status) end
+    local expected=board(panel)
+    local riderGuid,targetGuid=resist.result.rider,resist.result.target
+    local rider,target=expected[riderGuid],expected[targetGuid]
+    if not eligibleRider(rider) or not target or target.strength<=0 or not target.charge_targeted
+        or not rider.charge_contact or d.result.leader.cavalry_melee_modifier~=0 then return fail("ordinary grand melee participants unresolved") end
+    local direction=actualContactDirection(api,panel,target,rider)
+    if direction~=resist.result.direction then return fail("grand melee contact direction changed") end
+    -- Reconstruct the actual movement receipt chain, including the final
+    -- adjacent contact edge. Count only its final straight segment.
+    local path={};local from=d.result.origins[riderGuid]
+    for i=1,n-1 do
+        local rec=panel.ruleReceipts[grandKey(spec.id,"step-"..i)]
+        local m=rec and rec.result.moves[riderGuid]
+        if m then
+            if m.from~=from or not panel.adapter.coords.adjacent(m.from,m.to,panel.adapter.grid) then return fail("grand actual movement chain changed") end
+            path[#path+1]=m.to;from=m.to
+        end
+    end
+    if from~=rider.hex then return fail("grand melee movement endpoint changed") end
+    local straight=measuredCharge(panel,{result={origin=d.result.origins[riderGuid],target_hex=target.hex}},{result={path=path}})
+    if not straight or straight<1 then return fail("grand straight charge distance unresolved") end
+    local attack,attackErr=meleeValue(api,rider,riderGuid,{role="attacker",target_direction=direction,target_formation=target.formation,
+        short_charge=straight<3,straight_charge_hexes=straight,maintained_readiness=d.request.keep_readiness[riderGuid],
+        time_of_day=spec.time_of_day,require_complete=true,is_stack_top=true},normalized(targetGuid,target))
+    local defend,defendErr=meleeValue(api,target,targetGuid,{role="defender",target_formation=rider.formation,
+        require_complete=true,is_stack_top=true},normalized(riderGuid,rider))
+    if not attack or attack.status~="ok" or not defend or defend.status~="ok" then return fail("grand melee values unresolved",attackErr or defendErr or attack or defend) end
+    local scale=rider.base*target.base*36
+    local function exact(v)local x=v*scale;local r=math.floor(x+0.5);return math.abs(x-r)<1e-6 and r or nil end
+    local av,dv=exact(attack.melee),exact(defend.melee)
+    if not av or not dv or av<=0 or dv<=0 then return fail("grand exact melee ratio unresolved") end
+    local chart=tableForCavalry(api.assaultMeleeTable)
+    if not chart then return fail("grand assault melee table missing") end
+    local odds=api.cavalry.odds({attacker_melee=av,defender_melee=dv,column_shift=resist.result.resistance.defensive_shift,columns=chart.columns})
+    if odds.status~="ok" then return fail("grand melee odds unresolved",odds) end
+    local rolled=api.cavalry.meleeRoll({dice=spec.dice,dice_shift=fire.result.melee_dice_shift,leader_modifier=0,column=odds.column,table=chart})
+    if rolled.status~="ok" then return fail("grand melee roll unresolved",rolled) end
+    local result={status="ok",progress=copy(resist.result.progress),rider=riderGuid,target=targetGuid,direction=direction,
+        code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,odds=odds,rolled=rolled,source_status=chart.status}
+    local receipt={kind="grand_charge_melee",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=id,step="grand_charge_melee",side=rider.side,
+        options={{id="apply",label="记录大冲锋近战结果，等待落实"}},rule_commit=receipt,
+        effects={log="大冲锋近战 "..spec.id.." "..rolled.result}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
