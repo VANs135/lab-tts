@@ -1789,6 +1789,8 @@ function M.grandChargeStatus(api,panel,id)
     if finish then stage="complete"
     elseif regroup then stage="grand_finish_pending"
     elseif advance then stage="grand_regroup_pending"
+    elseif outcome and outcome.result.retreat_guid and not outcome.result.eliminated_guid then
+        stage="grand_regroup_pending"
     elseif source then
         if not removed then stage=outcome and "grand_surrender_removal_pending" or "grand_defensive_removal_pending"
         elseif outcome and outcome.result.code=="DS" then stage="grand_advance_pending"
@@ -2276,6 +2278,117 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 
+-- Actual ordinary attacker AD/AR retreat from a single grand battle.
+-- Derive the only live enemy's real ordinary ZOI; caller cannot omit it.
+local function grandAttackerRetreat(api,panel,player,spec,melee)
+    local code=melee.result.code
+    local rout=code=="AR"
+    local spaces=tonumber(code:match("^AD(%d+)$"))
+    if not rout and (not spaces or spaces<1) then return fail("grand attacker retreat code required",code) end
+    if not list(spec.choices) then return fail("actual grand retreat path choices required") end
+    local guid,targetGuid=melee.result.rider,melee.result.target
+    local losing=panel:unitState(guid)
+    if not losing or panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong grand retreat player") end
+    local id=grandKey(spec.id,"outcome")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local duplicate=existing(panel,id,request,player,losing.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_apply_results_pending" or not eligibleRider(losing) then return fail("grand attacker retreat not pending",status) end
+    local expected=board(panel)
+    local target=expected[targetGuid]
+    if not target or (target.arm or target.kind)~="infantry" or target.state~="good"
+        or (target.formation~="line" and target.formation~="column") then return fail("grand ordinary infantry retreat influence required") end
+    for other,u in pairs(expected) do
+        if other~=targetGuid and u.side~=losing.side and grandCombatant(u) then return fail("grand extra enemy retreat influence requires resolver",other) end
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    if not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return fail("grand retreat verified map required") end
+    local zones,enemies={},{{id=targetGuid,hex=target.hex,kind="infantry"}}
+    for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+        local relation=api.move.edgeRelation(target.facing,dir)
+        if relation~="front" and relation~="flank" and relation~="rear" then return fail("grand retreat actual defender facing unresolved") end
+        if relation=="front" then
+            local h=panel.adapter.coords.neighbor(target.hex,dir,panel.adapter.grid)
+            if h then
+                local terrain=map.terrain(h);local edge=map.crossing(target.hex,h)
+                if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                    or type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0 or edge.river~=0 then
+                    return fail("grand retreat actual influence terrain unverified",h)
+                end
+                zones[#zones+1]={unit={id=targetGuid},side=target.side,arm="infantry",hex=h}
+            end
+        end
+    end
+    local ctx=api.title_movement.retreatContext(api,map,losing,{cover_ok=rout});if not ctx.ok then return ctx end
+    local mover=copy(losing);local allowance
+    if rout then
+        allowance=api.formation.movementAllowance({printed_mp=losing.printed_movement,state="pgd"})
+        if allowance.status~="ok" then return fail("grand rout allowance unavailable",allowance) end
+        mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
+    end
+    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    local function isCover(hex)
+        local t=map.terrain(hex);local name=type(t)=="table" and t.terrain or t
+        name=tostring(name or ""):lower()
+        return name=="forest" or name=="marsh" or name=="orchard" or name=="cultivated"
+            or name=="village" or name=="church" or name=="town" or name=="building"
+            or name=="woods" or name=="swamp"
+    end
+    local planned=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=losing.hex,mode=rout and "rout" or "flinch",
+        steps=not rout and spaces or nil,use_all_mp=rout,remaining_mp=allowance and allowance.allowance,
+        choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance,
+        stop_at_distance=rout and 15 or nil,is_cover=rout and isCover or nil})
+    if planned.status~="ok" then return fail(planned.reason or "grand attacker retreat unresolved",planned) end
+    if planned.removed or planned.retreat_loss>=losing.strength then return fail("fatal grand retreat requires physical removal resolver",planned) end
+    if not rout and planned.retreated_hexes~=spaces then return fail("grand flinch incomplete",planned) end
+    if rout then
+        local reached=planned.ended=="distance_15" or planned.ended=="cover_reached"
+        if not reached and planned.remaining_mp~=0 then return fail("grand rout incomplete movement budget",planned) end
+        if not reached then
+            for _,hex in ipairs(planned.path) do
+                local n=distance(hex,target.hex)
+                if not n or n>=15 then return fail("grand rout seeking cover unresolved",hex) end
+            end
+        else planned.cover_reached=planned.ended=="cover_reached" end
+        planned.allowance=allowance
+    end
+    for i,choice in ipairs(spec.choices) do if planned.path[i+1]~=choice then return fail("grand retreat choice does not match actual path",planned) end end
+    for i=2,#planned.path do
+        for other,u in pairs(expected) do if other~=guid and u.hex==planned.path[i] then return fail("grand retreat occupied path requires stack resolver",planned.path[i]) end end
+    end
+    local pathPlan={status="ok",verified=planned,path=copy(planned.path),left=copy(planned.departed),through_friendly={},
+        zones=zones,from=losing.hex,to=planned.final_hex,mover=normalized(guid,mover)}
+    local function printed(g,st)local u=normalized(g,st);u.melee=st.printed_melee;u.fire=st.printed_fire;return u end
+    local group={id="grand-charge",attacker={printed(guid,losing)},defender={printed(targetGuid,target)}}
+    local function unsupported()return {status="missing",reason="grand retreat special result requires resolver"}end
+    local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
+        plan_retreat=function(_,_,opts)if opts.mode~=(rout and "rout" or "flinch") then return unsupported() end return copy(pathPlan)end,
+        apply_retreat=function(_,stack,plan)
+            stack[1].hex=plan.to
+            if rout then stack[1].state="pgd";stack[1].formation="pgd";stack[1].facing={all_around=true} end
+            return {status="ok",moved_to=plan.to}
+        end,
+        remove_stack=unsupported,destroy_artillery=unsupported,plan_advance=unsupported,apply_move=unsupported,
+        resolve_opportunity=unsupported,commander_injury=function()return {status="ok",not_applicable=true}end})
+    local applied=resolver.applyMeleeResults({id=spec.id,state={}},{{code=code,group=group,detail=melee.result.rolled}})
+    local after=group.attacker[1]
+    if applied.status~="ok" or after.strength~=losing.strength-planned.retreat_loss or after.hex~=planned.final_hex then
+        return fail("grand attacker actual retreat mismatch",applied)
+    end
+    local patch={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
+    if rout then patch.formation=after.formation;patch.facing=after.facing;patch.remaining_mp=0 end
+    local moves={};if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
+    local result={status="ok",progress=copy(melee.result.progress),code=code,rider=guid,target=targetGuid,
+        retreat_guid=guid,rout_guid=rout and guid or nil,path=planned,actual_zones=zones,applied=applied}
+    local receipt={kind="grand_charge_outcome",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="grand_charge_outcome",side=losing.side,
+        options={{id="apply",label=rout and "落实大冲锋进攻方溃退" or "落实大冲锋进攻方畏缩"}},rule_commit=receipt,
+        effects={units={patch},log="大冲锋近战结果 "..spec.id.." "..code}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
 -- Single actual AS/DS cell: losing side applies the real matrix result,
 -- then the ordinary physical elimination panel must independently retire
 -- the zero-strength counter. The other parts of the grand charge remain.
@@ -2286,6 +2399,7 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local melee=panel.ruleReceipts[grandKey(spec.id,"melee")]
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
+    if code=="AR" or code:match("^AD%d+$") then return grandAttackerRetreat(api,panel,player,spec,melee) end
     if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
     local riderGuid,targetGuid=melee.result.rider,melee.result.target
     local loser=code=="AS" and riderGuid or targetGuid
@@ -2387,7 +2501,12 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
     local seen,moves,patches,decisions,reserved={},{},{},{},{}
     for _,guid in ipairs(d.request.participants) do
         local rider=expected[guid]
-        if rider then
+        if rider and outcome and outcome.result.retreat_guid==guid then
+            if spec.paths[guid]~=nil or not rider.charge_active or
+                (outcome.result.rout_guid==guid and rider.state~="pgd") or
+                (outcome.result.rout_guid~=guid and rider.state~="disorder") then return fail("grand defeated rider cannot regroup",guid) end
+            decisions[guid]={ineligible=true,reason=outcome.result.rout_guid==guid and "rout" or "flinch"}
+        elseif rider then
             if not eligibleRider(rider,true) or not rider.charge_active or not list(spec.paths[guid]) then
                 return fail("explicit surviving ordinary rider regroup choice required",guid)
             end
@@ -2439,13 +2558,24 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
     local melee=panel.ruleReceipts[grandKey(spec.id,"melee")]
     local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
     local regroup=panel.ruleReceipts[grandKey(spec.id,"regroup")]
+    local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
     local units,patches,seen={},{},{}
     for _,guid in ipairs(d.request.participants) do
         local rider=expected[guid]
         if rider then
-            if not regroup.result.decisions[guid] or not eligibleRider(rider,true) or not rider.charge_active
-                or spec.marker_flipped[guid]~=true then return fail("grand surviving marker and regroup receipt required",guid) end
-            units[#units+1]={unit=normalized(guid,rider),
+            local decision=regroup.result.decisions[guid]
+            local routed=outcome and outcome.result.rout_guid==guid
+            local charged=normalized(guid,rider)
+            if routed then
+                local original=d.postExpected[guid]
+                if not decision or not decision.ineligible or rider.state~="pgd" or rider.formation~="pgd"
+                    or not original or original.formation~="line" then return fail("grand routed original formation receipt missing",guid) end
+                charged.formation=original.formation
+            elseif not eligibleRider(rider,true) then return fail("grand surviving rider invalid",guid) end
+            if not decision or not rider.charge_active or spec.marker_flipped[guid]~=true then
+                return fail("grand surviving marker and regroup receipt required",guid)
+            end
+            units[#units+1]={unit=charged,
                 melee=melee~=nil and melee.result.rider==guid and not d.request.keep_readiness[guid],charge_kind={grand=true}}
             seen[guid]=true
         elseif status.removed_guid~=guid or spec.marker_flipped[guid]~=false then
