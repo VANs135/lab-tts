@@ -602,6 +602,70 @@ function M.completedOpportunityAS(panel,proposalId,guid)
     return {ok=true,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),removal_id="eliminate-"..rider,
         ids={proposalId,decisionId,battleKey("finish")}}
 end
+function M.completedOpportunityDS(panel,proposalId,guid)
+    local proposal=panel.ruleReceipts[proposalId]
+    local op=proposal and proposal.result and proposal.result.opportunity
+    if not proposal or proposal.kind~="assault_advance_proposal" or proposal.used
+        or proposal.guid~=guid or not op or not op.opportunity_reactions or op.opportunity_fire
+        or type(op.reaction_proposals)~="table" or #op.reaction_proposals~=1 then return fail("actual single opportunity proposal required") end
+    local decisionId=op.reaction_proposals[1].."-decided"
+    local decision=panel.ruleReceipts[decisionId]
+    if not decision or decision.kind~="cavalry_reaction_decision" or decision.decision~="opportunity_charge"
+        or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
+    local rider=decision.guid
+    if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
+    local source=false
+    for _,entry in ipairs(op.reaction_sources or {}) do
+        local uid=type(entry.unit)=="table" and entry.unit.id or entry.unit
+        if uid==rider and entry.side==decision.expected[rider].side then source=true end
+    end
+    if not source then return fail("opportunity source mismatch") end
+    local function battleKey(step)return "charge-"..#decisionId..":"..decisionId..":"..step end
+    local resist=panel.ruleReceipts[battleKey("resist")]
+    local fire=panel.ruleReceipts[battleKey("defensive-fire")]
+    local melee=panel.ruleReceipts[battleKey("melee")]
+    local outcome=panel.ruleReceipts[battleKey("outcome")]
+    local removal=panel.ruleReceipts["eliminate-"..guid]
+    local advance=panel.ruleReceipts[battleKey("advance")]
+    local regroup=panel.ruleReceipts[battleKey("regroup")]
+    local finish=panel.ruleReceipts[battleKey("finish")]
+    if not resist or resist.kind~="cavalry_charge_resist" or not fire or fire.kind~="cavalry_defensive_fire"
+        or not melee or melee.kind~="cavalry_charge_melee" or melee.result.opportunity_source~=decisionId
+        or melee.result.code~="DS" or not outcome or outcome.kind~="cavalry_charge_outcome"
+        or outcome.result.code~="DS" or outcome.result.surrender_guid~=guid
+        or not removal or removal.kind~="elimination" or not advance or advance.kind~="cavalry_charge_advance"
+        or not regroup or regroup.kind~="cavalry_charge_regroup" or regroup.result.declined~=true
+        or not finish or finish.kind~="cavalry_charge_finish" or finish.used
+        or finish.result.readiness_already_recorded~=true or finish.result.opportunity_source~=decisionId then
+        return fail("actual opportunity DS advance, declined regroup and finish required")
+    end
+    for _,pair in ipairs({{decision,resist},{resist,fire},{fire,melee},{melee,outcome}}) do
+        if not pair[1].postExpected or not pair[2].expected then return fail("opportunity combat snapshot missing") end
+        for _,uid in ipairs({rider,guid}) do
+            if not equal(pair[1].postExpected[uid],pair[2].expected[uid]) then return fail("opportunity battle snapshot chain broken",uid) end
+        end
+    end
+    local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
+    local step=advance.result.step
+    if not actualMover or not actualMover.removed or actualMover.strength~=0 or actualMover.in_assault~=false
+        or panel.adapter.positions[guid]~=nil then return fail("DS mover removal state changed") end
+    if not equal(removal.expected[guid],outcome.postExpected[guid]) or not equal(removal.postExpected[guid],actualMover) then return fail("DS removal receipt changed") end
+    if not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.readiness~="fatigued" or actualRider.charge_active
+        or actualRider.hex~=proposal.result.from or panel.adapter.positions[rider]~=actualRider.hex then return fail("DS rider actual state changed") end
+    if not step or step.from~=decision.expected[rider].hex or step.to~=actualRider.hex or #(advance.consumed_receipts or {})~=0 then return fail("DS actual advance step changed") end
+    if not equal(outcome.postExpected[rider],advance.expected[rider]) then return fail("DS outcome to advance snapshot changed") end
+    if not equal(advance.postExpected[rider],regroup.expected[rider]) then return fail("DS advance to regroup snapshot changed") end
+    if not equal(regroup.postExpected[rider],finish.expected[rider]) then return fail("DS regroup to finish snapshot changed") end
+    if not equal(finish.postExpected[rider],actualRider) then return fail("DS finish snapshot changed") end
+    for uid,state in pairs(proposal.expected) do
+        if uid~=rider and uid~=guid and (not equal(state,panel:unitState(uid)) or panel.adapter.positions[uid]~=state.hex) then
+            return fail("other board participant changed",uid)
+        end
+    end
+    for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
+    return {ok=true,ds=true,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),removal_id="eliminate-"..guid,
+        rider_state=copy(actualRider),mover_state=copy(actualMover),ids={proposalId,decisionId,battleKey("finish")}}
+end
 local REACTION_CANCELS={reaction_charge=true,opportunity_charge=true}
 local function reactionDecisions(panel,op,ids)
     local proposals=op.reaction_proposals

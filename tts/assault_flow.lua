@@ -199,11 +199,12 @@ function M.declare(api,panel,player,spec)
 end
 local multiAdvanceProgress
 local function groupAdvancePrefix(groupId)return "group-advance-"..#groupId..":"..groupId.."-" end
-local function verifiedPendingInterruption(panel,id,guid,st)
+local function verifiedPendingInterruption(panel,id,guid,st,api)
     if not st or not (st.strength==0 or st.state=="pgd") then return false end
     for proposalId,proposal in pairs(panel.ruleReceipts) do
         if proposal.kind=="assault_advance_proposal" and proposal.used~=true and proposal.request and proposal.request.id==id
             and proposal.request.sequence~=nil and proposal.guid==guid then
+            if st.removed and api.reactionFlow.completedOpportunityDS(panel,proposalId,guid).ok then return true end
             for _,rec in pairs(panel.ruleReceipts) do
                 if rec.special_proposal_id==proposalId and rec.used~=true and rec.postExpected
                     and ((st.strength==0 and rec.kind=="opportunity_shot") or (st.state=="pgd" and rec.kind=="opportunity_casualty_morale"))
@@ -213,7 +214,7 @@ local function verifiedPendingInterruption(panel,id,guid,st)
     end
     return false
 end
-local function declaration(panel,id)
+local function declaration(panel,id,api)
     local d=panel.ruleReceipts[key(id,"declare")]
     if not d then return nil,nil,nil,fail("confirmed assault declaration required") end
     local a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
@@ -245,7 +246,7 @@ local function declaration(panel,id)
     if momentumRemoval then surrendered=d.result.defender end
     if advance then for guid,kind in pairs(advance.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true elseif kind=="pgd" then groupRouted[guid]=true end end end
     local function valid(guid,st,flag)
-        if flag=="in_assault" and verifiedPendingInterruption(panel,id,guid,st) then return true end
+        if flag=="in_assault" and verifiedPendingInterruption(panel,id,guid,st,api) then return true end
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
             local position=st and (assaultBound(panel,id,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
             return st and st.strength==0 and st.points==0 and st[flag]==false
@@ -404,7 +405,7 @@ function M.status(api,panel,id)
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
     local terminal=terminalOrdinaryFire(panel,id)
     if terminal then return terminal end
-    local d,a,b,err=declaration(panel,id)
+    local d,a,b,err=declaration(panel,id,api)
     if not d then return err end
     local round=phaseRound(panel,id)
     -- A confirmed multi-stack attacker flinch has broken the frontal contact
@@ -457,7 +458,8 @@ function M.status(api,panel,id)
                         if not st or st.strength~=0 then return fail("interrupted counter strength changed",guid) end
                         if st.removed then
                             local removal=panel.ruleReceipts["eliminate-"..guid]
-                            if not removal or removal.kind~="elimination" or not equal(removal.expected[guid],interrupted.receipt.postExpected[guid])
+                            local ds=progress.cavalry_ds_interruptions and progress.cavalry_ds_interruptions[guid]
+                            if not removal or removal.kind~="elimination" or (ds and not equal(ds.mover_state,st) or not ds and not equal(removal.expected[guid],interrupted.receipt.postExpected[guid]))
                                 or not equal(removal.postExpected[guid],st) then return fail("interrupted physical removal not verified",guid) end
                             expected[guid]=nil
                         else pendingRemoval[#pendingRemoval+1]=guid end
@@ -481,6 +483,7 @@ function M.status(api,panel,id)
             for _,guid in ipairs(participants.attacker) do
                 local st=panel:unitState(guid)
                 local interrupted=progress.interrupted and progress.interrupted[guid]
+                if not interrupted and pending and pending.guid==guid and st and st.removed and api.reactionFlow.completedOpportunityDS(panel,nextId,guid).ok then interrupted="eliminated" end
                 if not st or st.side~=a.side or (interrupted=="eliminated" and (st.strength~=0 or st.in_assault~=false))
                     or (interrupted~="eliminated" and st.in_assault~=true) then return fail("multi-advance attacker changed",guid) end
             end
@@ -677,7 +680,7 @@ function M.presentReserveDecline(api,panel,player,spec)
         or (spec.role~="attacker" and spec.role~="defender") or spec.decline~=true then
         return fail("explicit reviewed reserve decline required")
     end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     local st=spec.role=="attacker" and a or b
     if panel:resolvePlayerSide(player,{})~=st.side then return fail("wrong reserve decision player") end
     local id=key(spec.id,"reserves-"..spec.role)
@@ -710,7 +713,7 @@ function M.presentCheck(api,panel,player,spec)
         or spec.general_morale_modifier%1~=0 then return fail("reviewed assault check inputs required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local d,a,b,err=declaration(panel,spec.id)
+    local d,a,b,err=declaration(panel,spec.id,api)
     if not d then return err end
     local attackerCheck=spec.step=="approach"
     local st=attackerCheck and a or b
@@ -783,7 +786,7 @@ function M.presentFireRoll(api,panel,player,spec)
         or (spec.role~="attacker" and spec.role~="defender") then return fail("assault fire roll data required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local d,a,b,err=declaration(panel,spec.id)
+    local d,a,b,err=declaration(panel,spec.id,api)
     if not d then return err end
     local shooter=spec.role=="attacker" and a or b
     local id=roundKey(spec.id,"fire-roll-"..spec.role,round)
@@ -823,7 +826,7 @@ function M.presentExchange(api,panel,player,spec)
         or not token(spec.evidence) or spec.additional_dice_shift~=0 then return fail("reviewed ordinary assault fire context required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local d,a,b,err=declaration(panel,spec.id)
+    local d,a,b,err=declaration(panel,spec.id,api)
     if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault player") end
     local id=roundKey(spec.id,"fire-exchange",round)
@@ -923,7 +926,7 @@ function M.presentMelee(api,panel,player,spec)
     end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local d,a,b,err=declaration(panel,spec.id)
+    local d,a,b,err=declaration(panel,spec.id,api)
     if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault melee player") end
     local id=roundKey(spec.id,"melee",round)
@@ -992,7 +995,7 @@ function M.presentReserveCommit(api,panel,player,spec)
         or (spec.role~="attacker" and spec.role~="defender") or spec.context_reviewed~=true or not token(spec.evidence)
         or spec.charge_zone_clear~=true or not list(spec.path) or #spec.path<1 or #spec.path>2
         or not list(spec.zones) or not list(spec.modifiers) then return fail("reviewed ordinary reserve path and die required") end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     local side=spec.role=="attacker" and a.side or b.side
     local st=panel:unitState(spec.guid)
     if not st or st.side~=side or panel:resolvePlayerSide(player,{})~=side then return fail("wrong or unmapped reserve player") end
@@ -1143,7 +1146,7 @@ function M.presentResult(api,panel,player,spec)
     end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local d,a,b,err=declaration(panel,spec.id)
+    local d,a,b,err=declaration(panel,spec.id,api)
     if not d then return err end
     local melee=panel.ruleReceipts[roundKey(spec.id,"melee",round)]
     if not melee then return fail("confirmed melee result required") end
@@ -1442,7 +1445,7 @@ function M.presentAdvance(api,panel,player,spec)
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
     local terminal=terminalOrdinaryFire(panel,spec.id)
     if terminal and terminal.fire_vacancy and round==1 then return presentFireVacancyAdvance(api,panel,player,spec,terminal) end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped advance player") end
     local id=roundKey(spec.id,"advance",round)
     local request={id=spec.id,round=spec.round,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),
@@ -1637,7 +1640,7 @@ end
 function M.presentGroupPlan(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.groups) or #spec.groups<1 then return fail("reviewed separate melee group choices required") end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong group planning player") end
     local id=key(spec.id,"group-plan")
     local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,groups=copy(spec.groups),require_physical_order=spec.require_physical_order}
@@ -1744,7 +1747,7 @@ local function multiContext(api,panel,player,spec,stage,role)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
         return nil,nil,fail("reviewed multi-round context required")
     end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return nil,nil,err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return nil,nil,err end
     local grouped=panel.ruleReceipts[key(spec.id,"group-plan")]
     local plan
     if grouped then
@@ -2130,7 +2133,7 @@ function M.presentGroupResults(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or (spec.role~="attacker" and spec.role~="defender")
         or spec.context_reviewed~=true or not token(spec.evidence) or spec.harassment_clear~=true
         or type(spec.choices)~="table" or not list(spec.zones) then return fail("reviewed group retreat choices and role required") end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     local side=spec.role=="attacker" and a.side or b.side
     if panel:resolvePlayerSide(player,{})~=side then return fail("wrong losing-side group result player") end
     local id=key(spec.id,"group-results-"..spec.role)
@@ -2289,7 +2292,7 @@ end
 function M.presentMultiRetreat(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or type(spec.choices)~="table" or not list(spec.zones) or spec.harassment_clear~=true then return fail("reviewed multi-stack retreat required") end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     local side=a.side
     if panel:resolvePlayerSide(player,{})~=side then return fail("wrong multi-round retreat player") end
     local id=roundKey(spec.id,"outcome",2)
@@ -2422,7 +2425,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
         or spec.charge_zone_clear~=true or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<0 then
         return fail("reviewed multi-advance sequence, order and zones required")
     end
-    local d,a,b,err=declaration(panel,spec.id);if not d then return err end
+    local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong multi-advance player") end
     if spec.group_id~=nil and not token(spec.group_id) then return fail("invalid advance group ID") end
     local prefix=spec.group_id and groupAdvancePrefix(spec.group_id) or "multi-advance-"
@@ -2502,6 +2505,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local record=panel.ruleReceipts[id.."-proposal"]
             if record and record.result and record.result.opportunity and record.result.opportunity.opportunity_reactions then
                 local proof=api.reactionFlow.completedOpportunityAS(panel,id.."-proposal",record.guid)
+                if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,id.."-proposal",record.guid) end
                 if not proof.ok then return proof end
                 completedCombat=proof
             end
@@ -2516,12 +2520,37 @@ function M.presentMultiAdvance(api,panel,player,spec)
             end
             removedSources[proof.rider]=true
         end
-        if completedCombat then removedSources[completedCombat.rider]=true end
+        local dsProofs=copy(progress.cavalry_ds_interruptions or {})
+        if completedCombat and completedCombat.ds then dsProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
+        elseif completedCombat then removedSources[completedCombat.rider]=true end
+        local dsSources={}
+        for _,proof in pairs(dsProofs) do
+            local rider=panel:unitState(proof.rider)
+            if not equal(rider,proof.rider_state) or panel.adapter.positions[proof.rider]~=rider.hex
+                or rider.formation~="line" or rider.state~="disorder" then return fail("DS rider aftermath changed") end
+            dsSources[proof.rider]=true
+            local dirs={"E","SE","SW","W","NW","NE"}
+            local front={}
+            for _,dir in ipairs(dirs) do if api.move.edgeRelation(rider.facing,dir)=="front" then front[#front+1]=dir end end
+            if #front~=2 or api.formation.checkFacing({formation="line",facing=rider.facing}).status~="ok" then return fail("DS rider verified two front edges required") end
+            local refreshed={}
+            for _,dir in ipairs(front) do
+                local hex=panel.adapter.coords.neighbor(rider.hex,dir,panel.adapter.grid)
+                local terrain=hex and map.exists(hex) and map.terrain(hex)
+                local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
+                if type(terrain)~="table" or terrain.terrain~="Clear" or not edge or edge.slope~=0
+                    or edge.river~=0 or edge.stream~=0 then return fail("DS rider influence requires verified clear flat front") end
+                refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
+            end
+            if proof.revised_zones and not equal(proof.revised_zones,refreshed) then return fail("DS rider influence changed after confirmation") end
+            proof.revised_zones=copy(refreshed)
+            for _,z in ipairs(refreshed) do effectiveZones[#effectiveZones+1]=z end
+        end
         for _,guid in ipairs(participants.defender) do defenders[guid]=true end
         for _,z in ipairs(spec.zones) do
             local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
             local src=defenders[source] and panel:unitState(source)
-            if not removedSources[source] and not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
+            if not removedSources[source] and not dsSources[source] and not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
         end
         local zones=zonesFor(panel,a,effectiveZones);if not zones then return fail("invalid multi-advance influence sources") end
         local function influence(hex)
@@ -2605,7 +2634,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local proposal=id.."-proposal"
             local record=panel.ruleReceipts[proposal]
             local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
-            local op=api.opportunity.check({action="leave",from=from,to=to,zones=zones,mover=mover})
+            local reactionZones={};for _,z in ipairs(zones) do if not dsSources[z.unit.id] then reactionZones[#reactionZones+1]=z end end
+            local op=api.opportunity.check({action="leave",from=from,to=to,zones=reactionZones,mover=mover})
             if op.status~="ok" then return fail("multi-advance opportunity unresolved",op) end
             if facingPatch and (op.opportunity_fire or op.opportunity_reactions) then return fail("momentum turn with opportunity requires separate facing resolver",op) end
             local cavalrySide,cavalrySources
@@ -2674,22 +2704,28 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local record=panel.ruleReceipts[proposalId]
             if not record or record.kind~="assault_advance_proposal" or record.used or not record.result then return fail("confirmed interruption proposal required") end
             local guid=record.guid;local st=expected[guid]
-            if not st or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end
+            if (not st and not (completedCombat and completedCombat.ds)) or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end
             if completedCombat then
                 -- 19.18.3: this was a successful real opportunity charge,
                 -- even though its cavalry lost. The original step is canceled,
                 -- never converted into a decline. Other stacks continue.
-                if record.result.advance_kind~="entry" or spec.group_id~=nil or not ordinary(st) or st.state~="disorder"
-                    or st.hex~=record.result.from or progress.entered>=#spec.order or spec.order[progress.entered+1]~=guid then
+                if record.result.advance_kind~="entry" or spec.group_id~=nil or (not completedCombat.ds and (not ordinary(st) or st.state~="disorder" or st.hex~=record.result.from))
+                    or progress.entered>=#spec.order or spec.order[progress.entered+1]~=guid then
                     return fail("opportunity combat aftermath outside ordinary initial entry")
                 end
                 progress.interrupted=progress.interrupted or {}
                 if progress.interrupted[guid] then return fail("attacker interruption already resolved") end
-                progress.interrupted[guid]="cavalry_stopped"
-                progress.cavalry_interruptions=progress.cavalry_interruptions or {}
-                progress.cavalry_interruptions[guid]=copy(completedCombat)
+                if completedCombat.ds then
+                    progress.interrupted[guid]="eliminated"
+                    progress.cavalry_ds_interruptions=progress.cavalry_ds_interruptions or {}
+                    progress.cavalry_ds_interruptions[guid]=copy(completedCombat)
+                else
+                    progress.interrupted[guid]="cavalry_stopped"
+                    progress.cavalry_interruptions=progress.cavalry_interruptions or {}
+                    progress.cavalry_interruptions[guid]=copy(completedCombat)
+                    patches[#patches+1]={guid=guid,remaining_mp=0}
+                end
                 consumed=copy(completedCombat.ids)
-                patches[#patches+1]={guid=guid,remaining_mp=0}
                 progress.entered=progress.entered+1
                 label="真实机会冲锋结束：取消本攻堆推进，锁剩余移动力"
             else
@@ -2744,6 +2780,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
         elseif progress.entered<#spec.order then
             if spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("complete initial entries before momentum") end
             local guid=spec.order[progress.entered+1]
+            for _,occupant in ipairs(unitsAt(target)) do if occupant.side~=a.side then return fail("initial entry now occupied by enemy") end end
             local stop=move(stackMembers[guid],origins[guid],target,"entry");if stop then return stop end
             progress.entered=progress.entered+1
             label="落实攻堆进入原守方格"
@@ -2882,7 +2919,7 @@ function M.presentCleanup(api,panel,player,spec)
         d=panel.ruleReceipts[key(spec.id,"declare")]
         a,b=panel:unitState(d.result.attacker),panel:unitState(d.result.defender)
     else
-        d,a,b,err=declaration(panel,spec.id)
+        d,a,b,err=declaration(panel,spec.id,api)
         if not d then return err end
     end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped assault player") end
