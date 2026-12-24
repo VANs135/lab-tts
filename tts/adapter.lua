@@ -1043,51 +1043,110 @@ local function readBoardPosture(panel, guid, unit)
     return (ok and type(res) == "table" and res.undetermined) or "posture_read_failed"
 end
 
+-- 该单位当前压着的格（多格阵型靠盘面跨格/延展标记给出）。
+local function unitCellList(self, guid, unit)
+    local span = self.spans and self.spans[guid] or nil
+    if type(span) == "table" then
+        local list = span.cells or { span.a, span.b }
+        if type(list) == "table" and #list > 0 then return list end
+    end
+    local cells = unit and unit.cells
+    if type(cells) == "table" and #cells > 0 then return cells end
+    if type(unit) == "table" and type(unit.hex) == "string" then return { unit.hex } end
+    return {}
+end
+
 -- 12.2 / 12.3.7：玩家在盘面上把算子摆成另一个阵型，就是主动变阵，要按阵型改变消耗表花 MP；
 -- 多格骑兵横队与连纵队的原地 90° 互换（连半回旋）由规则层自动按 1MP 结算。
--- 结账口径：adapter 记一份"已结清的阵型"基线，本局第一次见到该单位视为已结清（部署不收费），
--- 之后每次读到不同的阵型就挂一笔账，等下一次移动用 pre_cost 一并扣掉并触发 ZOI 临机反应。
+-- 12.3.6：占格数一起变了（横队延展/收缩、多格阵型之间直接变阵）时，另付通过地形的 MP。
+-- 结账口径：adapter 记一份"已结清的阵型 + 占格"基线，本局第一次见到该单位视为已结清
+-- （部署不收费），之后每次读到不一样的摆法就挂一笔账，等下一次移动用 pre_cost 一并扣掉。
 function M:_settleFormation(guid)
     local unit = self.ruleUnits and self.ruleUnits[guid] or nil
     if type(unit) ~= "table" then return nil end
     self.formationPaid = self.formationPaid or {}
-    local paid = self.formationPaid[guid]
+    local nowCells = unitCellList(self, guid, unit)
     local now = unit.formation
+    local paid = self.formationPaid[guid]
+    if type(paid) == "string" then paid = { formation = paid } end
     if paid == nil then
-        self.formationPaid[guid] = now
+        self.formationPaid[guid] = { formation = now, cells = deepcopy(nowCells) }
         return nil
     end
-    if now == nil or now == paid then
-        return nil
+    local paidCells = type(paid.cells) == "table" and paid.cells or {}
+    -- 基线里没记过阵型（那时盘面读不出来）不算"变阵"，只补记。
+    local formationChanged = false
+    if paid.formation == nil then
+        paid.formation = now
+    elseif now ~= nil and now ~= paid.formation then
+        formationChanged = true
     end
+    -- 只有多格阵型才有"延展/收缩"；单格单位换格是移动，不是变阵。
+    local multiCell = #paidCells > 1 or #nowCells > 1
+    local added, removed = {}, {}
+    local cellsChanged = false
+    if multiCell then
+        local paidSet, nowSet = {}, {}
+        for _, h in ipairs(paidCells) do if type(h) == "string" then paidSet[h] = true end end
+        for _, h in ipairs(nowCells) do if type(h) == "string" then nowSet[h] = true end end
+        for _, h in ipairs(nowCells) do if not paidSet[h] then added[#added + 1] = h end end
+        for _, h in ipairs(paidCells) do if not nowSet[h] then removed[#removed + 1] = h end end
+        cellsChanged = #added > 0 or #removed > 0 or #paidCells ~= #nowCells
+    end
+    if not formationChanged and not cellsChanged then return nil end
     local arm = unit.arm or unit.kind
-    local cells = (type(unit.cells) == "table" and #unit.cells) or unit.cells or 1
+    -- 12.3.4：延展或收缩是"通过"这些格，按格的地形成本算；步兵另 +1（12.3.4.1）。
+    -- 地形成本取不到就明确报缺，不拿 0 顶。
+    local extendTotal, extensionCells = 0, 0
+    if #added > 0 or #removed > 0 then
+        local costOf = self.opts.terrainMoveCost
+        if type(costOf) ~= "function" then
+            return { ok = false, reason = "extension_terrain_cost_missing", from = paid.formation, to = now,
+                added = added, removed = removed }
+        end
+        for _, list in ipairs({ added, removed }) do
+            for _, hex in ipairs(list) do
+                local base = costOf(hex, arm)
+                if type(base) ~= "number" then
+                    return { ok = false, reason = "extension_terrain_cost_missing",
+                        hex = hex, from = paid.formation, to = now }
+                end
+                extendTotal = extendTotal + base + (arm == "infantry" and 1 or 0)
+                extensionCells = extensionCells + 1
+            end
+        end
+    end
     local spec = {
-        arm = arm, from = paid, to = now, cells = cells,
+        arm = arm, from = paid.formation, to = now,
+        cells = #nowCells > 0 and #nowCells or nil,
+        cells_from = #paidCells > 0 and #paidCells or nil,
+        cells_to = #nowCells > 0 and #nowCells or nil,
+        extend_cost_total = extendTotal > 0 and extendTotal or nil,
         points = unit.points or unit.strength,
     }
     local fn = self.opts.formationChange
     if type(fn) ~= "function" then
-        return { ok = false, reason = "formation_change_rule_missing", from = paid, to = now }
+        return { ok = false, reason = "formation_change_rule_missing", from = paid.formation, to = now }
     end
     local ok, res = pcall(fn, spec)
     if not ok or type(res) ~= "table" then
-        return { ok = false, reason = "formation_change_failed", from = paid, to = now }
+        return { ok = false, reason = "formation_change_failed", from = paid.formation, to = now }
     end
     if res.ok ~= true then
         return {
             ok = false, reason = res.reason or "formation_change_rejected",
-            detail = res.detail, from = paid, to = now,
+            detail = res.detail, from = paid.formation, to = now,
         }
     end
     if type(res.cost) ~= "number" or res.cost < 0 then
-        return { ok = false, reason = "formation_change_cost_invalid", from = paid, to = now }
+        return { ok = false, reason = "formation_change_cost_invalid", from = paid.formation, to = now }
     end
-    self.formationPaid[guid] = now
+    self.formationPaid[guid] = { formation = now, cells = deepcopy(nowCells) }
     if res.cost == 0 then return nil end
     return {
-        ok = true, cost = res.cost, from = paid, to = now,
+        ok = true, cost = res.cost, from = paid.formation, to = now,
         quarter_turn = res.quarter_turn == true, rule = res.rule or "12.2",
+        extension_cost = res.extension_cost, cells_from = spec.cells_from, cells_to = spec.cells_to,
     }
 end
 

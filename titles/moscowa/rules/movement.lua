@@ -66,7 +66,10 @@ function M.formationChange(api,spec)
     end
     local res=rules.changeCost({
         arm=spec.arm,from=spec.from,to=spec.to,
-        cells=spec.cells,points=spec.points,
+        cells=spec.cells,cells_from=spec.cells_from,cells_to=spec.cells_to,
+        extend_cost_per_cell=spec.extend_cost_per_cell,
+        extend_cost_total=spec.extend_cost_total,
+        points=spec.points,
         involuntary=spec.involuntary==true,chart=doc,
     })
     if type(res)~="table" then return missing("formation_change_failed") end
@@ -74,7 +77,21 @@ function M.formationChange(api,spec)
         return {ok=false,kind=res.status,reason=res.reason,detail=res}
     end
     return {ok=true,cost=res.cost,reason=res.reason,quarter_turn=res.quarter_turn==true,
-        from=res.from,to=res.to,rule=res.rule}
+        from=res.from,to=res.to,cells_from=res.cells_from,cells_to=res.cells_to,
+        formation_cost=res.formation_cost,extension_cost=res.extension_cost,
+        rule=res.rule}
+end
+-- 12.3.4：延展或收缩一格的 MP。步兵在格的地形成本上 +1，骑兵就是地形成本。
+function M.extensionCost(api,arm,terrain_cost)
+    local rules=api and api.formation or nil
+    if type(rules)~="table" or type(rules.extensionCost)~="function" then
+        return missing("formation_module_missing")
+    end
+    local res=rules.extensionCost(arm,terrain_cost)
+    if type(res)~="table" or res.status~="ok" then
+        return {ok=false,reason=(type(res)=="table" and res.reason) or "extension_cost_failed"}
+    end
+    return {ok=true,cost=res.cost,rule=res.rule}
 end
 local function row(doc,key,value)
     if type(doc)~="table" or doc.status~="proofread" then return nil end

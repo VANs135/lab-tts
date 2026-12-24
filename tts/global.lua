@@ -828,6 +828,25 @@ return function(dice, night, policy, tts, bundle)
                 return nil
             end
         end
+        -- 12.3.4 / 12.3.6：延展或收缩一格的地形成本（不含格边附加），按移动表取该格地形值。
+        -- 步兵在调用方另加 +1（12.3.4.1），这里只给纯地形成本。
+        if merged.terrainMoveCost == nil then
+            merged.terrainMoveCost = function(hex, arm)
+                local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
+                local doc = api.table and api.table("moscowa.movement") or nil
+                local movement = api.title_movement
+                if not map or type(map.terrain) ~= "function" or type(doc) ~= "table"
+                    or type(movement) ~= "table" or type(movement.movementValue) ~= "function" then
+                    return nil
+                end
+                local terrain = map.terrain(hex)
+                if type(terrain) == "table" then terrain = terrain.terrain or terrain.name end
+                if type(terrain) ~= "string" then return nil end
+                local value = movement.movementValue(doc, terrain, arm)
+                if type(value) ~= "number" then return nil end
+                return value, terrain
+            end
+        end
         local instance = api.adapter.new(merged)
         api.adapterInstance = instance
         if api.pendingLoad ~= nil then

@@ -624,10 +624,14 @@ local cavChart = { rows = {
 } }
 local function formationChangeHook(spec)
     local res = formationModule.changeCost({ arm = spec.arm, from = spec.from, to = spec.to,
-        cells = spec.cells, points = spec.points, chart = cavChart })
+        cells = spec.cells, cells_from = spec.cells_from, cells_to = spec.cells_to,
+        extend_cost_per_cell = spec.extend_cost_per_cell,
+        extend_cost_total = spec.extend_cost_total,
+        points = spec.points, chart = cavChart })
     if res.status ~= "ok" then return { ok = false, reason = res.reason, detail = res } end
     return { ok = true, cost = res.cost, quarter_turn = res.quarter_turn == true,
-        from = res.from, to = res.to, rule = res.rule }
+        from = res.from, to = res.to, rule = res.rule,
+        extension_cost = res.extension_cost }
 end
 local function cavContext(step, instance)
     local ctx = context(step)
@@ -638,13 +642,16 @@ local function cavContext(step, instance)
     end
     return ctx
 end
-local function newCavAdapter(points)
+local function newCavAdapter(points, opts)
+    opts = opts or {}
     return adapterModule.new({ coords = coords, grid = G, anchors = anchors, runtime = regRuntime,
         positions = { [regGuid] = start }, ruleMove = ruleFlow, move = ruleMove,
         moveContext = cavContext, formationChange = formationChangeHook,
+        terrainMoveCost = opts.terrainMoveCost,
         ruleUnits = { [regGuid] = { id = "cav-line", arm = "cavalry", side = "FR",
             formation = "line", cells = { start, nextHex }, state = "good",
-            facing = { edges = { "E", "SE" } }, remaining_mp = 3, points = points, hex = start } } })
+            facing = { edges = { "E", "SE" } }, remaining_mp = opts.mp or 3,
+            points = points, hex = start } } })
 end
 local cavAdapter = newCavAdapter(7)
 assert(cavAdapter:_settleFormation(regGuid) == nil, "首次见到该单位按已结清处理，部署不收费")
@@ -670,6 +677,42 @@ assert(type(heavyDue) == "table" and heavyDue.ok == false
     and heavyDue.reason == "quarter_turn_exceeds_4_points_per_cell",
     "每格超过 4 点不许连半回旋：" .. tostring(heavyDue and heavyDue.reason))
 print("PASS 12.3.7 quarter wheel by company: 1MP on the first step, refused above 4 points per cell")
+
+-- 12.3.6：多格阵型之间直接变阵，占格数一起变时另付"延展/收缩通过地形"的成本。
+-- 原文例：2 格横队骑兵 → 3 格连纵队 = 延展 1MP（平地）+ 连半回旋 1MP = 2MP。
+local thirdHex = "013.013"
+local function threeCellAdapter()
+    local inst = newCavAdapter(7, { mp = 4, terrainMoveCost = function() return 1 end })
+    inst.spans = { [regGuid] = { cells = { start, nextHex } } }
+    return inst
+end
+local extAdapter = threeCellAdapter()
+assert(extAdapter:_settleFormation(regGuid) == nil, "两格横队的首次基线不收费")
+extAdapter.ruleUnits[regGuid].formation = "column"
+extAdapter.ruleUnits[regGuid].cells = { start, nextHex, thirdHex }
+extAdapter.spans[regGuid] = { cells = { start, nextHex, thirdHex } }
+local extDue = extAdapter:_settleFormation(regGuid)
+assert(type(extDue) == "table" and extDue.ok == true and extDue.cost == 2,
+    "2 格横队→3 格连纵队 = 延展 1 + 连半回旋 1 = 2MP，实际 "
+        .. tostring(extDue and (extDue.reason or extDue.cost)))
+assert(extDue.extension_cost == 1, "延展部分单列 1MP，实际 " .. tostring(extDue.extension_cost))
+-- 只延展不换阵（横队 2 格 → 横队 3 格）：只收延展费。
+local growAdapter = threeCellAdapter()
+assert(growAdapter:_settleFormation(regGuid) == nil)
+growAdapter.spans[regGuid] = { cells = { start, nextHex, thirdHex } }
+local growDue = growAdapter:_settleFormation(regGuid)
+assert(type(growDue) == "table" and growDue.ok == true and growDue.cost == 1,
+    "横队原地延展一格只收 1MP 地形成本，实际 " .. tostring(growDue and (growDue.reason or growDue.cost)))
+-- 缺地形成本表就明确报缺，不拿 0 顶。
+local poorAdapter = newCavAdapter(7)
+poorAdapter.spans = { [regGuid] = { cells = { start, nextHex } } }
+assert(poorAdapter:_settleFormation(regGuid) == nil)
+poorAdapter.spans[regGuid] = { cells = { start, nextHex, thirdHex } }
+local poorDue = poorAdapter:_settleFormation(regGuid)
+assert(type(poorDue) == "table" and poorDue.ok == false
+    and poorDue.reason == "extension_terrain_cost_missing",
+    "没有地形表就不猜延展价：" .. tostring(poorDue and poorDue.reason))
+print("PASS 12.3.6 combined formation change: line 2 cells -> column 3 cells pays extension + quarter wheel")
 
 
 -- Canonical unit state across movement and the actual panel writeback, not

@@ -346,12 +346,29 @@ local function quarterTurnEligible(spec, arm, from, to)
     if not ((from == "line" and to == "column") or (from == "column" and to == "line")) then
         return false, "quarter_turn_must_be_line_column_pair"
     end
-    local cells = tonumber(spec.cells or spec.cell_count)
+    local cells = tonumber(spec.cells_to or spec.cells or spec.cell_count)
     if not cells or cells < 2 then return false, "quarter_turn_requires_multi_cell" end
     local points = tonumber(spec.points or spec.strength)
     if not points then return false, "quarter_turn_points_missing" end
     if points > 4 * cells then return false, "quarter_turn_exceeds_4_points_per_cell" end
     return true
+end
+
+-- 12.3.4.1 / 12.3.4.2：延展或收缩一格的 MP。步兵在进入/穿过地形成本上 +1，
+-- 骑兵就是该格的地形成本（12.3.6 的例子：平地延展一格 1MP）。
+function M.extensionCost(arm, terrain_cost)
+    local a = normArm(arm)
+    if not a then return missing("arm_missing") end
+    local t = tonumber(terrain_cost)
+    if not t then return missing("terrain_cost_missing") end
+    if a == "infantry" then
+        return result("ok", nil, { cost = t + 1, arm = a, terrain_cost = t, rule = "12.3.4.1",
+            note = "进入或穿过地形的成本 +1" })
+    end
+    if a == "cavalry" then
+        return result("ok", nil, { cost = t, arm = a, terrain_cost = t, rule = "12.3.4.2" })
+    end
+    return invalid("extension_only_for_infantry_or_cavalry")
 end
 
 -- 12.2 / 12.3.7 / 12.7.2：阵型变换 MP 消耗（不变阵 0；非自愿通用/混乱/PGD 0）。
@@ -362,7 +379,43 @@ function M.changeCost(spec)
     local from, to = spec.from or spec.from_formation, spec.to or spec.to_formation
     if from == nil or to == nil then return missing("formation_missing") end
     if M.normalizeFormation(from) == nil or M.normalizeFormation(to) == nil then return invalid("unknown_formation") end
+    -- 12.3.6：多格阵型之间（或与单格之间）换阵，占格数不同时要另外付"延展或收缩"的地形成本。
+    -- 每格成本由调用方按兵种从移动表算（步兵 +1，骑兵即地形成本），多格不同地形时
+    -- 直接给总额（extend_cost_total），这里只负责相加。
+    local cellsFrom = tonumber(spec.cells_from or spec.cells or spec.cell_count)
+    local cellsTo = tonumber(spec.cells_to) or cellsFrom
+    local extension = 0
+    local extensionCells = 0
+    if cellsFrom and cellsTo and cellsFrom ~= cellsTo then
+        extensionCells = math.abs(cellsTo - cellsFrom)
+        local total = tonumber(spec.extend_cost_total)
+        if total then
+            if total < 0 then return invalid("extension_cost_invalid") end
+            extension = total
+        else
+            local perCell = tonumber(spec.extend_cost_per_cell)
+            if not perCell then
+                return missing("extension_terrain_cost_missing", {
+                    cells_from = cellsFrom, cells_to = cellsTo, rule = "12.3.4 / 12.3.6",
+                })
+            end
+            extension = extensionCells * perCell
+        end
+    end
+    local function done(cost, fields)
+        local out = {
+            cost = cost + extension, formation_cost = cost, extension_cost = extension,
+            extension_cells = extensionCells, arm = arm, from = from, to = to,
+        }
+        for k, v in pairs(fields or {}) do out[k] = v end
+        return result("ok", nil, out)
+    end
     if from == to then
+        if extensionCells > 0 then
+            -- 12.3.4：同一阵型只是延展或收缩，只付通过地形的那部分 MP。
+            return done(0, { reason = "extend_or_contract", cells_from = cellsFrom, cells_to = cellsTo,
+                rule = "12.3.4.1 / 12.3.4.2" })
+        end
         return result("ok", nil, { cost = 0, reason = "no_change", from = from, to = to, arm = arm })
     end
     if spec.quarter_turn == true then
@@ -375,23 +428,22 @@ function M.changeCost(spec)
         if not eligible and why ~= "quarter_turn_requires_multi_cell" then
             return invalid(why)
         end
-        return result("ok", nil, {
-            cost = 1, reason = "quarter_turn", quarter_turn = true, arm = arm,
-            from = from, to = to, rule = "12.3.7", note = "每格不得超过4点兵力"
+        return done(1, {
+            reason = "quarter_turn", quarter_turn = true,
+            cells_from = cellsFrom, cells_to = cellsTo, rule = "12.3.7", note = "每格不得超过4点兵力"
         })
     end
     -- 12.3.7 / 12.6.4.3：盘面已经给出格数与兵力时，骑兵多格横队与连纵队的互换
     -- 自动按连半回旋结算 1MP，不必再让玩家声明；每格超过 4 点则不成立（12.6.2 的格数上限）。
     if arm == "cavalry" then
-        local cells = tonumber(spec.cells or spec.cell_count)
+        local cells = cellsTo
         local pair = (from == "line" and to == "column") or (from == "column" and to == "line")
         if pair and cells and cells >= 2 then
             local eligible, why = quarterTurnEligible(spec, arm, from, to)
             if eligible then
-                return result("ok", nil, {
-                    cost = 1, reason = "quarter_turn", quarter_turn = true, arm = arm,
-                    from = from, to = to, cells = cells, rule = "12.3.7 / 12.6.4.3",
-                    note = "每格不超过4点兵力，原地旋转90度"
+                return done(1, {
+                    reason = "quarter_turn", quarter_turn = true, cells_from = cellsFrom, cells_to = cellsTo,
+                    rule = "12.3.7 / 12.6.4.3", note = "每格不超过4点兵力，原地旋转90度"
                 })
             end
             return invalid(why, { cells = cells, points = tonumber(spec.points or spec.strength) })
@@ -399,8 +451,8 @@ function M.changeCost(spec)
     end
     if (spec.involuntary == true and (to == "general" or to == "disorder" or to == "pgd"))
         or to == "general" then
-        return result("ok", nil, {
-            cost = 0, reason = "nonvoluntary_formation", from = from, to = to, arm = arm,
+        return done(0, {
+            reason = "nonvoluntary_formation",
             rule = "12.2.2 / 12.7.2", opportunity_reaction = false
         })
     end
@@ -408,12 +460,11 @@ function M.changeCost(spec)
     if not costs then return missing(err or "formation_cost_chart_missing") end
     local cost = costs[arm]
     if cost == nil then return missing("formation_cost_missing", { arm = arm }) end
-    return result("ok", nil, {
-        cost = cost, arm = arm, from = from, to = to,
+    return done(cost, {
         requires_limber_roll = (arm == "artillery" and to == "limbered")
             or (costs.artillery_limber_requires_roll == true and arm == "artillery" and to == "limbered"),
         chart_notes = deepcopy(costs._notes or {}),
-        rule = "12.2"
+        rule = "12.2 / 12.3.6"
     })
 end
 
