@@ -220,7 +220,20 @@ local shown = panelModule.render({ kind = "choice", actionId = "a1", step = 1, s
     options = { { id = "x", label = "X" } } }, {
     reaction = { buttons = { { value = "pick|arm", label = "机会射击" }, { value = "pick|fire", label = "确认开火" } } },
 })
-assert(shown.xml:find("pick|arm", 1, true) and shown.xml:find("pick|fire", 1, true), "reaction buttons are rendered")
+-- 编码不再写进 xml 的 value（value 是给玩家看的中文标签），改查 buttonData
+local reactionValues = {}
+for _, record in ipairs(shown.buttonData or {}) do
+    reactionValues[#reactionValues + 1] = record.value
+end
+local function hasReactionValue(suffix)
+    for _, value in ipairs(reactionValues) do
+        if value == suffix then return true end
+    end
+    return false
+end
+assert(hasReactionValue("pick|arm") and hasReactionValue("pick|fire"), "reaction buttons are rendered")
+assert(shown.xml:find("机会射击", 1, true) and shown.xml:find("确认开火", 1, true),
+    "buttons show readable labels")
 assert(shown.xml:find("point", 1, true) == nil, "no stray control text")
 
 local clickThrough = {}

@@ -29,23 +29,27 @@ local function describeViolation(v)
         v.difference, v.limit, v.requested, tostring(v.rule))
 end
 
-local function textLine(id, body, color)
+-- Text 必须给固定高度：VerticalLayout 里不给高度的 Text 会占满布局，
+-- 把下面的按钮压成几像素高的细条（实机上表现为"按钮文字看不见"）。
+local function textLine(id, body, color, height)
     local colorValue = color
     if colorValue == nil or colorValue == "" then
         colorValue = "#F0E6D0"
     end
     local colorAttr = string.format(' color="%s"', escape(colorValue))
     return string.format(
-        '<Text id="%s" fontSize="14" alignment="MiddleLeft"%s resizeTextForBestFit="true">%s</Text>',
-        id, colorAttr, escape(body))
+        '<Text id="%s" fontSize="16" height="%d" alignment="MiddleLeft"%s>%s</Text>',
+        id, tonumber(height) or 24, colorAttr, escape(body))
 end
 
-local function buttonXml(index, value, label, color)
-    local colorAttr = ""
-    if color then colorAttr = string.format(' color="%s"', escape(color)) end
+-- TTS 的 Button 一旦有 value 就显示 value、内联文本与 text 属性都会被盖掉（实机验证），
+-- 所以 value 放给人看的标签、动作编码改由 id 承载，点回时再按 id 查表还原。
+local function buttonXml(index, value, label, ink)
+    if not ink or ink == "" then ink = M.BUTTON_INK end
+    local colorAttr = string.format(' color="%s"', escape(ink))
     return string.format(
-        '<Button id="labBtn%d" onClick="%s" value="%s" width="180" height="40" fontSize="14"%s>%s</Button>',
-        index, M.CALLBACK, escape(value), colorAttr, escape(label))
+        '<Button id="labBtn%d" onClick="%s" value="%s" width="400" height="40" fontSize="16"%s>%s</Button>',
+        index, M.CALLBACK, escape(label), colorAttr, escape(label))
 end
 
 -- result: {kind="choice"|"missing"|"done", actionId, side, step, ...}
@@ -105,11 +109,11 @@ function M.render(result, opts)
     end
 
     local xml = {
-        string.format('<Panel id="%s" active="true" rectAlignment="LowerLeft" width="420" height="220" color="%s">',
+        string.format('<Panel id="%s" active="true" rectAlignment="LowerLeft" width="440" height="360" color="%s">',
             escape(panelId), escape(background)),
-        '<VerticalLayout childForceExpandWidth="true" spacing="8" padding="10">',
-        textLine("labTitle", title, accent),
-        textLine("labBody", body),
+        '<VerticalLayout childForceExpandWidth="true" childControlHeight="true" spacing="8" padding="10">',
+        textLine("labTitle", title, accent, 52),
+        textLine("labBody", body, nil, 40),
     }
     if result.kind == "missing" or (result.kind == "choice" and result.violation) then
         xml[#xml + 1] = '<InputField id="labInput" width="380" height="32" fontSize="14" />'
@@ -119,18 +123,23 @@ function M.render(result, opts)
         xml[#xml + 1] = textLine("labNote" .. tostring(index), note)
     end
     -- 机会射击窗口的操作条：点亮盘面上的炮、点炮即指定、确认或取消。
+    local buttonData = {}
+    local function emit(value, label)
+        local index = #buttonData + 1
+        buttonData[index] = { id = "labBtn" .. tostring(index), value = value, label = label }
+        xml[#xml + 1] = buttonXml(index, value, label, accent)
+    end
     if opts.reaction ~= nil then
         local controls = opts.reaction
         xml[#xml + 1] = textLine("labReaction", controls.text
             or "机会射击：盘面上点亮的炮点一下即指定，点完按确认开火；一门不点即放弃")
-        for index, control in ipairs(controls.buttons or {}) do
-            xml[#xml + 1] = buttonXml(#buttons + index, control.value, control.label, accent)
+        for _, control in ipairs(controls.buttons or {}) do
+            emit(control.value, control.label)
         end
     end
 
-    for i, button in ipairs(buttons) do
-        xml[#xml + 1] = buttonXml(i, actionId .. "|" .. button.kind .. ":" .. button.value,
-            button.label, accent)
+    for _, button in ipairs(buttons) do
+        emit(actionId .. "|" .. button.kind .. ":" .. button.value, button.label)
     end
     xml[#xml + 1] = '</VerticalLayout>'
     xml[#xml + 1] = '</Panel>'
@@ -138,6 +147,7 @@ function M.render(result, opts)
     return {
         xml = table.concat(xml),
         buttons = buttons,
+        buttonData = buttonData,
         callback = M.CALLBACK,
         actionId = actionId,
         side = result.side,

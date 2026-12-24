@@ -1053,11 +1053,18 @@ function M:renderCurrent()
         })
     end
     self.result = result
+    -- TTS 的按钮显示 value，所以 value 只能是给人看的标签；动作编码按 id 存在这里，
+    -- 点击时再按 button_id 还原（见 onButtonClick）。
+    self.buttonData = {}
+    for _, record in ipairs(rendered.buttonData or {}) do
+        self.buttonData[record.id] = record.value
+    end
     self.lastPanel = {
         xml = rendered.xml,
         result = result,
         color = color,
         buttons = rendered.buttons,
+        buttonData = self.buttonData,
         panelId = rendered.panelId or M.PANEL_ID,
     }
     self.panelVisible = true
@@ -1542,6 +1549,13 @@ end
 
 function M:onButtonClick(playerColor, value, buttonId)
     local event = normalizeEvent(playerColor, value, buttonId)
+    -- 面板按钮的 value 是给人看的标签，真实动作编码在 present 时按 id 存过；
+    -- 不含 "|" 的值一定不是编码，按 id 还原回来。
+    if type(event.value) == "string" and not event.value:find("|", 1, true)
+        and event.button_id and self.buttonData then
+        local data = self.buttonData[event.button_id]
+        if data then event.value = data end
+    end
     if not self.current then
         return fail("no active panel")
     end

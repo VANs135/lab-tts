@@ -36,10 +36,20 @@ local function buttonValues(xml)
     return out
 end
 
-local function findValue(xml, suffix)
-    for _, value in ipairs(buttonValues(xml)) do
-        if value:sub(-#suffix) == suffix then
-            return value
+-- 按钮显示的是中文标签，动作编码按 id 存在 rendered.buttonData 里，
+-- 所以按"编码后缀"找按钮要查 buttonData，不能再去 xml 的 value 属性里找。
+local function findValue(rendered, suffix)
+    if type(rendered) == "string" then
+        for _, value in ipairs(buttonValues(rendered)) do
+            if value:sub(-#suffix) == suffix then
+                return value
+            end
+        end
+        return nil
+    end
+    for _, record in ipairs((rendered or {}).buttonData or {}) do
+        if record.value:sub(-#suffix) == suffix then
+            return record.value
         end
     end
     return nil
@@ -65,8 +75,8 @@ checkXml(p0.xml)
 assert(p0.callback == "labPanelClick")
 assert(p0.xml:find("行动 tst-act-20", 1, true) and p0.xml:find("步骤 reaction.19.7", 1, true))
 assert(p0.xml:find("作答方 RU", 1, true))
-local resistVal = findValue(p0.xml, "|option:resist")
-local retreatVal = findValue(p0.xml, "|option:retreat")
+local resistVal = findValue(p0, "|option:resist")
+local retreatVal = findValue(p0, "|option:retreat")
 assert(resistVal and retreatVal)
 
 -- 非作答方的点击被拒。
@@ -119,7 +129,7 @@ local pDone = panel.render(session.result(restored))
 checkXml(pDone.xml)
 assert(pDone.xml:find("选择 resist", 1, true) and pDone.xml:find("骰点 43", 1, true))
 assert(pDone.xml:find("已扣弹 1", 1, true))
-local ackVal = findValue(pDone.xml, "|ack:ack")
+local ackVal = findValue(pDone, "|ack:ack")
 local acked = panel.dispatch(restored, { name = pDone.callback, value = ackVal, side = "RU" }, session)
 assert(acked.ok and acked.ack and restored.ack)
 
@@ -144,8 +154,8 @@ assert(rm.kind == "missing" and #rm.missing == 2)
 local pm = panel.render(rm)
 checkXml(pm.xml)
 assert(pm.xml:find("缺少数据，不推断", 1, true) and pm.xml:find("弹药来源", 1, true) and pm.xml:find("morale", 1, true))
-assert(not findValue(pm.xml, "|option:square"), "missing result must not offer options")
-local supplyVal = findValue(pm.xml, "|supply:ammo")
+assert(not findValue(pm, "|option:square"), "missing result must not offer options")
+local supplyVal = findValue(pm, "|supply:ammo")
 assert(supplyVal)
 local supplied = panel.dispatch(m, { name = pm.callback, value = supplyVal, side = "FR", answer = "tst-ammo-01" }, session)
 assert(supplied.ok and supplied.kind == "missing")
@@ -186,9 +196,9 @@ assert(v1.difference == 1 and state.units.u1.mp == 2)
 local pv = panel.render(session.violationResult(v1))
 checkXml(pv.xml)
 assert(pv.xml:find("超支 1 MP", 1, true) and pv.xml:find("规则 13.1.1", 1, true))
-local reviseVal = findValue(pv.xml, "|option:revise")
-local cancelVal = findValue(pv.xml, "|option:cancel")
-local overrideVal = findValue(pv.xml, "|option:override")
+local reviseVal = findValue(pv, "|option:revise")
+local cancelVal = findValue(pv, "|option:cancel")
+local overrideVal = findValue(pv, "|option:override")
 assert(reviseVal and cancelVal and overrideVal)
 
 -- 取消：不改局面，也不继续结算。
@@ -289,8 +299,8 @@ assert(v4.difference == 1)
 local pv4 = panel.render(session.violationResult(v4))
 checkXml(pv4.xml)
 assert(pv4.xml:find("超出 1 点", 1, true) and pv4.xml:find("规则 11.1.4", 1, true))
-local stackCancel = findValue(pv4.xml, "|option:cancel")
-local stackOverride = findValue(pv4.xml, "|option:override")
+local stackCancel = findValue(pv4, "|option:cancel")
+local stackOverride = findValue(pv4, "|option:override")
 assert(panel.dispatch(v4, { name = pv4.callback, value = stackCancel, side = "RU" }, session).ok)
 local cancelledStack = session.applyViolation(v4, state)
 assert(cancelledStack.ok and cancelledStack.changed == false)
@@ -308,7 +318,7 @@ assert(state.log[2].reason == "玩家确认超堆叠" and state.log[2].rule == "
 -- 越界面板的 done 状态也可点「知道了」，不因越界记录没有 missing 而报错。
 local pvDone = panel.render(session.violationResult(v5))
 checkXml(pvDone.xml)
-local vAckVal = findValue(pvDone.xml, "|ack:ack")
+local vAckVal = findValue(pvDone, "|ack:ack")
 assert(vAckVal, "answered violation panel must offer ack")
 local vAcked = panel.dispatch(v5, { name = pvDone.callback, value = vAckVal, side = "RU" }, session)
 assert(vAcked.ok and vAcked.ack and v5.ack)

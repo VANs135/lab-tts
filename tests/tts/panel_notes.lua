@@ -7,7 +7,9 @@ assert(rendered.xml:find("炮兵将领：德鲁奥 +4",1,true),"leader note is r
 assert(rendered.xml:find("labNote1",1,true),"note line has its own id")
 assert(#rendered.buttons==2,"notes do not add or remove buttons")
 assert(rendered.buttons[1].value=="fire" and rendered.buttons[1].kind=="option","buttons keep option id and kind")
-assert(rendered.xml:find("|option:fire",1,true),"option button still encodes as <actionId>|option:<id>")
+-- 编码走 buttonData（xml 的 value 只放玩家看得懂的标签）
+assert(rendered.buttonData[1].value=="fire-x|option:fire","option button still encodes as <actionId>|option:<id>")
+assert(rendered.xml:find('value="fire"',1,true),"the button itself shows the readable label")
 
 local plain=panel.render({kind="choice",actionId="fire-y",side="FR",step="fire",options={"fire","cancel"}})
 assert(not plain.xml:find("labNote1",1,true),"no note line without notes")
