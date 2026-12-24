@@ -901,11 +901,11 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    -- For actual one-step reserve AD, derive live infantry fronts from
+    -- For actual one-step reserve AD/AR, derive live infantry fronts from
     -- the board. Empty caller zones cannot omit actual enemy influence.
-    if d.opportunity and d.result.opportunity_straight==2 and code:match("^AD%d+$") and not rout then
-        if #spec.zones~=0 or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then
-            return fail("reserve opportunity flinch uses verified automatic influence")
+    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout) then
+        if #spec.zones~=0 or spec.cover_hex~=nil or spec.collapse_hex~=nil or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then
+            return fail("reserve opportunity retreat uses verified automatic influence and cover")
         end
         zones={}
         for _,enemy in ipairs(enemies) do
