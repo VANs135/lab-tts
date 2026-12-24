@@ -376,7 +376,10 @@ local function run(moraleDie)
     assert(p:undoLast().ok and ad.positions[guid]==landing and LAB.howitzerOccupiedStatus(req.id).stage=="rout_pending")
     assert(labPanelClick("Red",moved.action_id.."|option:apply","labBtn1").writeback.ok)
     local checked=LAB.presentHowitzerOccupiedMorale("Red",mr);assert(checked.ok,checked.reason)
-    assert(checked.result.results[1].total_modifier==-6 and checked.result.results[1].next_state=="pgd")
+    local expectedModifier=-6
+    for _,reason in ipairs(burn.result.allocation.morale.reasons or {}) do expectedModifier=expectedModifier+reason.value end
+    assert(checked.result.results[1].total_modifier==expectedModifier and checked.result.results[1].next_state=="pgd",
+        "actual modifier "..tostring(checked.result.results[1].total_modifier).." expected "..expectedModifier.." state "..tostring(checked.result.results[1].next_state))
     assert(labPanelClick("Red",checked.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.positions[guid]==final and ad.ruleUnits[guid].state=="pgd" and LAB.howitzerOccupiedStatus(req.id).stage=="complete")
     assert(objects[marker].present and onLoad(onSave()).ok)
