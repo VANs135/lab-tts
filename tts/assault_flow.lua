@@ -619,6 +619,7 @@ function M.status(api,panel,id)
             local battleId=reserveProposal.result.opportunity.reaction_proposals[1].."-decided"
             if decided.kind~="cavalry_reaction_decision" or decided.guid~=reserveProposal.result.rider_guid or not board then return fail("successful reserve opportunity contact changed") end
             local proof=api.reactionFlow.completedOpportunityAS(panel,reserveId,reserveProposal.guid)
+            if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,reserveId,reserveProposal.guid) end
             if proof.ok then
                 return {ok=true,assault_id=id,round=1,stage="reserve_reaction_result_pending",
                     reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="battle_complete",battle_id=battleId}}
@@ -1276,22 +1277,26 @@ function M.presentReserveCommit(api,panel,player,spec)
         reactionDecision=panel.ruleReceipts[proposal.result.opportunity.reaction_proposals[1].."-decided"]
         if reactionDecision and reactionDecision.decision~="decline" then
             local proof=api.reactionFlow.completedOpportunityAS(panel,proposalId,spec.guid)
+            if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,proposalId,spec.guid) end
             if status.stage~="reserve_reaction_result_pending" or not proof.ok then return fail("successful reserve opportunity contact requires actual battle",status.reserve_reaction) end
             -- 19.18.3 step 6: even if the reacting rider surrendered,
             -- the target may not continue the voluntary reserve entry.
             -- Record a distinct interruption, not a failed reserve die
             -- or a fake decline. This commitment's own ID is final.
             local expected=positionSnapshot(panel)
-            if not expected or not ordinary(st) or st.in_assault~=false or st.assault_target~=false or st.charge_targeted~=false
+            if not expected then return fail("reserve interruption board missing") end
+            if proof.ds then
+                if not st.removed or st.strength~=0 or panel.adapter.positions[spec.guid]~=nil then return fail("reserve DS physical removal changed") end
+            elseif not ordinary(st) or st.in_assault~=false or st.assault_target~=false or st.charge_targeted~=false
                 or panel.adapter.positions[spec.guid]~=proposal.result.from then return fail("reserve interruption survivor changed") end
-            local result={status="ok",committed={},failed={},interrupted={{id=spec.guid,reason="opportunity_combat_AS",battle_id=proof.decision_id}},
+            local result={status="ok",committed={},failed={},interrupted={{id=spec.guid,reason=proof.ds and "opportunity_combat_DS" or "opportunity_combat_AS",battle_id=proof.decision_id}},
                 reserve_reaction_decision=proof.decision_id,opportunity_finish=proof.finish_id}
             if intermediate then result.sequence=#attempts+1 end
             local receipt={kind=intermediate and "assault_reserve_attempt" or "assault_reserve_commit",request=request,result=result,
                 expected=expected,position_snapshot=copy(panel.adapter.positions)}
             local action=panel.session.newAction({id=id,step="assault_reserve_commit",side=side,
                 options={{id="apply",label="实际机会冲锋结束，原预备投入中断"}},
-                rule_commit=receipt,effects={units={{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
+                rule_commit=receipt,effects={units=proof.ds and {} or {{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
             local shown=panel:present(action);if not shown.ok then return shown end
             return {ok=true,action_id=id,result=copy(result),panel=shown}
         end
