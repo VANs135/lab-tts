@@ -225,14 +225,20 @@ local function partialGroupedFire(panel,id)
     local ex=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
     if not grouped or grouped.kind~="assault_group_plan" or not ex or ex.kind~="assault_multi_exchange"
         or not ex.postExpected then return nil end
-    local dead,excluded,pending={},{},{}
+    local dead,excluded,pending,vacant={},{},{},{}
     local live=0
+    local eliminatedRole
     for _,g in ipairs(grouped.result.groups) do
         if #g.attacker~=1 or #g.defender~=1 or g.special_building then return nil end
         local a,b=ex.postExpected[g.attacker[1]],ex.postExpected[g.defender[1]]
-        if not a or not b or b.strength<=0 then return nil end
-        if a.strength==0 then dead[g.attacker[1]]=a;excluded[g.id]=true
-        elseif a.strength>0 then live=live+1 else return nil end
+        if not a or not b or a.strength<0 or b.strength<0 or (a.strength==0 and b.strength==0) then return nil end
+        if a.strength==0 then
+            if eliminatedRole=="defender" then return nil end
+            eliminatedRole="attacker";dead[g.attacker[1]]=a;excluded[g.id]=true
+        elseif b.strength==0 then
+            if eliminatedRole=="attacker" then return nil end
+            eliminatedRole="defender";dead[g.defender[1]]=b;excluded[g.id]=true;vacant[g.id]=true
+        else live=live+1 end
     end
     if not next(dead) or live==0 then return nil end
     for guid,expected in pairs(dead) do
@@ -248,7 +254,7 @@ local function partialGroupedFire(panel,id)
         else pending[#pending+1]=guid end
     end
     table.sort(pending)
-    return {dead=dead,excluded=excluded,pending=pending}
+    return {dead=dead,excluded=excluded,pending=pending,vacant=vacant,eliminated_role=eliminatedRole}
 end
 local function declaration(panel,id,api)
     local d=panel.ruleReceipts[key(id,"declare")]
@@ -284,7 +290,7 @@ local function declaration(panel,id,api)
     local fire,fireError=partialGroupedFire(panel,id)
     if fireError then return nil,nil,nil,fireError end
     local function valid(guid,st,flag)
-        if flag=="in_assault" and fire and fire.dead[guid] then return true end
+        if fire and fire.dead[guid] then return true end
         if flag=="in_assault" and verifiedPendingInterruption(panel,id,guid,st,api) then return true end
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
             local position=st and (assaultBound(panel,id,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
@@ -300,7 +306,7 @@ local function declaration(panel,id,api)
         return ordinary(st,flag=="assault_target" and d.result.special_building or flag=="in_assault" and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))] and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))].result.special_building) and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
-        or (not applied and b.hex~=d.result.target_hex) then
+        or (not applied and not (fire and fire.dead[d.result.defender]) and b.hex~=d.result.target_hex) then
         return nil,nil,nil,fail("assault contact changed; special resolver required")
     end
     return d,a,b
@@ -500,20 +506,36 @@ local function groupedFireVacancy(panel,id)
     local gp=panel.ruleReceipts[key(id,"group-plan")]
     local ex=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
     if not gp or gp.kind~="assault_group_plan" or not ex or ex.kind~="assault_multi_exchange" or not ex.postExpected then return nil end
-    local groups=gp.result.groups
-    if #groups<2 then return nil end
-    local side
-    for _,g in ipairs(groups) do
+    local allGroups=gp.result.groups
+    if #allGroups<2 then return nil end
+    local side,groups,liveGroups=nil,{},{}
+    for _,g in ipairs(allGroups) do
         if #g.attacker~=1 or #g.defender~=1 or g.special_building then return nil end
         local a,b=ex.postExpected[g.attacker[1]],ex.postExpected[g.defender[1]]
-        if not ordinary(a) or not b or b.strength~=0 then return nil end
+        if not ordinary(a) or not b or b.strength<0 then return nil end
         if side and side~=a.side then return fail("group fire vacancy attacker sides changed") end
         side=a.side
+        if b.strength==0 then groups[#groups+1]=g
+        elseif ordinary(b) then liveGroups[g.id]=true else return nil end
     end
-    if panel.ruleReceipts[roundKey(id,"melee",2)] or panel.ruleReceipts[roundKey(id,"outcome",2)]
-        or panel.ruleReceipts[key(id,"group-results-attacker")] or panel.ruleReceipts[key(id,"group-results-defender")] then
-        return fail("group fire vacancy cannot have melee or outcome receipts")
+    if #groups==0 then return nil end
+    local partial=next(liveGroups)~=nil
+    local melee=panel.ruleReceipts[roundKey(id,"melee",2)]
+    local outcome=panel.ruleReceipts[roundKey(id,"outcome",2)]
+    if partial and not outcome then return nil end
+    if panel.ruleReceipts[key(id,"group-results-attacker")] or panel.ruleReceipts[key(id,"group-results-defender")] then
+        return fail("group fire vacancy nonblank survivor result requires resolver")
     end
+    if partial then
+        if not melee or melee.kind~="assault_group_melee" or not melee.result.all_blank or not outcome or outcome.kind~="assault_group_blank" then
+            return fail("group fire vacancy remaining melee is not confirmed blank")
+        end
+        for _,r in ipairs(melee.result.outcomes) do
+            if r.code~="blank" or not liveGroups[r.group.id] then return fail("group fire vacancy surviving melee identity changed") end
+            liveGroups[r.group.id]=nil
+        end
+        if next(liveGroups) then return fail("group fire vacancy surviving melee missing") end
+    elseif melee or outcome then return fail("group fire vacancy cannot have melee or outcome receipts") end
     local expected=copy(ex.postExpected)
     local pending={}
     for _,g in ipairs(groups) do
@@ -530,10 +552,14 @@ local function groupedFireVacancy(panel,id)
             return fail("group fire vacancy casualty changed",guid)
         else pending[#pending+1]=guid end
     end
+    if partial and (#pending>0 or not equal(melee.expected,expected) or not equal(melee.postExpected,expected)
+        or not equal(outcome.expected,expected) or not equal(outcome.postExpected,expected)) then
+        return fail("group fire vacancy blank receipt board changed")
+    end
     for guid,u in pairs(expected) do
         local arm=u.arm or u.kind
         if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength~=0 then
-            return fail("group fire vacancy other enemy influence requires resolver",guid)
+            if not partial or not ordinary(u) or u.state~="good" then return fail("group fire vacancy other enemy influence requires resolver",guid) end
         end
     end
     local current,sequence,progress
@@ -564,7 +590,7 @@ local function groupedFireVacancy(panel,id)
     return {ok=true,assault_id=id,round=2,stage=#pending>0 and "fire_elimination_removal" or current and "post_advance" or "cleanup",
         guid=pending[1],guids=pending,terminal_fire=true,fire_vacancy=true,multi_unit=true,multi_group=true,
         groups=copy(groups),participants=copy(gp.result.participants),current_group=current,next_sequence=sequence,progress=progress,
-        reason="all_grouped_defenders_eliminated_by_fire"}
+        partial_fire_vacancy=partial,reason=partial and "some_grouped_defenders_eliminated_by_fire" or "all_grouped_defenders_eliminated_by_fire"}
 end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
@@ -766,6 +792,7 @@ function M.status(api,panel,id)
                 fire_excluded_groups=copy(fire.excluded)}
         end
         local stage=not checkD and "resistance" or not checkA and "approach" or not exchange and "fire_exchange" or not melee and "melee"
+            or fire and next(fire.vacant) and not melee.result.all_blank and "group_fire_nonblank_pending"
             or outcome and "cleanup" or melee.result.all_blank and "apply_results" or #pending>0 and "surrender_removal"
             or not attack and "round2_group_results_pending" or not defend and "group_defender_results"
             or currentGroup and "group_advances_pending" or "cleanup"
@@ -1536,7 +1563,7 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         local ex=panel.ruleReceipts[roundKey(spec.id,"fire-exchange",2)]
         d={result={attacker=g.attacker[1],defender=g.defender[1],target_hex=ex.postExpected[g.defender[1]].hex}}
         prefix=groupedFirePrefix(g.id)
-        if #spec.zones~=0 then return fail("group fire vacancy only supports no other enemy influence") end
+        if #spec.zones~=0 then return fail("group fire vacancy derives influence from actual board") end
     elseif spec.group_id~=nil then return fail("unexpected fire vacancy group ID") end
     local a=panel:unitState(d.result.attacker)
     if not a or panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong fire vacancy player") end
@@ -1549,9 +1576,52 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
     if d.result.special_building or not ordinary(a) or not bound(panel,d.result.attacker,a) then return fail("fire vacancy special formation resolver required") end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("fire advance influence source invalid") end
-    local function influence(hex) for _,z in ipairs(zones) do if z.hex==hex then return true end end return false end
     local progress=copy(status.progress or {entered=false,steps=0,visited={}})
     local map=spec.map or api.newTitleMap(spec.edge_review)
+    if status.partial_fire_vacancy then
+        -- 9.0/10.1: for the actual from/to hexes reconstruct the
+        -- surviving ordinary good infantry's front geometry. No caller
+        -- supplied "clear" assertion can hide a live source.
+        local dirs={"E","SE","SW","W","NW","NE"}
+        for guid,u in pairs(expected) do
+            if u.side~=a.side and ordinary(u) then
+                if u.state~="good" then return fail("partial vacancy disorder influence pending",guid) end
+                local fronts={}
+                if u.formation=="column" then
+                    local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
+                    for i,dir in ipairs(dirs) do if dir==center then
+                        fronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
+                    end end
+                    if next(fronts)==nil then return fail("partial vacancy missing column facing",guid) end
+                    if type(u.facing)=="table" and u.facing.front then for _,dir in ipairs(dirs) do
+                        if (api.move.edgeRelation(u.facing,dir)=="front")~=(fronts[dir]==true) then return fail("partial vacancy conflicting column facing",guid) end
+                    end end
+                elseif u.formation=="line" then
+                    local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+                    if not list(front) or #front~=2 then return fail("partial vacancy missing line facing",guid) end
+                    for i,dir in ipairs(dirs) do
+                        local second=dirs[i%6+1]
+                        if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then fronts={[dir]=true,[second]=true} end
+                    end
+                    if next(fronts)==nil then return fail("partial vacancy invalid line facing",guid) end
+                    for _,dir in ipairs(dirs) do
+                        if (api.move.edgeRelation(u.facing,dir)=="front")~=(fronts[dir]==true) then return fail("partial vacancy conflicting line facing",guid) end
+                    end
+                end
+                for dir in pairs(fronts) do
+                    local hex=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                    if hex and (hex==a.hex or hex==spec.to) then
+                        local terrain=map and map.terrain(hex)
+                        local edge=terrain and api.move.edgeInfo(map,u.hex,hex)
+                        if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub and terrain.sub~="") or not edge or edge.slope~=0
+                            or edge.river~=0 or edge.stream~=0 then return fail("partial vacancy live influence edge unverified",guid) end
+                        zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=hex}
+                    end
+                end
+            end
+        end
+    end
+    local function influence(hex) for _,z in ipairs(zones) do if z.hex==hex then return true end end return false end
     local patches,moves={},{}
     local label
     if progress.entered and influence(a.hex) then
