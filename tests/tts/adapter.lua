@@ -601,6 +601,20 @@ assert(not squareRun.ok and squareRun.reason=="single_hex_unit_data_required",
     "非横队的多格数据仍按单格要求处理")
 print("PASS 12.6.7 line impetus: multi-cell line moves a step, one engaged cell keeps it rolling in ZOI")
 
+-- 9.2.1 回旋：盘面把"挪到斜对格"拆成经过中间格的两段，移动计划按两段累加扣 MP。
+local wheelUnit={id="line-wheel",arm="infantry",side="FR",formation="line",state="good",
+    facing="SE",remaining_mp=10,points=6,hex=start}
+wheelUnit.cells={start,nextHex}
+receipt=nil; approval=nil; zone={}
+local wheelCtx=context(nil)
+wheelCtx.path={nextHex,lastHex}
+local wheelStep={actionId="line-wheel",player="FR",side="FR",guid=regGuid,from=start,to=lastHex,step=1}
+local wheelRun=ruleFlow.prepare(ruleMove,wheelStep,wheelUnit,wheelCtx)
+assert(wheelRun.ok, "回旋应被受理：" .. tostring(wheelRun.reason))
+assert(wheelRun.after.hex==lastHex, "回旋应落到斜对格")
+assert(wheelRun.spent==6, "两段各 3（平地 2 + 12.6.4 横队 +1），实际 " .. tostring(wheelRun.spent))
+print("PASS 9.2.1 wheel: two legs cost two steps of MP")
+
 
 -- Canonical unit state across movement and the actual panel writeback, not
 -- parallel mirrored properties. Test with the same rule adapter above.

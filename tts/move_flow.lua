@@ -37,8 +37,10 @@ function M.prepare(move,step,unit,context)
         return fail("missing","single_hex_unit_data_required")
     end
     local impetus=context.impetus
+    -- 9.2.1 回旋时盘面把这一步拆成经过中间格的两段；其余情况就是一步到落点。
+    local path = type(context.path)=="table" and context.path or {step.to}
     local spec={map=context.map,chart=context.chart,unit=copy(unit),from=step.from,to=step.to,
-        path={step.to},voluntary=true,zones=copy(context.zones),enemy_combat_hexes=copy(context.enemy_combat_hexes),
+        path=path,voluntary=true,zones=copy(context.zones),enemy_combat_hexes=copy(context.enemy_combat_hexes),
         stacking={existing_units=copy(context.stacking.existing_units),chart=context.stacking.chart,
             scenario=context.stacking.scenario,date=context.stacking.date},
         cells=(type(unit.cells)=="table" and #unit.cells) or unit.cells or 1,

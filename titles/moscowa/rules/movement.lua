@@ -181,8 +181,28 @@ function M.context(api,step,unit,opts)
     if type(unit)~="table" or not map or type(map.crossing)~="function" or type(map.terrain)~="function" then
         return missing("title_move_map_or_unit_missing")
     end
-    local total,why,edge,info=M.stepCost(api,map,unit,step.from,step.to,opts)
-    if not total then return reject(why) end
+    -- 9.2.1 回旋：一步挪到斜对格时，盘面给的是经过中间格的两段。两段都要能走，
+    -- 代价按两段累加（9.2.1 按"移动经过的最大距离"），地形与堆叠取最后落点那一格。
+    local path=type(opts.path)=="table" and opts.path or nil
+    local total,why,edge,info
+    if path and #path>=2 then
+        local sum=0
+        local cur=step.from
+        local failed=nil
+        for _,nxt in ipairs(path) do
+            local seg,segWhy,segEdge,segInfo=M.stepCost(api,map,unit,cur,nxt,opts)
+            if not seg then failed=segWhy break end
+            sum=sum+seg
+            total=sum
+            edge=segEdge
+            info=segInfo
+            cur=nxt
+        end
+        if failed then return reject(failed) end
+    else
+        total,why,edge,info=M.stepCost(api,map,unit,step.from,step.to,opts)
+        if not total then return reject(why) end
+    end
     local terrain=info.terrain
     local arm=info.arm
     if unit.formation=="march_column" then return missing("title_march_column_stacking_required") end
@@ -284,6 +304,8 @@ function M.context(api,step,unit,opts)
         stacking={existing_units=opts.existing_units,chart={terrains={[terrain]=limit}}},
         -- 12.6.7：多格横队的冲进资格由盘面给出，移动流程要原样带到计划里。
         impetus=opts.impetus,
+        -- 9.2.1 回旋：盘面把一次回旋拆成经过中间格的两段，交给移动计划按两段计。
+        path=opts.path,
         approval=opts.approval,resolution=opts.resolution}
 end
 -- Ordinary nonvoluntary infantry path search checks all candidate edges,

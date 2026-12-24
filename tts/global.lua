@@ -435,6 +435,22 @@ return function(dice, night, policy, tts, bundle)
                 engaged_after = engaged(cellsAfter),
             }
         end
+        -- 9.2.1 回旋：多格横队一侧留在格里、另一侧转入相邻格，算子是一次挪到斜对格，
+-- from/to 本身不相邻。按经过的中间格拆成两段算，不能当成"未登记的格边"拒掉。
+        local path = nil
+        if type(cellsAfter) == "table" and #cellsAfter >= 2 and type(adapter) == "table"
+            and type(adapter.coords) == "table" and type(adapter.coords.adjacent) == "function"
+            and type(request.from) == "string" and type(request.to) == "string"
+            and request.from ~= request.to
+            and not adapter.coords.adjacent(request.from, request.to, adapter.grid) then
+            for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+                local mid = adapter.coords.neighbor(request.from, side, adapter.grid)
+                if mid and adapter.coords.adjacent(mid, request.to, adapter.grid) then
+                    path = { mid, request.to }
+                    break
+                end
+            end
+        end
         local ctx = api.title_movement.context(api, { from = request.from, to = request.to }, unit, {
             map = map,
             zones = zones,
@@ -442,6 +458,7 @@ return function(dice, night, policy, tts, bundle)
             existing_units = occupants,
             cells_after = cellsAfter,
             impetus = impetus,
+            path = path,
         })
         if type(ctx) == "table" then
             ctx.ok = ctx.ok ~= false and ctx.reason == nil
