@@ -582,6 +582,15 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
     end
     multiObjects[src]={position=world(h)}
 end
+if variant=="reserve-reaction" then
+    local guid="reserve-opportunity-rider"
+    local h=LAB.coords.neighbor(LAB.coords.neighbor(reserveOrigin,"W",grid),"W",grid)
+    positions[guid]=h;local u=unit(guid,"RU",h)
+    u.arm="cavalry";u.formation="line";u.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+    u.strength=6;u.points=6;u.base=6;u.readiness="ready";u.cavalry_class="light";u.echelon="regiment"
+    u.charge_active=false;u.charge_contact=false;u.charge_flipped=false;u.printed_movement=14;u.nationality="俄罗斯";u.lance="-"
+    units[guid]=u;multiObjects[guid]={position=world(h)}
+end
 local extraDir=more=="three" and "SW" or "NE"
 if more=="three" then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}} end
 local extraContact=LAB.coords.neighbor(targetHex,extraDir,grid)
@@ -635,6 +644,10 @@ if more then
 end
 local reserveReq={id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
     charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap,more=more and true or nil}
+if variant=="reserve-reaction" then
+    reserveReq.reserve_reaction=true;reserveReq.charge_zone_clear=nil
+    return multiObjects,reserveReq
+end
 if (variant=="join" or variant=="join-line") then
     reserveReq.path={reserveContact,firstContact}
     assert(not LAB.presentAssaultReserveCommit("Blue",reserveReq).ok)
@@ -2252,4 +2265,59 @@ local function run(lost,blocked)
     print("PASS partial grouped defender fire vacancy "..lost..", actual remaining blank and real advance")
 end
 run("first");run("second");run("first",true)
+end
+
+-- 16.8.3 / 19.18: a genuine eligible reserve starts two frontal hexes
+-- away from a real ready cavalry counter. Lock passed commitment before
+-- the window. Actual owner decline or failed reaction resumes the same
+-- reserve, while a success is real contact (not a fake committed move).
+do
+local function run(decision)
+    local id="actual-reserve-opportunity-"..decision
+    local objects,req=setupMulti(id,false,nil,"reserve-reaction")
+    local rider="reserve-opportunity-rider"
+    local old=ad.positions[rider]
+    local middle=LAB.coords.neighbor(old,"E",grid)
+    assert(LAB.coords.neighbor(middle,"E",grid)==reserveOrigin)
+    local p1=LAB.presentAssaultReserveCommit("Blue",req)
+    assert(p1.ok and p1.result.status=="pending" and p1.result.rider_guid==rider and p1.result.rider_to==middle,p1.reason)
+    confirm("Blue",p1)
+    assert(ad.positions[uz]==reserveOrigin and ad.ruleUnits[uz].in_assault==false)
+    local st=LAB.assaultStatus(id)
+    assert(st.ok and st.reserve_reaction and st.reserve_reaction.stage=="decision_pending",st.reason)
+    assert(not LAB.presentAssaultReserveDecline("Blue",{id=id,role="attacker",decline=true,context_reviewed=true,evidence="fictional premature close"}).ok)
+    assert(LAB.presentAssaultReserveCommit("Blue",req).duplicate)
+    req.dice=11;assert(not LAB.presentAssaultReserveCommit("Blue",req).ok);req.dice=66
+    local r={proposal=p1.action_id,guid=rider,decision="decline",context_reviewed=true,evidence="fictional defender choice"}
+    if decision~="decline" then
+        r.decision="opportunity_charge";r.dice=decision=="failed" and 11 or 66;r.modifiers={}
+        r.depth=2;r.trigger_kind="leave_attempt";r.voluntary=true;r.rider_charging=false
+        r.target_square_attempt=false;r.target_reform_attempt=false;r.target_retreating=false
+        r.move={adjacent_before=false,adjacent_after=true,move_hexes=1};r.positions={rider=middle}
+        r.positions.rider=old;assert(not LAB.presentCavalryReaction("Red",r).ok);r.positions.rider=middle
+    end
+    assert(not LAB.presentCavalryReaction("Blue",r).ok)
+    local choice=LAB.presentCavalryReaction("Red",r);assert(choice.ok,choice.reason);confirm("Red",choice)
+    assert(ad.positions[uz]==reserveOrigin and ad.ruleUnits[uz].in_assault==false)
+    if decision=="success" then
+        assert(choice.result.decision=="opportunity_charge" and ad.positions[rider]==middle and ad.ruleUnits[uz].charge_targeted)
+        assert(LAB.assaultStatus(id).reserve_reaction.stage=="contact_pending" and not LAB.presentAssaultReserveCommit("Blue",req).ok)
+        assert(not LAB.presentAssaultReserveDecline("Blue",{id=id,role="attacker",decline=true,context_reviewed=true,evidence="fictional premature close"}).ok)
+        print("PASS actual successful reserve opportunity contact locks commitment pending battle")
+        return
+    end
+    assert(choice.result.decision=="decline" and ad.positions[rider]==old and ad.ruleUnits[rider].state=="good")
+    if decision=="failed" then assert(choice.result.morale.results[1].outcome~="pass") end
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).reserve_reaction.stage=="commitment_continuation")
+    local commit=LAB.presentAssaultReserveCommit("Blue",req)
+    assert(commit.ok and #commit.result.committed==1 and commit.result.reserve_reaction_decision==choice.action_id,commit.reason)
+    confirm("Blue",commit)
+    assert(ad.positions[uz]==reserveContact and ad.ruleUnits[uz].in_assault)
+    assert(LAB.assaultStatus(id).stage=="commit_reserves_defender" and not LAB.assaultStatus(id).reserve_reaction)
+    assert(p:undoLast().ok and ad.positions[uz]==reserveOrigin and LAB.assaultStatus(id).reserve_reaction.stage=="commitment_continuation")
+    confirm("Blue",commit)
+    assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
+    print("PASS actual reserve opportunity "..decision.." then true commitment, save and undo")
+end
+run("decline");run("failed");run("success")
 end

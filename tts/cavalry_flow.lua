@@ -1493,6 +1493,15 @@ function M.presentReactionDecision(api,panel,player,spec)
     if not listed then return fail("reaction proposal for this side missing") end
     local decisionId=pid.."-decided"
     local request={proposal=pid,guid=spec.guid,decision=spec.decision,dice=spec.dice,context_reviewed=true,evidence=spec.evidence}
+    local reserve=proposal.kind=="assault_reserve_reaction_proposal"
+    if reserve then
+        if panel.ruleReceipts[proposal.result.commit_id] then return fail("reserve opportunity already completed") end
+        if spec.guid~=proposal.result.rider_guid or (spec.decision~="decline" and spec.decision~="opportunity_charge") then
+            return fail("actual reserve reaction rider or decision invalid")
+        end
+        request.depth=spec.depth;request.trigger_kind=spec.trigger_kind;request.voluntary=spec.voluntary
+        request.modifiers=copy(spec.modifiers);request.move=copy(spec.move);request.positions=copy(spec.positions)
+    end
     local current=panel.current and panel.current.action
     local prior=panel.ruleReceipts[decisionId] or (current and current.id==decisionId and current.rule_commit)
     if prior and type(prior.request)=="table" and not equal(prior.request,request) then
@@ -1509,6 +1518,15 @@ function M.presentReactionDecision(api,panel,player,spec)
     local expected=board(panel)
     if not expected or not expected[spec.guid] or expected[spec.guid].hex~=rider.hex then
         return fail("complete reaction occupancy required")
+    end
+    if reserve then
+        if not equal(proposal.expected,expected) or not equal(proposal.position_snapshot,panel.adapter.positions) then
+            return fail("reserve reaction board changed")
+        end
+        if spec.decision=="opportunity_charge" and (spec.depth~=2 or spec.trigger_kind~="leave_attempt" or spec.voluntary~=true
+            or spec.rider_charging~=false or spec.target_square_attempt~=false or spec.target_reform_attempt~=false or spec.target_retreating~=false
+            or not equal(spec.move,{adjacent_before=false,adjacent_after=true,move_hexes=1})
+            or not equal(spec.positions,{rider=proposal.result.rider_to})) then return fail("reserve actual rider one-step contact proof required") end
     end
     if spec.decision~="decline" and spec.depth==nil then return fail("reaction trigger depth required") end
     local attempts,taken=reactionLedger(panel,spec.proposal)
