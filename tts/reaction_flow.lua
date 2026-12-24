@@ -648,15 +648,15 @@ function M.completedOpportunityDS(panel,proposalId,guid)
     local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
     local step=advance.result.step
     if not actualMover or not actualMover.removed or actualMover.strength~=0 or actualMover.in_assault~=false
-        or panel.adapter.positions[guid]~=nil or not equal(removal.expected[guid],outcome.postExpected[guid])
-        or not equal(removal.postExpected[guid],actualMover) or not actualRider or actualRider.removed
-        or actualRider.state~="disorder" or actualRider.readiness~="fatigued" or actualRider.charge_active
-        or actualRider.hex~=proposal.result.from or panel.adapter.positions[rider]~=actualRider.hex
-        or not step or step.from~=decision.expected[rider].hex or step.to~=actualRider.hex
-        or #(advance.consumed_receipts or {})~=0 or not equal(outcome.postExpected[rider],advance.expected[rider])
-        or not equal(advance.postExpected[rider],regroup.expected[rider])
-        or not equal(regroup.postExpected[rider],finish.expected[rider])
-        or not equal(finish.postExpected[rider],actualRider) then return fail("opportunity DS physical aftermath changed") end
+        or panel.adapter.positions[guid]~=nil then return fail("DS mover removal state changed") end
+    if not equal(removal.expected[guid],outcome.postExpected[guid]) or not equal(removal.postExpected[guid],actualMover) then return fail("DS removal receipt changed") end
+    if not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.readiness~="fatigued" or actualRider.charge_active
+        or actualRider.hex~=proposal.result.from or panel.adapter.positions[rider]~=actualRider.hex then return fail("DS rider actual state changed") end
+    if not step or step.from~=decision.expected[rider].hex or step.to~=actualRider.hex or #(advance.consumed_receipts or {})~=0 then return fail("DS actual advance step changed") end
+    if not equal(outcome.postExpected[rider],advance.expected[rider]) then return fail("DS outcome to advance snapshot changed") end
+    if not equal(advance.postExpected[rider],regroup.expected[rider]) then return fail("DS advance to regroup snapshot changed") end
+    if not equal(regroup.postExpected[rider],finish.expected[rider]) then return fail("DS regroup to finish snapshot changed") end
+    if not equal(finish.postExpected[rider],actualRider) then return fail("DS finish snapshot changed") end
     for uid,state in pairs(proposal.expected) do
         if uid~=rider and uid~=guid and (not equal(state,panel:unitState(uid)) or panel.adapter.positions[uid]~=state.hex) then
             return fail("other board participant changed",uid)
