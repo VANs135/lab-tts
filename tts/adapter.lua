@@ -1095,8 +1095,10 @@ function M:_settleFormation(guid)
     end
     if not formationChanged and not cellsChanged then return nil end
     local arm = unit.arm or unit.kind
-    -- 12.3.4：延展或收缩是"通过"这些格，按格的地形成本算；步兵另 +1（12.3.4.1）。
-    -- 地形成本取不到就明确报缺，不拿 0 顶。
+    -- 12.3.4 / 12.3.1：延展或收缩的成本是"通过"这些格的 MP。各格是同时往外/往里推的，
+    -- 所以一段连续推移只按最远端那条链计一次（12.3.1 原文：5 格横队收缩到中央格花 2MP，
+    -- 因为最外侧骑兵需通过 2 格；收缩到最左格花 4MP）。两端同时往中间收时取两支的较大者。
+    -- 步兵每格另 +1（12.3.4.1）。地形成本取不到就明确报缺，不拿 0 顶。
     local extendTotal, extensionCells = 0, 0
     if #added > 0 or #removed > 0 then
         local costOf = self.opts.terrainMoveCost
@@ -1104,15 +1106,50 @@ function M:_settleFormation(guid)
             return { ok = false, reason = "extension_terrain_cost_missing", from = paid.formation, to = now,
                 added = added, removed = removed }
         end
-        for _, list in ipairs({ added, removed }) do
+        local function chainCost(list)
+            local sum = 0
             for _, hex in ipairs(list) do
                 local base = costOf(hex, arm)
-                if type(base) ~= "number" then
+                if type(base) ~= "number" then return nil, hex end
+                sum = sum + base + (arm == "infantry" and 1 or 0)
+            end
+            return sum, #list
+        end
+        -- 把"变了的那批格"按原序列切成前导段与尾随段，各段单独成链。
+        local function segments(fromList, keepSet)
+            local head, tail = {}, {}
+            local i = 1
+            while i <= #fromList and type(fromList[i]) == "string" and not keepSet[fromList[i]] do
+                head[#head + 1] = fromList[i]; i = i + 1
+            end
+            local j = #fromList
+            while j >= i and type(fromList[j]) == "string" and not keepSet[fromList[j]] do
+                tail[#tail + 1] = fromList[j]; j = j - 1
+            end
+            return head, tail
+        end
+        local paidSet, nowSet = {}, {}
+        for _, h in ipairs(paidCells) do if type(h) == "string" then paidSet[h] = true end end
+        for _, h in ipairs(nowCells) do if type(h) == "string" then nowSet[h] = true end end
+        local chains = {}
+        if #removed > 0 then
+            local head, tail = segments(paidCells, nowSet)
+            chains[#chains + 1] = head; chains[#chains + 1] = tail
+        end
+        if #added > 0 then
+            local head, tail = segments(nowCells, paidSet)
+            chains[#chains + 1] = head; chains[#chains + 1] = tail
+        end
+        for _, chain in ipairs(chains) do
+            if #chain > 0 then
+                local sum, errHex = chainCost(chain)
+                if sum == nil then
                     return { ok = false, reason = "extension_terrain_cost_missing",
-                        hex = hex, from = paid.formation, to = now }
+                        hex = errHex, from = paid.formation, to = now }
                 end
-                extendTotal = extendTotal + base + (arm == "infantry" and 1 or 0)
-                extensionCells = extensionCells + 1
+                if sum > extendTotal then
+                    extendTotal = sum; extensionCells = #chain
+                end
             end
         end
     end

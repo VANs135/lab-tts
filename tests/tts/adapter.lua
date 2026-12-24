@@ -714,6 +714,40 @@ assert(type(poorDue) == "table" and poorDue.ok == false
     "没有地形表就不猜延展价：" .. tostring(poorDue and poorDue.reason))
 print("PASS 12.3.6 combined formation change: line 2 cells -> column 3 cells pays extension + quarter wheel")
 
+-- 12.3.1：多格阵型收缩按"最远端通过格数"计，不是每格各算一次。
+-- 原文例：平地 5 格横队骑兵收缩到最左格 4MP，收缩到中央格 2MP。
+local fiveCells = { "020.020", "021.021", "022.022", "023.023", "024.024" }
+local function fiveCellAdapter(arm)
+    local inst = newCavAdapter(16, { mp = 8, terrainMoveCost = function() return 1 end })
+    inst.ruleUnits[regGuid].arm = arm or "cavalry"
+    inst.ruleUnits[regGuid].cells = fiveCells
+    inst.spans = { [regGuid] = { cells = fiveCells } }
+    return inst
+end
+local leftAdapter = fiveCellAdapter()
+assert(leftAdapter:_settleFormation(regGuid) == nil, "5 格横队的首次基线不收费")
+leftAdapter.ruleUnits[regGuid].cells = { "020.020" }
+leftAdapter.spans[regGuid] = { cells = { "020.020" } }
+local leftDue = leftAdapter:_settleFormation(regGuid)
+assert(type(leftDue) == "table" and leftDue.ok == true and leftDue.cost == 4,
+    "5 格横队收缩到最左格 = 最右格通过 4 格 = 4MP，实际 " .. tostring(leftDue and (leftDue.reason or leftDue.cost)))
+local midAdapter = fiveCellAdapter()
+assert(midAdapter:_settleFormation(regGuid) == nil)
+midAdapter.ruleUnits[regGuid].cells = { "022.022" }
+midAdapter.spans[regGuid] = { cells = { "022.022" } }
+local midDue = midAdapter:_settleFormation(regGuid)
+assert(type(midDue) == "table" and midDue.ok == true and midDue.cost == 2,
+    "5 格横队收缩到中央格 = 最外侧通过 2 格 = 2MP，实际 " .. tostring(midDue and (midDue.reason or midDue.cost)))
+-- 步兵每格另 +1（12.3.4.1）：收缩到中央仍是两支各 2 格，取较大者 (1+1)*2 = 4MP
+local infMid = fiveCellAdapter("infantry")
+assert(infMid:_settleFormation(regGuid) == nil)
+infMid.ruleUnits[regGuid].cells = { "022.022" }
+infMid.spans[regGuid] = { cells = { "022.022" } }
+local infDue = infMid:_settleFormation(regGuid)
+assert(type(infDue) == "table" and infDue.ok == true and infDue.cost == 4,
+    "步兵收缩到中央 = (地形 1 + 1) × 2 = 4MP，实际 " .. tostring(infDue and (infDue.reason or infDue.cost)))
+print("PASS 12.3.1 contraction pays the longest chain, not the per-cell sum")
+
 
 -- Canonical unit state across movement and the actual panel writeback, not
 -- parallel mirrored properties. Test with the same rule adapter above.
