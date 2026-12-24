@@ -57,3 +57,15 @@ assert(mixed.reason=="title_cavalry_mixed_stack_required", tostring(mixed.reason
 local skimCtx=cavCtx({{id="cav3",arm="cavalry",formation="skirmish",points=3}})
 assert(skimCtx.reason=="title_mixed_skirmish_stack_required", "散兵骑兵不能与横队骑兵同格："..tostring(skimCtx.reason))
 print("PASS cavalry ordinary move: stacking chart cavalry row, mixed-stack and formation gates")
+-- 12.6.4：多格横队骑兵冲锋每进一格另付 +1 MP。
+local chargeEdge={known=true,side="E",slope=0,river=0,stream=0,bridge=0,ferry=0,uphill=false,downhill=false}
+local chargeMap={crossing=function()return chargeEdge end,terrain=function()return {terrain="Clear"} end}
+local spanCav={id="cavSpan",arm="cavalry",formation="line",facing="E",points=6,remaining_mp=8,cells=2}
+local spanCost=m.chargeStep(LAB,chargeMap,spanCav,"101.101","102.101")
+assert(spanCost.ok and spanCost.cost==2, "两格横队骑兵冲锋每格 2 MP，得到 "..tostring(spanCost.cost or spanCost.reason))
+local singleCost=m.chargeStep(LAB,chargeMap,cav,"101.101","102.101")
+assert(singleCost.ok and singleCost.cost==1, "单格横队骑兵冲锋仍是 1 MP")
+print("PASS chargeStep line surcharge")
+
+
+

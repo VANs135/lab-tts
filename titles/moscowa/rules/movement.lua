@@ -354,6 +354,12 @@ function M.chargeStep(api,map,unit,from,to)
         if type(extra)~="number" then return missing("charge_slope_cost_missing") end
     end
     local cost=base+extra
+    -- 12.6.4：部署在多格横队的骑兵每进入另一个格子另付 +1 MP，冲锋同样照收。
+    local sc=api.formation and api.formation.movementSurcharge
+        and api.formation.movementSurcharge({arm="cavalry",formation=unit.formation,
+            cells=unit.cells or unit.cell_count or 1,old_guard=unit.old_guard==true}) or nil
+    if type(sc)~="table" or sc.status~="ok" then return missing("charge_formation_surcharge_missing") end
+    cost=cost+(sc.surcharge_per_hex or 0)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
 end
