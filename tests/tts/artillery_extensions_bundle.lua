@@ -19,7 +19,7 @@ print("PASS packaged #94/#95 artillery extension APIs retain explicit data block
 -- The packaged title leader facts are now available without a fixture-only
 -- setLeaderFacts call. Actual detached howitzer declarations use them.
 assert(LAB.leaderFacts==LAB.title_leader_facts and LAB.leaderFacts.byUnitId("mos-FR-2423b2d99cb3").special_artillery)
-local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarget,village)
+local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarget,village,secondFire)
     local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
         radius=70.14805770653952,half=60.75,colMin=1,colMax=68,rowMin=0,rowMax=120,edgeTolerance=0.75}
     local function world(hex)local p=LAB.coords.hexCenter(hex,grid);return {x=p.x,z=p.y,y=1} end
@@ -46,11 +46,13 @@ local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarg
     end
     for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
     local fireMarker="fiction-fire-marker";objects[fireMarker]={position=world(landing),present=false}
+    local marker2="fiction-fire-marker-2";local secondLanding=LAB.coords.neighbor(landing,"E",grid)
+    if secondFire then objects[marker2]={position=world(secondLanding),present=false} end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
-        addMarker=function(rec)assert(rec.guid==fireMarker);objects[fireMarker].position=world(rec.hex);objects[fireMarker].present=true;return {ok=true}end,
-        removeMarker=function(rec)assert(rec.guid==fireMarker);objects[fireMarker].position={x=-100000,y=1,z=-100000};objects[fireMarker].present=false;return {ok=true}end,
+        addMarker=function(rec)assert(rec.guid==fireMarker or secondFire and rec.guid==marker2);objects[rec.guid].position=world(rec.hex);objects[rec.guid].present=true;return {ok=true}end,
+        removeMarker=function(rec)assert(rec.guid==fireMarker or secondFire and rec.guid==marker2);objects[rec.guid].position={x=-100000,y=1,z=-100000};objects[rec.guid].present=false;return {ok=true}end,
         setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
     local state=LAB.command.newState({turn=4,hour=9,minute=0});state.phase="fire";state.phase_index=3
     local req={id="fictional-howitzer-plan",side="FR",guns=decl,target_hex=target,context_reviewed=true,marker_reviewed=true,
@@ -58,11 +60,11 @@ local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarg
         direction_die=1,distance_die=occupiedStrength and 3 or 4,opts={optional={howitzer=true}},command_state=state,
         map={sides={"E","SE","SW","W","NW","NE"},neighbour=function(h,d)return LAB.coords.neighbor(h,d,grid) end,
             exists=function(h)local c,r=LAB.coords.parseHex(h);return c and LAB.coords.inGrid(c,r,grid) end,
-            terrain=function(h)return {terrain=h==landing and (not occupiedStrength or village) and "Village" or "Clear",sub=""} end,
+            terrain=function(h)return {terrain=(h==landing and (not occupiedStrength or village) or secondFire and h==secondLanding) and "Village" or "Clear",sub=""} end,
             crossing=function(from,to)for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
                 if LAB.coords.neighbor(from,dir,grid)==to then return {known=true,side=dir,slope=0,river=0,stream=0,bridge=0,ferry=0} end end
                 return {known=false} end}}
-    return ad,p,req,landing,objects,fireMarker
+    return ad,p,req,landing,objects,fireMarker,marker2,secondLanding
 end
 local ad,p,near=howitzerFixture(true)
 local rejected=LAB.presentHowitzerPlan("Blue",near)
@@ -249,4 +251,81 @@ burningColumn(6,66)
 burningColumn(6,11)
 burningColumn(1,nil)
 print("PASS actual occupied Village ignition, physical marker, auto disorder, actual casualty morale and full PGD retreat, elimination keeps fire")
+end
+
+do
+local function fireReorg(failCheck,twoFires)
+    local ad,p,req,landing,objects,marker,marker2,secondLanding=howitzerFixture(false,false,6,true,true,twoFires)
+    local function confirm(side,action)
+        assert(action.ok,action.reason)
+        assert(labPanelClick(side,action.action_id.."|option:apply","labBtn1").writeback.ok)
+    end
+    local plan=LAB.presentHowitzerPlan("Blue",req);confirm("Blue",plan)
+    local guid=plan.result.occupants[1]
+    local burn=LAB.presentHowitzerOccupiedResult("Blue",{plan_id=req.id,dice=65,context_reviewed=true,evidence="fictional first real village fire",map=req.map,marker_guid=marker,marker_reviewed=true})
+    confirm("Blue",burn)
+    local markerId=burn.result.ignition.marker_key
+    confirm("Red",LAB.presentHowitzerOccupiedMorale("Red",{plan_id=req.id,dice=66,context_reviewed=true,evidence="fictional earlier casualty morale",modifiers={}}))
+    assert(ad.ruleUnits[guid].state=="disorder")
+    local markerId2
+    if twoFires then
+        req.command_state.turn=req.command_state.turn+1;req.id="second-fictional-fire-plan"
+        req.target_hex=req.map.neighbour(req.target_hex,"E")
+        local plan2=LAB.presentHowitzerPlan("Blue",req);confirm("Blue",plan2)
+        assert(plan2.result.target_hex==secondLanding and #plan2.result.occupants==0)
+        local burn2=LAB.presentHowitzerEmptyResult("Blue",{plan_id=req.id,dice=65,context_reviewed=true,evidence="fictional second real empty fire",map=req.map,marker_guid=marker2,marker_reviewed=true})
+        confirm("Blue",burn2);markerId2=burn2.result.marker_key
+    end
+    local cmd=LAB.command.newState({turn=req.command_state.turn+1,hour=9,minute=0})
+    cmd.phase="reorganization";cmd.phase_index=5
+    local extinguish={marker_id=markerId2 or markerId,side="FR",die=5,context_reviewed=true,evidence="fictional real reorganization extinction",command_state=cmd}
+    assert(not LAB.presentEmptyFireExtinguish("Blue",extinguish).ok)
+    local reorg={side="FR",context_reviewed=true,evidence="fictional all burning hexes in this reorganization",command_state=cmd,map=req.map}
+    local frozen=LAB.presentFireReorganization("Blue",reorg);confirm("Blue",frozen)
+    assert(#frozen.result.entries==(twoFires and 2 or 1))
+    assert(LAB.fireReorganizationStatus(cmd.turn).stage=="morale_pending")
+    assert(not LAB.presentFireReorgExtinguish("Blue",extinguish).ok and not LAB.presentEmptyFireExtinguish("Blue",extinguish).ok)
+    local mr={marker_id=markerId,dice=failCheck and 11 or 66,context_reviewed=true,evidence="fictional fire-specific reorganization morale",
+        modifiers={},command_state=cmd,recovery_edge=not failCheck and "NE" or nil}
+    assert(not LAB.presentFireReorgMorale("Blue",mr).ok)
+    local tested=LAB.presentFireReorgMorale("Red",mr);confirm("Red",tested)
+    assert(onLoad(onSave()).ok and LAB.presentFireReorgMorale("Red",mr).duplicate)
+    if failCheck then
+        assert(ad.ruleUnits[guid].state=="pgd" and LAB.fireReorganizationStatus(cmd.turn).stage=="rout_pending")
+        assert(not LAB.presentFireReorgExtinguish("Blue",extinguish).ok)
+        local route={marker_id=markerId,context_reviewed=true,evidence="fictional reorganization PGD actual legal route",choices={},zones={},harassment_clear=true,map=req.map,command_state=cmd}
+        local moved=LAB.presentFireReorgRout("Red",route)
+        for _=1,12 do
+            if moved.ok then break end
+            assert(moved.detail and moved.detail.options and #moved.detail.options>0,moved.reason)
+            local choices={}
+            for i=2,#moved.detail.path do choices[#choices+1]=moved.detail.path[i] end
+            local preferred=req.map.neighbour(moved.detail.path[#moved.detail.path],"E")
+            local chosen=moved.detail.options[1].next_hex
+            for _,option in ipairs(moved.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+            choices[#choices+1]=chosen;route.choices=choices
+            moved=LAB.presentFireReorgRout("Red",route)
+        end
+        confirm("Red",moved)
+        assert(ad.positions[guid]~=landing and moved.result.path.total_cost==6 and LAB.fireReorganizationStatus(cmd.turn).stage=="extinguish_pending")
+    else
+        assert(ad.ruleUnits[guid].state=="good" and ad.ruleUnits[guid].facing.edge=="NE" and LAB.fireReorganizationStatus(cmd.turn).stage=="extinguish_pending")
+    end
+    local rolled=LAB.presentFireReorgExtinguish("Blue",extinguish);confirm("Blue",rolled)
+    assert(rolled.result.rolled and rolled.result.hexes[1].extinguished)
+    if failCheck then assert(rolled.result.morale_failed) end
+    if twoFires then
+        assert(not objects[marker2].present and objects[marker].present)
+        extinguish.marker_id=markerId;extinguish.die=4
+        local remains=LAB.presentFireReorgExtinguish("Blue",extinguish);confirm("Blue",remains)
+        assert(remains.result.still_burning and objects[marker].present)
+    end
+    assert(LAB.fireReorganizationStatus(cmd.turn).stage=="complete" and onLoad(onSave()).ok)
+    assert(LAB.presentFireReorgExtinguish("Blue",extinguish).duplicate)
+    extinguish.die=6;assert(not LAB.presentFireReorgExtinguish("Blue",extinguish).ok);extinguish.die=twoFires and 4 or 5
+    assert(p:undoLast().ok and LAB.fireReorganizationStatus(cmd.turn).stage=="extinguish_pending")
+end
+fireReorg(false,true)
+fireReorg(true,false)
+print("PASS full burning-hex reorg plan: all morale/PGD before dice, actual recovery facing, two markers, failed morale still rolls, save/undo and no reroll")
 end
