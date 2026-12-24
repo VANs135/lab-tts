@@ -489,11 +489,88 @@ local function terminalGroupedFire(panel,id)
         guid=pending[1],guids=pending,terminal_fire=true,multi_unit=true,multi_group=true,
         groups=copy(grouped.result.groups),participants=copy(participants),reason="all_grouped_attackers_eliminated_by_fire"}
 end
+-- 16.9: all independent defender hexes vacated by actual round-two
+-- simultaneous fire, without a melee result. In this slice each group
+-- contains one ordinary attacker and defender, with no other live enemy.
+-- Require actual removals, then lock and finish each group's advance in
+-- original group order. Don't use invented DS or alter surviving order.
+local function groupedFirePrefix(gid)return "group-fire-advance-"..#gid..":"..gid.."-" end
+local function groupedFireVacancy(panel,id)
+    if phaseRound(panel,id)~=2 then return nil end
+    local gp=panel.ruleReceipts[key(id,"group-plan")]
+    local ex=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
+    if not gp or gp.kind~="assault_group_plan" or not ex or ex.kind~="assault_multi_exchange" or not ex.postExpected then return nil end
+    local groups=gp.result.groups
+    if #groups<2 then return nil end
+    local side
+    for _,g in ipairs(groups) do
+        if #g.attacker~=1 or #g.defender~=1 or g.special_building then return nil end
+        local a,b=ex.postExpected[g.attacker[1]],ex.postExpected[g.defender[1]]
+        if not ordinary(a) or not b or b.strength~=0 then return nil end
+        if side and side~=a.side then return fail("group fire vacancy attacker sides changed") end
+        side=a.side
+    end
+    if panel.ruleReceipts[roundKey(id,"melee",2)] or panel.ruleReceipts[roundKey(id,"outcome",2)]
+        or panel.ruleReceipts[key(id,"group-results-attacker")] or panel.ruleReceipts[key(id,"group-results-defender")] then
+        return fail("group fire vacancy cannot have melee or outcome receipts")
+    end
+    local expected=copy(ex.postExpected)
+    local pending={}
+    for _,g in ipairs(groups) do
+        local guid=g.defender[1]
+        local st,now=ex.postExpected[guid],panel:unitState(guid)
+        local gone=panel.ruleReceipts["eliminate-"..guid]
+        if now and now.removed then
+            if not gone or gone.kind~="elimination" or panel.adapter.positions[guid]~=nil
+                or not equal(gone.expected[guid],st) or not equal(gone.postExpected[guid],now) then
+                return fail("group fire vacancy physical removal missing",guid)
+            end
+            expected[guid]=nil
+        elseif gone or not equal(now,st) or panel.adapter.positions[guid]~=st.hex then
+            return fail("group fire vacancy casualty changed",guid)
+        else pending[#pending+1]=guid end
+    end
+    for guid,u in pairs(expected) do
+        local arm=u.arm or u.kind
+        if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength~=0 then
+            return fail("group fire vacancy other enemy influence requires resolver",guid)
+        end
+    end
+    local current,sequence,progress
+    for _,g in ipairs(groups) do
+        local n,previous=0,nil
+        local prefix=groupedFirePrefix(g.id)
+        while panel.ruleReceipts[key(id,prefix..n)] do
+            local r=panel.ruleReceipts[key(id,prefix..n)]
+            if #pending>0 or current or (previous and previous.result.progress.complete)
+                or r.kind~="assault_fire_vacancy_advance" or not r.request or r.request.id~=id or r.request.group_id~=g.id
+                or r.request.sequence~=n or not r.result or not r.result.progress or not r.postExpected or not equal(r.expected,expected) then
+                return fail("group fire vacancy advance receipt chain invalid",g.id)
+            end
+            expected=copy(r.postExpected);previous=r;n=n+1
+            if n>20 then return fail("group fire vacancy sequence too long") end
+        end
+        if not current and (not previous or previous.result.progress.complete~=true) then
+            current=g.id;sequence=n;progress=previous and copy(previous.result.progress) or nil
+        end
+    end
+    local board=positionSnapshot(panel)
+    if not board or not equal(board,expected) then return fail("group fire vacancy board changed") end
+    if gp.result.physical_order_required then
+        local ok,why=verifyPhysicalGroups(panel,gp.result.stack_orders)
+        if not ok then return fail(why) end
+    end
+    table.sort(pending)
+    return {ok=true,assault_id=id,round=2,stage=#pending>0 and "fire_elimination_removal" or current and "post_advance" or "cleanup",
+        guid=pending[1],guids=pending,terminal_fire=true,fire_vacancy=true,multi_unit=true,multi_group=true,
+        groups=copy(groups),participants=copy(gp.result.participants),current_group=current,next_sequence=sequence,progress=progress,
+        reason="all_grouped_defenders_eliminated_by_fire"}
+end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
-    local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id)
+    local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(panel,id)
     if terminal then return terminal end
     local d,a,b,err=declaration(panel,id,api)
     if not d then return err end
@@ -1451,14 +1528,24 @@ end
 -- Unsupported opportunity/terrain/stack paths fail closed, never issue DS.
 local function presentFireVacancyAdvance(api,panel,player,spec,status)
     local d=panel.ruleReceipts[key(spec.id,"declare")]
+    local prefix="fire-advance-"
+    if status.multi_group then
+        local g
+        for _,candidate in ipairs(status.groups) do if candidate.id==spec.group_id then g=candidate end end
+        if not g then return fail("fire vacancy group ID required") end
+        local ex=panel.ruleReceipts[roundKey(spec.id,"fire-exchange",2)]
+        d={result={attacker=g.attacker[1],defender=g.defender[1],target_hex=ex.postExpected[g.defender[1]].hex}}
+        prefix=groupedFirePrefix(g.id)
+        if #spec.zones~=0 then return fail("group fire vacancy only supports no other enemy influence") end
+    elseif spec.group_id~=nil then return fail("unexpected fire vacancy group ID") end
     local a=panel:unitState(d.result.attacker)
     if not a or panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong fire vacancy player") end
     if type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<0 then return fail("fire advance sequence required") end
-    local id=key(spec.id,"fire-advance-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,to=spec.to,context_reviewed=true,evidence=spec.evidence,
+    local id=key(spec.id,prefix..spec.sequence)
+    local request={id=spec.id,sequence=spec.sequence,group_id=spec.group_id,to=spec.to,context_reviewed=true,evidence=spec.evidence,
         zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_facing=copy(spec.momentum_facing)}
     local prior=existing(panel,id,request,a.side,player);if prior then return prior end
-    if not status.ok or status.stage~="post_advance" or status.next_sequence~=spec.sequence then return fail("fire advance step not pending",status) end
+    if not status.ok or status.stage~="post_advance" or status.next_sequence~=spec.sequence or (status.multi_group and status.current_group~=spec.group_id) then return fail("fire advance step not pending",status) end
     if d.result.special_building or not ordinary(a) or not bound(panel,d.result.attacker,a) then return fail("fire vacancy special formation resolver required") end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("fire advance influence source invalid") end
@@ -1545,8 +1632,11 @@ function M.presentAdvance(api,panel,player,spec)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed post-assault advance context required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local terminal=terminalOrdinaryFire(panel,spec.id)
-    if terminal and terminal.fire_vacancy and round==1 then return presentFireVacancyAdvance(api,panel,player,spec,terminal) end
+    local terminal=round==1 and terminalOrdinaryFire(panel,spec.id) or round==2 and groupedFireVacancy(panel,spec.id)
+    if terminal then
+        if not terminal.ok then return terminal end
+        if terminal.fire_vacancy then return presentFireVacancyAdvance(api,panel,player,spec,terminal) end
+    end
     local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     if panel:resolvePlayerSide(player,{})~=a.side then return fail("wrong or unmapped advance player") end
     local id=roundKey(spec.id,"advance",round)
