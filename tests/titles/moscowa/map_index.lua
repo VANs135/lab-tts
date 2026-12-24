@@ -19,7 +19,8 @@ assert(not pcall(loader.new,cells,{edges[1],edges[1]}))
 
 -- Issue #166 F：水库／阻塞水线层的两态断言。全部是自造合成夹具（904/905 段），
 -- 不用任何真实图源数据。列名与取值沿用地图编辑器：water_class ""/river/lake、
--- water_kind 0/1/2/3/4；空/0 ＝**尚未标记**，不是“确认没有”。
+-- water_kind 0/1/2/3/4/5（5＝blocked_waterline 阻塞水线，2026-12-25 追加，独立于湖线）；
+-- 空/0 ＝**尚未标记**，不是“确认没有”。
 local function wsMap(edge_extra, review_extra)
     local c1,c2="904.001","905.001"
     local e={hex_a=c1,side_a="E",hex_b=c2,side_b="W",road="0",path="0",rail="0",bridge="0",
@@ -53,6 +54,23 @@ assert(wsMap({water_kind="2"},{evidence="water fixture"}).rawCrossing(wa,wb).blo
 local riv=wsMap({water_kind="1"},{evidence="water fixture"}).crossing(wa,wb)
 assert(riv.known==true and riv.blocked_waterline==false and riv.water_kind_name=="hexside_river",
     "wk=1 格边河流不得报成阻塞水线")
+
+-- 已标为阻塞水线 wk=5（2026-12-25 追加的水类码，**独立于湖线**）：不通行，
+-- 且**不写契约列 water_class**（写了 lake 会与“阻塞水线”撞成 edge_water_conflict）
+local bwl=wsMap({water_kind="5"},{evidence="water fixture"}).crossing(wa,wb)
+assert(bwl.known==true and bwl.blocked_waterline==true and bwl.water_kind==5
+    and bwl.water_kind_name=="blocked_waterline",
+    "wk=5 阻塞水线必须给出 blocked_waterline=true 与 blocked_waterline 名")
+assert(bwl.water_class=="" , "wk=5 只写判据列，water_class 必须留空")
+assert(wsMap({water_kind="5"},{evidence="water fixture"}).rawCrossing(wa,wb).blocked_waterline==true,
+    "rawCrossing 也应认出 wk=5 阻塞水线")
+-- wk=5 与 water_class=river 并存即自相矛盾：不挑一个当真，按冲突报未标
+assert(wsMap({water_class="river",water_kind="5"},{evidence="x"}).crossing(wa,wb).reason
+    =="edge_water_conflict", "阻塞水线与格边河并存必须报冲突")
+-- 新增一个码**不得**改变既有码的含义：wk=2 仍是湖岸、wk=4 仍是渡口
+assert(wsMap({water_kind="4"},{evidence="water fixture"}).crossing(wa,wb).blocked_waterline==false
+    and wsMap({water_kind="4"},{evidence="water fixture"}).crossing(wa,wb).water_kind_name=="ford",
+    "wk=4 渡口仍是不通行水线之外的既有码")
 
 -- 只标契约列 water_class：lake 不通行、river 通行
 assert(wsMap({water_class="lake"},{evidence="water fixture"}).crossing(wa,wb).blocked_waterline==true,

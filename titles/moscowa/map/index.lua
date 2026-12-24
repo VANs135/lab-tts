@@ -17,11 +17,13 @@ local numeric = {"road","path","rail","bridge","ferry","river","stream","slope",
 -- Issue #166 F：水库／阻塞水线层。两个列名与取值都沿用地图编辑器的词汇
 -- （05_地图编辑器 的补丁与 apply_patch.py）：water_class 是契约列 w 的导出名
 -- （""/river/lake），water_kind 是判据列 wk（0 未标 / 1 格边河流 / 2 湖岸 /
--- 3 干河床 / 4 渡口）。编辑器的取值里**没有**单独表示“水库/阻塞水线”的码：
--- 说明.md §3 把 w=2 记作“湖线或阻塞水线”，所以水库与阻塞水线在本库都落在
--- water_kind=2（lake_shore，湖岸）与 water_class=lake。没有自造新的码。
+-- 3 干河床 / 4 渡口 / 5 阻塞水线）。词表**只增不改**：2026-12-25 追加了
+-- wk=5（blocked_waterline，阻塞水线），既有 0..4 的含义一字未动。
+-- 阻塞水线**独立于湖线**：编辑器「水」页的「阻塞水线」画笔只写 wk=5、不写契约列 w，
+-- 所以它既不是 lake 也不是 river；水库/湖岸水线仍走 wk=2（lake_shore）与 water_class=lake。
 local waterFields = {"water_class","water_kind"}
-local WKIND_NAME = {[0]="",[1]="hexside_river",[2]="lake_shore",[3]="dry_streambed",[4]="ford"}
+local WKIND_NAME = {[0]="",[1]="hexside_river",[2]="lake_shore",[3]="dry_streambed",[4]="ford",
+                    [5]="blocked_waterline"}
 
 -- 对面格以图板格网为准。edges.csv 是从外部转换来的，若生成时用错行偏移方向，
 -- 整表的 hex_b/side_b 会差半格（例：001.000 的 SW 被写成边界，009 列的行间边
@@ -140,6 +142,9 @@ local function waterState(e)
     end
     if kindSet then
         if kind==2 then kindBlocked=true
+        -- 5 = blocked_waterline 阻塞水线（2026-12-25 追加的水类码，**独立于湖线**：
+        -- 它只在判据列 wk 上，water_class 一般留空，所以不会与 lake 撞成矛盾）
+        elseif kind==5 then kindBlocked=true
         elseif kind==1 or kind==3 or kind==4 then kindBlocked=false
         else return {marked=false, reason="edge_water_kind_invalid", value=kind} end
     end

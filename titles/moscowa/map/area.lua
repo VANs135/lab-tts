@@ -47,12 +47,12 @@ function M.terrain(hex) return terrain_idx[hex] end
 function M.edge(hex, side) return idx[hex .. "|" .. side] end
 
 -- 水线层（Issue #166 F，水库／阻塞水线）：列名与取值沿用地图编辑器
--- （补丁 / apply_patch.py）：water_class ""/river/lake，water_kind 0/1/2/3/4。
+-- （补丁 / apply_patch.py）：water_class ""/river/lake，water_kind 0/1/2/3/4/5。
 -- 空/0 ＝**尚未标记**，不是“确认没有”；标过的边才给出 blocked_waterline。
--- 编辑器的词汇里没有单独的“水库/阻塞水线”码，说明.md §3 的 w=2 =“湖线或阻塞
--- 水线”，故二者都落在 water_kind=2（lake_shore）。
+-- 词表**只增不改**：2026-12-25 追加 5＝blocked_waterline 阻塞水线，它**独立于湖线**
+-- （只写 wk=5、不写 water_class）；水库/湖岸水线仍走 wk=2（lake_shore）。
 local WKIND_NAME = { [0] = "", [1] = "hexside_river", [2] = "lake_shore",
-                     [3] = "dry_streambed", [4] = "ford" }
+                     [3] = "dry_streambed", [4] = "ford", [5] = "blocked_waterline" }
 
 local function waterOf(e)
     local class = e.water_class
@@ -63,11 +63,11 @@ local function waterOf(e)
     if cs and class ~= "lake" and class ~= "river" then
         return { marked = false, reason = "edge_water_class_invalid", value = class }
     end
-    if ks and (kind < 1 or kind > 4) then
+    if ks and (kind < 1 or kind > 5) then
         return { marked = false, reason = "edge_water_kind_invalid", value = kind }
     end
     local classBlocked = cs and (class == "lake") or false
-    local kindBlocked = ks and (kind == 2) or false
+    local kindBlocked = ks and (kind == 2 or kind == 5) or false
     if cs and ks and classBlocked ~= kindBlocked then
         return { marked = false, reason = "edge_water_conflict" }
     end

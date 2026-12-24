@@ -64,6 +64,16 @@ C. ``--patch FILE`` -- land a map-editor export (``05_地图编辑器/
    there means the editor's edge table and this one are not the same edge, so
    the script refuses to write instead of guessing.  Layers this repository has
    no column for are reported, never silently dropped.
+
+   The patch's ``hexes`` half is landed too (2026-12-25): ``hexes.csv`` has a
+   ``terrain`` column, so a 格 entry moves that column -- this is how the
+   maintainer marks a **水库格** (``terrain="Reservoir/Mill"``, the legend's
+   "水库/水坝/磨坊" class, an existing code that the editor merely exposes as a
+   brush).  ``meta.hex_changes`` must equal the number of 格 entries; the
+   editor's companion fields (``terrains_present``/``movement_terrain``/
+   ``terrain_cover``/``terrain_status``/``terrain_basis``) are checked against
+   ``terrain`` and reported, not written, because ``hexes.csv`` has no column
+   for them; the same goes for the 聚落/全桥/断头/格内水域 fields.
 """
 import argparse
 import hashlib
@@ -379,11 +389,20 @@ PATCH_ENTRY_FIELDS = frozenset((
 ))
 # apply_patch.py's WATER2W: the editor stores the contract layer as 0/1/2 and
 # exports it as a name.  The aliases are accepted on import; the canonical
-# export names are only "" / river / lake, so 水库/湖岸/阻塞水线 都 collapse into
-# "lake" (w=2, 说明.md §3 "0/1=河/2=湖线或阻塞水线").  No separate code exists.
+# export names are only "" / river / lake, so 水库/湖岸 collapse into "lake"
+# (w=2, 说明.md §3 "0/1=河/2=湖线或阻塞水线").  阻塞水线 has its own criterion
+# code in water_kind (5 = blocked_waterline) and deliberately leaves water_class
+# empty: it is *not* a lake line, so writing "lake" for it would make the two
+# columns contradict each other (index.lua reports edge_water_conflict).
 PATCH_WATER_CLASS = {"": "", "none": "", "river": "river", "stream": "river",
                      "creek": "river", "lake": "lake", "sea": "lake",
                      "canal": "lake", "block": "lake"}
+# water_kind（编辑器判据列 wk）的取值，**只增不改**：
+#   0 未标 / 1 hexside_river / 2 lake_shore / 3 dry_streambed / 4 ford /
+#   5 blocked_waterline 阻塞水线（2026-12-25 追加；独立于湖线——它不写 water_class，
+#   water_class 仍只有 ""/river/lake 三个取值，所以阻塞水线不会与 lake 撞成矛盾）。
+PATCH_WATER_KIND = {0: "", 1: "hexside_river", 2: "lake_shore", 3: "dry_streambed", 4: "ford",
+                    5: "blocked_waterline"}
 PATCH_ROAD_CLASS = {"": 0, "primary": 1, "secondary": 2}
 # Editor layers this repository's edges.csv has no column for.  A patch entry
 # may leave them at their empty value (it then says nothing about them); an
@@ -393,6 +412,27 @@ PATCH_UNREPRESENTED = (("notank", False), ("trail", False), ("bridge_kind", ""))
 # a difference there means the editor's edge and this row are not the same edge.
 PATCH_MOVABLE_COLUMNS = ("slope", "slope_up_hex", "front_hex", "water_class", "water_kind")
 UNMARKED = ("", "0")
+
+# ---- 格（hex）侧的补丁落地（2026-12-25 加：水库格 Reservoir/Mill）----------------
+# Every field hexPatch() can emit for one 格 row.
+PATCH_HEX_ENTRY_FIELDS = frozenset((
+    "terrain", "movement_terrain", "terrains_present", "terrain_cover",
+    "terrain_status", "terrain_basis",
+    "city_level", "city_name", "city_hex", "city_level_status", "city_level_basis",
+    "full_bridge", "full_bridge_kind", "road_end", "water_body",
+))
+# hexes.csv 里有列、补丁可以移动的格字段：只有主地形 `terrain`。
+# 「水库格」＝地形码 `Reservoir/Mill`（水库/水坝/磨坊，图例第 7 项，专规 4.41 不可进入），
+# 走的就是这一列；它不是新造码，编辑器只是把这个已有码做成了画笔。
+PATCH_HEX_MOVABLE_COLUMNS = ("terrain",)
+# 补丁带到、但 hexes.csv 里没有列的格字段：编辑器按 terrain 派生的伴随字段
+# （movement_terrain / terrains_present / terrain_cover / terrain_status / terrain_basis）
+# 与本表不承载的层（聚落 city_*、全桥 full_bridge*、断头 road_end、格内水域 water_body）。
+# 落地时只校验它们与 terrain 自洽，不写表，并在报告里逐条说明“未落地”。
+PATCH_HEX_NO_COLUMN = ("movement_terrain", "terrains_present", "terrain_cover", "terrain_status",
+                       "terrain_basis", "city_level", "city_name", "city_hex",
+                       "city_level_status", "city_level_basis", "full_bridge",
+                       "full_bridge_kind", "road_end", "water_body")
 
 
 def patch_hex(text):
@@ -473,9 +513,14 @@ def patch_entry_columns(entry, row):
             want["water_class"] = PATCH_WATER_CLASS[klass]
     if asked("water_kind"):
         kind = int(entry["water_kind"])
-        if kind < 0 or kind > 4:
-            unmet.append("water_kind=%r is not 0..4" % entry["water_kind"])
+        if kind not in PATCH_WATER_KIND:
+            unmet.append("water_kind=%r is not in %s"
+                         % (entry["water_kind"], sorted(PATCH_WATER_KIND)))
         want["water_kind"] = str(kind)
+        if asked("water_kind_name") and kind in PATCH_WATER_KIND \
+                and entry["water_kind_name"] != PATCH_WATER_KIND[kind]:
+            unmet.append("water_kind_name=%r is not the name of water_kind=%r (%r)"
+                         % (entry["water_kind_name"], kind, PATCH_WATER_KIND[kind]))
     for name, untouched in PATCH_UNREPRESENTED:
         if asked(name) and entry[name] != untouched:
             unmet.append("%s=%r: edges.csv has no column for the editor's %s layer"
@@ -483,8 +528,8 @@ def patch_entry_columns(entry, row):
     return want, unmet
 
 
-def apply_editor_patch(edges, patch_path):
-    """Land one editor patch on ``edges`` in place; return a report.
+def apply_editor_patch(edges, hexes, patch_path):
+    """Land one editor patch on ``edges``/``hexes`` in place; return a report.
 
     Refuses (SystemExit) anything it cannot land faithfully, so a half-applied
     patch is never written.
@@ -498,9 +543,9 @@ def apply_editor_patch(edges, patch_path):
     if meta.get("edge_changes") != len(entries):
         problems.append("meta.edge_changes=%r but the file holds %d edge entries"
                         % (meta.get("edge_changes"), len(entries)))
-    if hex_edits:
-        problems.append("the patch also edits %d hex rows; this script lands edge layers only"
-                        % len(hex_edits))
+    if meta.get("hex_changes") != len(hex_edits):
+        problems.append("meta.hex_changes=%r but the file holds %d hex entries"
+                        % (meta.get("hex_changes"), len(hex_edits)))
     if meta.get("ferries_included"):
         problems.append("the patch carries ferry edits; ferries live in map/ferries.csv")
     if data.get("ferries"):
@@ -512,8 +557,11 @@ def apply_editor_patch(edges, patch_path):
             mirror[(row["hex_b"], row["side_b"])] = row
     report = {"name": path.name, "sha256": digest, "built_at": meta.get("built_at"),
               "declared_edge_changes": meta.get("edge_changes"),
-              "counts": meta.get("counts"), "entries": len(entries),
-              "rows": [], "changed_rows": 0, "changed_columns": {}, "grid_mismatch": []}
+              "declared_hex_changes": meta.get("hex_changes"),
+              "counts": meta.get("counts"), "entries": len(entries), "hex_entries": len(hex_edits),
+              "rows": [], "changed_rows": 0, "changed_columns": {}, "grid_mismatch": [],
+              "hex_rows": [], "hex_changed_rows": 0, "hex_changed_columns": {},
+              "hex_not_landed": []}
     for key in sorted(entries, key=patch_sort_key):
         head, _, side = key.partition("|")
         entry = entries[key]
@@ -563,6 +611,50 @@ def apply_editor_patch(edges, patch_path):
         report["rows"].append(entry_report)
         if mismatch:
             report["grid_mismatch"].append(entry_report)
+
+    # ---- 格（hex）侧：只有主地形 terrain 有列可落（水库格 Reservoir/Mill 走这一列）----
+    hex_by_id = {row["hex"]: row for row in hexes}
+    for key in sorted(hex_edits):
+        entry = hex_edits[key]
+        unknown = sorted(set(entry) - PATCH_HEX_ENTRY_FIELDS)
+        if unknown:
+            problems.append("hex entry %s carries fields the editor cannot emit: %s" % (key, unknown))
+            continue
+        hexid = patch_hex(key)
+        row = hex_by_id.get(hexid)
+        if row is None:
+            problems.append("hex entry %s matches no row of the table" % key)
+            continue
+        if "terrain" not in entry:
+            problems.append("hex entry %s carries no terrain value (nothing to land)" % key)
+            continue
+        after = entry["terrain"]
+        if not isinstance(after, str) or not after:
+            problems.append("hex entry %s asks for terrain=%r" % (key, after))
+            continue
+        # 编辑器自己的自洽口径：terrains_present 必须含 terrain；movement_terrain 与 terrain 同值。
+        present = entry.get("terrains_present")
+        if present is not None and (not isinstance(present, list) or after not in present):
+            problems.append("hex entry %s: terrain=%r is not in terrains_present=%r; the editor's "
+                            "own hexPatch() never emits that" % (key, after, present))
+            continue
+        moved = entry.get("movement_terrain")
+        if moved is not None and moved != after:
+            problems.append("hex entry %s: movement_terrain=%r != terrain=%r; the editor's own "
+                            "hexPatch() never emits that" % (key, moved, after))
+            continue
+        before = row.get("terrain", "")
+        changed = []
+        if before != after:
+            row["terrain"] = after
+            changed.append("terrain %s->%s" % (before or "''", after or "''"))
+            report["hex_changed_columns"]["terrain"] = \
+                report["hex_changed_columns"].get("terrain", 0) + 1
+            report["hex_changed_rows"] += 1
+        not_landed = sorted(k for k in entry if k in PATCH_HEX_NO_COLUMN)
+        report["hex_not_landed"].extend("%s asks %s" % (key, k) for k in not_landed)
+        report["hex_rows"].append({"key": key, "hex": hexid, "before": before, "target": after,
+                                   "changed": changed, "not_landed": not_landed})
     if problems:
         for line in problems:
             print("!! patch %s: %s" % (path.name, line))
@@ -584,6 +676,7 @@ def layer_counts(edges):
         "front_hex_set": sum(1 for r in edges if r.get("front_hex")),
         "water_class_set": sum(1 for r in edges if marked(r, "water_class")),
         "water_kind_set": sum(1 for r in edges if marked(r, "water_kind")),
+        "water_kind_blocked": sum(1 for r in edges if r.get("water_kind") == "5"),
     }
 
 
@@ -830,20 +923,34 @@ def water_registration(edges):
     add("")
     add("两个新列沿用地图编辑器的列名与取值口径（`05_地图编辑器` 的补丁与")
     add("`apply_patch.py`）：`water_class`（编辑器契约列 `w`，导出名 `\"\"`/`river`/`lake`）与")
-    add("`water_kind`（编辑器判据列 `wk`，0/1/2/3/4）。两者的“尚未标记”就是编辑器自己的")
+    add("`water_kind`（编辑器判据列 `wk`，0/1/2/3/4/5）。两者的“尚未标记”就是编辑器自己的")
     add("零值：`water_class` 空、`water_kind` `0`（`WATER_CLASS[0]=\"\"`、`WKIND_NAME[0]=\"\"`）；")
     add("**0 不是“确认没有”**，本作没有任何批量置零或批量标“已核”。")
     add("")
-    add("编辑器的取值里没有单独表示“水库/阻塞水线”的码：`说明.md` §3 的 `w` 是")
-    add("`0/1=河/2=湖线或阻塞水线`，所以水库与阻塞水线在本库都落在 `water_kind=2`")
-    add("（`lake_shore`，湖岸）与 `water_class=lake`。")
+    add("编辑器的水类词表**只增不改**（2026-12-25 追加第 5 个码，既有 0..4 的含义一律不动）：")
+    add("")
+    add("| `water_kind` | 名字 | 含义 |")
+    add("|---:|---|---|")
+    add("| 0 | （空） | **未标**，不是“确认没有” |")
+    add("| 1 | `hexside_river` | 格边河流（图例 18） |")
+    add("| 2 | `lake_shore` | 湖岸／水库水线（`water_class=lake`） |")
+    add("| 3 | `dry_streambed` | 干河床（图例 17，伴随 `stream=1`） |")
+    add("| 4 | `ford` | 渡口（连线另见 `ferries.csv`） |")
+    add("| 5 | `blocked_waterline` | **阻塞水线**（2026-12-25 新增；**独立于湖线**：只写这一列，"
+        "`water_class` 留空，不写 `lake`） |")
+    add("")
+    add("所以“阻塞水线”不必挤进 `water_kind=2`（湖岸／水库）：编辑器「水」页有一支专门的")
+    add("「阻塞水线」画笔（`wk=5`），落库就是 `water_kind=5`；`index.lua` 对已标的 `wk=5` 给")
+    add("`blocked_waterline=true`。与之相对，格地形码 `Reservoir/Mill`（水库／水坝／磨坊）是")
+    add("**格**地形（`hexes.csv` 的 `terrain` 列），与本层是两件事。")
     add("")
     add("| 层 | 已标 | 未标 |")
     add("|---|---:|---:|")
-    add("| `water_class`（水库／湖岸／阻塞水线／河） | %d | %d |"
+    add("| `water_class`（湖岸／河） | %d | %d |"
         % (counts["water_class_set"], len(edges) - counts["water_class_set"]))
-    add("| `water_kind`（格边河流/湖岸/干河床/渡口） | %d | %d |"
+    add("| `water_kind`（格边河流/湖岸/干河床/渡口/**阻塞水线**） | %d | %d |"
         % (counts["water_kind_set"], len(edges) - counts["water_kind_set"]))
+    add("| 其中 `water_kind=5` 阻塞水线 | %d | — |" % counts["water_kind_blocked"])
     add("")
     marked_any = sum(1 for r in edges
                      if r.get("water_class", "") not in UNMARKED
@@ -851,7 +958,7 @@ def water_registration(edges):
     add("全表 %d 行里已有水线标注的 %d 行、尚未标记的 %d 行。下表把**已经存在的图源依据**分组"
         "列出，供维护者照单勾选；`river` / `stream` 是重建前就有的判据，两个新列与它们"
         "**互不推导**（没有按邻居推断、没有按对称猜），所以下面每行的 `water_class`/"
-        "`water_kind` 都留空等人工判定。"
+        "`water_kind` 都留空等人工判定（要填就填上表里的名字／数码；阻塞水线只填 `water_kind`）。"
         % (len(edges), marked_any, len(edges) - marked_any))
     add("")
     groups = (
@@ -903,7 +1010,25 @@ def patch_registration(report):
     add("- 可动列只有 `%s`。其余层（`road`/`rail`/`bridge`/`stream` 等）的补丁取值已与本表"
         "逐条核对一致，故不列；“不可动”的列只要与补丁不同，脚本一律拒绝写入。"
         % "、".join("`%s`" % c for c in PATCH_MOVABLE_COLUMNS))
+    if report.get("hex_entries"):
+        add("- 格（hex）侧:补丁带 %d 条格条目（`meta.hex_changes=%s`），本次改动 %d 行；可动列只有 `%s`"
+            "（水库格 `Reservoir/Mill` 走这一列）。"
+            % (report["hex_entries"], report.get("declared_hex_changes"),
+               report["hex_changed_rows"],
+               "、".join("`%s`" % c for c in PATCH_HEX_MOVABLE_COLUMNS)))
+        add("- 格条目里本表没有列的字段（编辑器按 `terrain` 派生的伴随字段与聚落／全桥／格内水域等层）"
+            "**不写表**，只在补丁里随行携带；落地时会核对 `terrain ∈ terrains_present`、"
+            "`movement_terrain == terrain`，对不上一律拒绝写入。")
     add("")
+    if report.get("hex_rows"):
+        add("| 格补丁键 | 落到本表 | terrain（本表） | terrain（补丁） | 本次改动 | 未落地的字段 |")
+        add("|---|---|---|---|---|---|")
+        for entry in report["hex_rows"]:
+            add("| %s | %s | %s | %s | %s | %s |"
+                % (entry["key"], entry["hex"], entry["before"] or "（空）", entry["target"],
+                   "；".join(entry["changed"]) or "无",
+                   "、".join("`%s`" % k for k in entry["not_landed"]) or "—"))
+        add("")
     add("| 补丁键 | 落到本表 | 解析 | border | 编辑器侧是否成对 | 补丁要求 | 本次改动 |")
     add("|---|---|---|---:|---|---|---|")
     for entry in report["rows"]:
@@ -1251,7 +1376,7 @@ def main():
         print("   layers before: %s"
               % ", ".join("%s=%d" % kv for kv in sorted(layers_before.items())))
         for patch_path in args.patch:
-            report = apply_editor_patch(rebuilt, patch_path)
+            report = apply_editor_patch(rebuilt, hexes, patch_path)
             patch_reports.append(report)
             print("\n   -- %s --" % report["name"])
             print("      sha256=%s" % report["sha256"])
@@ -1262,6 +1387,20 @@ def main():
                   % (report["changed_rows"],
                      ", ".join("%s=%d" % kv for kv in sorted(report["changed_columns"].items()))
                      or "none (already landed: idempotent re-run)"))
+            if report["hex_entries"]:
+                print("      hex entries=%d declared hex_changes=%s rows changed=%d; columns changed: %s"
+                      % (report["hex_entries"], report["declared_hex_changes"],
+                         report["hex_changed_rows"],
+                         ", ".join("%s=%d" % kv for kv in sorted(report["hex_changed_columns"].items()))
+                         or "none (already landed: idempotent re-run)"))
+                for entry in report["hex_rows"]:
+                    print("      %-9s -> %s  %s%s"
+                          % (entry["key"], entry["hex"], entry["target"],
+                             ("; " + "; ".join(entry["changed"])) if entry["changed"]
+                             else " (already landed, no change)"))
+                if report["hex_not_landed"]:
+                    print("      hex fields with no column in hexes.csv (carried, not landed): %s"
+                          % ", ".join(sorted(set(report["hex_not_landed"]))))
             for entry in report["rows"]:
                 print("      %-11s -> %s|%-2s (%s) border=%s editor_paired=%s  %s"
                       % (entry["key"], entry["hex_a"], entry["side_a"], entry["how"],
