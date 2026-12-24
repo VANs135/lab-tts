@@ -493,6 +493,12 @@ function M:syncPosition(guid, hex, restoringEliminated, span)
             unit.deployed_hexes = 1
         end
     end
+    -- 移动后算子只压住新的两格，延展标记还摆在外面：位置变了就按新的端格重挂一次，
+    -- 沿轴接不上的那部分不再算进这个单位。
+    if self.spans[guid] ~= nil and self.extensions and type(self.extensions[guid]) == "table"
+        and type(self.extensions[guid].hexes) == "table" then
+        self:extendCells(guid, self.extensions[guid].hexes)
+    end
     local list = self.stacks[hex]
     if not list then
         list = {}
@@ -502,6 +508,73 @@ function M:syncPosition(guid, hex, restoringEliminated, span)
         list[#list + 1] = guid
     end
     return { ok = true, guid = guid, from = old, hex = hex }
+end
+
+-- 12.3 / 12.6.1 / 12.6.2：多格横队再往外延长靠延展标记表达——玩家把标记摆进
+-- 下一个格。只认沿横队轴向的那一格（两端都行），延长后不得超过兵种格数上限：
+-- 步兵至多 2 格，骑兵为 ⌈兵力/4⌉ 格。接不上的标记原样退回，不猜归属。
+function M:extendCells(guid, hexes)
+    local span = self.spans and self.spans[guid] or nil
+    local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+    if type(span) ~= "table" or type(span.a) ~= "string" or type(span.b) ~= "string" then
+        return fail("extension_requires_multi_cell_unit")
+    end
+    if type(unit) ~= "table" then
+        return fail("unit_missing")
+    end
+    -- 姿态可能还没解析出来（扫盘阶段），这时按横队接；明确不是横队才拒。
+    if unit.formation ~= nil and unit.formation ~= "line" then
+        return fail("extension_requires_line")
+    end
+    local coords, g = self.coords, self.grid
+    local axis = span.side
+    if not coords or not axis or not coords.OPPOSITE[axis] then
+        return fail("extension_axis_missing")
+    end
+    local arm = unit.arm or unit.kind
+    local maxCells
+    if arm == "infantry" then
+        maxCells = 2
+    elseif arm == "cavalry" then
+        local points = tonumber(unit.points)
+        if not points or points <= 0 then return fail("cavalry_points_missing") end
+        maxCells = math.ceil(points / 4)
+    else
+        return fail("extension_only_for_infantry_or_cavalry_line")
+    end
+    -- 起点带上已经挂上的延展，重复调用不会把上一次延长的那一格弄丢。
+    local cells = {}
+    local seed = span.cells or { span.a, span.b }
+    for i, hex in ipairs(seed) do cells[i] = hex end
+    local pending = {}
+    for _, hex in ipairs(hexes or {}) do
+        if not coords.parseHex(hex) then return fail("extension_hex_invalid") end
+        pending[#pending + 1] = hex
+    end
+    local changed = true
+    while changed do
+        changed = false
+        for i = #pending, 1, -1 do
+            local hex = pending[i]
+            if coords.neighbor(cells[#cells], axis, g) == hex then
+                cells[#cells + 1] = hex
+                table.remove(pending, i)
+                changed = true
+            elseif coords.neighbor(cells[1], coords.OPPOSITE[axis], g) == hex then
+                table.insert(cells, 1, hex)
+                table.remove(pending, i)
+                changed = true
+            end
+        end
+    end
+    if #cells > maxCells then
+        return fail("extension_exceeds_cell_limit", { cells = cells, max_cells = maxCells })
+    end
+    span.cells = cells
+    unit.cells = deepcopy(cells)
+    unit.deployed_hexes = #cells
+    return { ok = true, guid = guid, cells = cells, unassigned = pending,
+        max_cells = maxCells, rule = "12.3 / 12.6.1 / 12.6.2" }
 end
 
 -- 跨格阵型读回：该算子压在一条格边上时返回 { a, b, side, cells }，单格单位返回 nil。
@@ -518,7 +591,15 @@ end
 -- 规则判定在 core formation.lineSides，这里只做盘面到规则的转接。
 function M:lineSides(guid)
     local span = self.spans and self.spans[guid] or nil
-    local cells = type(span) == "table" and 2 or 1
+    local labels = nil
+    local cells = 1
+    if type(span) == "table" then
+        local CELL_LABELS = { "a", "b", "c", "d", "e", "f" }
+        local list = span.cells or { span.a, span.b }
+        cells = #list
+        labels = {}
+        for i = 1, cells do labels[i] = CELL_LABELS[i] end
+    end
     local unit = self.ruleUnits and self.ruleUnits[guid] or nil
     if type(unit) ~= "table" then
         return nil, "unit_missing"
@@ -538,6 +619,7 @@ function M:lineSides(guid)
     end
     local res = rules.lineSides({
         cells = cells,
+        labels = labels,
         axis = type(span) == "table" and span.side or nil,
         facing = facing,
         terrain = terrain,
@@ -566,17 +648,21 @@ function M:defenseSides(guid)
     end
     local span = self.spans and self.spans[guid] or nil
     local out = {
-        cells = base.cells, front = {}, rear = base.rear, flank = {},
+        cells = base.cells, labels = base.labels, front = {}, rear = base.rear, flank = {},
         refused_flank = {}, facing_edges = base.facing_edges,
         no_flank = base.no_flank, rule = base.rule,
     }
     for _, f in ipairs(base.front) do
         out.front[#out.front + 1] = { cell = f.cell, side = f.side }
     end
+    local spanCells = type(span) == "table" and (span.cells or { span.a, span.b }) or nil
+    local labelIndex = {}
+    for i = 1, #(base.labels or {}) do labelIndex[base.labels[i]] = i end
     for _, f in ipairs(base.flank) do
         local hex
-        if type(span) == "table" then
-            hex = f.cell == "b" and span.b or span.a
+        if type(spanCells) == "table" then
+            local idx = labelIndex[f.cell]
+            hex = idx and spanCells[idx] or nil
         else
             hex = (self.positions and self.positions[guid])
                 or (self.ruleUnits[guid] and self.ruleUnits[guid].hex)

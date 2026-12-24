@@ -184,6 +184,14 @@ local vil = f.lineSides({ cells = 2, axis = "E", facing = "NE", terrain = "Villa
 eq(vil.status, "ok"); eq(#vil.flank, 0); eq(#vil.front, 6); eq(vil.no_flank, true)
 local vil1 = f.lineSides({ cells = 1, facing = { edges = { "NE", "NW" } }, terrain = { name = "Village" } })
 eq(#vil1.flank, 0); eq(#vil1.front, 4)
+-- 12.6.2 / 12.6.3 多格横队：每格 2 前 2 后，侧翼只剩两端两条（三格即 6 前 / 6 后 / 2 侧）
+local three = f.lineSides({ cells = 3, axis = "E", facing = "NE" })
+eq(three.status, "ok"); eq(#three.front, 6); eq(#three.rear, 6); eq(#three.flank, 2)
+eq(three.labels[3], "c"); eq(three.flank[1].cell, "a"); eq(three.flank[2].cell, "c")
+eq(three.flank[1].side, "W"); eq(three.flank[2].side, "E")
+eq(f.lineSides({ cells = 7, axis = "E", facing = "NE" }).reason, "line_sides_too_many_cells")
+eq(f.lineSides({ cells = 3, axis = "E", facing = "NE", labels = { "a", "b" } }).reason,
+   "line_sides_labels_mismatch")
 -- 12.6.6 防御侧翼：侧翼格是相邻友军横队的前方格时按前方格边处理
 eq(f.refusedFlank({ side = "W", friend_front = { { side = "E" } } }).refused, true)
 eq(f.refusedFlank({ side = "W", friend_front = { { side = "NE" }, { side = "NW" } } }).refused, false)

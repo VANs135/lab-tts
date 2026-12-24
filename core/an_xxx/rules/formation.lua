@@ -164,17 +164,26 @@ local function facingEdges(facing, axis)
     return nil, "line_facing_parallel_to_axis"
 end
 
+local CELL_LABELS = { "a", "b", "c", "d", "e", "f" }
+
 function M.lineSides(spec)
     if type(spec) ~= "table" then return missing("spec_missing") end
-    local cells = spec.cells or 2
-    if cells ~= 1 and cells ~= 2 then
-        return invalid("line_sides_requires_one_or_two_cells", { cells = cells })
+    local labels = spec.labels
+    local cells = spec.cells or (type(labels) == "table" and #labels) or 2
+    if type(cells) ~= "number" or cells < 1 or cells ~= math.floor(cells) then
+        return invalid("line_sides_cells_invalid", { cells = cells })
     end
+    if cells > 6 then return invalid("line_sides_too_many_cells", { cells = cells }) end
+    if type(labels) ~= "table" then
+        labels = {}
+        for i = 1, cells do labels[i] = CELL_LABELS[i] end
+    end
+    if #labels ~= cells then return invalid("line_sides_labels_mismatch", { cells = cells }) end
     local axis = spec.axis
-    if cells == 2 and (type(axis) ~= "string" or not OPPOSITE[axis]) then
+    if cells >= 2 and (type(axis) ~= "string" or not OPPOSITE[axis]) then
         return missing("line_axis_missing")
     end
-    local edges, why = facingEdges(spec.facing, cells == 2 and axis or nil)
+    local edges, why = facingEdges(spec.facing, cells >= 2 and axis or nil)
     if not edges then
         if why == "line_facing_parallel_to_axis" then
             return invalid(why, { axis = axis })
@@ -187,21 +196,23 @@ function M.lineSides(spec)
     local r1, r2 = OPPOSITE[e1], OPPOSITE[e2]
     local side = function(cell, s) return { cell = cell, side = s } end
     local front, rear, flank = {}, {}, {}
-    for _, cell in ipairs(cells == 2 and { "a", "b" } or { "a" }) do
+    for i = 1, cells do
+        local cell = labels[i]
         front[#front + 1] = side(cell, e1)
         front[#front + 1] = side(cell, e2)
         rear[#rear + 1] = side(cell, r1)
         rear[#rear + 1] = side(cell, r2)
     end
-    if cells == 2 then
-        flank[1] = side("a", OPPOSITE[axis])
-        flank[2] = side("b", axis)
-    else
+    if cells == 1 then
         for _, s in ipairs(HEX_SIDES) do
             if s ~= e1 and s ~= e2 and s ~= r1 and s ~= r2 then
-                flank[#flank + 1] = side("a", s)
+                flank[#flank + 1] = side(labels[1], s)
             end
         end
+    else
+        -- 多格横队沿轴向只剩两个端边：首格朝轴反方向、末格朝轴方向。
+        flank[1] = side(labels[1], OPPOSITE[axis])
+        flank[2] = side(labels[cells], axis)
     end
     local no_flank = NO_FLANK_TERRAINS[terrainName(spec.terrain) or ""] == true
     if no_flank then
@@ -209,7 +220,7 @@ function M.lineSides(spec)
         flank = {}
     end
     return result("ok", nil, {
-        cells = cells, front = front, rear = rear, flank = flank,
+        cells = cells, labels = labels, front = front, rear = rear, flank = flank,
         facing_edges = { e1, e2 }, no_flank = no_flank,
         rule = no_flank and "12.6.3,12.6.6.1" or "12.6.3",
     })
@@ -225,6 +236,7 @@ function M.lineDefenseSides(spec)
     local copy = {}
     for k, v in pairs(spec) do copy[k] = v end
     copy.cells = 2
+    copy.labels = { "a", "b" }
     return M.lineSides(copy)
 end
 

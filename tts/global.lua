@@ -399,7 +399,9 @@ return function(dice, night, policy, tts, bundle)
         if type(adapter) == "table" and type(adapter.spanPending) == "table" then
             local pending = adapter.spanPending[request.guid]
             if type(pending) == "table" and type(pending.span) == "table" then
-                cellsAfter = { pending.span.a, pending.span.b }
+                local list = pending.span.cells or { pending.span.a, pending.span.b }
+                cellsAfter = {}
+                for i, hex in ipairs(list) do cellsAfter[i] = hex end
             end
         end
         -- 12.6.7：多格横队冲进的资格从盘面算——动之前两格里只有一格贴着敌方战斗单位，
@@ -832,6 +834,8 @@ return function(dice, night, policy, tts, bundle)
         local listed = runtime.listObjects()
         local positions, outside = {}, {}
         local spans = {}
+        -- 延展标记：多格横队再往外延长的那一格（12.3/12.6.1/12.6.2）。
+        local looseExtensions = {}
         local markerAssets = {}
         local scanned, unbound = 0, 0
         -- 有 rosterState 时只认它登记过的 guid（棋子）；否则按"全部有坐标对象"处理，
@@ -871,9 +875,23 @@ return function(dice, night, policy, tts, bundle)
                         markerAssets.disorder = guid
                     end
                 end
+                local okName, nm = pcall(function() return obj.getName() end)
+                local objName = okName and type(nm) == "string" and nm or nil
                 if byGuid and not byGuid[guid] then
-                    -- 地图 tile、桌面、骰子、盒子里没绑定的物件：不算棋子，只计数
-                    unbound = unbound + 1
+                    -- 延展标记也是未绑定物件，但它不是棋子：按名字认出来，落格后挂到横队上。
+                    if objName and objName:find("延展", 1, true) then
+                        local point = type(runtime.position) == "function" and runtime.position(guid) or nil
+                        local world = point and point3(point) or nil
+                        local located = world and ad:_hexFromWorld(world) or nil
+                        if located and located.ok then
+                            looseExtensions[#looseExtensions + 1] = { guid = guid, hex = located.hex }
+                        else
+                            unbound = unbound + 1
+                        end
+                    else
+                        -- 地图 tile、桌面、骰子、盒子里没绑定的物件：不算棋子，只计数
+                        unbound = unbound + 1
+                    end
                 else
                     local point = type(runtime.position) == "function" and runtime.position(guid) or nil
                     local world = point and point3(point) or nil
@@ -914,8 +932,54 @@ return function(dice, night, policy, tts, bundle)
             ad.spans[guid] = span
             spanCount = spanCount + 1
         end
+        -- 延展标记归到沿横队轴向紧挨着的那个单位（两端都认）；接不上的只计数，
+        -- 不猜归属、也不改任何单位。格数上限留给装配期的阵型校验兜住。
+        local extensionCount, extensionUnassigned = 0, 0
+        if #looseExtensions > 0 then
+            if opts.merge ~= true then ad.extensions = {} end
+            ad.extensions = ad.extensions or {}
+            for _, ext in ipairs(looseExtensions) do
+                local owner = nil
+                for guid, span in pairs(ad.spans) do
+                    local axis = span.side
+                    local cells = span.cells or {}
+                    if axis and ad.coords and ad.coords.OPPOSITE[axis] and #cells >= 2 then
+                        if ad.coords.neighbor(cells[#cells], axis, ad.grid) == ext.hex
+                            or ad.coords.neighbor(cells[1], ad.coords.OPPOSITE[axis], ad.grid) == ext.hex then
+                            owner = guid
+                            break
+                        end
+                    end
+                end
+                if owner then
+                    local span = ad.spans[owner]
+                    local cells = span.cells or { span.a, span.b }
+                    if ad.coords.neighbor(cells[#cells], span.side, ad.grid) == ext.hex then
+                        cells[#cells + 1] = ext.hex
+                    else
+                        table.insert(cells, 1, ext.hex)
+                    end
+                    span.cells = cells
+                    local unit = ad.ruleUnits and ad.ruleUnits[owner] or nil
+                    if type(unit) == "table" then
+                        local copy = {}
+                        for i, hex in ipairs(cells) do copy[i] = hex end
+                        unit.cells = copy
+                        unit.deployed_hexes = #cells
+                    end
+                    ad.extensions[owner] = ad.extensions[owner] or { guids = {}, hexes = {} }
+                    local slot = ad.extensions[owner]
+                    slot.guids[#slot.guids + 1] = ext.guid
+                    slot.hexes[#slot.hexes + 1] = ext.hex
+                    extensionCount = extensionCount + 1
+                else
+                    extensionUnassigned = extensionUnassigned + 1
+                end
+            end
+        end
         ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside,
-            unbound = unbound, rosterBound = byGuid ~= nil, spans = spanCount }
+            unbound = unbound, rosterBound = byGuid ~= nil, spans = spanCount,
+            extensions = extensionCount, extensionsUnassigned = extensionUnassigned }
         if next(markerAssets) ~= nil then
             ad.markerAssets = markerAssets
             ad.bootScan.markerAssets = markerAssets

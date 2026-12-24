@@ -159,7 +159,8 @@ local function spanAdapter(guid, unit, hex)
     objects[guid] = makeObject(guid, worldAt(hex))
     local units = { [guid] = unit }
     local a = adapterModule.new({ coords = coords, grid = G, anchors = anchors, runtime = runtime,
-        ruleUnits = units, positions = {}, validateObjects = false, spanCheck = spanCheck })
+        ruleUnits = units, positions = {}, validateObjects = false, spanCheck = spanCheck,
+        formation = formation })
     a:syncPosition(guid, hex)
     return a
 end
@@ -247,3 +248,65 @@ eq(dsV.no_flank, true, "村庄格内横队没有侧翼")
 eq(#dsV.flank, 0, "村庄格内不剩侧翼边")
 eq(#dsV.refused_flank, 0, "村庄格内不需要防御侧翼掩护")
 ad.opts.terrainOf = nil
+
+-- 12.3 / 12.6.1 / 12.6.2：多格横队再往外延长靠延展标记，只认沿轴向的那一格。
+local extAd = spanAdapter("span-guid-cav", { id = "u7", arm = "cavalry", points = 9,
+    formation = "line", side = "FR", facing = "NE" }, "039.040")
+local extNb = coords.neighbor("039.040", "E", G)
+objects["span-guid-cav"]._world = worldBetween("039.040", extNb)
+extAd:onDrop("FR", objects["span-guid-cav"])
+local cavSpan = extAd:spanOf("span-guid-cav")
+yes(cavSpan ~= nil, "9 点骑兵应可摆两格横队")
+local axis = cavSpan.side
+local headB = cavSpan.b
+local headA = cavSpan.a
+local extB = coords.neighbor(headB, axis, G)
+local extA = coords.neighbor(headA, coords.OPPOSITE[axis], G)
+yes(extB ~= nil and extA ~= nil, "两端都要有外侧邻格")
+-- 9 点骑兵上限 ceil(9/4)=3 格：接一格可以，两格就超了
+local grow = extAd:extendCells("span-guid-cav", { extB })
+eq(grow.ok, true, "延长一格应被受理：" .. tostring(grow.reason))
+eq(#grow.cells, 3, "延长后三格")
+eq(#extAd.spans["span-guid-cav"].cells, 3, "span 记三格")
+eq(#extAd.ruleUnits["span-guid-cav"].cells, 3, "单位 cells 写回三格")
+eq(extAd.ruleUnits["span-guid-cav"].deployed_hexes, 3, "deployed_hexes = 3")
+local over = extAd:extendCells("span-guid-cav", { extA })
+eq(over.ok, false, "超上限必须拒")
+eq(over.reason, "extension_exceeds_cell_limit", "骑兵格数上限是 ceil(兵力/4)")
+eq(#extAd.spans["span-guid-cav"].cells, 3, "被拒时不改格子")
+-- 不在轴上的格不算延长（拿一格远离这条横队的地图格）
+local offAxis = "010.100"
+local stray = extAd:extendCells("span-guid-cav", { offAxis })
+eq(stray.ok, true, "接不上的标记不报错")
+eq(#stray.unassigned, 1, "接不上的标记原样退回")
+eq(#extAd.spans["span-guid-cav"].cells, 3, "退回的标记不并进格子")
+
+-- 三格横队的受击面：6 前、6 后、2 侧（两端各一条）
+extAd.ruleUnits["span-guid-cav"].facing = "NE"
+local three, whyThree = extAd:lineSides("span-guid-cav")
+eq(type(three), "table", "三格横队应能给出受击面： " .. tostring(whyThree))
+eq(#three.front, 6, "三格前方边")
+eq(#three.rear, 6, "三格后方边")
+eq(#three.flank, 2, "三格只剩两端两条侧翼")
+eq(three.labels[3], "c", "第三格标签")
+eq(three.flank[2].cell, "c", "末格的侧翼挂在第三格")
+
+-- 步兵上限是 2 格：延展一律拒（12.6.1）
+local infAd = spanAdapter("span-guid-inf", { id = "u8", arm = "infantry", points = 8,
+    formation = "line", side = "FR", facing = "NE" }, "041.040")
+local infNb = coords.neighbor("041.040", "E", G)
+objects["span-guid-inf"]._world = worldBetween("041.040", infNb)
+infAd:onDrop("FR", objects["span-guid-inf"])
+local infSpan = infAd:spanOf("span-guid-inf")
+yes(infSpan ~= nil, "8 点步兵两格横队")
+local infExt = coords.neighbor(infSpan.b, infSpan.side, G)
+local infGrow = infAd:extendCells("span-guid-inf", { infExt })
+eq(infGrow.ok, false, "步兵不得延到第三格")
+eq(infGrow.reason, "extension_exceeds_cell_limit", "12.6.1 步兵至多两格")
+
+-- 明确不是横队的单位不带延展
+extAd.ruleUnits["span-guid-cav"].formation = "column"
+eq(extAd:extendCells("span-guid-cav", { extB }).reason, "extension_requires_line", "非横队不接延展")
+extAd.ruleUnits["span-guid-cav"].formation = "line"
+
+print("span extension PASS")
