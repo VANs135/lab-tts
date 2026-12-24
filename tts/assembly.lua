@@ -419,33 +419,58 @@ local function defaultRuntime(opts)
         if not obj then
             return fail("object not found: " .. tostring(guid))
         end
-        if changes and changes.flipped ~= nil and beforeState
-                and beforeState.flipped ~= nil
-                and changes.flipped ~= beforeState.flipped then
-            -- 实机验证：对叠放的算子调用 LuaObject.flip() 会让 TTS 整局失联重载，
-            -- 所以这里不碰物理翻转，只用 setState 在物件确实支持多面时切面。
-            local setState = methodOf(obj, "setState")
-            local getState = methodOf(obj, "getState")
-            if setState and getState then
-                local okCur, current = pcall(getState)
-                if okCur and type(current) == "number" then
-                    pcall(setState, current == 1 and 2 or 1)
-                end
-            end
-        end
-        if changes and changes.facing ~= nil then
-            local angle = nil
+        local flipWanted = changes and changes.flipped ~= nil and beforeState
+            and beforeState.flipped ~= nil
+            and changes.flipped ~= beforeState.flipped
+        local faceWanted = changes and changes.facing ~= nil
+        local angle = nil
+        if faceWanted then
             if finite(changes.facing) then
                 angle = changes.facing
             elseif facingAngles and facingAngles[changes.facing] ~= nil then
                 angle = facingAngles[changes.facing]
             end
-            if angle ~= nil then
+        end
+        -- 翻面在 TTS 上是绕 x 轴的物理翻转，且是异步动画：flip() 之后立刻
+        -- setRotation 会读到还没转完的旧角度，把刚翻过去的面又抹平。所以两件事
+        -- 同时要时只发一次 setRotation，x 直接取目标面（背面 180°、正面 0°）。
+        if flipWanted and faceWanted and angle ~= nil then
+            local setRotation = methodOf(obj, "setRotation")
+            if not setRotation then
+                return fail("rotation unavailable on object: " .. tostring(guid))
+            end
+            local tilt = afterState and afterState.flipped and 180 or 0
+            local ok, err = pcall(setRotation, { x = tilt, y = angle, z = 0 })
+            if not ok then
+                return fail("rotation failed: " .. tostring(err))
+            end
+        else
+            if flipWanted then
+                -- obj.flip() 自己带 self，pcall 里不能再传 obj。
+                local flip = methodOf(obj, "flip")
+                if not flip then
+                    return fail("flip unavailable on object: " .. tostring(guid))
+                end
+                local ok, err = pcall(flip)
+                if not ok then
+                    return fail("flip failed: " .. tostring(err))
+                end
+            end
+            if faceWanted and angle ~= nil then
                 local setRotation = methodOf(obj, "setRotation")
                 if not setRotation then
                     return fail("rotation unavailable on object: " .. tostring(guid))
                 end
-                local ok, err = pcall(setRotation, { x = 0, y = angle, z = 0 })
+                -- 保留当前 x 轴：翻过面的算子 x 接近 180°，重设朝向不能把它抹平。
+                local tilt = 0
+                local getRotation = methodOf(obj, "getRotation")
+                if getRotation then
+                    local okRot, rot = pcall(getRotation)
+                    if okRot and type(rot) == "table" and tonumber(rot.x) then
+                        tilt = rot.x
+                    end
+                end
+                local ok, err = pcall(setRotation, { x = tilt, y = angle, z = 0 })
                 if not ok then
                     return fail("rotation failed: " .. tostring(err))
                 end

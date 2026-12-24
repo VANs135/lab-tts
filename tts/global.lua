@@ -592,15 +592,26 @@ return function(dice, night, policy, tts, bundle)
             if ok and type(fn) == "function" then return fn end
             return nil
         end
+        -- 翻面在 TTS 里是绕轴物理翻转，物件没有 getState；用旋转角判断正反面
+        -- （翻过去之后 x 轴会接近 180°）。
         local function flippedOf(guid)
             if not (rt and type(rt.getObject) == "function") then return nil end
             local okObj, obj = pcall(rt.getObject, guid)
             if not okObj or not obj then return nil end
-            local fn = methodOf(obj, "getState")
+            local fn = methodOf(obj, "getRotation")
             if not fn then return nil end
-            local okState, state = pcall(fn)
-            if not okState or type(state) ~= "number" then return nil end
-            return state == 2
+            local okRot, rot = pcall(fn)
+            if not okRot or type(rot) ~= "table" then return nil end
+            local x = tonumber(rot.x) or 0
+            local z = tonumber(rot.z) or 0
+            -- 旋转角要归一化到 [-180,180] 再判：359.9° 是 -0.1°，也就是正面，
+            -- 直接拿 |x|>90 会把"几乎没转"的正面判成背面。
+            local function tilted(v)
+                local n = v % 360
+                if n > 180 then n = n - 360 end
+                return math.abs(n) > 90
+            end
+            return tilted(x) or tilted(z)
         end
         for guid, value in pairs(byGuid or {}) do
             local unitId = unitIdOf(value)
