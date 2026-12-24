@@ -623,6 +623,7 @@ function M.status(api,panel,id)
             if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityAD(panel,reserveId,reserveProposal.guid) end
             if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityAR(panel,reserveId,reserveProposal.guid) end
             if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityBounce(panel,reserveId,reserveProposal.guid) end
+            if not proof.ok then proof=api.reactionFlow.completedReserveOpportunityDD(panel,reserveId,reserveProposal.guid) end
             if proof.ok then
                 return {ok=true,assault_id=id,round=1,stage="reserve_reaction_result_pending",
                     reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="battle_complete",battle_id=battleId}}
