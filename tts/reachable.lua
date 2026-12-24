@@ -1,0 +1,218 @@
+-- 可达域：以标题移动表的格地形代价与原始边标注做 Dijkstra。
+--
+-- 两条硬约束：
+--   1. 地形数值只从已校读的移动表取；表里没有的格不进可达域，不按 0 处理。
+--   2. 河流/溪流只要有数值，就按不可徒步处理，桥与渡口除外；斜坡按表加价，
+--      表里查不到就不放行。缺的东西一律不进可达域，宁可少画也不猜。
+--
+-- 这个结果只用于盘面高亮与提示，落格的正式结算仍走 move_flow/planMove。
+local M = {}
+
+local SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
+
+-- 标题明确按普通地形处理的五种；其余（森林/沼泽/教堂/水/棱堡）走专规，
+-- 自动可达域不替它们做决定。
+local OPEN = { Clear = true, Brush = true, Orchard = true, Cultivated = true, Village = true }
+
+local COLUMN = { infantry = "步兵", cavalry = "骑兵", artillery = "炮兵",
+    leader = "将领", general = "将领" }
+
+local function columnOf(unit)
+    local arm = unit.arm or unit.kind
+    if arm == "infantry" and unit.formation == "skirmish" and unit.echelon == "company" then
+        return "skirmish_infantry"
+    end
+    return COLUMN[arm] and arm or nil
+end
+
+local function terrainOf(map, hex, cache)
+    local hit = cache.terrain[hex]
+    if hit ~= nil then
+        return hit or nil
+    end
+    local t = map.terrain(hex)
+    local name = type(t) == "table" and t.terrain or nil
+    cache.terrain[hex] = name or false
+    return name
+end
+
+local function crossingOf(map, from, to, cache)
+    local key = from < to and (from .. "|" .. to) or (to .. "|" .. from)
+    local hit = cache.edge[key]
+    if hit ~= nil then
+        return hit or nil
+    end
+    local e = map.rawCrossing and map.rawCrossing(from, to) or nil
+    cache.edge[key] = e or false
+    return e
+end
+
+-- 边特效加到该步代价上。返回 cost 或 nil（表示这一步不合法）。
+local function slopeExtra(movement, doc, arm, edge)
+    local slope = edge.slope or 0
+    if slope <= 0 then
+        return 0
+    end
+    local prefix = slope == 2 and "陡坡" or "斜坡"
+    local color = slope == 2 and "黑色" or "棕色"
+    local label = prefix .. (edge.uphill and "上行" or "下行") .. "格子边（" .. color .. "）^6"
+    local value = movement.cell(doc, label, arm, true)
+    if type(value) ~= "number" then
+        return nil
+    end
+    return value
+end
+
+-- 小顶堆，只放 {mp, hex}
+local function heapPush(heap, item)
+    heap[#heap + 1] = item
+    local i = #heap
+    while i > 1 do
+        local p = math.floor(i / 2)
+        if heap[p][1] <= heap[i][1] then break end
+        heap[p], heap[i] = heap[i], heap[p]
+        i = p
+    end
+end
+
+local function heapPop(heap)
+    local top = heap[1]
+    local last = heap[#heap]
+    heap[#heap] = nil
+    if #heap > 0 then
+        heap[1] = last
+        local i = 1
+        while true do
+            local l, r = i * 2, i * 2 + 1
+            local min = i
+            if l <= #heap and heap[l][1] < heap[min][1] then min = l end
+            if r <= #heap and heap[r][1] < heap[min][1] then min = r end
+            if min == i then break end
+            heap[i], heap[min] = heap[min], heap[i]
+            i = min
+        end
+    end
+    return top
+end
+
+-- opts: map, movement（标题移动模块）, doc（该标题的移动表）, unit, from, budget, grid
+function M.compute(opts)
+    opts = opts or {}
+    local map, movement, doc = opts.map, opts.movement, opts.doc
+    local unit, from, budget = opts.unit, opts.from, opts.budget
+    if type(map) ~= "table" or type(map.neighbour) ~= "function"
+        or type(map.terrain) ~= "function" or type(map.rawCrossing) ~= "function" then
+        return { ok = false, kind = "missing", reason = "map_index_missing" }
+    end
+    if type(movement) ~= "table" or type(movement.movementValue) ~= "function"
+        or type(movement.cell) ~= "function" or type(doc) ~= "table" then
+        return { ok = false, kind = "missing", reason = "movement_table_missing" }
+    end
+    if type(unit) ~= "table" or type(from) ~= "string" then
+        return { ok = false, kind = "missing", reason = "unit_or_start_missing" }
+    end
+    if type(budget) ~= "number" or budget <= 0 then
+        budget = nil
+    end
+    local arm = columnOf(unit)
+    if not arm then
+        return { ok = false, kind = "missing", reason = "unit_column_missing" }
+    end
+
+    local cache = { terrain = {}, edge = {} }
+    local dist = { [from] = 0 }
+    local heap = {}
+    heapPush(heap, { 0, from })
+
+    local stats = { open = 0, specialTerrain = 0, water = 0, edgeUnknown = 0,
+        slopeMissing = 0, columnMissing = 0 }
+
+    while #heap > 0 do
+        local cur = heapPop(heap)
+        local mp, hex = cur[1], cur[2]
+        if dist[hex] == mp then
+            for _, side in ipairs(SIDES) do
+                local nxt = map.neighbour(hex, side)
+                if nxt then
+                    local edge = crossingOf(map, hex, nxt, cache)
+                    if not edge then
+                        stats.edgeUnknown = stats.edgeUnknown + 1
+                    elseif (edge.river or 0) > 0 or (edge.stream or 0) > 0 then
+                        if (edge.bridge or 0) == 0 and (edge.ferry or 0) == 0 then
+                            stats.water = stats.water + 1
+                        else
+                            -- 桥/渡口：边特效按表算，地形按到达格算。
+                            local terrain = terrainOf(map, nxt, cache)
+                            if terrain == nil then
+                                stats.columnMissing = stats.columnMissing + 1
+                            elseif not OPEN[terrain] then
+                                stats.specialTerrain = stats.specialTerrain + 1
+                            else
+                                local base = movement.movementValue(doc, terrain, arm)
+                                local extra = slopeExtra(movement, doc, arm, edge)
+                                if type(base) ~= "number" or extra == nil then
+                                    stats.slopeMissing = stats.slopeMissing + 1
+                                else
+                                    local cost = base + extra
+                                    local nd = mp + cost
+                                    if cost > 0 and (budget == nil or nd <= budget)
+                                        and (dist[nxt] == nil or nd < dist[nxt]) then
+                                        dist[nxt] = nd
+                                        heapPush(heap, { nd, nxt })
+                                    end
+                                end
+                            end
+                        end
+                    else
+                        local terrain = terrainOf(map, nxt, cache)
+                        if terrain == nil then
+                            stats.columnMissing = stats.columnMissing + 1
+                        elseif not OPEN[terrain] then
+                            stats.specialTerrain = stats.specialTerrain + 1
+                        else
+                            local base = movement.movementValue(doc, terrain, arm)
+                            local extra = slopeExtra(movement, doc, arm, edge)
+                            if type(base) ~= "number" or extra == nil then
+                                stats.slopeMissing = stats.slopeMissing + 1
+                            else
+                                local cost = base + extra
+                                local nd = mp + cost
+                                if cost > 0 and (budget == nil or nd <= budget)
+                                    and (dist[nxt] == nil or nd < dist[nxt]) then
+                                    dist[nxt] = nd
+                                    heapPush(heap, { nd, nxt })
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local list = {}
+    for hex, mp in pairs(dist) do
+        if hex ~= from then
+            list[#list + 1] = { hex = hex, mp = mp }
+        end
+    end
+    table.sort(list, function(a, b)
+        if a.mp ~= b.mp then return a.mp < b.mp end
+        return a.hex < b.hex
+    end)
+    stats.open = #list
+
+    return {
+        ok = true,
+        start = from,
+        budget = budget,
+        arm = arm,
+        hexes = dist,
+        list = list,
+        -- 未覆盖项如实交出，供面板说明"哪些没算进去"。
+        skipped = stats,
+        advisory = true,
+    }
+end
+
+return M

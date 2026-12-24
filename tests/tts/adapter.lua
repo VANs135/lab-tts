@@ -199,7 +199,9 @@ eq(adapter.positions["tst-guid-01"], "011.011", "position index synced")
 yes(not adapter.stacks["010.010"] or #adapter.stacks["010.010"] == 1, "old hex stack refreshed")
 eq(#adapter.stacks["011.011"], 1, "new hex stack refreshed")
 eq(#stepCalls, 0, "free placement must not invoke move step callback")
-eq(#runtime.placed, 0, "free placement must not snap/set object position")
+-- 自由摆放也要吸附：算子停在半格上会让后续按格判定全部跟着歪。
+eq(#runtime.placed, 1, "free placement snaps object to hex center")
+eq(runtime.placed[1].hex, "011.011", "free placement snap hex")
 
 -- ③ 宣告移动后，落子事件区分移动并进入状态机 -------------------------------
 
@@ -224,8 +226,8 @@ eq(stepCalls[1].from, "011.011", "callback from")
 eq(stepCalls[1].to, "012.012", "callback to")
 eq(stepCalls[1].timing, "enter", "callback timing enter")
 eq(stepCalls[1].triggeredOpportunity, false, "entering ordinary zone does not itself trigger opportunity fire")
-eq(#runtime.placed, 1, "move step snapped object to hex center")
-eq(runtime.placed[1].hex, "012.012", "snap hex")
+eq(#runtime.placed, 2, "move step snapped object to hex center")
+eq(runtime.placed[#runtime.placed].hex, "012.012", "snap hex")
 
 -- 跨格远投：不直接猜路线，给预览路线并要求确认；局面位置暂不变。
 objects["tst-guid-01"]._world = worldAt("014.014")
@@ -635,3 +637,172 @@ assert(loadedPanel:retryWriteback().ok)
 assert(loadedAdapter.ruleUnits[regGuid].points==1 and loadedPanel:unitState(regGuid).strength==1)
 assert(loadedPanel:undoLast().ok and loadedAdapter.ruleUnits[regGuid].points==2)
 print("PASS shared panel and move state, strength alias, undo ordering, save/load conflict gate and retry")
+
+-- ⑤ 拾起即移动：可达域高亮、域外回弹、回原格取消、逐格后重算 -------------------
+local pickRuntime = { broadcasts = {}, placed = {} }
+function pickRuntime.getObject(guid) return objects[guid] end
+function pickRuntime.broadcast(text) pickRuntime.broadcasts[#pickRuntime.broadcasts + 1] = text end
+function pickRuntime.place(guid, world, hex)
+    pickRuntime.placed[#pickRuntime.placed + 1] = { guid = guid, hex = hex }
+    if objects[guid] then objects[guid]._world = world end
+end
+
+local pickHigh = { shown = 0, cleared = 0, last = nil }
+function pickHigh.show(reach) pickHigh.shown = pickHigh.shown + 1; pickHigh.last = reach end
+function pickHigh.clear() pickHigh.cleared = pickHigh.cleared + 1 end
+
+-- 只验证交互层：规则 prep 用一个"相邻一步扣 1 MP"的替身，不走真实移动表。
+local pickRules = {}
+function pickRules.prepare(_move, request, unit, context)
+    if type(context) ~= "table" or context.ok == false then
+        return { ok = false, reason = context and context.reason or "context_missing" }
+    end
+    local after = {}
+    for k, v in pairs(unit) do after[k] = v end
+    after.hex = request.to
+    after.remaining_mp = (unit.remaining_mp or 0) - 1
+    return { ok = true, kind = "done", after = after, spent = 1, reaction_resolved = false }
+end
+
+local pickGuid = "pick-guid-01"
+objects[pickGuid] = makeObject(pickGuid, worldAt("020.020"))
+local function pickAdapterFor(inject)
+    return adapterModule.new({
+        coords = coords,
+        grid = G,
+        anchors = anchors,
+        runtime = pickRuntime,
+        positions = { [pickGuid] = "020.020" },
+        ruleUnits = { [pickGuid] = { id = "pick-u", guid = pickGuid, side = "FR",
+            arm = "infantry", kind = "infantry", points = 4, hex = "020.020",
+            remaining_mp = 2, formation = "line" } },
+        ruleMove = pickRules,
+        move = {},
+        moveContext = function()
+            return { ok = true, map = {}, chart = {}, zones = {}, enemy_combat_hexes = {},
+                stacking = { existing_units = {} } }
+        end,
+        reachable = function(instance, guid)
+            local u = instance.ruleUnits and instance.ruleUnits[guid]
+            local budget = u and u.remaining_mp or 2
+            return { ok = true, start = u and u.hex or "020.020", budget = budget,
+                hexes = { ["021.020"] = 1, ["022.020"] = 2 },
+                list = { { hex = "021.020", mp = 1 }, { hex = "022.020", mp = 2 } },
+                skipped = { open = 2 } }
+        end,
+        highlighter = pickHigh,
+        autoMove = inject,
+    })
+end
+
+local pickAdapter = pickAdapterFor(nil)
+local picked2 = pickAdapter:onPickUp("FR", objects[pickGuid])
+assert(picked2.ok and picked2.kind == "select", "pickup still returns a selection")
+assert(picked2.declared == true and picked2.autoMove and picked2.autoMove.reachable == 2,
+    "pickup declares the move and reports the reachable count")
+assert(pickHigh.shown == 1 and pickHigh.last and pickHigh.last.guid == pickGuid,
+    "reachable domain is drawn once on pickup")
+assert(pickAdapter.action and pickAdapter.action.status == "declared", "auto move is declared")
+assert(pickAdapter:reachStatus().budget == 2, "reach status carries the budget")
+
+-- 落到可达域外：不受理，棋子回原格并吸附。
+objects[pickGuid]._world = worldAt("030.030")
+local outside = pickAdapter:onDrop("FR", objects[pickGuid])
+assert(not outside.ok and tostring(outside.reason):find("outside reachable domain"), "out of domain rejected")
+assert(pickAdapter.reach == nil and pickHigh.cleared == 1, "rejection clears the highlight")
+assert(pickAdapter.positions[pickGuid] == "020.020", "position restored")
+assert(pickRuntime.placed[#pickRuntime.placed].hex == "020.020", "object snapped back to origin")
+assert(pickAdapter.action == nil, "rejected move leaves no active action")
+
+-- 放回原格：视为放弃，撤掉声明与高亮，不消耗 MP。
+assert(pickAdapter:onPickUp("FR", objects[pickGuid]).declared, "pickup again declares")
+objects[pickGuid]._world = worldAt("020.020")
+local back = pickAdapter:onDrop("FR", objects[pickGuid])
+assert(back.ok and back.kind == "move_cancelled", "drop on origin cancels the move")
+assert(pickAdapter.action == nil and pickAdapter.reach == nil, "cancel clears action and reach")
+assert(pickAdapter.ruleUnits[pickGuid].remaining_mp == 2, "cancel spends no MP")
+
+-- 落在可达格：走逐格通道，扣 MP 并按剩余 MP 重算高亮。
+assert(pickAdapter:onPickUp("FR", objects[pickGuid]).declared, "pickup for a real step")
+objects[pickGuid]._world = worldAt("021.020")
+local moved2 = pickAdapter:onDrop("FR", objects[pickGuid])
+assert(moved2.ok and moved2.kind == "move" and moved2.to == "021.020", "in-domain drop is a move step")
+assert(pickAdapter.ruleUnits[pickGuid].hex == "021.020", "rule unit moved")
+assert(pickAdapter.ruleUnits[pickGuid].remaining_mp == 1, "MP spent through the rule channel")
+assert(pickHigh.shown == 4 and pickHigh.last.budget == 1,
+    "highlight refreshed after the step with the new remaining MP")
+
+-- 缺移动上下文时不自动开移动，拾起退回纯选中。
+local plainAdapter = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, runtime = pickRuntime,
+    positions = { [pickGuid] = "020.020" },
+    ruleUnits = { [pickGuid] = { id = "pick-u", guid = pickGuid, side = "FR",
+        arm = "infantry", points = 4, hex = "020.020", remaining_mp = 2 } },
+    reachable = function() return { ok = true, list = {}, hexes = {}, budget = 2 } end,
+})
+local plainPick = plainAdapter:onPickUp("FR", objects[pickGuid])
+assert(plainPick.ok and plainPick.declared == false and plainAdapter.action == nil,
+    "without a context the pickup stays a plain selection")
+
+print("PASS pickup-driven move: domain highlight, out-of-domain rebound, origin cancel, MP refresh")
+
+-- ⑥ 阵型/朝向是盘面状态：缺阵型先问阵型再声明，缺朝向在落格被拒时问朝向 -------------
+local statePrompts = {}
+local stateAdapter = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, runtime = pickRuntime,
+    positions = { [pickGuid] = "020.020" },
+    ruleUnits = { [pickGuid] = { id = "pick-u", guid = pickGuid, side = "FR",
+        arm = "infantry", kind = "infantry", points = 4, hex = "020.020", remaining_mp = 2 } },
+    ruleMove = pickRules,
+    move = {},
+    moveContext = function()
+        return { ok = true, map = {}, chart = {}, zones = {}, enemy_combat_hexes = {},
+            stacking = { existing_units = {} } }
+    end,
+    reachable = function()
+        return { ok = true, start = "020.020", budget = 2,
+            hexes = { ["021.020"] = 1 }, list = { { hex = "021.020", mp = 1 } }, skipped = {} }
+    end,
+    highlighter = pickHigh,
+})
+stateAdapter.panel = {
+    promptUnitState = function(_panel, guid, kind)
+        statePrompts[#statePrompts + 1] = tostring(guid) .. ":" .. tostring(kind)
+    end,
+}
+local noFormation = stateAdapter:onPickUp("Blue", objects[pickGuid])
+assert(not noFormation.declared and noFormation.autoMove.pending == "formation",
+    "missing formation is asked before declaring")
+assert(statePrompts[1] == "pick-guid-01:formation", "panel asked for the formation")
+assert(stateAdapter.action == nil, "nothing is declared before the player answers")
+assert(pickHigh.last and pickHigh.last.pending == "formation", "domain is still drawn while asking")
+
+stateAdapter.ruleUnits[pickGuid].formation = "line"
+local formed = stateAdapter:retryAutoMove(pickGuid, "Blue")
+assert(type(formed) == "table" and formed.ok == true and formed.actionId ~= nil,
+    "answering the formation resumes the declaration")
+assert(stateAdapter.action and stateAdapter.action.player == "Blue",
+    "the resumed declaration keeps the picking player")
+
+-- 落格被判缺朝向：声明与位置都不动，只把朝向交回面板。
+local facingRules = pickRules.prepare
+pickRules.prepare = function(_move, request, unit, context)
+    if type(unit) == "table" and unit.facing == nil then
+        return { ok = false, kind = "missing", reason = "facing_relation_missing" }
+    end
+    return facingRules(_move, request, unit, context)
+end
+local needFacing = stateAdapter:onDrop("Blue", pickGuid, worldAt("021.020"))
+assert(needFacing.ok == false and needFacing.needsFacing == true, "missing facing asks the panel")
+assert(statePrompts[#statePrompts] == "pick-guid-01:facing", "panel asked for the facing")
+assert(stateAdapter.action and stateAdapter.action.status == "declared",
+    "the declaration survives the facing question")
+assert(stateAdapter.positions[pickGuid] == "020.020", "counter stays put while facing is unknown")
+
+stateAdapter.ruleUnits[pickGuid].facing = "E"
+local afterFacing = stateAdapter:onDrop("Blue", pickGuid, worldAt("021.020"))
+assert(afterFacing.ok == true and afterFacing.to == "021.020", "facing answer lets the step through")
+assert(stateAdapter.ruleUnits[pickGuid].hex == "021.020", "rule unit moved after the answer")
+pickRules.prepare = facingRules
+
+print("PASS unit state questions: formation before declaring, facing on a rejected step")

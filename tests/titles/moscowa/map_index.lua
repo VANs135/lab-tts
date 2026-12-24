@@ -25,3 +25,38 @@ assert(first=="002.000" and not production.crossing("001.000",first).known)
 local assembly=LAB.newScenarioAssembly({map=production})
 assert(assembly.indexes.edgeIndex==production.edgeIndex)
 print("PASS production map indexes; unreviewed crossings remain missing")
+
+-- The packed index (what the table actually loads) must be byte-for-byte the
+-- same map the CSVs describe, or a board highlight would disagree with a
+-- settled crossing. Compare every hex and every hex side against fromBundle.
+assert(LAB.packedMap and LAB.titleMapSource=="packed", "packed map not used")
+local csvMap=assert(LAB.title_map.fromBundle(LAB))
+assert(csvMap.hexCount==production.hexCount, "packed hex count drifted")
+assert(csvMap.edgeCount==production.edgeCount, "packed edge count drifted")
+local hexes=csvMap.hexes()
+for _,h in ipairs(hexes) do
+    local want,got=csvMap.terrain(h),production.terrain(h)
+    assert(want and got, "packed terrain missing "..h)
+    for _,k in ipairs({"hex","col","row","terrain","sub","settlement","settlement_name","on_map"}) do
+        assert(tostring(want[k])==tostring(got[k]),
+            "packed cell field "..k.." mismatch at "..h..": "..tostring(want[k]).." vs "..tostring(got[k]))
+    end
+end
+local edgeFields={"hex_a","side_a","hex_b","side_b","road","path","rail","bridge","ferry",
+    "river","stream","slope","slope_up_hex","front_hex","border"}
+local sides=csvMap.sides
+for _,h in ipairs(hexes) do
+    for _,s in ipairs(sides) do
+        local want,got=csvMap.edge(h,s),production.edge(h,s)
+        assert((want==nil)==(got==nil), "packed edge presence mismatch at "..h.."/"..s)
+        if want then
+            for _,k in ipairs(edgeFields) do
+                assert(tostring(want[k])==tostring(got[k]),
+                    "packed edge field "..k.." mismatch at "..h.."/"..s..": "
+                    ..tostring(want[k]).." vs "..tostring(got[k]))
+            end
+            assert(production.neighbour(h,s)==csvMap.neighbour(h,s), "packed neighbour mismatch at "..h.."/"..s)
+        end
+    end
+end
+print("PASS packed map matches CSV cell by cell and side by side")

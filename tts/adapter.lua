@@ -709,6 +709,10 @@ function M:onPickUp(player, object, world)
         return fail("object guid required")
     end
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
+    -- 换了一枚算子就撤掉上一枚的可达高亮。
+    if self.reach and self.reach.guid ~= guid then
+        self:_clearReach()
+    end
     local hex = self.positions[guid]
     if hex then
         -- 若该格已有同堆叠索引，保留；否则补登记。
@@ -738,6 +742,11 @@ function M:onPickUp(player, object, world)
         }
     end
     self.held = { guid = guid, hex = hex, player = player }
+    self.lastPickPlayer = player
+    local autoMove = nil
+    if hex then
+        autoMove = self:_beginAutoMove(player, guid, hex)
+    end
     return {
         ok = true,
         kind = "select",
@@ -745,11 +754,209 @@ function M:onPickUp(player, object, world)
         player = player,
         hex = hex,
         selected = deepcopy(self.selected),
-        declared = false,
+        declared = autoMove ~= nil and autoMove.ok == true,
+        autoMove = autoMove,
         actionActive = self:_actionActive() ~= nil,
         changed = false,
         moved = false,
         triggeredOpportunity = false,
+    }
+end
+
+-- 拾起即开始移动：能走规则通道的单位自动声明一次移动并算出可达域，
+-- 落格交给 _moveDrop 逐格结算（反应射击在同一处中断）。
+-- 通道不齐（没有相对移动规则或上下文）就不自动声明，保持原来的自由摆放。
+-- 阵型是盘面状态，图包两面是图片哈希、单位表也没有这一列，程序不推断：
+-- 缺阵型就把可达域画出来、把选项交给面板，玩家点完由 retryAutoMove 再走一次。
+-- 朝向不在这一步问——声明移动不需要它，等落格被判"缺朝向"时再问（见 _moveDrop）。
+local function unitStatePending(unit)
+    if type(unit.formation) ~= "string" then
+        return "formation"
+    end
+    return nil
+end
+
+function M:_beginAutoMove(player, guid, hex)
+    if self.opts.autoMove == false then
+        return nil
+    end
+    if type(self.opts.reachable) ~= "function"
+        or type(self.opts.ruleMove) ~= "table"
+        or type(self.opts.moveContext) ~= "function" then
+        return nil
+    end
+    local unit = self.ruleUnits and self.ruleUnits[guid]
+    if type(unit) ~= "table" or unit.removed == true then
+        return nil
+    end
+    local arm = unit.arm or unit.kind
+    if arm ~= "infantry" and arm ~= "artillery" and arm ~= "cavalry"
+        and arm ~= "leader" and arm ~= "general" then
+        return nil
+    end
+    if (arm == "infantry" or arm == "artillery" or arm == "cavalry")
+        and type(unit.points) == "number" and unit.points <= 0 then
+        return nil
+    end
+    if unit.charge_active == true then
+        return nil
+    end
+    local active = self:_actionActive()
+    if active then
+        if contains(self:_actionGuids(active), guid) then
+            return { ok = true, actionId = active.id, resumed = true, reach = self.reach }
+        end
+        return nil
+    end
+    local ok, reach = pcall(self.opts.reachable, self, guid)
+    if not ok or type(reach) ~= "table" or reach.ok ~= true then
+        return nil
+    end
+    -- 阵型/朝向是盘面状态，图包与单位表里都没有来源。缺哪样就把可达域画出来，
+-- 但不声明移动——否则一放下就被规则层拒掉，玩家只会看到弹回。
+    local pending = unitStatePending(unit)
+    if pending ~= nil then
+        self.reach = {
+            guid = guid,
+            from = hex,
+            side = unit.side,
+            pending = pending,
+            budget = reach.budget,
+            hexes = reach.hexes,
+            list = reach.list,
+            skipped = reach.skipped,
+        }
+        if type(self.opts.highlighter) == "table" and type(self.opts.highlighter.show) == "function" then
+            pcall(self.opts.highlighter.show, self.reach, self)
+        end
+        self:_log(pending == "formation" and "move.auto_need_formation" or "move.auto_need_facing", {
+            guid = guid, player = player, hex = hex,
+            budget = reach.budget, reachable = #(reach.list or {}),
+        })
+        -- 选项交给面板；玩家选完后 retryAutoMove 会再走一次声明。
+        if self.panel and type(self.panel.promptUnitState) == "function" then
+            pcall(self.panel.promptUnitState, self.panel, guid, pending)
+        end
+        return {
+            ok = false,
+            needsFormation = pending == "formation",
+            needsFacing = pending == "facing",
+            pending = pending,
+            reach = self.reach,
+            reachable = #(reach.list or {}),
+            budget = reach.budget,
+        }
+    end
+    self.autoSeq = (self.autoSeq or 0) + 1
+    local declared = self:declareMove(player, {
+        id = "auto-" .. tostring(guid) .. "-" .. tostring(self.autoSeq),
+        guid = guid,
+        side = unit.side,
+        from = hex,
+    })
+    if not declared or declared.ok ~= true then
+        return nil
+    end
+    self.reach = {
+        guid = guid,
+        from = hex,
+        actionId = declared.actionId,
+        side = unit.side,
+        budget = reach.budget,
+        hexes = reach.hexes,
+        list = reach.list,
+        skipped = reach.skipped,
+    }
+    if type(self.opts.highlighter) == "table" and type(self.opts.highlighter.show) == "function" then
+        pcall(self.opts.highlighter.show, self.reach, self)
+    end
+    self:_log("move.auto_begin", {
+        actionId = declared.actionId,
+        player = player,
+        guid = guid,
+        hex = hex,
+        budget = reach.budget,
+        reachable = #(reach.list or {}),
+    })
+    return {
+        ok = true,
+        actionId = declared.actionId,
+        reach = self.reach,
+        reachable = #(reach.list or {}),
+        budget = reach.budget,
+        skipped = reach.skipped,
+    }
+end
+
+function M:_clearReach()
+    if self.reach == nil then return end
+    if type(self.opts.highlighter) == "table" and type(self.opts.highlighter.clear) == "function" then
+        pcall(self.opts.highlighter.clear, self.reach, self)
+    end
+    self.reach = nil
+end
+
+-- 阵型由玩家在面板上选定后，用同一枚棋子把拾起流程再走一遍：
+-- 可达域重算、移动照常声明，玩家不必再拾起一次。
+function M:retryAutoMove(guid, player)
+    if type(guid) ~= "string" or guid == "" then
+        return nil
+    end
+    local hex = self.positions and self.positions[guid] or nil
+    local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+    if type(hex) ~= "string" or type(unit) ~= "table" or unit.removed == true then
+        return nil
+    end
+    -- 面板点击时算子多半已经放回盘面（held 已清），玩家要沿用它拾起时登记的那一方，
+    -- 否则重建出来的声明没有 player，落子会被 "wrong move player" 拦掉。
+    player = player
+        or (self.held and self.held.guid == guid and self.held.player or nil)
+        or self.lastPickPlayer
+        or nil
+    local active = self:_actionActive()
+    if active then
+        return nil
+    end
+    self:_clearReach()
+    return self:_beginAutoMove(player, guid, hex)
+end
+
+function M:_refreshReach(guid)
+    if type(self.opts.reachable) ~= "function" then
+        self:_clearReach()
+        return
+    end
+    local ok, reach = pcall(self.opts.reachable, self, guid)
+    if not ok or type(reach) ~= "table" or reach.ok ~= true then
+        self:_clearReach()
+        return
+    end
+    local unit = self.ruleUnits and self.ruleUnits[guid]
+    self.reach = {
+        guid = guid,
+        from = reach.start or (unit and unit.hex),
+        actionId = self.action and self.action.id,
+        side = unit and unit.side,
+        budget = reach.budget,
+        hexes = reach.hexes,
+        list = reach.list,
+        skipped = reach.skipped,
+    }
+    if type(self.opts.highlighter) == "table" and type(self.opts.highlighter.show) == "function" then
+        pcall(self.opts.highlighter.show, self.reach, self)
+    end
+end
+
+function M:reachStatus()
+    local reach = self.reach
+    if not reach then return nil end
+    return {
+        guid = reach.guid,
+        from = reach.from,
+        actionId = reach.actionId,
+        budget = reach.budget,
+        reachable = #(reach.list or {}),
+        skipped = deepcopy(reach.skipped),
     }
 end
 
@@ -778,7 +985,12 @@ end
 function M:_freeDrop(player, guid, from, hex, reason)
     local wasSelected = self.selected and contains(self.selected.guids, guid)
     self.held = nil
+    -- 自由摆放也吸附到格心：算子停在半格上，后面所有按格判断都会跟着歪。
+    self:_placeObject(guid, hex)
     self:syncPosition(guid, hex)
+    if self.reach and self.reach.guid == guid then
+        self:_clearReach()
+    end
     if self.ruleUnits and self.ruleUnits[guid] then self.ruleUnits[guid].hex = hex end
     if wasSelected or not self.selected then
         self:selectHex(hex)
@@ -1008,7 +1220,7 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
     if not action or not contains(self:_actionGuids(action), guid) then
         return self:_freeDrop(player, guid, from, hex)
     end
-    if self.ruleUnits and player~=action.player then
+    if self.ruleUnits and action.player and player ~= action.player then
         self:_restoreAfterPreview(guid,from)
         return fail("wrong move player")
     end
@@ -1067,7 +1279,28 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
     self.held = nil
     local step = self:_step(guid, from, hex, targetInfo)
     if not step.ok then
+        -- 缺朝向是盘面状态问题，不是路线问题：把朝向交给玩家点一次，
+        -- 已声明的移动与可达高亮都留着，点完原地再落一次即可。
+        local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+        if type(step.reason) == "string" and step.reason:find("facing", 1, true)
+            and type(unit) == "table" and type(unit.facing) ~= "string"
+            and self.panel and type(self.panel.promptUnitState) == "function" then
+            pcall(self.panel.promptUnitState, self.panel, guid, "facing")
+            local out = {}
+            for k, v in pairs(step) do out[k] = v end
+            out.needsFacing = true
+            out.hex = from
+            return out
+        end
         return step
+    end
+    -- 逐格移动会消耗 MP：走完就撤掉高亮，没走完按新的剩余 MP 重算一次。
+    if self.reach and self.reach.guid == guid then
+        if action and action.status == "done" then
+            self:_clearReach()
+        else
+            self:_refreshReach(guid)
+        end
     end
     return {
         ok = true,
@@ -1169,6 +1402,62 @@ function M:onDrop(player, object, world)
         p.reason = "hex edge ambiguous"
         self:_restoreAfterPreview(guid, from)
         return p
+    end
+    -- 拾起时自动开的移动：落在可达域外不受理，棋子吸附回原格；
+    -- 放回原格等于放弃这次移动，顺带撤掉声明与高亮。
+    local reach = self.reach
+    if reach and reach.guid == guid then
+        if reach.pending == "formation" then
+            -- 阵型未定：不接受落格，物件回原位，等高亮收起后由玩家先设阵型。
+            self.held = nil
+            if from then
+                self:_placeObject(guid, from)
+                self:syncPosition(guid, from)
+            end
+            self:_clearReach()
+            self:rebuildStacks()
+            return fail("unit formation not set; set the formation before moving", {
+                guid = guid, from = from, to = hex,
+                budget = reach.budget, reachable = #(reach.list or {}),
+            })
+        end
+        local inside = hex == reach.from or (reach.hexes and reach.hexes[hex] ~= nil)
+        if not inside then
+            self.held = nil
+            if from then
+                self:_placeObject(guid, from)
+                self:syncPosition(guid, from)
+            end
+            self:_clearReach()
+            self:cancelAction("target outside reachable domain")
+            self.action = nil
+            self:rebuildStacks()
+            self:_log("move.auto_rejected", {
+                guid = guid, player = player, from = from, to = hex,
+                budget = reach.budget, reachable = #(reach.list or {}),
+            })
+            return fail("target outside reachable domain", {
+                guid = guid,
+                from = from,
+                to = hex,
+                budget = reach.budget,
+                reachable = #(reach.list or {}),
+                skipped = deepcopy(reach.skipped),
+            })
+        end
+        if hex == reach.from then
+            self.held = nil
+            self:_placeObject(guid, hex)
+            self:syncPosition(guid, hex)
+            self:_clearReach()
+            self:cancelAction("returned to origin")
+            self.action = nil
+            self:rebuildStacks()
+            return {
+                ok = true, kind = "move_cancelled", guid = guid,
+                from = from, to = hex, hex = hex, cancelled = true,
+            }
+        end
     end
     if action and contains(self:_actionGuids(action), guid) then
         return self:_moveDrop(player, guid, from, hex, point, located)
@@ -1348,6 +1637,7 @@ function M:cancelAction(reason)
     self.preview = nil
     self.held = nil
     self.mode = "free"
+    self:_clearReach()
     local action = self.action
     if not action then
         return { ok = true, cancelled = false }

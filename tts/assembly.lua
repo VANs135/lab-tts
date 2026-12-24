@@ -1776,6 +1776,145 @@ end
 
 -- Button callback ---------------------------------------------------------
 
+-- 盘面缺阵型/朝向时的可选项。按通规：步兵只能处于横队/纵队/方阵（散兵另有连级前提，
+-- 不在这里给），炮兵分挂车/放列，朝向取六个格边。骑兵的堆叠口径还没校读，暂不给阵型。
+local STATE_CHOICES = {
+    formation = {
+        infantry = { { "line", "横队" }, { "column", "纵队" }, { "square", "方阵" } },
+        artillery = { { "limbered", "挂车" }, { "unlimbered", "放列" } },
+    },
+    facing = {
+        all = {
+            { "E", "东" }, { "SE", "东南" }, { "SW", "西南" },
+            { "W", "西" }, { "NW", "西北" }, { "NE", "东北" },
+        },
+    },
+}
+
+local STATE_LABELS = { formation = "阵型", facing = "朝向" }
+
+-- 这些是程序推不出来的盘面状态（图包两面是图片哈希、单位表没有这些列），
+-- 所以由玩家在面板上点一次；点完立刻用同一枚棋子重开移动。
+function M:promptUnitState(guid, kind)
+    local unit = self.units and self.units[guid] or nil
+    if type(unit) ~= "table" then
+        return fail("unit not registered: " .. tostring(guid))
+    end
+    kind = kind or "formation"
+    local byArm = STATE_CHOICES[kind]
+    if type(byArm) ~= "table" then
+        return fail("unknown unit state " .. tostring(kind))
+    end
+    local choices = byArm[unit.arm or unit.kind] or byArm.all
+    if not choices then
+        return fail("no " .. kind .. " set for arm " .. tostring(unit.arm or unit.kind))
+    end
+    local list = {}
+    for _, choice in ipairs(choices) do
+        list[#list + 1] = { id = "state|" .. kind .. "|" .. choice[1] .. "|" .. guid, label = choice[2] }
+    end
+    local result = {
+        kind = "choice",
+        actionId = STATE_LABELS[kind] or kind,
+        step = "选择" .. (STATE_LABELS[kind] or kind),
+        side = unit.side,
+        options = list,
+        notes = { tostring(unit.instance or guid) .. " 还没定" .. (STATE_LABELS[kind] or kind)
+            .. "；选定后即可开始移动" },
+    }
+    local color = self:colorForSide(unit.side)
+    local rendered = self.panel.render(result, { color = color, panelId = M.PANEL_ID })
+    local setRes = self:_setXml(rendered.xml)
+    if not setRes.ok then
+        return fail("ui write failed: " .. tostring(setRes.reason or "setXml"))
+    end
+    local showRes = self:_show(rendered.panelId or M.PANEL_ID)
+    if not showRes.ok then
+        return fail("ui show failed: " .. tostring(showRes.reason or "show"))
+    end
+    self.buttonData = {}
+    for _, record in ipairs(rendered.buttonData or {}) do
+        self.buttonData[record.id] = record.value
+    end
+    self.lastPanel = {
+        xml = rendered.xml,
+        result = result,
+        color = color,
+        buttons = rendered.buttons,
+        buttonData = self.buttonData,
+        panelId = rendered.panelId or M.PANEL_ID,
+    }
+    self.panelVisible = true
+    self.unitStatePrompt = { guid = guid, side = unit.side, kind = kind }
+    return { ok = true, kind = "unit_state_prompt", state = kind, guid = guid, options = list }
+end
+
+function M:promptFormation(guid)
+    return self:promptUnitState(guid, "formation")
+end
+
+function M:_resolveUnitStateClick(event)
+    local prompt = self.unitStatePrompt
+    if type(prompt) ~= "table" then
+        return nil
+    end
+    -- 面板把动作编码成 "<动作>|<kind>:<值>"，这里只认 option 段里的状态编码。
+    local kind, value, guid = tostring(event.value or "")
+        :match("|option:state|([a-z]+)|([%w_]+)|([%w_%.%-]+)$")
+    if not kind or kind ~= prompt.kind or guid ~= prompt.guid then
+        return nil
+    end
+    local auth = self:authorizeClick(prompt.side, event)
+    if not auth.ok then
+        return auth
+    end
+    local unit = self.units and self.units[guid] or nil
+    self.unitStatePrompt = nil
+    if type(unit) ~= "table" then
+        return fail("unit not registered: " .. tostring(guid))
+    end
+    unit[kind] = value
+    self:_log("unit." .. kind .. "_set", { guid = guid, [kind] = value })
+    self:_hide(M.PANEL_ID)
+    self.panelVisible = false
+    local resumed = self.adapter and type(self.adapter.retryAutoMove) == "function"
+        and self.adapter:retryAutoMove(guid, event.player_color) or nil
+    if type(resumed) == "table" and resumed.ok == true then
+        return {
+            ok = true,
+            kind = "unit_state_set",
+            state = kind,
+            guid = guid,
+            value = value,
+            declared = true,
+            actionId = resumed.actionId,
+        }
+    end
+    -- 还缺另一样（例如刚定完阵型又要朝向）：面板已经换成下一个问题，这里只记结果。
+    local nextState = type(resumed) == "table" and resumed.pending or nil
+    if nextState then
+        return {
+            ok = true,
+            kind = "unit_state_set",
+            state = kind,
+            guid = guid,
+            value = value,
+            declared = false,
+            pending = nextState,
+        }
+    end
+    self:_broadcast((STATE_LABELS[kind] or kind) .. "已设：" .. value .. "；移动未开始")
+    return {
+        ok = true,
+        kind = "unit_state_set",
+        state = kind,
+        guid = guid,
+        value = value,
+        declared = false,
+        reason = "移动通道未就绪",
+    }
+end
+
 function M:onButtonClick(playerColor, value, buttonId)
     local event = normalizeEvent(playerColor, value, buttonId)
     -- 面板按钮的 value 是给人看的标签，真实动作编码在 present 时按 id 存过；
@@ -1784,6 +1923,11 @@ function M:onButtonClick(playerColor, value, buttonId)
         and event.button_id and self.buttonData then
         local data = self.buttonData[event.button_id]
         if data then event.value = data end
+    end
+    -- 阵型/朝向面板没有动作在跑（拾起阶段就开了），必须先于 no-active-panel 分支处理。
+    local stateResult = self:_resolveUnitStateClick(event)
+    if stateResult ~= nil then
+        return stateResult
     end
     if not self.current then
         return fail("no active panel")

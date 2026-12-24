@@ -267,6 +267,130 @@ def collect_data(spec, package, title):
     return files, documents, [index[rel] for rel in sorted(index, key=lambda p: (index[p]["kind"], p))]
 
 
+MAP_SIDES = ["E", "SE", "SW", "W", "NW", "NE"]
+MAP_EDGE_FIELDS = ("road", "path", "rail", "bridge", "ferry", "river", "stream", "slope")
+
+
+def _find_pack_file(files, suffix):
+    hits = [rel for rel in files if rel == suffix or rel.endswith("/" + suffix)]
+    if len(hits) > 1:
+        raise ValueError("ambiguous packaged file for " + suffix)
+    return files[hits[0]] if hits else None
+
+
+def _pack_hex_map(files):
+    """Pack the map CSVs into fixed-width records.
+
+    TTS runs a plain Lua interpreter: parsing the 1.4 MB map CSV character by
+    character blocks the table thread for over a minute. The board only needs
+    "does this hex exist / what terrain / what is across this side", so the same
+    rows are laid out once here as fixed-width strings and the runtime slices
+    them by index. Every field is written, so fromPacked() can feed the very
+    same map.new() the CSV path uses.
+    """
+    hex_text = _find_pack_file(files, "map/hexes.csv")
+    edge_text = _find_pack_file(files, "map/edges.csv")
+    if hex_text is None or edge_text is None:
+        return None
+    hex_rows = list(csv.DictReader(io.StringIO(hex_text)))
+    edge_rows = list(csv.DictReader(io.StringIO(edge_text)))
+    if not hex_rows or not edge_rows:
+        return None
+
+    def pos(text):
+        col, row = text.split(".")
+        return int(col), int(row)
+
+    col_min = min(int(r["col"]) for r in hex_rows)
+    col_max = max(int(r["col"]) for r in hex_rows)
+    row_min = min(int(r["row"]) for r in hex_rows)
+    row_max = max(int(r["row"]) for r in hex_rows)
+    cols = col_max - col_min + 1
+    rows = row_max - row_min + 1
+    if cols <= 0 or rows <= 0:
+        raise ValueError("map grid is empty")
+
+    terrains = sorted({r["terrain"] for r in hex_rows})
+    terrain_index = {name: i for i, name in enumerate(terrains)}
+    if len(terrains) > 99:
+        raise ValueError("map has more terrain kinds than the packed cell holds")
+
+    cell_len = 4
+    cells = ["0000"] * (cols * rows)
+    known = set()
+    for r in hex_rows:
+        ci = int(r["col"]) - col_min
+        ri = int(r["row"]) - row_min
+        if (ci, ri) in known:
+            raise ValueError("duplicate hex cell: " + r["hex"])
+        known.add((ci, ri))
+        cells[ci * rows + ri] = "1" + "%02d" % terrain_index[r["terrain"]] + "0"
+
+    # n(1) ncol(2) nrow(3) eight numeric layers(8) uphill(1) front(1) border(1) pad(3)
+    edge_len = 20
+    # 9 in the flag slot marks "this grid cell does not exist".
+    absent = "9" + "0" * (edge_len - 1)
+    edges = [absent] * (cols * rows * len(MAP_SIDES))
+    side_index = {name: i for i, name in enumerate(MAP_SIDES)}
+
+    def slot(ci, ri, side):
+        if side not in side_index:
+            raise ValueError("unknown hex side: " + str(side))
+        return ((ci * rows + ri) * len(MAP_SIDES)) + side_index[side]
+
+    def dirs(row, here, other):
+        up = row["slope_up_hex"]
+        front = row["front_hex"]
+        slope_up = 1 if up == here else (2 if up == other else 0)
+        front_side = 1 if front == here else (2 if front == other else 0)
+        return slope_up, front_side
+
+    def record(flag, ncol, nrow, row, slope_up, front_side):
+        layers = "".join(str(int(row[k])) for k in MAP_EDGE_FIELDS)
+        text = "%d%02d%03d%s%d%d%d000" % (
+            flag, ncol, nrow, layers, slope_up, front_side, int(row["border"]))
+        if len(text) != edge_len:
+            raise ValueError("packed edge width drifted: " + text)
+        return text
+
+    for row in edge_rows:
+        ac, ar = pos(row["hex_a"])
+        aci, ari = ac - col_min, ar - row_min
+        if (aci, ari) not in known:
+            raise ValueError("edge hex_a not in hexes: " + row["hex_a"])
+        hex_b = row.get("hex_b") or ""
+        if not hex_b:
+            if int(row["border"]) != 1:
+                raise ValueError("unpaired non-border edge: " + row["hex_a"])
+            up, front = dirs(row, row["hex_a"], None)
+            edges[slot(aci, ari, row["side_a"])] = record(0, 0, 0, row, up, front)
+            continue
+        bc, br = pos(hex_b)
+        bci, bri = bc - col_min, br - row_min
+        if (bci, bri) not in known:
+            raise ValueError("edge hex_b not in hexes: " + hex_b)
+        # The CSV row's own hex_a/hex_b order is kept: the runtime emits the pair
+        # from the flag-1 side only, and every shared edge appears exactly once
+        # in edges.csv, so hex_a always names that side and no duplicate arises.
+        up_a, front_a = dirs(row, row["hex_a"], hex_b)
+        up_b, front_b = dirs(row, hex_b, row["hex_a"])
+        edges[slot(aci, ari, row["side_a"])] = record(1, bc, br, row, up_a, front_a)
+        edges[slot(bci, bri, row["side_b"])] = record(2, ac, ar, row, up_b, front_b)
+
+    return {
+        "colMin": col_min,
+        "rowMin": row_min,
+        "cols": cols,
+        "rows": rows,
+        "cellLen": cell_len,
+        "edgeLen": edge_len,
+        "terrains": terrains,
+        "sides": MAP_SIDES,
+        "cells": "".join(cells),
+        "edges": "".join(edges),
+    }
+
+
 def collect_modules(spec, package):
     raw = spec.get("modules", {})
     if not isinstance(raw, dict):
@@ -487,6 +611,7 @@ def build(title):
         "local coords = " + module(ROOT / "tts/coords.lua"),
         "local adapter = " + module(ROOT / "tts/adapter.lua"),
         "local moveFlow = " + module(ROOT / "tts/move_flow.lua"),
+        "local reachable = " + module(ROOT / "tts/reachable.lua"),
         "local fireFlow = " + module(ROOT / "tts/fire_flow.lua"),
         "local cavalryFlow = " + module(ROOT / "tts/cavalry_flow.lua"),
         "local eliminationFlow = " + module(ROOT / "tts/elimination_flow.lua"),
@@ -509,11 +634,24 @@ def build(title):
     for rel in sorted(documents):
         lines.append("    [%s] = %s," % (_lua_string(rel), _lua_literal(documents[rel])))
     lines.append("}")
+    lines.append("local packedMap = {")
+    packed = _pack_hex_map(files)
+    if packed:
+        lines.append("    colMin = %d, rowMin = %d, cols = %d, rows = %d,"
+                     % (packed["colMin"], packed["rowMin"], packed["cols"], packed["rows"]))
+        lines.append("    cellLen = %d, edgeLen = %d,"
+                     % (packed["cellLen"], packed["edgeLen"]))
+        lines.append("    terrains = %s," % _lua_literal(packed["terrains"]))
+        lines.append("    sides = %s," % _lua_literal(packed["sides"]))
+        lines.append("    cells = %s," % _lua_long_string(packed["cells"]))
+        lines.append("    edges = %s," % _lua_long_string(packed["edges"]))
+    lines.append("}")
     lines.append("local bundle = {")
     lines.append("    meta = %s," % _lua_literal(meta))
     lines.append("    files = files,")
     lines.append("    documents = documents,")
     lines.append("    index = %s," % _lua_literal(index))
+    lines.append("    packedMap = packedMap,")
     lines.append("    null = JSON_NULL,")
     lines.append("}")
     lines.append("local compose = " + module(ROOT / "tts/global.lua"))
@@ -542,6 +680,7 @@ def build(title):
         "coords = coords",
         "adapter = adapter",
         "moveFlow = moveFlow",
+        "reachable = reachable",
         "fireFlow = fireFlow",
         "fireBoard = fireBoard",
         "reactionReach = reactionReach",

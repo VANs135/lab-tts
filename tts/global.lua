@@ -120,6 +120,7 @@ return function(dice, night, policy, tts, bundle)
     api.displayName = meta.displayName or meta.id
     api.dataPath = meta.dataPath or ""
     api.NULL = bundle and bundle.null or nil
+    api.packedMap = bundle and bundle.packedMap or nil
     api.files = files
     api.documents = documents
     api.index = index
@@ -245,6 +246,16 @@ return function(dice, night, policy, tts, bundle)
     end
     function api.newTitleMap(review)
         assert(api.title_map, "title map module not bundled")
+        -- 实机走预索引：CSV 在 TTS 里解析要一分钟以上，盘面等不起。
+        if type(api.packedMap) == "table" and type(api.title_map.fromPacked) == "function" then
+            local ok, map = pcall(api.title_map.fromPacked, api.packedMap, review)
+            if ok and map then
+                api.titleMapSource = "packed"
+                return map
+            end
+            api.titleMapPackError = ok and "fromPacked returned no map" or tostring(map)
+        end
+        api.titleMapSource = "csv"
         return api.title_map.fromBundle(api, review)
     end
     function api.newScenarioAssembly(opts)
@@ -260,6 +271,219 @@ return function(dice, night, policy, tts, bundle)
     api.panelRuntime = nil
     api.pendingLoad = nil
     api.pendingPanelLoad = nil
+
+    -- 盘面使用的标题地图。默认走"原始标注"：边数值来自 edges.csv，逐条齐全，
+    -- 但复核签名还没做（校读范畴），正式 crossing() 会一律返回 known=false。
+    -- 这不是把边标成已核，只是给盘面高亮与逐格结算一条可走的通道；
+    -- 面板与日志都会标明当前口径，复核表补齐后可直接切回 review。
+    function api.rawEdgeMap(map)
+        assert(type(map) == "table" and type(map.crossing) == "function", "map index required")
+        local wrapper = {}
+        for k, v in pairs(map) do wrapper[k] = v end
+        wrapper.crossing = function(from, to)
+            local e = type(map.rawCrossing) == "function" and map.rawCrossing(from, to) or nil
+            if not e then
+                return { known = false, reason = "edge_missing", from = from, to = to }
+            end
+            e.known = true
+            return e
+        end
+        wrapper.reviewMode = "raw"
+        return wrapper
+    end
+
+    function api.ensureTitleMap(mode)
+        if api.titleMapInstance == nil and api.newTitleMap then
+            local ok, map = pcall(api.newTitleMap)
+            api.titleMapInstance = ok and map or nil
+            if not ok then api.titleMapError = tostring(map) end
+        end
+        if api.titleMapInstance == nil then return nil end
+        if mode == "review" then return api.titleMapInstance end
+        if api.titleMapRaw == nil then
+            api.titleMapRaw = api.rawEdgeMap(api.titleMapInstance)
+        end
+        return api.titleMapRaw
+    end
+
+    -- 10.1 影响区域：战斗单位向正面格边紧邻的格子施加。
+    -- 行军队列 / PGD / 挂车炮兵 / 弹药车 / 无弹药放列炮兵不施加；将领不施加。
+    -- 10.1.2 不延伸至该单位被禁止进入的格，这里按地形可通行性过滤。
+    function api.boardZones(adapter, side, map)
+        local zones = {}
+        if type(adapter) ~= "table" or type(adapter.ruleUnits) ~= "table" then return zones end
+        map = map or api.ensureTitleMap("raw")
+        if not map then return zones end
+        for guid, unit in pairs(adapter.ruleUnits) do
+            if unit.side ~= side and unit.removed ~= true then
+                local arm = unit.arm or unit.kind
+                local exempt = arm == "leader" or arm == "general"
+                    or unit.state == "pgd"
+                    or unit.formation == "march_column"
+                    or arm == "caisson"
+                    or (arm == "artillery" and unit.formation == "limbered")
+                    or (arm == "artillery" and unit.ammo == 0)
+                local facing = unit.facing
+                local hex = unit.hex
+                if not exempt and type(hex) == "string" and type(facing) == "string"
+                    and facing ~= "all_around" then
+                    local ahead = map.neighbour and map.neighbour(hex, facing)
+                    if ahead then
+                        local terrain = map.terrain(ahead)
+                        local name = type(terrain) == "table" and terrain.terrain or nil
+                        -- 只能进入的地形才谈得上被施加影响区域；判不出的格不施加。
+                        if name and api.title_movement and api.title_movement.movementValue then
+                            local probe = api.table("moscowa.movement")
+                            local value = probe and api.title_movement.movementValue(probe, name, "infantry")
+                            if type(value) == "number" or value == "NP" then
+                                zones[#zones + 1] = { hex = ahead, side = unit.side, arm = arm, guid = guid }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        return zones
+    end
+
+    -- 13.1.4 敌方战斗单位所在格，不得进入。
+    function api.boardEnemyCombatHexes(adapter, side)
+        local set = {}
+        if type(adapter) ~= "table" or type(adapter.ruleUnits) ~= "table" then return set end
+        for _, unit in pairs(adapter.ruleUnits) do
+            local arm = unit.arm or unit.kind
+            if unit.side ~= side and unit.removed ~= true and type(unit.hex) == "string"
+                and (arm == "infantry" or arm == "artillery" or arm == "cavalry") then
+                set[unit.hex] = true
+            end
+        end
+        return set
+    end
+
+    -- 终点格上已有的单位（11.x 堆叠），排除正在移动的这一枚。
+    function api.boardOccupants(adapter, hex, excludeGuid)
+        local out = {}
+        if type(adapter) ~= "table" or type(adapter.ruleUnits) ~= "table" then return out end
+        for guid, unit in pairs(adapter.ruleUnits) do
+            if guid ~= excludeGuid and unit.hex == hex and unit.removed ~= true then
+                out[#out + 1] = unit
+            end
+        end
+        table.sort(out, function(a, b) return tostring(a.id) < tostring(b.id) end)
+        return out
+    end
+
+    -- 盘面单步移动上下文：把标题移动表、地图、影响区域与占用一起交出去。
+    function api.boardMoveContext(request, adapter)
+        if type(request) ~= "table" then
+            return { ok = false, kind = "missing", reason = "move_request_missing" }
+        end
+        local map = api.ensureTitleMap("raw")
+        if not map then
+            return { ok = false, kind = "missing", reason = "title_map_missing" }
+        end
+        if type(api.title_movement) ~= "table" then
+            return { ok = false, kind = "missing", reason = "title_movement_missing" }
+        end
+        local unit = type(adapter) == "table" and type(adapter.ruleUnits) == "table"
+            and adapter.ruleUnits[request.guid] or nil
+        if type(unit) ~= "table" then
+            return { ok = false, kind = "missing", reason = "unit_missing" }
+        end
+        local zones = api.boardZones(adapter, unit.side, map)
+        local enemies = api.boardEnemyCombatHexes(adapter, unit.side)
+        local occupants = api.boardOccupants(adapter, request.to, request.guid)
+        local ctx = api.title_movement.context(api, { from = request.from, to = request.to }, unit, {
+            map = map,
+            zones = zones,
+            enemy_combat_hexes = enemies,
+            existing_units = occupants,
+        })
+        if type(ctx) == "table" then
+            ctx.ok = ctx.ok ~= false and ctx.reason == nil
+            ctx.reviewMode = map.reviewMode
+            ctx.zones_count = #zones
+        end
+        return ctx
+    end
+
+    -- 拾起时的可达域：给盘面高亮与"能走多远"的即时反馈，不参与裁决。
+    function api.boardReachable(adapter, guid)
+        local map = api.ensureTitleMap("raw")
+        if not map or type(api.title_movement) ~= "table" or type(api.reachable) ~= "table" then
+            return nil
+        end
+        local unit = type(adapter) == "table" and type(adapter.ruleUnits) == "table"
+            and adapter.ruleUnits[guid] or nil
+        if type(unit) ~= "table" or type(unit.hex) ~= "string" then return nil end
+        local doc = api.table("moscowa.movement")
+        if type(doc) ~= "table" then return nil end
+        local budget = unit.remaining_mp
+        if type(budget) ~= "number" then budget = unit.mp end
+        if type(budget) ~= "number" then return nil end
+        return api.reachable.compute({
+            map = map, movement = api.title_movement, doc = doc,
+            unit = unit, from = unit.hex, budget = budget,
+        })
+    end
+
+    -- 可达域高亮：在宿主上按格心生成小色块点阵，拾起时铺、放下/取消时收。
+    -- 宿主没有生成能力（纯规则测试）就静默跳过——规则判定不依赖它。
+    function api.makeHighlighter(opts)
+        opts = opts or {}
+        local limit = opts.limit or 160
+        local size = opts.size or 0.16
+        local live = {}
+        local highlighter = {}
+        local function clearAll()
+            for i = #live, 1, -1 do
+                local obj = live[i]
+                live[i] = nil
+                if obj and type(obj.destruct) == "function" then
+                    pcall(obj.destruct)
+                end
+            end
+        end
+        function highlighter.clear()
+            clearAll()
+        end
+        function highlighter.show(reach, adapter)
+            clearAll()
+            if type(reach) ~= "table" or type(reach.list) ~= "table" then return 0 end
+            if adapter == nil or type(adapter.worldOfHex) ~= "function" then return 0 end
+            local spawn = opts.spawn or _G.spawnObject
+            if type(spawn) ~= "function" then return 0 end
+            local drawn = 0
+            for _, item in ipairs(reach.list) do
+                if drawn >= limit then break end
+                local pos = adapter:worldOfHex(item.hex)
+                if type(pos) == "table" then
+                    local ok, obj = pcall(spawn, {
+                        -- 可生成物件名里没有 "Block"，只有 BlockRectangle/BlockSquare/
+                        -- BlockTriangle；写错会每次抛空引用，上百次就把 TTS 拖死。
+                        type = "BlockRectangle",
+                        position = { x = pos.x, y = (pos.y or 1.5) + 0.06, z = pos.z },
+                        scale = { x = size, y = 0.02, z = size },
+                        color = { r = 0.25, g = 0.95, b = 0.35 },
+                    })
+                    if ok and obj then
+                        -- 锁住并断掉交互，免得玩家误拖、也免得物理求解互相推挤。
+                        pcall(function()
+                            obj.lock()
+                            obj.interactable = false
+                        end)
+                        live[#live + 1] = obj
+                        drawn = drawn + 1
+                    end
+                end
+            end
+            return drawn
+        end
+        function highlighter.count()
+            return #live
+        end
+        return highlighter
+    end
 
     local eventAliases = {
         onObjectPickUp = "onObjectPickedUp",
@@ -387,11 +611,27 @@ return function(dice, night, policy, tts, bundle)
             merged[k] = v
         end
         merged.coords = merged.coords or api.coords
-        if merged.ruleUnits then
-            merged.ruleMove = merged.ruleMove or api.moveFlow
-            merged.move = merged.move or api.move
-        end
+        -- 规则移动依赖在这一层就挂上：ruleUnits 要等装配扫盘后才建，
+        -- 若等到创建 adapter 时才判断，盘面拾起会永远拿不到 ruleMove。
+        -- 是否真走规则移动由 adapter 自己的 ruleUnits 决定，这里只提供通道。
+        merged.ruleMove = merged.ruleMove or api.moveFlow
+        merged.move = merged.move or api.move
         merged.bindings = bindings
+        -- 盘面移动通道：标题移动表 + 原始边标注地图。缺件就留空，
+        -- 拾起不会自动开移动，一切照旧走自由摆放。
+        if merged.moveContext == nil and type(api.title_movement) == "table" then
+            merged.moveContext = function(request, instance)
+                return api.boardMoveContext(request, instance)
+            end
+        end
+        if merged.reachable == nil and type(api.reachable) == "table" then
+            merged.reachable = function(instance, guid)
+                return api.boardReachable(instance, guid)
+            end
+        end
+        if merged.highlighter == nil then
+            merged.highlighter = api.makeHighlighter({})
+        end
         if merged.grid == nil then
             merged.grid = bindings.grid
         end
@@ -632,11 +872,19 @@ return function(dice, night, policy, tts, bundle)
             local def = unitId and byId[unitId] or nil
             local hex = pos[guid]
             if unitId and def and hex then
+                -- 规则层的兵种键是英文；表里只有中文 kind，一一对应地翻过来。
+                -- "特殊"没有对应规则兵种，留空——不拿别的兵种顶替。
+                local ARM = { ["步兵"] = "infantry", ["骑兵"] = "cavalry", ["炮兵"] = "artillery", ["将领"] = "leader" }
                 units[guid] = {
                     guid = guid,
+                    -- 规则层的单位号就是 OOB 的 unitId；移动通道按 unit.id 判单位身份。
+                    id = unitId,
                     unitId = unitId,
                     side = def.side,
                     kind = def.kind,
+                    arm = ARM[def.kind],
+                    -- 点数即印刷兵力，两张表里同一个意思。
+                    points = def.strength,
                     strength = def.strength,
                     fire = def.fire,
                     melee = def.melee,
@@ -732,6 +980,10 @@ return function(dice, night, policy, tts, bundle)
         end
         local runtime = api.assembly.new(merged)
         api.panelRuntime = runtime
+        -- 盘面缺阵型时由面板问玩家：adapter 拾起后要能直接弹这块面板。
+        if runtime.adapter and runtime.adapter.panel == nil then
+            runtime.adapter.panel = runtime
+        end
         if runtime.sharedRuleUnits and runtime.adapter and api.reactionFlow then
             runtime.adapter.ruleReactionReceipt=function(step,plan) return api.reactionFlow.receipt(runtime,step,plan) end
             runtime.adapter.consumeRuleReaction=function(ids) api.reactionFlow.consume(runtime,ids) end
