@@ -524,6 +524,12 @@ return function(dice, night, policy, tts, bundle)
     function api.presentGrandCavalryChargeResist(player,spec)
         return api.cavalryFlow.presentGrandChargeResist(api,api.panelRuntime,player,spec)
     end
+    function api.presentGrandCavalryChargeDefensiveFire(player,spec)
+        return api.cavalryFlow.presentGrandChargeDefensiveFire(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeMelee(player,spec)
+        return api.cavalryFlow.presentGrandChargeMelee(api,api.panelRuntime,player,spec)
+    end
     function api.grandCavalryChargeStatus(chargeId)
         return api.cavalryFlow.grandChargeStatus(api,api.panelRuntime,chargeId)
     end
