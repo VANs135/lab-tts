@@ -19,7 +19,10 @@ local step = { actionId = "sq-1", player = "FR", from = "901.000", to = "902.000
 local cost = m.stepCost(LAB, map, u("inf", "infantry", "square", 6), "901.000", "902.000", {})
 assert(cost == 2, "square move cost: " .. tostring(cost))
 cost = m.stepCost(LAB, map, u("inf", "infantry", "line", 6), "901.000", "902.000", {})
-assert(cost == 1, "line move cost: " .. tostring(cost))
+-- 12.6.4：横队每进入一格另付 +1 MP，所以横队是 2；纵队才是表上的 1。
+assert(cost == 2, "line move cost: " .. tostring(cost))
+cost = m.stepCost(LAB, map, u("inf", "infantry", "column", 6), "901.000", "902.000", {})
+assert(cost == 1, "column move cost: " .. tostring(cost))
 
 local function ctx(mover, existing)
     return m.context(LAB, step, mover, { map = map, zones = {}, enemy_combat_hexes = {},

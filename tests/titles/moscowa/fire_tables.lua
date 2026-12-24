@@ -29,6 +29,15 @@ local ua=unit("FR",h1,"法国","线列步兵、工兵")
 local ub=unit("RU",h2,"俄国","火枪兵")
 local v=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),ua)
 assert(v.ok and v.row.multiplier==3 and v.firing_points==4)
+-- 12.6.5.1：7 点步兵铺两格，只能以各格 3.5 点射击（12.6.5 的 4 点上限仍管着每一格）。
+local span=unit("FR",h1,"法国","线列步兵、工兵");span.points=7;span.strength=7;span.cells=2
+local sv=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),span)
+assert(sv.ok and sv.cells==2 and sv.per_cell==3.5 and sv.firing_points==3.5,
+    "两格横队每格 3.5 点，得到 "..tostring(sv.firing_points).."/"..tostring(sv.per_cell))
+-- 9 点铺两格 → 每格 4.5，仍被 4 点上限截到 4。
+local wide=unit("FR",h1,"法国","线列步兵、工兵");wide.points=9;wide.strength=9;wide.cells=2
+local wv=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),wide)
+assert(wv.ok and wv.per_cell==4.5 and wv.firing_points==4)
 local one=unit("FR",h1,"法国","线列步兵、工兵");one.formation="column";one.strength=1
 local cv=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),one)
 assert(cv.ok and cv.printed_fire==4)

@@ -173,7 +173,12 @@ function M.fireValue(doc,valueDoc,unit)
         local cap=caprow and type(caprow.value)=="string" and tonumber(caprow.value:match("^至多(%d+)点"))
         local multiplier=type(raw)=="string" and tonumber(raw:match("^x(%d+)$"))
         if not cap or not multiplier then return fail("fire_class_or_line_cap_missing")end
-        return {ok=true,row={mode="multiplier",multiplier=multiplier},firing_points=math.min(cap,unit.strength)}
+        local cells=type(unit.cells)=="number" and unit.cells>=2 and unit.cells or 1
+        -- 12.6.5.1：多格横队只能以各格那部分兵力射击（7 点两格 → 每格 3.5 点），
+        -- 每格仍受 12.6.5 的 4 点上限约束；对同一目标两格合射时把 firing_points 相加。
+        local perCell=unit.strength/cells
+        return {ok=true,row={mode="multiplier",multiplier=multiplier},
+            firing_points=math.min(cap,perCell),per_cell=perCell,cells=cells,total_points=unit.strength}
     end
     if raw~="印刷值"or type(unit.printed_fire)~="number"or unit.printed_fire<=0 then return fail("printed_fire_or_class_missing")end
     return {ok=true,row={mode="printed"},firing_points=unit.strength,
