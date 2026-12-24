@@ -2049,7 +2049,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     else
                         blockedBy[guid]=enemy
                         squareBlocked[guid]={target=enemy,from=st.hex,target_hex=to,rear_hex=behind,
-                            square_blocked=true,block_reason=reason,rear_combatant=blocker,rule="19.16.6.1"}
+                            square_blocked=true,block_reason=reason,rear_combatant=blocker,entry_cost=edge.cost,rule="19.16.6.1"}
                     end
                 else contacts[guid]={target=enemy,from=st.hex,target_hex=to,entry_cost=edge.cost} end
             else
@@ -2286,9 +2286,13 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     if not riderGuid then return fail("actual grand charge contact required") end
     local expected=board(panel)
     local rider,target=expected[riderGuid],expected[spec.target]
+    local square=target and target.formation=="square"
+    if square and (not contact.square_blocked or type(target.strength)~="number" or target.strength<3 or type(target.facing)~="table" or target.facing.all_around~=true) then
+        return fail("grand square resistance requires actual blocked rear and no legal bypass")
+    end
     if not eligibleRider(rider) or not rider.charge_contact or not rider.charge_active
         or not single(panel,spec.target,target) or not target.charge_targeted or target.state~="good"
-        or (target.arm or target.kind)~="infantry" or (target.formation~="line" and target.formation~="column")
+        or (target.arm or target.kind)~="infantry" or (target.formation~="line" and target.formation~="column" and not square)
         or target.in_assault~=false or type(target.morale)~="number" or target.morale<=13
         or contact.from~=rider.hex or contact.target_hex~=target.hex
         or not panel.adapter.coords.adjacent(rider.hex,target.hex,panel.adapter.grid) then
@@ -2307,6 +2311,11 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     end
     local event=api.morale.newEvent({id=id,cause="grand_charge_resistance"})
     api.morale.addReason(event,{unit=spec.target,source="grand_charge_19_16_10",value=-12})
+    -- 19.6.3: a square stands automatically, but still checks whether
+    -- it earns doubled defensive fire and column shifts. The common
+    -- morale chart gives the actual square +6. A failing check preserves
+    -- the square (the author resistCheck's square failure branch).
+    if square then api.morale.addReason(event,{unit=spec.target,source="square_morale",value=6}) end
     if dir=="flank" or dir=="rear" then
         api.morale.addReason(event,{unit=spec.target,source="charge_from_"..dir,value=dir=="flank" and -12 or -6})
     end
@@ -2315,7 +2324,7 @@ function M.presentGrandChargeResist(api,panel,player,spec)
         auto_resist=false,dice=spec.defensive_die,charge_kind="grand"})
     if resisted.status~="ok" then return fail("grand resistance unresolved",resisted) end
     local result={status="ok",rule="19.16.10/11",progress=copy(progress),target=spec.target,rider=riderGuid,
-        direction=dir,morale=morale,resistance=resisted}
+        direction=dir,morale=morale,resistance=resisted,automatic_square_resistance=square==true}
     local receipt={kind="grand_charge_resist",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_resist",side=target.side,
@@ -2357,19 +2366,29 @@ function M.presentGrandChargeDefensiveFire(api,panel,player,spec)
         if type(terrain)~="table" or terrain.terrain~="Clear" or type(edge)~="table" or edge.known~=true
             or edge.slope~=0 or edge.stream~=0 then return fail("grand defensive fire terrain changed or unverified") end
         local defense=ft.cavalryDefense(api,rider,terrain)
-        local lookups=ft.assaultLookups(api,{[targetGuid]=target})
-        if not defense.ok or not lookups.ok then return fail("grand cavalry defense or fire table missing") end
-        local v=lookups.values[targetGuid]
-        local row=copy(v.row);local printed=v.printed_fire
+        if not defense.ok then return fail("grand cavalry defense missing") end
+        local value,combat
         local mult=resist.result.resistance.firepower_multiplier
-        if row.mode=="multiplier" then row.multiplier=row.multiplier*mult
-        elseif row.mode=="printed" then printed=printed*mult
-        else return fail("grand defensive fire value unsupported") end
-        local value=api.shooting.fireValue({rows={[targetGuid]=row}},{kind="infantry",formation=target.formation,
-            row_key=targetGuid,firing_points=v.firing_points,strength=target.strength,printed_fire=printed,
-            state=target.state,first_fire_used=target.first_fire_used,in_assault=false})
+        if target.formation=="square" then
+            if not resist.result.automatic_square_resistance then return fail("actual blocked square resistance required") end
+            local v=ft.grandSquareFire(api,target)
+            if not v.ok then return fail("grand square defense fire value missing",v) end
+            value={status="ok",value=v.value*mult};combat=v.combat
+        else
+            local lookups=ft.assaultLookups(api,{[targetGuid]=target})
+            if not lookups.ok then return fail("grand fire table missing") end
+            local v=lookups.values[targetGuid]
+            local row=copy(v.row);local printed=v.printed_fire
+            if row.mode=="multiplier" then row.multiplier=row.multiplier*mult
+            elseif row.mode=="printed" then printed=printed*mult
+            else return fail("grand defensive fire value unsupported") end
+            value=api.shooting.fireValue({rows={[targetGuid]=row}},{kind="infantry",formation=target.formation,
+                row_key=targetGuid,firing_points=v.firing_points,strength=target.strength,printed_fire=printed,
+                state=target.state,first_fire_used=target.first_fire_used,in_assault=false})
+            combat=lookups.combat
+        end
         if value.status~="ok" then return fail("grand defensive fire value unresolved") end
-        local shot=api.fire.resolve({firepower=value.value,defense=defense.defense,dice=spec.dice,table=lookups.combat})
+        local shot=api.fire.resolve({firepower=value.value,defense=defense.defense,dice=spec.dice,table=combat})
         if shot.status~="result" and shot.status~="no_loss" then return fail("grand defensive fire result unresolved",shot) end
         local loss=shot.effects and shot.effects.losses
         if type(loss)~="number" or loss%1~=0 or loss<0 then return fail("grand defensive fire loss missing") end
