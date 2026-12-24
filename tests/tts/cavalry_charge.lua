@@ -1217,8 +1217,11 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
             local choices={}
             for i=2,#actual.detail.path do choices[#choices+1]=actual.detail.path[i] end
             local chosen=actual.detail.options[1].next_hex
-            for _,option in ipairs(actual.detail.options) do
-                if option.next_hex==LAB.coords.neighbor(actual.detail.path[#actual.detail.path],"SE",grid) then chosen=option.next_hex end
+            local preferred=finishCode=="DR" and {"NE","SE"} or {"SE","NE"}
+            for j=#preferred,1,-1 do
+                for _,option in ipairs(actual.detail.options) do
+                    if option.next_hex==LAB.coords.neighbor(actual.detail.path[#actual.detail.path],preferred[j],grid) then chosen=option.next_hex end
+                end
             end
             choices[#choices+1]=chosen;out.choices=choices
             actual=LAB.presentGrandCavalryChargeOutcome("Red",out)
@@ -1242,7 +1245,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         pursuit.attempt_recall=true;assert(not LAB.presentGrandCavalryChargePursuit("Blue",pursuit).ok);pursuit.attempt_recall=nil
         assert(not LAB.presentGrandCavalryChargePursuit("Red",pursuit).ok)
         local chased=LAB.presentGrandCavalryChargePursuit("Blue",pursuit)
-        assert(chased.ok,tostring(chased.reason))
+        assert(chased.ok,tostring(chased.reason).." / "..table.concat(actual.result.path.path,","))
         assert(chased.result.recall=="prohibited_19_16_12" and #chased.result.steps==(finishCode=="DD2" and 1 or 3))
         assert(chased.result.losses==#chased.result.steps and not chased.result.eliminated_guid)
         assert(labPanelClick("Blue",chased.action_id.."|option:apply","labBtn1").writeback.ok)
