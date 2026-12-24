@@ -486,6 +486,24 @@ local function defaultRuntime(opts)
     -- 被动产生的单位状态标记（disorder / pgd）在图包里是无限袋里的贴片：
     -- 取一枚出来摆到该单位所在的格，状态消掉时再收回去。玩家自己拖的标记
     -- 不走这条路（record 里没有 asset）。
+    -- TTS 的 setPosition 只认 {x,y,z} 三轴齐全的表，缺 y 会报
+    -- "Error converting Table to Vector"，这里统一补一次再下发。
+    local function vec3(p, defaultY)
+        if type(p) ~= "table" then
+            return nil
+        end
+        local x = p.x
+        local y = p.y
+        local z = p.z
+        if type(x) ~= "number" or type(z) ~= "number" then
+            return nil
+        end
+        if type(y) ~= "number" then
+            y = defaultY or 1.5
+        end
+        return { x = x, y = y, z = z }
+    end
+
     function runtime.spawnMarker(asset, position, rotation)
         local bagGuid = runtime.markerAssets and runtime.markerAssets[asset]
         if not bagGuid then
@@ -499,9 +517,10 @@ local function defaultRuntime(opts)
         if not take then
             return fail("marker asset cannot be taken: " .. tostring(bagGuid))
         end
-        -- Infinite 袋的 takeObject 在无 callback 时直接返回物件；position 参数
-        -- 不生效（物件会落回袋口），所以取到之后再 setPosition 摆到目标格。
-        local ok, obj = pcall(take, { position = position, rotation = rotation })
+        local pos = vec3(position, 1.5)
+        -- Infinite 袋的 takeObject 在无 callback 时直接返回物件；取到之后
+        -- 用 setPosition 摆到目标格（位置表必须带 y）。
+        local ok, obj = pcall(take, { position = pos, rotation = rotation })
         if not ok or obj == nil then
             return fail("marker take failed: " .. tostring(ok and "nil" or obj))
         end
@@ -512,8 +531,11 @@ local function defaultRuntime(opts)
             return fail("spawned marker has no guid")
         end
         local setPosition = methodOf(obj, "setPosition")
-        if setPosition and position then
-            pcall(setPosition, position)
+        if setPosition and pos then
+            local placed, err = pcall(setPosition, pos)
+            if not placed then
+                return fail("marker position failed: " .. tostring(err))
+            end
         end
         local setRotation = methodOf(obj, "setRotation")
         if setRotation and rotation then
@@ -545,8 +567,12 @@ local function defaultRuntime(opts)
                 -- 同一枚贴片被状态复活时（例如上一轮撤掉后又掉档），要把物件挪回
                 -- 目标格，不能只在逻辑里标 present。
                 local setPosition = methodOf(existing, "setPosition")
-                if setPosition and record.position then
-                    pcall(setPosition, record.position)
+                local pos = vec3(record.position, 1.5)
+                if setPosition and pos then
+                    local placed, err = pcall(setPosition, pos)
+                    if not placed then
+                        return fail("marker position failed: " .. tostring(err))
+                    end
                 end
                 local setRotation = methodOf(existing, "setRotation")
                 if setRotation and record.rotation then

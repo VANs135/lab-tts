@@ -277,7 +277,14 @@ local function defaultRuntime()
     function runtime.place(guid, world, hex)
         local obj = runtime.getObject(guid)
         if obj and obj.setPosition then
-            local ok=pcall(obj.setPosition, obj, { x = world.x, y = world.y or 0, z = world.z })
+            -- setPosition 是物件方法，pcall 里不能再传 obj；位置表必须 x/y/z 齐全，
+            -- 否则 TTS 报 "Error converting Table to Vector"。
+            local point = {
+                x = world.x,
+                y = type(world.y) == "number" and world.y or (M.SURFACE_Y or 1.5),
+                z = world.z,
+            }
+            local ok = pcall(obj.setPosition, point)
             return ok
         end
         return false
@@ -571,8 +578,15 @@ function M:_placeObject(guid, hex)
 end
 
 -- 被动标记要摆到单位所在格的格心，这里对外给出该格的 world 坐标。
+-- 内部 _worldOfHex 只给图面平面坐标（x/z），TTS 的 setPosition 需要完整 x/y/z，
+-- 缺 y 会报 "Error converting Table to Vector"，所以要补上棋盘表面高度。
 function M:worldOfHex(hex)
-    return self:_worldOfHex(hex)
+    local p = self:_worldOfHex(hex)
+    if type(p) ~= "table" then
+        return nil
+    end
+    local y = type(p.y) == "number" and p.y or (self.surfaceY or M.SURFACE_Y or 1.5)
+    return { x = p.x, y = y, z = p.z }
 end
 
 -- Removal preserves the physical counter and binding. The user moves it
@@ -1702,6 +1716,7 @@ function M:onLoad(data)
 end
 
 -- 统一事件入口：适配 TTS 回调名与 issue 中的简写名。
+M.SURFACE_Y = 1.5
 M.EVENTS = {
     onLoad = "onLoad",
     onSave = "onSave",
