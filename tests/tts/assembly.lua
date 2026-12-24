@@ -699,4 +699,58 @@ do
     assertEq(a:unitState("g-fr-inf").state, "pgd", "state still written")
 end
 
+-- 15. 共享单位表：带 position_moves 收据的移动才允许改 hex，并落到 adapter。
+do
+    local rt = newRuntime()
+    local adapter = {
+        ruleUnits = {},
+        positions = { ["g-fr-inf"] = "h1" },
+        moved = nil,
+    }
+    function adapter:syncPosition(guid, hex)
+        self.moved = { guid = guid, hex = hex }
+        self.positions[guid] = hex
+    end
+    function adapter:placeRestoredCounter(guid, hex)
+        self.placed = { guid = guid, hex = hex }
+        return { ok = true }
+    end
+    local opts = baseOpts(rt)
+    opts.adapterInstance = adapter
+    opts.units = { ["g-fr-inf"] = { strength = 12, hex = "h1" } }
+    local a = assembly.new(opts)
+    assertEq(a.sharedRuleUnits, true, "adapter.ruleUnits makes units shared")
+    -- 没有收据时移动被拒
+    local bare = session.newAction({
+        id = "tst-move-bare", step = "move", side = "FR",
+        options = { { id = "go", label = "移动" } },
+        effects = { units = { { guid = "g-fr-inf", hex = "h2" } } },
+    })
+    a:present(bare)
+    local denied = a:onButtonClick("Blue", "tst-move-bare|option:go", "labBtn1")
+    assertTruthy(denied.ok, "decision still settles")
+    assertEq(denied.result.missing, nil, "no missing gate")
+    assertTruthy(denied.writeback and denied.writeback.ok == false,
+        "move without receipt is a retryable writeback failure")
+    assertEq(a:unitState("g-fr-inf").hex, "h1", "unit keeps its hex without receipt")
+    a.pendingWriteback = nil
+    -- 带正确收据时移动生效
+    local ok = session.newAction({
+        id = "tst-move-ok", step = "move", side = "FR",
+        options = { { id = "go", label = "移动" } },
+        rule_commit = {
+            kind = "move",
+            position_moves = { ["g-fr-inf"] = { from = "h1", to = "h2" } },
+        },
+        effects = { units = { { guid = "g-fr-inf", hex = "h2" } } },
+    })
+    a:present(ok)
+    local moved = a:onButtonClick("Blue", "tst-move-ok|option:go", "labBtn1")
+    assertTruthy(moved.writeback and moved.writeback.ok, "receipt-backed move writes")
+    assertEq(a:unitState("g-fr-inf").hex, "h2", "unit hex updated")
+    assertTruthy(adapter.moved, "adapter asked to move the counter")
+    assertEq(adapter.moved.guid, "g-fr-inf", "moved guid")
+    assertEq(adapter.moved.hex, "h2", "moved to target hex")
+end
+
 print("PASS: Issue #30 TTS panel assembly -- real UI.setXml/show, side colors and authorization, unit/marker/ammo writeback, failure retry, save/load, undo with preserved roll")

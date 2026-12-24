@@ -724,6 +724,12 @@ return function(dice, night, policy, tts, bundle)
         if merged.markerAssets == nil and api.adapterInstance then
             merged.markerAssets = api.adapterInstance.markerAssets
         end
+        -- 面板与 adapter 必须共用同一份单位表：移动/消灭这类收据校验走的是
+        -- sharedRuleUnits 分支，若 adapter.ruleUnits 是 nil，面板会退回"注册模式"，
+        -- 于是所有带 position_moves 的移动都会被拒成 "validated rule move required"。
+        if merged.adapterInstance and type(merged.adapterInstance.ruleUnits) ~= "table" then
+            merged.adapterInstance.ruleUnits = {}
+        end
         local runtime = api.assembly.new(merged)
         api.panelRuntime = runtime
         if runtime.sharedRuleUnits and runtime.adapter and api.reactionFlow then
