@@ -2279,6 +2279,10 @@ local function run(decision)
     local old=ad.positions[rider]
     local middle=LAB.coords.neighbor(old,"E",grid)
     assert(LAB.coords.neighbor(middle,"E",grid)==reserveOrigin)
+    req.reserve_reaction=nil;req.charge_zone_clear=true
+    local skipped=LAB.presentAssaultReserveCommit("Blue",req)
+    assert(not skipped.ok and skipped.reason=="actual reserve cavalry opportunity requires reserve_reaction",skipped.reason)
+    req.reserve_reaction=true;req.charge_zone_clear=nil
     local p1=LAB.presentAssaultReserveCommit("Blue",req)
     assert(p1.ok and p1.result.status=="pending" and p1.result.rider_guid==rider and p1.result.rider_to==middle,p1.reason)
     confirm("Blue",p1)

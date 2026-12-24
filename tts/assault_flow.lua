@@ -1372,6 +1372,23 @@ function M.presentReserveCommit(api,panel,player,spec)
     end}).commit({side=side,candidates={candidate},choices={spec.guid},dice_by_id={[spec.guid]=spec.dice},event_id=id})
     if result.status~="ok" or #result.committed+#result.failed~=1 then return fail("reserve rule unresolved",result) end
     local moved=#result.committed==1
+    -- Don't let the older reviewed-clear assertion skip an opportunity
+    -- that is already known from this supported straight frontal geometry.
+    if moved and spec.reserve_reaction~=true then
+        for guid,u in pairs(expected) do
+            if u.side~=side and (u.arm or u.kind)=="cavalry" and u.formation=="line" and u.state=="good"
+                and u.readiness=="ready" and u.charge_active==false and u.charge_contact==false and u.charge_flipped==false
+                and type(u.strength)=="number" and u.strength>4 and type(u.facing)=="table" then
+                local front=u.facing.edges or u.facing.front
+                if list(front) and #front==2 then for _,dir in ipairs(front) do
+                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                    if h and panel.adapter.coords.neighbor(h,dir,panel.adapter.grid)==st.hex then
+                        return fail("actual reserve cavalry opportunity requires reserve_reaction",guid)
+                    end
+                end end
+            end
+        end
+    end
     if moved and spec.reserve_reaction==true then
         -- Narrow verified 19.18.2/3 window: a single ordinary reserve
         -- starts two straight frontal hexes from one ready line rider,
