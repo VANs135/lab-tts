@@ -524,6 +524,21 @@ return function(dice, night, policy, tts, bundle)
     function api.grandCavalryChargeStatus(chargeId)
         return api.cavalryFlow.grandChargeStatus(api,api.panelRuntime,chargeId)
     end
+    function api.presentFireReorganization(player,spec)
+        return api.fireFlow.presentFireReorganization(api,api.panelRuntime,player,spec)
+    end
+    function api.fireReorganizationStatus(turn)
+        return api.fireFlow.fireReorganizationStatus(api.panelRuntime,turn)
+    end
+    function api.presentFireReorgMorale(player,spec)
+        return api.fireFlow.presentFireReorgMorale(api,api.panelRuntime,player,spec)
+    end
+    function api.presentFireReorgRout(player,spec)
+        return api.fireFlow.presentFireReorgRout(api,api.panelRuntime,player,spec)
+    end
+    function api.presentFireReorgExtinguish(player,spec)
+        return api.fireFlow.presentFireReorgExtinguish(api,api.panelRuntime,player,spec)
+    end
     function api.presentEmptyFireExtinguish(player,spec)
         return api.fireFlow.presentEmptyFireExtinguish(api,api.panelRuntime,player,spec)
     end
