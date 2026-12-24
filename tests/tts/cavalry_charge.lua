@@ -1218,7 +1218,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
             local actual=present("Blue",req)
             for _=1,28 do
                 if actual.ok then return actual end
-                assert(actual.detail and actual.detail.options and #actual.detail.options>0,actual.reason)
+                assert(actual.detail and actual.detail.options and #actual.detail.options>0,tostring(actual.reason).." / "..tostring(actual.detail and actual.detail.final_hex).." / "..tostring(actual.detail and actual.detail.ended).." / cover "..tostring(coverHex).." / "..table.concat(actual.detail and actual.detail.path or {},","))
                 local choices={}
                 for i=2,#actual.detail.path do choices[#choices+1]=actual.detail.path[i] end
                 local chosen=actual.detail.options[1].next_hex
