@@ -79,6 +79,7 @@ function M.formationChange(api,spec)
     return {ok=true,cost=res.cost,reason=res.reason,quarter_turn=res.quarter_turn==true,
         from=res.from,to=res.to,cells_from=res.cells_from,cells_to=res.cells_to,
         formation_cost=res.formation_cost,extension_cost=res.extension_cost,
+        road_column_exit=res.road_column_exit,
         rule=res.rule}
 end
 -- 12.3.4：延展或收缩一格的 MP。步兵在格的地形成本上 +1，骑兵就是地形成本。

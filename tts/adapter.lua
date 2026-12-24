@@ -1146,7 +1146,8 @@ function M:_settleFormation(guid)
     return {
         ok = true, cost = res.cost, from = paid.formation, to = now,
         quarter_turn = res.quarter_turn == true, rule = res.rule or "12.2",
-        extension_cost = res.extension_cost, cells_from = spec.cells_from, cells_to = spec.cells_to,
+        extension_cost = res.extension_cost, road_column_exit = res.road_column_exit,
+        cells_from = spec.cells_from, cells_to = spec.cells_to,
     }
 end
 

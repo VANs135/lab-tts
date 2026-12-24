@@ -402,9 +402,16 @@ function M.changeCost(spec)
             extension = extensionCells * perCell
         end
     end
+    -- 12.3.6：道路纵队脱离时，后部各格要先"进入下一格"，2/3/4 格分别额外 +1/2、+1、+1 1/2。
+    local roadExit = 0
+    if cellsFrom and cellsTo and cellsTo == 1 and cellsFrom >= 2
+        and (from == "march_column" or spec.from_road_column == true) then
+        roadExit = (cellsFrom - 1) * 0.5
+    end
     local function done(cost, fields)
         local out = {
-            cost = cost + extension, formation_cost = cost, extension_cost = extension,
+            cost = cost + extension + roadExit, formation_cost = cost, extension_cost = extension,
+            road_column_exit = roadExit,
             extension_cells = extensionCells, arm = arm, from = from, to = to,
         }
         for k, v in pairs(fields or {}) do out[k] = v end

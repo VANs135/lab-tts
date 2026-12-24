@@ -55,6 +55,38 @@ eq(art.cost, 2); eq(art.requires_limber_roll, false)
 local limber = f.changeCost({ arm = "artillery", from = "unlimbered", to = "limbered", chart = chart })
 eq(limber.cost, 2); eq(limber.requires_limber_roll, true)
 eq(f.changeCost({ arm = "infantry", from = "line", to = "column" }).status, "missing")
+
+-- 12.3.6：多格阵型之间直接变阵，占格数不同时在变阵价之外另付延展/收缩通过地形的成本。
+-- 原文例：2 格横队骑兵 → 3 格连纵队 = 延展 1 + 连半回旋 1 = 2MP。
+local combined = f.changeCost({ arm = "cavalry", from = "line", to = "column",
+    cells_from = 2, cells_to = 3, extend_cost_total = 1, points = 7, chart = chart })
+eq(combined.status, "ok"); eq(combined.cost, 2); eq(combined.formation_cost, 1)
+eq(combined.extension_cost, 1); eq(combined.extension_cells, 1)
+-- 3 格横队步兵收缩到 1 格：变阵 1 + 收缩通过 2 格地形成本 2 = 3
+local shrink = f.changeCost({ arm = "infantry", from = "line", to = "column",
+    cells_from = 3, cells_to = 1, extend_cost_total = 2, chart = chart })
+eq(shrink.cost, 3); eq(shrink.extension_cost, 2)
+-- 只延展不换阵：只收通过地形那一笔
+local grow = f.changeCost({ arm = "cavalry", from = "line", to = "line",
+    cells_from = 2, cells_to = 3, extend_cost_total = 1, chart = chart })
+eq(grow.reason, "extend_or_contract"); eq(grow.cost, 1); eq(grow.formation_cost, 0)
+-- 格数变了但没给成本：明确报缺，不拿 0 顶
+eq(f.changeCost({ arm = "cavalry", from = "line", to = "column", cells_from = 2, cells_to = 3,
+    chart = chart }).reason, "extension_terrain_cost_missing")
+-- 12.3.6 道路纵队脱离：2/3/4 格分别额外 +1/2、+1、+1 1/2 MP
+local road3 = f.changeCost({ arm = "cavalry", from = "march_column", to = "column",
+    cells_from = 3, cells_to = 1, extend_cost_total = 2, chart = chart })
+eq(road3.road_column_exit, 1); eq(road3.cost, 6)
+local road2 = f.changeCost({ arm = "infantry", from = "march_column", to = "column",
+    cells_from = 2, cells_to = 1, extend_cost_total = 1, chart = chart })
+eq(road2.road_column_exit, 0.5); eq(road2.cost, 2.5)
+local road4 = f.changeCost({ arm = "infantry", from = "march_column", to = "line",
+    cells_from = 4, cells_to = 1, extend_cost_total = 3, chart = chart })
+eq(road4.road_column_exit, 1.5); eq(road4.cost, 5.5)
+-- 留在多格道路纵队里只延展，不算脱离
+eq(f.changeCost({ arm = "infantry", from = "march_column", to = "march_column",
+    cells_from = 3, cells_to = 4, extend_cost_total = 1, chart = chart }).road_column_exit, 0)
+print("PASS 12.3.6 combined formation change and road column exit")
 local emptyChart, emptyErr = f.costChart({ rows = {} })
 eq(emptyChart, nil); eq(emptyErr, "formation_cost_chart_empty")
 eq(f.changeCost({ arm = "infantry", from = "line", to = "column", chart = { rows = {} } }).reason, "formation_cost_chart_empty")
