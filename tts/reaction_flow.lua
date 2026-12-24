@@ -611,7 +611,7 @@ end
 function M.completedOpportunityDS(panel,proposalId,guid)
     local proposal=panel.ruleReceipts[proposalId]
     local op=proposal and proposal.result and proposal.result.opportunity
-    if not proposal or proposal.kind~="assault_advance_proposal" or proposal.used
+    if not proposal or (proposal.kind~="assault_advance_proposal" and proposal.kind~="assault_reserve_reaction_proposal") or proposal.used
         or proposal.guid~=guid or not op or not op.opportunity_reactions or op.opportunity_fire
         or type(op.reaction_proposals)~="table" or #op.reaction_proposals~=1 then return fail("actual single opportunity proposal required") end
     local decisionId=op.reaction_proposals[1].."-decided"
@@ -620,6 +620,12 @@ function M.completedOpportunityDS(panel,proposalId,guid)
         or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
     local rider=decision.guid
     if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
+    if proposal.kind=="assault_reserve_reaction_proposal" then
+        local move=decision.position_moves and decision.position_moves[rider]
+        if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
+            or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
+            or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("reserve opportunity motion proof missing") end
+    end
     local source=false
     for _,entry in ipairs(op.reaction_sources or {}) do
         local uid=type(entry.unit)=="table" and entry.unit.id or entry.unit
@@ -658,7 +664,7 @@ function M.completedOpportunityDS(panel,proposalId,guid)
     if not equal(removal.expected[guid],outcome.postExpected[guid]) or not equal(removal.postExpected[guid],actualMover) then return fail("DS removal receipt changed") end
     if not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.readiness~="fatigued" or actualRider.charge_active
         or actualRider.hex~=proposal.result.from or panel.adapter.positions[rider]~=actualRider.hex then return fail("DS rider actual state changed") end
-    if not step or step.from~=decision.expected[rider].hex or step.to~=actualRider.hex or #(advance.consumed_receipts or {})~=0 then return fail("DS actual advance step changed") end
+    if not step or step.from~=(proposal.kind=="assault_reserve_reaction_proposal" and decision.postExpected[rider].hex or decision.expected[rider].hex) or step.to~=actualRider.hex or #(advance.consumed_receipts or {})~=0 then return fail("DS actual advance step changed") end
     if not equal(outcome.postExpected[rider],advance.expected[rider]) then return fail("DS outcome to advance snapshot changed") end
     if not equal(advance.postExpected[rider],regroup.expected[rider]) then return fail("DS advance to regroup snapshot changed") end
     if not equal(regroup.postExpected[rider],finish.expected[rider]) then return fail("DS regroup to finish snapshot changed") end
