@@ -563,7 +563,7 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
         units[src].arm="cavalry";units[src].formation="line";units[src].readiness="ready";units[src].cavalry_class="light"
         units[src].charge_active=false;units[src].charge_contact=false;units[src].charge_flipped=false;units[src].printed_movement=14
         units[src].nationality="俄罗斯";units[src].lance="-";units[src].echelon="regiment"
-        if variant=="reaction-cavalry-charge" then units[src].printed_melee=1 elseif variant=="reaction-cavalry-ds" then units[src].printed_melee=200 end
+        if variant=="reaction-cavalry-charge" then units[src].printed_melee=1 elseif variant=="reaction-cavalry-ds" then units[src].printed_melee=200;units[src].facing={edges={"SE","SW"},front={"SE","SW"}} end
     end
     multiObjects[src]={position=world(h)}
 end
@@ -968,12 +968,32 @@ local function defenderLoss(code,three,advance,variant)
                         assert(onLoad(onSave()).ok and LAB.cavalryChargeStatus(battle).stage=="complete" and LAB.presentCavalryFinish("Red",finish).duplicate)
                         assert(p:undoLast().ok and LAB.cavalryChargeStatus(battle).stage=="finish" and ad.ruleUnits[cavalry].readiness=="fatigued")
                         confirm("Red",done)
-                        -- The original multi-advance needs an independent
-                        -- elimination/changed-zone aftermath, never a fake decline.
-                        req.interruption=true
                         assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
-                        assert(not p.ruleReceipts[declined.action_id].used)
-                        print("PASS actual opportunity DS removal, physical advance, regroup, single readiness debit, save/undo; original assault stays guarded")
+                        req.interruption=true
+                        local oldZones=req.zones
+                        req.zones={}
+                        assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                        req.zones=oldZones
+                        local proof=LAB.reactionFlow.completedOpportunityDS(p,proposed.action_id,guid)
+                        assert(proof.ok,proof.reason)
+                        local canceled=LAB.presentAssaultMultiAdvance("Blue",req)
+                        assert(canceled.ok,canceled.reason);confirm("Blue",canceled)
+                        assert(canceled.result.progress.interrupted[guid]=="eliminated" and p.ruleReceipts[declined.action_id].used)
+                        assert(onLoad(onSave()).ok and LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
+                        req.interruption=nil;req.sequence=req.sequence+1
+                        local nextEntry=LAB.presentAssaultMultiAdvance("Blue",req)
+                        assert(nextEntry.ok,nextEntry.reason);confirm("Blue",nextEntry)
+                        assert(ad.positions[order[2]]==targetHex and ad.positions[cavalry]==firstContact)
+                        req.sequence=req.sequence+1
+                        req.momentum_die=6
+                        assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                        req.momentum_die=nil
+                        confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
+                        assert(LAB.assaultStatus(id).stage=="cleanup")
+                        confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+                        assert(LAB.assaultStatus(id).stage=="complete" and ad.ruleUnits[guid].removed and not ad.ruleUnits[order[2]].in_assault)
+                        assert(ad.ruleUnits[cavalry].readiness=="fatigued")
+                        print("PASS actual opportunity DS removal and changed cavalry influence; surviving stack enters without momentum, save/load and cleanup")
                         return
                     end
                     local loss=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
