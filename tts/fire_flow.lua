@@ -148,12 +148,14 @@ local function replay(shooting,batch)
     end
     return phase,results
 end
+local occupiedHowitzerPending
 function M.begin(shooting,panel,spec)
     if not panel or not panel.sharedRuleUnits then return fail("shared unit state required") end
     if not spec or not nonempty(spec.id) or spec.id:find("|",1,true) or not nonempty(spec.finish_side)
         or type(spec.shooters)~="table" or type(spec.targets)~="table" or type(spec.inject)~="table"
         or #spec.shooters==0 or #spec.targets==0 then return fail("fire_phase_data_missing") end
     if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if occupiedHowitzerPending(panel) then return fail("occupied howitzer consequences pending") end
     local batch=current(panel)
     panel.fireHistory=panel.fireHistory or {}
     if panel.fireHistory[spec.id] or (batch and batch.id==spec.id) then return fail("fire_phase_id_already_used") end
@@ -1405,6 +1407,7 @@ function M.presentHowitzerPlan(api,panel,player,spec)
         if not equal(prior.request,request) then return fail("howitzer plan receipt conflict") end
         return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
     end
+    if occupiedHowitzerPending(panel) then return fail("occupied howitzer consequences pending") end
     local expected={}
     for guid,hex in pairs(panel.adapter.positions) do
         local st=panel:unitState(guid)
@@ -1548,6 +1551,153 @@ function M.presentHowitzerEmptyResult(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 
+
+-- Optional detached howitzer: a single ordinary column on verified Clear
+-- terrain has direction-independent defense. The agreed scatter receipt
+-- supplies the *only* firepower and landing hex (18.15.2.1/3/4).
+local function howitzerId(id)
+    if not nonempty(id) or id:find("|",1,true) then return nil end
+    return "howitzer-result-"..#id..":"..id
+end
+local function howitzerBoard(panel)
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex or not nonempty(st.side) then return nil end
+        expected[guid]=st
+    end
+    return expected
+end
+function M.howitzerOccupiedStatus(panel,planId)
+    local id=howitzerId(planId)
+    local rec=id and panel and panel.ruleReceipts[id]
+    if not rec or rec.kind~="howitzer_occupied_result" then return fail("confirmed occupied howitzer result required") end
+    local guid=rec.result.target_guid
+    if rec.result.strength_after==0 then
+        local removal=panel.ruleReceipts["eliminate-"..guid]
+        local st=panel:unitState(guid)
+        if removal and removal.kind=="elimination" and equal(removal.expected[guid],rec.postExpected[guid])
+            and equal(removal.postExpected[guid],st) and st.removed and not panel.adapter.positions[guid] then
+            return {ok=true,stage="complete",guid=guid}
+        end
+        return {ok=true,stage="removal_pending",guid=guid}
+    end
+    if rec.result.morale_required then
+        local morale=panel.ruleReceipts[id.."-morale"]
+        if not morale or morale.kind~="howitzer_occupied_morale" then return {ok=true,stage="morale_pending",guid=guid} end
+    end
+    return {ok=true,stage="complete",guid=guid}
+end
+occupiedHowitzerPending=function(panel)
+    for _,rec in pairs(panel.ruleReceipts or {}) do
+        if rec.kind=="howitzer_occupied_result" then
+            local status=M.howitzerOccupiedStatus(panel,rec.request.plan_id)
+            if not status.ok or status.stage~="complete" then return true end
+        end
+    end
+    return false
+end
+function M.presentHowitzerOccupiedResult(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or spec.context_reviewed~=true
+        or not nonempty(spec.evidence) then return fail("reviewed occupied howitzer result required") end
+    local id=howitzerId(spec.plan_id)
+    local plan=id and panel.ruleReceipts["howitzer-plan-"..#spec.plan_id..":"..spec.plan_id]
+    if not plan or plan.kind~="howitzer_plan" or panel:resolvePlayerSide(player,{})~=plan.request.side then
+        return fail("confirmed howitzer plan and correct player required") end
+    local request={plan_id=spec.plan_id,dice=spec.dice,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if prior.kind~="howitzer_occupied_result" or not equal(request,prior.request) then return fail("howitzer result receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local batch=current(panel)
+    if occupiedHowitzerPending(panel) or batch and (batch.stage=="open" or batch.stage=="presented" or batch.stage=="applied" and outstanding(batch)) then
+        return fail("other actual fire consequences pending") end
+    if plan.result.status~="scatter_resolved_fire_pending" or #(plan.result.occupants or {})~=1 then
+        return fail("single actual occupied scatter target required") end
+    local guid=plan.result.occupants[1];local hex=plan.result.target_hex
+    local expected=howitzerBoard(panel)
+    if not expected or not equal(expected,plan.postExpected or plan.expected) then return fail("howitzer plan board snapshot changed") end
+    local target=expected[guid];local map=spec.map or api.newTitleMap(spec.edge_review)
+    local terrain=map and map.terrain(hex)
+    if not equal(terrain,plan.result.terrain) or type(terrain)~="table" or terrain.terrain~="Clear"
+        or api.title_fire_tables.howitzerFlammable(api,terrain)~=false then return fail("occupied special terrain or ignition requires dedicated resolver") end
+    if not validUnit(target) or target.hex~=hex or target.formation~="column" or target.state~="good"
+        or target.in_assault~=false or target.assault_target~=false or not singleBound(panel,guid,target)
+        or target.morale==nil then return fail("single ordinary bound good infantry column required") end
+    -- No assumption about additional artillery leader fire bonuses. This
+    -- narrow path accepts only batteries with no stacked officer at all.
+    for _,gun in ipairs(plan.result.participants) do
+        for _,u in pairs(expected) do
+            if u.hex==gun.hex and (u.arm=="leader" or u.arm=="general" or u.kind=="leader" or u.kind=="general") then
+                return fail("occupied howitzer leader fire bonus requires separate review") end
+        end
+    end
+    local tables=api.title_fire_tables
+    local combat=tables.combat(api.table("anxxx.fire_combat"))
+    local defenses=tables.defense(api.table("moscowa.fire_defense"))
+    local densities=tables.density(api.table("anxxx.fire_roll_mods"),target.strength)
+    if not combat.ok or not defenses.ok or not densities.ok then return fail("proofread howitzer combat lookups required") end
+    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation="column",terrain="Clear",facing="front"})
+    local density=api.shooting.density({strength=target.strength},densities)
+    if defense.status~="ok" or density.status~="ok" then return fail("occupied howitzer defense or density unresolved") end
+    local shot=api.fire.resolve({firepower=plan.result.long_fire,defense=defense.defense,dice=spec.dice,table=combat,dice_shift=density.modifier})
+    if not accepted(shot) or not shot.effects or type(shot.effects.losses)~="number" then return fail("occupied howitzer combat unresolved",shot) end
+    local allocation=api.casualty.allocate({event=id,cause="fire_combat",losses=shot.effects.losses,
+        stack={{id=guid,kind="infantry",strength=target.strength,base=target.base,echelon=target.echelon,capabilities=copy(target.capabilities)}},
+        attack={kind="artillery",band="long"}})
+    if (allocation.status~="ok" and allocation.status~="incomplete") or allocation.applied~=math.min(shot.effects.losses,target.strength) then
+        return fail("occupied howitzer loss allocation unresolved",allocation) end
+    local strength=target.strength-allocation.applied
+    local result={status="ok",target_guid=guid,target_hex=hex,target_side=target.side,firepower=plan.result.long_fire,defense=defense.defense,
+        rolled=shot,allocation=allocation,strength_after=strength,ammo_spent=0,morale_required=strength>0 and allocation.morale.required==true}
+    local patches={};if allocation.applied>0 then patches[1]={guid=guid,strength=strength} end
+    local action=panel.session.newAction({id=id,step="howitzer_occupied_result",side=plan.request.side,
+        options={{id="apply",label="落实散射格联合火力损失"}},rule_commit={kind="howitzer_occupied_result",request=request,result=result,
+            expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={units=patches,log="榴弹炮分队实际火力 "..hex}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+function M.presentHowitzerOccupiedMorale(api,panel,player,spec)
+    if not panel or type(spec)~="table" or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or type(spec.modifiers)~="table" then return fail("reviewed occupied howitzer morale required") end
+    local resultId=howitzerId(spec.plan_id)
+    local rec=resultId and panel.ruleReceipts[resultId]
+    if not rec or rec.kind~="howitzer_occupied_result" or panel:resolvePlayerSide(player,{})~=rec.result.target_side then
+        return fail("confirmed occupied fire result and target player required") end
+    local id=resultId.."-morale";local request={plan_id=spec.plan_id,dice=spec.dice,modifiers=copy(spec.modifiers),context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("howitzer morale receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local expected=howitzerBoard(panel);local guid=rec.result.target_guid
+    local status=M.howitzerOccupiedStatus(panel,spec.plan_id)
+    if not status.ok or status.stage~="morale_pending" or not expected or not equal(expected,rec.postExpected)
+        or not validUnit(expected[guid]) or expected[guid].state~="good" then return fail("howitzer morale snapshot or stage changed") end
+    local event=api.morale.newEvent({id=id,cause="fire_combat"});local seen={current_morale_state=true}
+    for _,reason in ipairs(rec.result.allocation.morale.reasons or {}) do
+        if not api.morale.addReason(event,reason).ok then return fail("howitzer loss morale reason invalid") end
+        seen[reason.source]=true
+    end
+    for k in pairs(spec.modifiers) do if type(k)~="number" or k%1~=0 or k<1 or k>#spec.modifiers then return fail("morale modifiers must be a list") end end
+    for _,reason in ipairs(spec.modifiers) do
+        if type(reason)~="table" or not nonempty(reason.source) or seen[reason.source] or reason.unit and reason.unit~=guid
+            or not api.morale.addReason(event,{unit=guid,source=reason.source,value=reason.value}).ok then return fail("howitzer morale modifier invalid or duplicate") end
+        seen[reason.source]=true
+    end
+    local outcome=api.morale.resolve(event,{dice=spec.dice,stack={{id=guid,morale=expected[guid].morale,state="good"}}})
+    if outcome.status~="ok" or #outcome.results~=1 then return fail("howitzer morale unresolved",outcome) end
+    local action=panel.session.newAction({id=id,step="howitzer_occupied_morale",side=rec.result.target_side,
+        options={{id="apply",label="落实榴弹炮火力伤亡后士气"}},rule_commit={kind="howitzer_occupied_morale",request=request,result=outcome,
+            expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={units={{guid=guid,state=outcome.results[1].next_state or "good"}},log="榴弹炮伤亡士气"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(outcome),action_id=id,panel=shown}
+end
 
 -- 7.5.6/18.15.5 empty burning hex in the actual reorganization
 -- phase. Occupied hexes must first resolve actual stack morale/retreat;
