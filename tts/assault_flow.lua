@@ -366,6 +366,18 @@ local function multiPlan(api,panel,id,d,a,b)
     end
     return plan
 end
+-- The reserve opportunity is bound to the original commitment ID;
+-- its receipts are not consumed or shared with post-assault advances.
+local function pendingReserveReaction(panel,id)
+    local found,foundId
+    for k,r in pairs(panel.ruleReceipts) do
+        if r.kind=="assault_reserve_reaction_proposal" and r.request.id==id and not panel.ruleReceipts[r.result.commit_id] then
+            if found then return nil,nil,fail("multiple pending reserve reactions") end
+            found,foundId=r,k
+        end
+    end
+    return found,foundId
+end
 local function pendingChoice(name)
     return {status="pending",reason=name.."_pending",pending_choice={decision_id=name,options={}}}
 end
@@ -598,6 +610,18 @@ function M.status(api,panel,id)
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
     local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(panel,id)
     if terminal then return terminal end
+    local reserveProposal,reserveId,reserveError=pendingReserveReaction(panel,id)
+    if reserveError then return reserveError end
+    if reserveProposal then
+        local decided=panel.ruleReceipts[reserveProposal.result.opportunity.reaction_proposals[1].."-decided"]
+        if decided and decided.decision~="decline" then
+            local board=positionSnapshot(panel)
+            if decided.kind~="cavalry_reaction_decision" or decided.guid~=reserveProposal.result.rider_guid or not board
+                or not equal(board,decided.postExpected) then return fail("successful reserve opportunity contact changed") end
+            return {ok=true,assault_id=id,round=1,stage="reserve_reaction_contact_pending",
+                reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="contact_pending",battle_id=reserveProposal.result.opportunity.reaction_proposals[1].."-decided"}}
+        end
+    end
     local d,a,b,err=declaration(panel,id,api)
     if not d then return err end
     local round=phaseRound(panel,id)
@@ -871,7 +895,15 @@ function M.status(api,panel,id)
         resolved=api.assault.resolve(made.assault)
     end
     if resolved.status~="pending" then return fail("assault state machine blocked",resolved.reason) end
-    return {ok=true,assault_id=id,round=made.assault.round,stage=resolved.pending_choice.decision_id,
+    local proposal,proposalId,proposalError=pendingReserveReaction(panel,id)
+    if proposalError then return proposalError end
+    local reserveReaction
+    if proposal then
+        local decided=panel.ruleReceipts[proposal.result.opportunity.reaction_proposals[1].."-decided"]
+        reserveReaction={proposal_id=proposalId,guid=proposal.guid,rider=proposal.result.rider_guid,
+            stage=not decided and "decision_pending" or decided.decision=="decline" and "commitment_continuation" or "contact_pending"}
+    end
+    return {ok=true,assault_id=id,round=made.assault.round,stage=resolved.pending_choice.decision_id,reserve_reaction=reserveReaction,
         approach_distance=d.result.approach_distance,history=copy(resolved.history or made.assault.history),
         melee_modifier=made.assault.modifiers.melee,defensive_shift=resistance and resistance.result.defensive_shift or nil,use_fire_fight=made.assault.use_fire_fight==true,
         multi_unit=multi~=nil,participants=multi and {attacker=copy(multi.attacker),defender=copy(multi.defender)} or nil}
@@ -894,6 +926,7 @@ function M.presentReserveDecline(api,panel,player,spec)
     local duplicate=existing(panel,id,request,st.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve decision order required",status) end
+    if status.reserve_reaction then return fail("actual reserve reaction must be resolved first",status.reserve_reaction) end
     local attempts=reserveAttempts(panel,spec.id,spec.role)
     if not attempts then return fail("reserve attempt sequence invalid") end
     local result={status="ok",committed={},failed={},declined=#attempts==0,attempts=#attempts}
@@ -1199,7 +1232,7 @@ end
 function M.presentReserveCommit(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.guid)
         or (spec.role~="attacker" and spec.role~="defender") or spec.context_reviewed~=true or not token(spec.evidence)
-        or spec.charge_zone_clear~=true or not list(spec.path) or #spec.path<1 or #spec.path>2
+        or (spec.charge_zone_clear~=true and spec.reserve_reaction~=true) or not list(spec.path) or #spec.path<1 or #spec.path>2
         or not list(spec.zones) or not list(spec.modifiers) then return fail("reviewed ordinary reserve path and die required") end
     local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     local side=spec.role=="attacker" and a.side or b.side
@@ -1211,11 +1244,20 @@ function M.presentReserveCommit(api,panel,player,spec)
     local intermediate=spec.more==true
     local id=key(spec.id,intermediate and ("reserve-attempt-"..spec.role..":"..#spec.guid..":"..spec.guid) or "reserves-"..spec.role)
     local request={id=spec.id,guid=spec.guid,role=spec.role,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
-        charge_zone_clear=true,path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers),stack_order_reviewed=spec.stack_order_reviewed,stack_evidence=spec.stack_evidence}
+        charge_zone_clear=spec.reserve_reaction~=true and true or nil,reserve_reaction=spec.reserve_reaction==true and true or nil,
+        path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers),stack_order_reviewed=spec.stack_order_reviewed,stack_evidence=spec.stack_evidence}
     if intermediate then request.more=true end
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve commitment order required",status) end
+    local proposal,proposalId,proposalError=pendingReserveReaction(panel,spec.id)
+    if proposalError then return proposalError end
+    if proposal and (proposal.result.commit_id~=id or not equal(proposal.request,request)) then return fail("reserve reaction commitment is locked") end
+    local reactionDecision
+    if proposal then
+        reactionDecision=panel.ruleReceipts[proposal.result.opportunity.reaction_proposals[1].."-decided"]
+        if reactionDecision and reactionDecision.decision~="decline" then return fail("successful reserve opportunity contact requires actual battle",status.reserve_reaction) end
+    end
     if #attempts>0 and not intermediate then return fail("finalize multiple reserve attempts with explicit no-more-reserves decision") end
     for _,attempt in ipairs(attempts) do if attempt.request.guid==spec.guid then return fail("reserve candidate already attempted") end end
     if not ordinary(st) or st.state~="good" or st.in_assault~=false or st.assault_target~=false or st.charge_targeted==true or st.charge_active==true or not bound(panel,spec.guid,st) then
@@ -1330,6 +1372,84 @@ function M.presentReserveCommit(api,panel,player,spec)
     end}).commit({side=side,candidates={candidate},choices={spec.guid},dice_by_id={[spec.guid]=spec.dice},event_id=id})
     if result.status~="ok" or #result.committed+#result.failed~=1 then return fail("reserve rule unresolved",result) end
     local moved=#result.committed==1
+    -- Don't let the older reviewed-clear assertion skip an opportunity
+    -- that is already known from this supported straight frontal geometry.
+    if moved and spec.reserve_reaction~=true then
+        for guid,u in pairs(expected) do
+            if u.side~=side and (u.arm or u.kind)=="cavalry" and u.formation=="line" and u.state=="good"
+                and u.readiness=="ready" and u.charge_active==false and u.charge_contact==false and u.charge_flipped==false
+                and type(u.strength)=="number" and u.strength>4 and type(u.facing)=="table" then
+                local front=u.facing.edges or u.facing.front
+                if list(front) and #front==2 then for _,dir in ipairs(front) do
+                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                    if h and panel.adapter.coords.neighbor(h,dir,panel.adapter.grid)==st.hex then
+                        return fail("actual reserve cavalry opportunity requires reserve_reaction",guid)
+                    end
+                end end
+            end
+        end
+    end
+    if moved and spec.reserve_reaction==true then
+        -- Narrow verified 19.18.2/3 window: a single ordinary reserve
+        -- starts two straight frontal hexes from one ready line rider,
+        -- outside all initial adjacent combat zones. No stack joining.
+        if #spec.path~=1 or joinedOrder then return fail("reserve opportunity requires single empty entry") end
+        local riderGuid,riderHex,riderSide
+        local dirs={"E","SE","SW","W","NW","NE"}
+        for guid,u in pairs(expected) do
+            local arm=u.arm or u.kind
+            if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength>0 then
+                local fromRoute=panel.adapter.coords.route(u.hex,st.hex,panel.adapter.grid)
+                local toRoute=panel.adapter.coords.route(u.hex,from,panel.adapter.grid)
+                if not fromRoute.ok or not toRoute.ok then return fail("reserve opportunity actual distance missing",guid) end
+                if fromRoute.steps<=1 then return fail("reserve start adjacent enemy requires influence resolver",guid) end
+                if arm=="cavalry" and (fromRoute.steps<=2 or toRoute.steps<=2) then
+                    if riderGuid or fromRoute.steps~=2 or u.formation~="line" or u.state~="good" or u.readiness~="ready"
+                        or u.charge_active~=false or u.charge_contact~=false or u.charge_flipped~=false or u.strength<=4
+                        or not bound(panel,guid,u) then return fail("reserve complex cavalry opportunity pending",guid) end
+                    local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+                    if not list(front) or #front~=2 then return fail("reserve rider front missing",guid) end
+                    local valid=false
+                    for i,dir in ipairs(dirs) do local nextDir=dirs[i%6+1]
+                        if (front[1]==dir and front[2]==nextDir) or (front[2]==dir and front[1]==nextDir) then valid=true end
+                    end
+                    if not valid then return fail("reserve rider front invalid",guid) end
+                    local middle
+                    for _,dir in ipairs(front) do
+                        local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                        if h and panel.adapter.coords.neighbor(h,dir,panel.adapter.grid)==st.hex then middle=h end
+                    end
+                    if not middle then return fail("reserve non-straight cavalry opportunity pending",guid) end
+                    for _,other in pairs(expected) do if other.hex==middle then return fail("reserve rider path occupied",guid) end end
+                    local terrain=map.terrain(middle)
+                    local edge=terrain and api.move.edgeInfo(map,u.hex,middle)
+                    if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub and terrain.sub~="") or not edge
+                        or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then return fail("reserve rider path unverified",guid) end
+                    riderGuid,riderHex,riderSide=guid,middle,u.side
+                end
+            end
+        end
+        if not riderGuid then return fail("no supported actual reserve cavalry opportunity") end
+        local pid=id.."-reserve-proposal"
+        if proposal then
+            if proposalId~=pid or not equal(proposal.expected,expected) or not equal(proposal.result.reserve,result)
+                or proposal.result.rider_guid~=riderGuid or proposal.result.rider_to~=riderHex then return fail("reserve opportunity snapshot changed") end
+            if not reactionDecision then return {ok=true,duplicate=true,action_id=pid,result=copy(proposal.result)} end
+            if reactionDecision.kind~="cavalry_reaction_decision" or reactionDecision.guid~=riderGuid or reactionDecision.decision~="decline"
+                or not equal(reactionDecision.expected,expected) or not equal(reactionDecision.postExpected,expected) then return fail("reserve opportunity decline proof changed") end
+            result.reserve_reaction_decision=proposal.result.opportunity.reaction_proposals[1].."-decided"
+        else
+            local frozen={status="pending",commit_id=id,reserve=copy(result),from=st.hex,to=from,mover_guid=spec.guid,mover_side=side,
+                rider_guid=riderGuid,rider_to=riderHex,opportunity={opportunity_fire=false,opportunity_reactions=true,
+                reaction_proposals={pid.."-"..riderSide},reaction_sources={{unit={id=riderGuid},side=riderSide,arm="cavalry",hex=st.hex}}}}
+            local action=panel.session.newAction({id=pid,step="assault_reserve_reaction_proposal",side=side,
+                options={{id="apply",label="锁定已通过投入检定及实际机会反应"}},
+                rule_commit={kind="assault_reserve_reaction_proposal",guid=spec.guid,request=request,result=frozen,expected=expected,
+                    position_snapshot=copy(panel.adapter.positions)},effects={log="预备队投入机会反应 "..spec.guid}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            return {ok=true,action_id=pid,result=copy(frozen),panel=shown}
+        end
+    end
     local patches,moves={},{}
     if moved then
         local patch={guid=spec.guid,hex=from}
