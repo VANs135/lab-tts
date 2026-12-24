@@ -677,4 +677,28 @@ function M.cavalryDefense(api,unit,terrain)
     if not value or value<=0 then return fail("proofread_cavalry_defense_missing") end
     return {ok=true,defense=value,terrain=terrain.terrain,formation=unit.strength>6 and "column" or "line"}
 end
+-- 12.9.6: one single-counter infantry square, no artillery or other
+-- stack. Use the proofread title's square multiplier and the core
+-- square firing cap/divisor, never the line row or printed fire.
+function M.grandSquareFire(api,unit)
+    local doc=api.table("moscowa.fire_effect")
+    local values=api.table("anxxx.fire_value")
+    if not proof(doc) or not proof(values) or not unit or (unit.arm or unit.kind)~="infantry"
+        or unit.formation~="square" or unit.state~="good" or type(unit.strength)~="number" or unit.strength<3 then
+        return fail("ordinary_grand_square_fire_required")
+    end
+    local r=find(doc,function(row)return row.group==unit.fire_group and row.unit==unit.fire_class end)
+    local raw=r and r.cells and r.cells["方阵"]
+    local mult=type(raw)=="string" and tonumber(raw:match("^x(%d+)$"))
+    local caprow=find(values,function(row)return row.formation=="方阵(12.9.6)"end)
+    local cap,divisor
+    if caprow and type(caprow.value)=="string" then
+        cap=tonumber(caprow.value:match("至多(%d+)点"));divisor=tonumber(caprow.value:match("/(%d+)$"))
+    end
+    if not mult or not cap or not divisor or divisor<=0 then return fail("proofread_square_fire_value_missing") end
+    local points=math.min(cap,unit.strength)
+    local combat=M.combat(api.table("anxxx.fire_combat"));if not combat.ok then return combat end
+    return {ok=true,points=points,multiplier=mult,divisor=divisor,value=points*mult/divisor,combat=combat,rule="12.9.6"}
+end
+
 return M

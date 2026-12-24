@@ -340,4 +340,18 @@ function M.displacementStackChart(api,terrainName,units)
     end
     return {terrains={[terrainName]={max_points=math.max(infMax,cavMax),max_battalions=1}}}
 end
+-- 12.9.5/19.7.4: ordinary clear-hex combined point cap for a single
+-- infantry square and one crossing cavalry counter. Both title cells
+-- must agree; never import an inferred capacity.
+function M.grandSquareCapacity(api)
+    local doc=api.table("moscowa.stacking")
+    local a=row(doc,"unit_type","步兵");local b=row(doc,"unit_type","骑兵")
+    local key="平地、耕地、城镇、果园、灌木"
+    local av=a and a.cells and a.cells[key];local bv=b and b.cells and b.cells[key]
+    local x=type(av)=="string" and tonumber(av:match("或(%d+)点纵队"))
+    local y=type(bv)=="string" and tonumber(bv:match("或(%d+)点纵队"))
+    if not x or x~=y then return missing("proofread_grand_square_capacity_missing") end
+    return {ok=true,max_points=x,rule="12.9.5"}
+end
+
 return M
