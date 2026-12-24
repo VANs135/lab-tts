@@ -146,10 +146,34 @@ function M.stepCost(api,map,unit,from,to,opts)
         change=M.formationChangeCost(api,arm)
         if type(change)~="number" then return nil,"title_formation_change_cost_missing" end
     end
-    -- 12.9.2：处于方阵的步兵每进入一格另付 1 点。
-    local square=0
-    if arm=="infantry" and unit.formation=="square" then square=1 end
-    return base+slopeExtra+change+square,nil,edge,{terrain=terrain,baseTerrain=baseTerrain,arm=arm}
+    -- 12.6.4.2：多格横队同时压在两种地形上时，平移按所经过的最昂贵地形扣。
+    -- 另一格由落子后的盘面给出（opts.cells_after）；没给就不猜、也不加价。
+    if unit.formation == "line" and type(opts.cells_after) == "table" and #opts.cells_after >= 2 then
+        for _, hx in ipairs(opts.cells_after) do
+            if hx ~= to then
+                local otherCell = map.terrain(hx)
+                if type(otherCell) ~= "table" then return nil, "title_move_map_or_unit_missing" end
+                local otherBase = M.movementValue(movement, otherCell.terrain, arm)
+                if otherBase == "NP" or otherBase == "OT" then return nil, "title_terrain_not_permitted" end
+                if type(otherBase) ~= "number" then return nil, "title_movement_cell_missing" end
+                if otherBase > base then base = otherBase end
+            end
+        end
+    end
+    -- 阵型附加 MP：与 core 的 move.stepCost 共用同一个 formation.movementSurcharge，
+    -- 横队步兵/老近卫军 12.6.4、多格横队骑兵 12.6.4、方阵 12.9.2 都在这里出值。
+    if type(api.formation) ~= "table" or type(api.formation.movementSurcharge) ~= "function" then
+        return nil, "title_formation_module_missing"
+    end
+    local sc = api.formation.movementSurcharge({
+        arm = arm, formation = unit.formation,
+        cells = unit.cells or unit.cell_count or 1,
+        old_guard = unit.old_guard == true,
+    })
+    if sc.status == "invalid" then return nil, "title_formation_surcharge_forbidden" end
+    if sc.status ~= "ok" then return nil, "title_formation_surcharge_missing" end
+    local surcharge = sc.surcharge_per_hex or 0
+    return base+slopeExtra+change+surcharge,nil,edge,{terrain=terrain,baseTerrain=baseTerrain,arm=arm,surcharge=surcharge}
 end
 function M.context(api,step,unit,opts)
     opts=opts or {}

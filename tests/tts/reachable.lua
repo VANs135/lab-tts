@@ -71,6 +71,12 @@ local sq = reachable.compute({ map = map, movement = movement, doc = doc, format
 assert(sq.ok and sq.hexes[b] == 3, "square pays +1 on top of brush, got " .. tostring(sq.hexes[b]))
 assert(sq.hexes[c] == nil, "square must not reach C within 3 MP")
 
+-- 12.6.4.2：跨格横队平移时，按它压着的两格里较贵的那种地形扣。
+local spanLine = { id = "u1l", arm = "infantry", points = 6, formation = "line", cells = 2 }
+local sp = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = spanLine, from = b, budget = 4 })
+assert(sp.ok, sp.reason)
+assert(sp.hexes[a] == 3, "leaving brush pays the brush rate, got " .. tostring(sp.hexes[a]))
+
 -- 表里没有的兵种列：不给域，也不当 0
 local odd = { id = "u2", arm = "elephant", points = 3 }
 local noColumn = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = odd, from = a, budget = 3 })

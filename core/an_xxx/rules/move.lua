@@ -431,6 +431,28 @@ function M.stepCost(spec)
         end
     end
 
+    -- 12.6.4.2：多格横队同时压在两种地形上时，平移按所经过的最昂贵地形扣 MP。
+    -- 另一格由调用方从盘面给出（spec.cells_after，落子后的两格）；没给就不猜、也不加价。
+    local lineCells = spec.cells_after or unit.cells_after
+    if formationName == "line" and type(lineCells) == "table" and #lineCells >= 2 then
+        for _, hx in ipairs(lineCells) do
+            if hx ~= to then
+                local otherTerrain = terrainOf(spec, map, hx)
+                if otherTerrain == nil then
+                    return missing("terrain_missing", { hex = hx })
+                end
+                local otherCost, otherErr, otherStyle = resolveBaseCost(spec, map, otherTerrain, chart)
+                if not otherCost then
+                    return missing(otherErr or "movement_cost_missing", { hex = hx })
+                end
+                -- 移动表里的 "+N" 是格边附加，不是该格的地形消耗，不参与取最贵。
+                if otherStyle ~= "add" and baseStyle ~= "add" and otherCost > baseCost then
+                    baseCost = otherCost
+                end
+            end
+        end
+    end
+
     -- 格边代价：未知格边已在上方拒绝；已知坡/溪/河但缺格边代价时显式报缺。
     local edgeCost, edgeErr = resolveEdgeCost(spec, info, chart)
     if edgeCost == nil then

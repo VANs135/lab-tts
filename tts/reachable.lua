@@ -178,6 +178,16 @@ function M.compute(opts)
         if type(base) ~= "number" then
             return nil, "columnMissing"
         end
+        -- 12.6.4.2：多格横队平移时按所经过的最昂贵地形扣，横队占着 from 与 to 两格，
+        -- 所以这一步取两格地形消耗里较高的那个。
+        local cells = unit.cells or unit.cell_count or 1
+        if type(cells) == "number" and cells >= 2 then
+            local prevTerrain = terrainOf(map, hex, cache)
+            if prevTerrain and not FORMED_REQUIRED[prevTerrain] then
+                local prev = movement.movementValue(doc, prevTerrain, arm)
+                if type(prev) == "number" and prev > base then base = prev end
+            end
+        end
         local extra = slopeExtra(movement, doc, arm, edge)
         if extra == nil then
             return nil, "slopeMissing"

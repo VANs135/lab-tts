@@ -119,6 +119,15 @@ eq(step(roadMap, mc, a, b, { chart = noRoadChart }).reason, "road_cost_missing")
 local slopeMap = makeMap({ edges = { [a .. ">" .. b] = { slope = 1 } } })
 r = step(slopeMap, inf(), a, b)
 eq(r.status, "ok"); eq(r.edge_cost, 1); eq(r.cost, 3)
+-- 12.6.4.2：多格横队同时压在两种地形上时，平移按所经过的最昂贵地形扣。
+local spanMap = makeMap({ terrains = { [a] = "forest" } })
+local lineUnit = inf({ formation = "line", points = 6 })
+r = step(spanMap, lineUnit, a, b, { cells_after = { b, a } })
+eq(r.status, "ok"); eq(r.base_cost, 3); eq(r.cost, 4) -- 森林 3 + 12.6.4 横队 +1
+-- 调用方没给另一格时不猜，退回按进入格计价。
+r = step(spanMap, lineUnit, a, b)
+eq(r.status, "ok"); eq(r.base_cost, 2)
+
 local steepMap = makeMap({ edges = { [a .. ">" .. b] = { slope = 2 } } })
 eq(step(steepMap, inf(), a, b).edge_cost, 2)
 local riverMap = makeMap({ edges = { [a .. ">" .. b] = { river = 1 } } })

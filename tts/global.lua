@@ -394,11 +394,20 @@ return function(dice, night, policy, tts, bundle)
         local zones = api.boardZones(adapter, unit.side, map)
         local enemies = api.boardEnemyCombatHexes(adapter, unit.side)
         local occupants = api.boardOccupants(adapter, request.to, request.guid)
+        -- 12.6.4.2：落在格边上时，这一步要按横队压着的两格里较贵的地形扣 MP。
+        local cellsAfter = nil
+        if type(adapter) == "table" and type(adapter.spanPending) == "table" then
+            local pending = adapter.spanPending[request.guid]
+            if type(pending) == "table" and type(pending.span) == "table" then
+                cellsAfter = { pending.span.a, pending.span.b }
+            end
+        end
         local ctx = api.title_movement.context(api, { from = request.from, to = request.to }, unit, {
             map = map,
             zones = zones,
             enemy_combat_hexes = enemies,
             existing_units = occupants,
+            cells_after = cellsAfter,
         })
         if type(ctx) == "table" then
             ctx.ok = ctx.ok ~= false and ctx.reason == nil
