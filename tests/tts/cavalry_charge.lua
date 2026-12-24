@@ -727,7 +727,7 @@ print("PASS cavalry author module declaration, real forward grid path and cost, 
 
 -- 19.16 genuine multi-counter grand charge using an actual drawn command
 -- chit, title roster officer, fixed facing and simultaneous entity steps.
-local function grandFixture(id,slope,barrier)
+local function grandFixture(id,slope,barrier,failResistance)
     local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
     local startA="012.012"
     local startB=LAB.coords.neighbor(startA,barrier=="square-blocked" and "W" or (barrier=="bypass-contact" or barrier=="bypass-no-route") and "NW" or "E",grid)
@@ -746,6 +746,7 @@ local function grandFixture(id,slope,barrier)
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local ue=target();ue.id=e;ue.hex=enemyHex;ue.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}}
     if barrier=="square-blocked" then ue.formation="square";ue.facing={all_around=true} end
+    if not barrier and not slope then ue.morale=21 end -- -24 shifts 66 to 26; a 21 target passes.
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
     local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
     local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
@@ -988,7 +989,7 @@ local function grandFixture(id,slope,barrier)
     assert(status.ok and status.stage=="grand_melee_pending" and status.result.progress.remaining[x]==0
         and status.result.progress.contacts[y].target==e and status.result.progress.stopped[x]=="mp_used")
     tick.sequence=13;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
-    local rr={id=id,target=e,dice=66,defensive_die=6,context_reviewed=true,
+    local rr={id=id,target=e,dice=failResistance and 11 or 66,defensive_die=6,context_reviewed=true,
         evidence="fictional isolated target with no additional general morale modifiers",modifiers={},map=ground}
     assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
     rr.target=y;assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.target=e
@@ -998,24 +999,31 @@ local function grandFixture(id,slope,barrier)
     assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.map=ground
     local r=LAB.presentGrandCavalryChargeResist("Red",rr)
     assert(r.ok,r.reason)
-    assert(r.result.direction=="flank" and r.result.morale.results[1].total_modifier==-24
-        and r.result.resistance.passed and r.result.resistance.firepower_multiplier==2
-        and r.result.resistance.defensive_shift==2)
+    assert(r.result.direction=="flank" and r.result.morale.results[1].total_modifier==-24,
+        tostring(r.result.direction).." / "..tostring(r.result.morale.results[1].total_modifier))
+    if failResistance then
+        assert(not r.result.resistance.passed and r.result.resistance.defensive_shift==0)
+    else
+        assert(r.result.resistance.passed and r.result.resistance.firepower_multiplier==2
+            and r.result.resistance.defensive_shift==2)
+    end
+    local expectedState=failResistance and "disorder" or "good"
     assert(onLoad(onSave()).ok)
     assert(labPanelClick("Red",r.action_id.."|option:apply","labBtn1").writeback.ok)
-    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending" and ad.ruleUnits[e].state=="good")
+    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending" and ad.ruleUnits[e].state==expectedState)
     assert(LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
-    rr.dice=11;assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok)
-    assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
-    local loss=LAB.presentGrandCavalryChargeResist("Red",rr)
-    assert(loss.ok and not loss.result.resistance.passed,loss.reason)
-    assert(labPanelClick("Red",loss.action_id.."|option:apply","labBtn1").writeback.ok)
-    assert(ad.ruleUnits[e].state=="disorder" and ad.positions[y]==lane(startB,7)
+    local die=rr.dice;rr.dice=die==11 and 66 or 11
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.dice=die
+    assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending" and ad.ruleUnits[e].state=="good")
+    assert(LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    assert(labPanelClick("Red",r.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.ruleUnits[e].state==expectedState and ad.positions[y]==lane(startB,7)
         and ad.positions[x]==lane(startA,12) and LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending")
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
     print("PASS grand resistance after all movement, actual contact flank, -12 grand without cavalry type, save undo and no reroll")
 end
 grandFixture("grand-clear-full-mp",false)
+grandFixture("grand-full-mp-resist-failure",false,nil,true)
 grandFixture("grand-maximum-entering-cost",true)
 grandFixture("grand-proofread-church-block",false,true)
 grandFixture("grand-forced-general-formation",false,"forest")
