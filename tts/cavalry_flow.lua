@@ -674,20 +674,24 @@ local function bounceBudget(printed)
 end
 -- Actual blank-melee bounce precedes the separately locked morale roll.
 -- Derive real ordinary infantry influence for actual one-step reserve battle retreats.
-local function reserveRetreatZones(api,panel,expected,enemies,map,spec)
+local function reserveRetreatZones(api,panel,expected,enemies,map,spec,allowCavalry,allowDisorder)
     if #spec.zones~=0 or spec.cover_hex~=nil or spec.collapse_hex~=nil or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then
         return nil,fail("reserve opportunity retreat uses verified automatic influence and cover")
     end
     local zones={}
     for _,enemy in ipairs(enemies) do
         local u=expected[enemy.id]
-        if enemy.kind~="infantry" or u.multi_hex or u.state~="good"
+        if (enemy.kind~="infantry" and not (allowCavalry and enemy.kind=="cavalry" and u.formation=="line"))
+            or u.multi_hex or (type(u.cells)=="table" and #u.cells>1)
+            or (u.state~="good" and not (allowDisorder and u.state=="disorder" and enemy.kind=="infantry"))
             or (u.formation~="line" and u.formation~="column") then
             return nil,fail("reserve opportunity flinch special enemy influence pending",enemy.id)
         end
         local dirs={"E","SE","SW","W","NW","NE"}
         local actualFronts={}
-        if u.formation=="column" then
+        if u.state=="disorder" then
+            for _,dir in ipairs(dirs) do actualFronts[dir]=true end
+        elseif u.formation=="column" then
             local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
             for i,dir in ipairs(dirs) do if dir==center then
                 actualFronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
@@ -716,11 +720,11 @@ local function reserveRetreatZones(api,panel,expected,enemies,map,spec)
                         or type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0 or edge.river~=0 then
                         return nil,fail("reserve opportunity flinch enemy front terrain unverified",enemy.id)
                     end
-                    zones[#zones+1]={unit={id=enemy.id},side=u.side,arm="infantry",hex=h}
+                    zones[#zones+1]={unit={id=enemy.id},side=u.side,arm=enemy.kind,hex=h}
                 end
             end
         end
-        if fronts~=(u.formation=="line" and 2 or 3) then return nil,fail("reserve opportunity flinch enemy facing unverified",enemy.id) end
+        if fronts~=(u.state=="disorder" and 6 or u.formation=="line" and 2 or 3) then return nil,fail("reserve opportunity flinch enemy facing unverified",enemy.id) end
     end
     return zones
 end
@@ -976,9 +980,10 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout) then
+    local reserveDD=d.opportunity and d.result.opportunity_straight==2 and code:match("^DD%d+$") and not rout
+    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDD) then
         local why
-        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec)
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDD,false)
         if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
@@ -1139,7 +1144,24 @@ local function postContext(api,panel,rider,spec)
     if not expected or not zones then return nil,fail("charge board or zone snapshot missing") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
     if not map then return nil,fail("charge map missing") end
-    return {expected=expected,zones=zones,map=map}
+    local outcome=spec.id and panel.ruleReceipts[key(spec.id,"outcome")]
+    local d=spec.id and charge(panel,spec.id)
+    local auto=d and d.opportunity and d.result.opportunity_straight==2 and outcome
+        and outcome.result.code:match("^DD%d+$") and not outcome.result.retreat_eliminated and not outcome.result.rout_guid
+    if auto then
+        local enemies={}
+        for uid,u in pairs(expected) do
+            local arm=u.arm or u.kind
+            if u.side~=rider.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+                if type(u.strength)~="number" then return nil,fail("reserve pursuit enemy strength missing",uid) end
+                if u.strength>0 then enemies[#enemies+1]={id=uid,hex=u.hex,kind=arm} end
+            end
+        end
+        local why
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,false,true)
+        if not zones then return nil,why end
+    end
+    return {expected=expected,zones=zones,map=map,automatic_post_zones=auto and copy(zones) or nil}
 end
 local function postStep(api,panel,rider,guid,ctx,from,to,voluntary,opt)
     if not panel.adapter.coords.adjacent(from,to,panel.adapter.grid) then return nil,fail("charge post-move must be adjacent") end
@@ -1302,7 +1324,7 @@ function M.presentAdvance(api,panel,player,spec)
     end
     if not step then return why end
     ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
-    local result={status="ok",rules=rules,step=step}
+    local result={status="ok",rules=rules,step=step,automatic_post_zones=ctx.automatic_post_zones}
     local receipt={kind="cavalry_charge_advance",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves={[d.request.guid]={from=rider.hex,to=step.to}}}
     if #opportunity.consumed>0 then receipt.consumed_receipts=copy(opportunity.consumed) end
@@ -1336,7 +1358,7 @@ function M.presentRecall(api,panel,player,spec)
             dice=spec.recall_die,table=table})
         if recalled.status~="ok" then return fail("recall rule unresolved",recalled) end
     elseif spec.recall_die~=nil then return fail("unexpected recall dice") end
-    local result={status="ok",recalled=recalled and recalled.success or false,recall=recalled,blocked=blocked}
+    local result={status="ok",recalled=recalled and recalled.success or false,recall=recalled,blocked=blocked,automatic_post_zones=ctx.automatic_post_zones}
     local receipt={kind="cavalry_charge_recall",request=request,result=result,expected=ctx.expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="cavalry_charge_recall",side=rider.side,
         options={{id="apply",label="锁定召回决定及骰点"}},rule_commit=receipt,
@@ -1436,7 +1458,7 @@ function M.presentPursuit(api,panel,player,spec)
     local eliminated=targetAfter==0
     local targetPatch={guid=d.request.target,strength=targetAfter}
     if eliminated then targetPatch.charge_targeted=false end
-    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil,contact_elimination=contactElimination,contact_blocked=contactBlocked,
+    local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil,contact_elimination=contactElimination,contact_blocked=contactBlocked,automatic_post_zones=ctx.automatic_post_zones,
         stop_reason=contactBlocked and "13.1.4 occupied live enemy; 19.11.3 permitted pursuit limit" or nil}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
@@ -1471,7 +1493,7 @@ function M.presentRegroup(api,panel,player,spec)
     local rule=api.cavalry.regroup({unit=normalized(d.request.guid,rider),mp_spent=spent})
     if rule.status~="ok" or not rule.allowed then return fail("regroup rule unresolved",rule) end
     local moves={};if current~=rider.hex then moves[d.request.guid]={from=rider.hex,to=current} end
-    local result={status="ok",rules=rule,steps=steps,hex=current,declined=#steps==0}
+    local result={status="ok",rules=rule,steps=steps,hex=current,declined=#steps==0,automatic_post_zones=ctx.automatic_post_zones}
     local receipt={kind="cavalry_charge_regroup",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="cavalry_charge_regroup",side=rider.side,
