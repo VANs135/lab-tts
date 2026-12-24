@@ -974,6 +974,8 @@ local function defenderLoss(code,three,advance,variant)
                         req.zones={}
                         assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
                         req.zones=oldZones
+                        local proof=LAB.reactionFlow.completedOpportunityDS(p,proposed.action_id,guid)
+                        assert(proof.ok,proof.reason)
                         local canceled=LAB.presentAssaultMultiAdvance("Blue",req)
                         assert(canceled.ok,canceled.reason);confirm("Blue",canceled)
                         assert(canceled.result.progress.interrupted[guid]=="eliminated" and p.ruleReceipts[declined.action_id].used)
