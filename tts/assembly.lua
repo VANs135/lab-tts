@@ -2252,8 +2252,38 @@ function M:snapshot()
     }
 end
 
+-- 判断两份存档片段内容是否一致（用于去重；只比标量与嵌套表，不关心键顺序）。
+local function sameContent(a, b)
+    if type(a) ~= "table" or type(b) ~= "table" then
+        return a == b
+    end
+    for k, v in pairs(a) do
+        if not sameContent(v, b[k]) then
+            return false
+        end
+    end
+    for k in pairs(b) do
+        if a[k] == nil then
+            return false
+        end
+    end
+    return true
+end
+
 function M:encodeSave()
     local snap = self:snapshot()
+    -- 两份都写进去会让存档翻倍（实机 2.03MB 里有 1.02MB 是重复的），
+    -- 所以内容完全一致时只留顶层那份，加载时再回填给 adapter。
+    if type(snap.adapter) == "table" then
+        if snap.adapter.roster ~= nil and sameContent(snap.adapter.roster, snap.rosterState) then
+            snap.adapter.roster = nil
+            snap.adapter.dedupRoster = true
+        end
+        if snap.adapter.ruleUnits ~= nil and sameContent(snap.adapter.ruleUnits, snap.units) then
+            snap.adapter.ruleUnits = nil
+            snap.adapter.dedupUnits = true
+        end
+    end
     if type(self.runtime.encode) == "function" then
         local ok, res = pcall(self.runtime.encode, snap)
         if ok and type(res) == "string" then
@@ -2293,6 +2323,18 @@ function M:onLoad(saved)
     local data = self:_decodeSave(saved)
     if data == nil then
         return { ok = true, restored = false, reason = "no saved state" }
+    end
+    -- 存档里 adapter 的 roster/ruleUnits 与顶层是同一份，encodeSave 已去重；
+    -- 这里先回填，下游拿到的结构与去重前的旧存档完全一致。
+    if type(data.adapter) == "table" then
+        -- 回填时给独立副本：下游会拿 adapter.ruleUnits 与顶层 units 做合并，
+        -- 传同一个表引用会让合并在自己身上遍历，结果不可预期。
+        if data.adapter.dedupRoster and data.adapter.roster == nil then
+            data.adapter.roster = deepcopy(data.rosterState)
+        end
+        if data.adapter.dedupUnits and data.adapter.ruleUnits == nil then
+            data.adapter.ruleUnits = deepcopy(data.units)
+        end
     end
     -- A legacy adapter-only save may arrive when the panel runtime replaced
     -- the standalone adapter. Hand it to the adapter without touching saves.

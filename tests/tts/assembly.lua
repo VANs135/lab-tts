@@ -753,4 +753,57 @@ do
     assertEq(adapter.moved.hex, "h2", "moved to target hex")
 end
 
+-- 16. 存档去重：adapter 不再重复写 roster/ruleUnits，加载后状态与保存时一致。
+do
+    local rt = newRuntime()
+    local adapter = {
+        ruleUnits = {},
+        positions = { ["g-fr-inf"] = "h1" },
+        rosterState = { units = { u1 = { id = "u1" } }, instances = {}, byGuid = { ["g-fr-inf"] = "u1" } },
+    }
+    function adapter:snapshot()
+        return {
+            version = 1,
+            positions = self.positions,
+            ruleUnits = self.ruleUnits,
+            roster = self.rosterState,
+        }
+    end
+    function adapter:onLoad(data)
+        self.positions = data.positions or self.positions
+        self.ruleUnits = data.ruleUnits or self.ruleUnits
+        self.rosterState = data.roster or self.rosterState
+        return { ok = true }
+    end
+    function adapter:syncPosition(guid, hex)
+        self.positions[guid] = hex
+    end
+    function adapter:placeRestoredCounter()
+        return { ok = true }
+    end
+    local opts = baseOpts(rt)
+    opts.adapterInstance = adapter
+    opts.rosterState = { units = { u1 = { id = "u1" } }, instances = {}, byGuid = { ["g-fr-inf"] = "u1" } }
+    opts.units = { ["g-fr-inf"] = { strength = 12, hex = "h1", state = "disorder" } }
+    local a = assembly.new(opts)
+    assertEq(a.sharedRuleUnits, true, "shared mode for dedup case")
+    local saved = a:onSave()
+    assertTruthy(type(saved) == "string" and #saved > 0, "save encodes to a string")
+    local decoded = a:_decodeSave(saved)
+    -- 重复的两份被去掉，顶层那份保留
+    assertEq(decoded.adapter.roster, nil, "adapter roster deduped away")
+    assertEq(decoded.adapter.ruleUnits, nil, "adapter ruleUnits deduped away")
+    assertTruthy(decoded.adapter.dedupRoster, "roster dedup flagged")
+    assertTruthy(decoded.adapter.dedupUnits, "units dedup flagged")
+    assertTruthy(type(decoded.rosterState) == "table", "top-level roster kept")
+    assertTruthy(type(decoded.units) == "table", "top-level units kept")
+    -- 改状态再加载，应回到保存时
+    a.units["g-fr-inf"].state = "pgd"
+    local loaded = a:onLoad(saved)
+    assertTruthy(loaded.ok and loaded.restored, "load restores panel state")
+    assertEq(a:unitState("g-fr-inf").state, "disorder", "state restored from save")
+    assertTruthy(type(a.adapter.rosterState) == "table", "adapter roster refilled")
+    assertTruthy(a.adapter.ruleUnits["g-fr-inf"] ~= nil, "adapter ruleUnits refilled")
+end
+
 print("PASS: Issue #30 TTS panel assembly -- real UI.setXml/show, side colors and authorization, unit/marker/ammo writeback, failure retry, save/load, undo with preserved roll")
