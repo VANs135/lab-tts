@@ -112,3 +112,50 @@ do
     assert(asTarget.ok,tostring(asTarget.reason))
     print("PASS 12.8.4 road column cannot fire but can be fired at")
 end
+
+-- 12.6.5.1 / 12.8.4：多格单位当受击方。12.6.5.1 的"以相应格内部分兵力"只约束射手，
+-- 受击方按整单位结算，但被射击的是哪一格必须由玩家指明（防御行、地形、射界都按该格）。
+do
+    local h3="010.011"
+    -- 两格横队被射击：aimed_hex 指第二格，射手也打那一格
+    ad,panel=install()
+    panel.units[b].cells={h2,h3}
+    local multi=LAB.beginFirePhase({id="batch-multi-target",finish_side="FR",shooters={
+        {guid=a,target_hex=h3,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front",aimed_hex=h3}},inject=spec.inject})
+    assert(multi.ok,tostring(multi.reason))
+    local shot=LAB.resolveFireAttack("Blue",{id="shot-multi",guid=a,target_hex=h3,dice=46,distance=1})
+    assert(shot.ok,shot.reason)
+    assert(shot.result.firepower==10,"两格横队按整单位兵力结算："..tostring(shot.result.firepower))
+    -- 不给 aimed_hex 时按单位所在格（向后兼容单格调用方）
+    ad,panel=install()
+    panel.units[b].cells={h2,h3}
+    local implicit=LAB.beginFirePhase({id="batch-multi-implicit",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
+    assert(implicit.ok,tostring(implicit.reason))
+    -- 两格道路纵队被射击（12.8.4 后半句：防御同纵队）
+    ad,panel=install()
+    panel.units[b].cells={h2,h3}
+    panel.units[b].formation="march_column"
+    local roadMulti=LAB.beginFirePhase({id="batch-multi-roadcol",finish_side="FR",shooters={
+        {guid=a,target_hex=h3,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front",aimed_hex=h3}},inject=spec.inject})
+    assert(roadMulti.ok,tostring(roadMulti.reason))
+    -- aimed_hex 不在该单位的 cells 里：不替玩家猜，直接拒
+    ad,panel=install()
+    panel.units[b].cells={h2,h3}
+    local badAim=LAB.beginFirePhase({id="batch-bad-aim",finish_side="FR",shooters={
+        {guid=a,target_hex="099.099",fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front",aimed_hex="099.099"}},inject=spec.inject})
+    assert(not badAim.ok and badAim.reason=="target_infantry_state_missing_or_duplicate",
+        "瞄准格不属于该单位必须拒："..tostring(badAim.reason))
+    -- 射手侧口径不变：12.6.5.1 的部分兵力射手目前仍只接单格
+    ad,panel=install()
+    panel.units[a].cells={h1,"012.013"}
+    local multiShooter=LAB.beginFirePhase({id="batch-multi-shooter",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
+    assert(not multiShooter.ok,"多格单位暂不接受为射手")
+    print("PASS 12.6.5.1 multi-cell target with aimed hex; shooter side unchanged")
+end

@@ -51,6 +51,27 @@ local function validGun(st)
         and nonempty(st.side) and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and st.points==st.strength and nonempty(st.nationality) and nonempty(st.caliber)
 end
+-- 多格单位当受击方：12.6.5.1 的"以相应格内部分兵力"只约束射手，受击方按整单位结算；
+-- 12.8.4 道路纵队的射击防御同纵队。多格单位的 cells 有多格，被射击的格（防御行、地形、
+-- 朝向、射界都以该格为准）必须由玩家在 t.aimed_hex 指明，不替玩家猜。
+local function multiCellTarget(st)
+    return type(st)=="table" and (st.arm or st.kind)=="infantry"
+        and type(st.cells)=="table" and #st.cells>1
+        and nonempty(st.hex) and nonempty(st.side) and nonempty(st.formation)
+        and type(st.strength)=="number" and st.strength>0
+        and (st.points==nil or st.points==st.strength)
+end
+-- 受击方可接受的状态：单格（含方阵）或多格（横队 / 道路纵队）。
+local function targetState(st)
+    return validUnit(st) or multiCellTarget(st)
+end
+-- 被射击的格：单格单位就是 st.hex；多格单位必须是 cells 里的一格。
+local function aimedHex(st, t)
+    local aim = type(t)=="table" and t.aimed_hex or nil
+    if type(aim) ~= "string" or aim == "" then return st.hex, true end
+    for _, h in ipairs(st.cells or {}) do if h == aim then return aim, true end end
+    return nil, false
+end
 -- 12.8.4：道路纵队的单位不能射击、不能突击或冲锋。这条只管射手；同一单位作为
 -- 受击方完全合法（后半句「射击防御同纵队」），所以不能塞进 validUnit/validGun，
 -- 那两个判据也用于受击方与战后幸存单位的复核。
@@ -173,8 +194,9 @@ function M.begin(shooting,panel,spec)
         if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
         local st=panel:unitState(t.guid)
         local guids=t.stack or {t.guid}
-        if (not validUnit(st) and not ((t.mixed==true or t.counter_battery==true) and validGun(st))) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
-            or not nonempty(t.terrain) or not nonempty(t.facing) or targetByHex[st.hex] then
+        local aim,aimOk=aimedHex(st,t)
+        if (not targetState(st) and not ((t.mixed==true or t.counter_battery==true) and validGun(st))) or type(guids)~="table" or guids[1]~=t.guid or not groupBound(panel,guids,st.hex)
+            or not nonempty(t.terrain) or not nonempty(t.facing) or not aimOk or targetByHex[aim] then
             return fail("target_infantry_state_missing_or_duplicate",t.guid) end
         if t.stack and (#guids<2 or t.stack_order_reviewed~=true or not nonempty(t.stack_evidence)) then
             return fail("target_stack_order_required",t.guid) end
@@ -183,7 +205,7 @@ function M.begin(shooting,panel,spec)
         for _,guid in ipairs(guids) do
             local u=panel:unitState(guid)
             local gun=u and (u.arm or u.kind)=="artillery"
-            if expected[guid] or (not validUnit(u) and not ((t.mixed==true or t.counter_battery==true) and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+            if expected[guid] or (not targetState(u) and not ((t.mixed==true or t.counter_battery==true) and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
                 or type(u.base)~="number" or not nonempty(u.echelon) or type(u.morale)~="number" then
                 return fail("target_stack_member_invalid",guid) end
             if #guids>1 and (u.state~="good" or (gun and u.echelon~="battery" or not gun and u.echelon~="battalion") or not nonempty(u.nationality)
@@ -198,9 +220,9 @@ function M.begin(shooting,panel,spec)
         if t.mixed and (gunCount~=1 or infantryCount~=1) then return fail("mixed_target_stack_invalid") end
         if t.counter_battery and (#guids~=1 or gunCount~=1 or not nonempty(t.counter_battery_evidence)
             or type(spec.inject.counter_battery)~="table") then return fail("counter_battery_target_unverified") end
-        targetByHex[st.hex]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence,mixed=t.mixed==true,
-            counter_battery=t.counter_battery==true,counter_battery_evidence=t.counter_battery_evidence}
-        recipe.targets[#recipe.targets+1]={hex=st.hex,kind=t.counter_battery and "artillery" or "infantry",
+        targetByHex[aim]={guid=t.guid,guids=copy(guids),side=st.side,stack_evidence=t.stack_evidence,mixed=t.mixed==true,
+            counter_battery=t.counter_battery==true,counter_battery_evidence=t.counter_battery_evidence,aimed_hex=aim}
+        recipe.targets[#recipe.targets+1]={hex=aim,kind=t.counter_battery and "artillery" or "infantry",
             personnel=t.mixed and {"infantry","artillery"} or nil,formation=st.formation,
             terrain=t.terrain,facing=t.facing,strength=total,unit_id=t.guid,stack=stack}
     end
@@ -838,7 +860,7 @@ function M.presentMorale(morale,panel,player,request,stacking)
         if batch.eliminations and batch.eliminations[guid] then
             if not st or st.strength~=0 or not st.removed or panel.adapter.positions[guid] then return fail("elimination_snapshot_changed",guid) end
         else
-            if (not validUnit(st) and not validGun(st)) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
+            if (not targetState(st) and not validGun(st)) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
             guids[#guids+1]=guid;expected[guid]=st
             stack[#stack+1]={id=guid,morale=st.morale,state=st.state,formation=st.formation}
             local unit=copy(st);unit.id=guid;units[#units+1]=unit
