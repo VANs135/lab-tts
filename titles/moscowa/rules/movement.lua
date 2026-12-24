@@ -50,6 +50,32 @@ function M.formationChangeCost(api,arm)
     local n=text:match("^(%d+)")
     return n and tonumber(n) or nil
 end
+-- 12.2 / 12.3.7 / 12.6.4.3：主动变阵的 MP。骑兵多格横队与连纵队的原地 90° 互换由
+-- core formation.changeCost 按"每格不超过 4 点"自动判成连半回旋（1MP），其余阵型按
+-- 阵型改变消耗表（步兵 1、炮兵 2、骑兵 3）。
+function M.formationChange(api,spec)
+    if type(spec)~="table" then return missing("formation_change_spec_missing") end
+    local rules=api and api.formation or nil
+    if type(rules)~="table" or type(rules.changeCost)~="function" then
+        return missing("formation_module_missing")
+    end
+    local doc=nil
+    if api and type(api.table)=="function" then doc=api.table("anxxx.formation_change_cost") end
+    if type(doc)~="table" or doc.status~="proofread" then
+        return missing("formation_change_chart_missing")
+    end
+    local res=rules.changeCost({
+        arm=spec.arm,from=spec.from,to=spec.to,
+        cells=spec.cells,points=spec.points,
+        involuntary=spec.involuntary==true,chart=doc,
+    })
+    if type(res)~="table" then return missing("formation_change_failed") end
+    if res.status~="ok" then
+        return {ok=false,kind=res.status,reason=res.reason,detail=res}
+    end
+    return {ok=true,cost=res.cost,reason=res.reason,quarter_turn=res.quarter_turn==true,
+        from=res.from,to=res.to,rule=res.rule}
+end
 local function row(doc,key,value)
     if type(doc)~="table" or doc.status~="proofread" then return nil end
     local found

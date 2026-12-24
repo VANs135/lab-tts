@@ -615,6 +615,62 @@ assert(wheelRun.after.hex==lastHex, "回旋应落到斜对格")
 assert(wheelRun.spent==6, "两段各 3（平地 2 + 12.6.4 横队 +1），实际 " .. tostring(wheelRun.spent))
 print("PASS 9.2.1 wheel: two legs cost two steps of MP")
 
+-- 12.3.7 / 12.6.4.3：多格骑兵横队在盘面上原地转 90° 变连纵队（每格不超过 4 点），
+-- 移动开始先付 1MP 连半回旋，和地形 MP 一起在首步扣；每格超过 4 点则不许这样变阵。
+local formationModule = dofile("core/an_xxx/rules/formation.lua")
+local cavChart = { rows = {
+    { unit_type = "步兵", cost = "1" }, { unit_type = "炮兵(18.2)", cost = "2^1" },
+    { unit_type = "骑兵", cost = "3^2" },
+} }
+local function formationChangeHook(spec)
+    local res = formationModule.changeCost({ arm = spec.arm, from = spec.from, to = spec.to,
+        cells = spec.cells, points = spec.points, chart = cavChart })
+    if res.status ~= "ok" then return { ok = false, reason = res.reason, detail = res } end
+    return { ok = true, cost = res.cost, quarter_turn = res.quarter_turn == true,
+        from = res.from, to = res.to, rule = res.rule }
+end
+local function cavContext(step, instance)
+    local ctx = context(step)
+    ctx.chart = { costs = { infantry = { clear = 2 }, cavalry = { clear = 1 } } }
+    local due = instance and instance.formationPending and instance.formationPending[step and step.guid]
+    if type(due) == "table" then
+        ctx.formation_change = { cost = due.cost, from = due.from, to = due.to }
+    end
+    return ctx
+end
+local function newCavAdapter(points)
+    return adapterModule.new({ coords = coords, grid = G, anchors = anchors, runtime = regRuntime,
+        positions = { [regGuid] = start }, ruleMove = ruleFlow, move = ruleMove,
+        moveContext = cavContext, formationChange = formationChangeHook,
+        ruleUnits = { [regGuid] = { id = "cav-line", arm = "cavalry", side = "FR",
+            formation = "line", cells = { start, nextHex }, state = "good",
+            facing = { edges = { "E", "SE" } }, remaining_mp = 3, points = points, hex = start } } })
+end
+local cavAdapter = newCavAdapter(7)
+assert(cavAdapter:_settleFormation(regGuid) == nil, "首次见到该单位按已结清处理，部署不收费")
+cavAdapter.ruleUnits[regGuid].formation = "column"
+local cavDue = cavAdapter:_settleFormation(regGuid)
+assert(type(cavDue) == "table" and cavDue.ok == true and cavDue.cost == 1,
+    "两格横队 7 点骑兵原地转 90° 只花 1MP：" .. tostring(cavDue and cavDue.reason))
+assert(cavDue.quarter_turn == true, "按 12.3.7 的连半回旋处理")
+cavAdapter:_queueFormationDue(regGuid, cavDue)
+assert(cavAdapter:declareMove("FR", { id = "cav-wheel", guid = regGuid, side = "FR" }).ok,
+    "连纵队多格骑兵仍能声明移动")
+local cavStep = dropAt(cavAdapter, "FR", nextHex)
+assert(cavStep.ok, "连纵队应能落一步：" .. tostring(cavStep.reason))
+assert(cavAdapter.ruleUnits[regGuid].remaining_mp == 1,
+    "地形 1 + 连半回旋 1 = 2，剩 1；实际 " .. tostring(cavAdapter.ruleUnits[regGuid].remaining_mp))
+assert(cavAdapter.formationPending[regGuid] == nil, "付过就清账，别在下一步重复收")
+-- 9 点兵力压两格 = 每格 4.5 点，12.3.7 不成立。
+local heavyAdapter = newCavAdapter(9)
+assert(heavyAdapter:_settleFormation(regGuid) == nil)
+heavyAdapter.ruleUnits[regGuid].formation = "column"
+local heavyDue = heavyAdapter:_settleFormation(regGuid)
+assert(type(heavyDue) == "table" and heavyDue.ok == false
+    and heavyDue.reason == "quarter_turn_exceeds_4_points_per_cell",
+    "每格超过 4 点不许连半回旋：" .. tostring(heavyDue and heavyDue.reason))
+print("PASS 12.3.7 quarter wheel by company: 1MP on the first step, refused above 4 points per cell")
+
 
 -- Canonical unit state across movement and the actual panel writeback, not
 -- parallel mirrored properties. Test with the same rule adapter above.

@@ -106,6 +106,18 @@ local function unitPoints(unit, arm)
     return unit.points
 end
 
+-- 12.3：多格阵型的单位在每格的兵力视为平均分配（例：7 点压两格，每格 3.5 点）。
+-- 堆叠上限判的是"这一格压了多少点"，所以多格单位按格分摊，而不是整单位点数压一格。
+local function unitCellPoints(unit)
+    local pts = unitPoints(unit)
+    if pts == nil then return nil end
+    local cells = unit.cells
+    local n = nil
+    if type(cells) == "table" then n = #cells elseif type(cells) == "number" then n = cells end
+    if type(n) == "number" and n > 1 then return pts / n end
+    return pts
+end
+
 -- 计算有效堆叠点数：与步兵混堆时炮兵 1 点按 6 点计；将领/副官/信息标记无堆叠值。
 -- 返回 points 或 nil, reason。
 function M.effectivePoints(units)
@@ -135,10 +147,11 @@ function M.effectivePoints(units)
     for _, unit in ipairs(units) do
         local arm = normArm(unit.arm or unit.kind)
         if arm == "infantry" or arm == "cavalry" then
-            points = points + unit.points
+            points = points + unitCellPoints(unit)
         elseif arm == "artillery" then
-            if hasInfantry then points = points + unit.points * 6
-            else points = points + unit.points end
+            local pts = unitCellPoints(unit)
+            if hasInfantry then points = points + pts * 6
+            else points = points + pts end
         end
     end
     return points, nil, hasInfantry

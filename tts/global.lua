@@ -464,6 +464,15 @@ return function(dice, night, policy, tts, bundle)
             ctx.ok = ctx.ok ~= false and ctx.reason == nil
             ctx.reviewMode = map.reviewMode
             ctx.zones_count = #zones
+            -- 12.2 / 12.3.7：本动作开始前玩家已经摆成的变阵，MP 在首步一次性花。
+            local due = type(adapter) == "table" and type(adapter.formationPending) == "table"
+                and adapter.formationPending[request.guid] or nil
+            if type(due) == "table" and type(due.cost) == "number" then
+                ctx.formation_change = {
+                    cost = due.cost, from = due.from, to = due.to,
+                    quarter_turn = due.quarter_turn == true, rule = due.rule,
+                }
+            end
         end
         return ctx
     end
@@ -482,6 +491,14 @@ return function(dice, night, policy, tts, bundle)
         local budget = unit.remaining_mp
         if type(budget) ~= "number" then budget = unit.mp end
         if type(budget) ~= "number" then return nil end
+        -- 12.2 / 12.3.7：已经摆好但还没付的变阵费要从可达域的预算里先扣掉，
+        -- 免得高亮画出一格玩家其实走不到。
+        local due = type(adapter) == "table" and type(adapter.formationPending) == "table"
+            and adapter.formationPending[guid] or nil
+        if type(due) == "table" and type(due.cost) == "number" and due.cost > 0 then
+            budget = budget - due.cost
+            if budget < 0 then budget = 0 end
+        end
         return api.reachable.compute({
             map = map, movement = api.title_movement, doc = doc,
             unit = unit, from = unit.hex, budget = budget, api = api,
@@ -786,6 +803,17 @@ return function(dice, night, policy, tts, bundle)
         end
         if merged.formation == nil then
             merged.formation = api.formation
+        end
+        -- 12.2 / 12.3.7：玩家在盘面上把算子摆成另一个阵型时，主动变阵要花 MP。
+        -- 价钱交给 title 层（阵型改变消耗表 + 连半回旋自动判定），adapter 只负责结账。
+        if merged.formationChange == nil then
+            merged.formationChange = function(spec)
+                local movement = api.title_movement
+                if type(movement) ~= "table" or type(movement.formationChange) ~= "function" then
+                    return { ok = false, reason = "formation_change_rule_missing" }
+                end
+                return movement.formationChange(api, spec)
+            end
         end
         -- 12.6.6.1：横队受击面要按格地形判"有没有侧翼"，村庄、农舍与房屋格没有。
         if merged.terrainOf == nil then

@@ -31,19 +31,28 @@ function M.prepare(move,step,unit,context)
         return fail("missing","single_hex_unit_data_required")
     end
     -- 12.6.7：多格横队在图包里就是"一个算子压格边"，落子后由盘面重新给出两格。
-    -- 所以允许带着已有 cells 走一步；其它多格阵型仍按单格数据要求处理。
+    -- 12.5 / 12.5.3：多格连纵队骑兵也是整单位跟着前格走（12.6.4.3 的连半回旋之后就是这个阵型）。
+    -- 所以这两种多格都允许带着已有 cells 走一步；其它多格阵型仍按单格数据要求处理。
     local multi = unit.multi_hex == true or (type(unit.cells)=="table" and #unit.cells>1)
-    if multi and unit.formation~="line" then
+    local cavColumn = unit.formation=="column" and arm=="cavalry"
+    if multi and unit.formation~="line" and not cavColumn then
         return fail("missing","single_hex_unit_data_required")
     end
     local impetus=context.impetus
     -- 9.2.1 回旋时盘面把这一步拆成经过中间格的两段；其余情况就是一步到落点。
     local path = type(context.path)=="table" and context.path or {step.to}
+    -- 12.2 / 12.3.7：移动前在盘面上已经摆成的变阵（多格骑兵连半回旋等）在起始格
+    -- 一次性花 MP，交 core 计入首步，与移动 MP 一起判预算与影响区临机反应。
+    local fc = type(context.formation_change)=="table" and context.formation_change or nil
+    local preCost = fc and tonumber(fc.cost) or nil
+    if preCost ~= nil and preCost < 0 then return fail("invalid","formation_change_cost_invalid") end
     local spec={map=context.map,chart=context.chart,unit=copy(unit),from=step.from,to=step.to,
         path=path,voluntary=true,zones=copy(context.zones),enemy_combat_hexes=copy(context.enemy_combat_hexes),
         stacking={existing_units=copy(context.stacking.existing_units),chart=context.stacking.chart,
             scenario=context.stacking.scenario,date=context.stacking.date},
         cells=(type(unit.cells)=="table" and #unit.cells) or unit.cells or 1,
+        pre_cost=preCost,
+        formation_change=fc,
         momentum=type(impetus)=="table",
         impetus_engaged_cells=type(impetus)=="table" and impetus.engaged_cells or nil,
         impetus_engaged_after=type(impetus)=="table" and impetus.engaged_after or nil,
@@ -88,6 +97,8 @@ function M.prepare(move,step,unit,context)
     if after.hex~=step.to then return fail("invalid","move_result_destination_mismatch") end
     return {ok=true,kind="done",after=after,spent=plan.total_cost,stopped=plan.stopped,
         overrides=settled.overrides,override_reason=settled.override_reason,opportunity=opportunity,morale_checks=plan.morale_checks,
+        formation_change=(preCost~=nil and preCost>0) and {cost=preCost,from=fc.from,to=fc.to,
+            quarter_turn=fc.quarter_turn==true,rule="12.2 / 12.3.7"} or nil,
         reaction_resolved=needsReaction and true or false}
 end
 return M

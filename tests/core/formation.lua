@@ -38,6 +38,16 @@ local costs = f.costChart(chart)
 eq(costs.infantry, 1); eq(costs.artillery, 2); eq(costs.cavalry, 3); eq(costs.artillery_limber_requires_roll, true)
 eq(f.changeCost({ arm = "infantry", from = "line", to = "column", chart = chart }).cost, 1)
 eq(f.changeCost({ arm = "cavalry", from = "line", to = "column", quarter_turn = true, chart = chart }).cost, 1)
+-- 12.3.7 / 12.6.4.3：盘面给了格数与兵力就自动认连半回旋，1MP；每格超过 4 点不成立。
+local qtr = f.changeCost({ arm = "cavalry", from = "line", to = "column", cells = 2, points = 7, chart = chart })
+eq(qtr.cost, 1); eq(qtr.quarter_turn, true); eq(qtr.reason, "quarter_turn")
+local qtrBack = f.changeCost({ arm = "cavalry", from = "column", to = "line", cells = 3, points = 11, chart = chart })
+eq(qtrBack.cost, 1); eq(qtrBack.quarter_turn, true)
+eq(f.changeCost({ arm = "cavalry", from = "line", to = "column", cells = 2, points = 9, chart = chart }).reason,
+   "quarter_turn_exceeds_4_points_per_cell")
+-- 单格骑兵横队↔纵队不是连半回旋，按阵型改变消耗表 3MP。
+local singleCav = f.changeCost({ arm = "cavalry", from = "line", to = "column", cells = 1, points = 4, chart = chart })
+eq(singleCav.cost, 3); eq(singleCav.quarter_turn, nil)
 eq(f.changeCost({ arm = "infantry", from = "line", to = "line", chart = chart }).cost, 0)
 eq(f.changeCost({ arm = "infantry", from = "line", to = "disorder", involuntary = true, chart = chart }).cost, 0)
 local art = f.changeCost({ arm = "artillery", from = "limbered", to = "unlimbered", chart = chart })

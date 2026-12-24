@@ -434,7 +434,9 @@ function M.stepCost(spec)
     -- 12.6.4.2：多格横队同时压在两种地形上时，平移按所经过的最昂贵地形扣 MP。
     -- 另一格由调用方从盘面给出（spec.cells_after，落子后的两格）；没给就不猜、也不加价。
     local lineCells = spec.cells_after or unit.cells_after
-    if formationName == "line" and type(lineCells) == "table" and #lineCells >= 2 then
+    -- 12.5.3：多格连纵队骑兵"单位整体花费其任意部分进入的最高成本"，与横队同一个取法。
+    local multiCellCavColumn = (formationName == "column" and arm == "cavalry")
+    if (formationName == "line" or multiCellCavColumn) and type(lineCells) == "table" and #lineCells >= 2 then
         for _, hx in ipairs(lineCells) do
             if hx ~= to then
                 local otherTerrain = terrainOf(spec, map, hx)
@@ -481,6 +483,11 @@ function M.stepCost(spec)
     end
 
     local cost = baseCost + edgeCost + surcharge
+    -- 12.2 / 12.3.7：移动开始前的原地变阵（例如多格骑兵连半回旋）在起始格一次性花 MP，
+    -- 由上层作为首步的 pre_cost 交进来。它在敌方 ZOI 内消耗 MP，照常触发临机反应（10.1.3），
+    -- 下面的 runOpp 用的就是这一段 cost 所在的格，不必另开通道。
+    local preCost = tonumber(spec.pre_cost) or 0
+    if preCost > 0 then cost = cost + preCost end
 
     -- 12.6.7：多格横队的冲进。只有一格贴着敌方单位时，另一格可以回旋靠上来；
     -- 这是 10.2.1 "进影响区必须停" 的例外，回旋穿过影响区不算违规，但在影响区
@@ -614,6 +621,7 @@ function M.stepCost(spec)
         terrain = terrainKey(terrain), road_kind = roadKind,
         base_cost = baseCost, edge_cost = edgeCost, surcharge = surcharge,
         cost = cost, total_cost = cost, chart_style = baseStyle,
+        pre_cost = preCost,
         crossing = info, surcharge_info = surchargeInfo,
         entered_zone = enteringZone, departed_zone = leaveMo,
         stop_required = stopRequired,
@@ -1494,6 +1502,8 @@ function M.planMove(spec)
     if #steps == 0 then
         return invalid("path_empty")
     end
+    local preCost = tonumber(spec.pre_cost) or 0
+    if preCost < 0 then return invalid("pre_cost_invalid") end
 
     -- 可用 MP：优先 remaining_mp；否则按阵型/状态从基础 MP 计算（含 ½ 进位）。
     local available = unit.remaining_mp
@@ -1526,6 +1536,8 @@ function M.planMove(spec)
         stepSpec.unit = unit
         stepSpec.from = cur
         stepSpec.to = nxt
+        -- 12.2 / 12.3.7：原地变阵的 MP 只在移动开始那一步收一次。
+        stepSpec.pre_cost = (idx == 1) and preCost or nil
         local sr = M.stepCost(stepSpec)
         if sr.status == "missing" or sr.status == "invalid" then
             return result(sr.status, sr.reason, {
@@ -1659,6 +1671,7 @@ function M.planMove(spec)
         local plan = {
             start = start, path = deepcopy(spec.path), steps = stepResults,
             total_cost = totalCost, available_mp = available,
+            pre_cost = preCost,
             remaining_mp = remaining_after, shortfall = shortfall,
             over_budget = shortfall > 0,
             violations = violations, need_decision = (#violations > 0),

@@ -1043,6 +1043,70 @@ local function readBoardPosture(panel, guid, unit)
     return (ok and type(res) == "table" and res.undetermined) or "posture_read_failed"
 end
 
+-- 12.2 / 12.3.7：玩家在盘面上把算子摆成另一个阵型，就是主动变阵，要按阵型改变消耗表花 MP；
+-- 多格骑兵横队与连纵队的原地 90° 互换（连半回旋）由规则层自动按 1MP 结算。
+-- 结账口径：adapter 记一份"已结清的阵型"基线，本局第一次见到该单位视为已结清（部署不收费），
+-- 之后每次读到不同的阵型就挂一笔账，等下一次移动用 pre_cost 一并扣掉并触发 ZOI 临机反应。
+function M:_settleFormation(guid)
+    local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+    if type(unit) ~= "table" then return nil end
+    self.formationPaid = self.formationPaid or {}
+    local paid = self.formationPaid[guid]
+    local now = unit.formation
+    if paid == nil then
+        self.formationPaid[guid] = now
+        return nil
+    end
+    if now == nil or now == paid then
+        return nil
+    end
+    local arm = unit.arm or unit.kind
+    local cells = (type(unit.cells) == "table" and #unit.cells) or unit.cells or 1
+    local spec = {
+        arm = arm, from = paid, to = now, cells = cells,
+        points = unit.points or unit.strength,
+    }
+    local fn = self.opts.formationChange
+    if type(fn) ~= "function" then
+        return { ok = false, reason = "formation_change_rule_missing", from = paid, to = now }
+    end
+    local ok, res = pcall(fn, spec)
+    if not ok or type(res) ~= "table" then
+        return { ok = false, reason = "formation_change_failed", from = paid, to = now }
+    end
+    if res.ok ~= true then
+        return {
+            ok = false, reason = res.reason or "formation_change_rejected",
+            detail = res.detail, from = paid, to = now,
+        }
+    end
+    if type(res.cost) ~= "number" or res.cost < 0 then
+        return { ok = false, reason = "formation_change_cost_invalid", from = paid, to = now }
+    end
+    self.formationPaid[guid] = now
+    if res.cost == 0 then return nil end
+    return {
+        ok = true, cost = res.cost, from = paid, to = now,
+        quarter_turn = res.quarter_turn == true, rule = res.rule or "12.2",
+    }
+end
+
+-- 变阵账挂在 formationPending 上，等下一次移动一并扣。同一动作里连转两次就累加，
+-- 不会因为后一笔覆盖前一笔而白转。
+function M:_queueFormationDue(guid, due)
+    if type(due) ~= "table" or due.ok ~= true then return nil end
+    if type(due.cost) ~= "number" or due.cost <= 0 then return nil end
+    self.formationPending = self.formationPending or {}
+    local prev = self.formationPending[guid]
+    if type(prev) == "table" then
+        due.cost = (tonumber(prev.cost) or 0) + due.cost
+        if type(prev.from) == "string" then due.from = prev.from end
+        due.quarter_turn = (prev.quarter_turn == true) and (due.quarter_turn == true)
+    end
+    self.formationPending[guid] = due
+    return due
+end
+
 -- 阶段闸门的宿主入口：由 tts/global.lua 在装配时注入（读 panelRuntime.turnState
 -- 与 turnFlow）。没有注入 = 这一局没启用回合流程，一律放行。
 function M:_phaseGate(kind)
@@ -1097,13 +1161,40 @@ function M:_beginAutoMove(player, guid, hex)
         end
         return nil
     end
+    -- 阵型/朝向是盘面状态：先按盘面重读一次。读出来了才继续；读不出来就 pending，
+    -- 把可达域画出来让玩家看到能走哪，同时提示摆正。
+    local postureGap = readBoardPosture(self.panel, guid, unit)
+    -- 12.2 / 12.3.7：重读之后若阵型变了（玩家在盘面上把算子摆成了别的阵型），
+    -- 先结这笔变阵账，再按扣完变阵费的预算算可达域。
+    local formationDue = nil
+    if postureGap == nil then
+        local due = self:_settleFormation(guid)
+        if type(due) == "table" and due.ok == false then
+            self:_log("move.auto_formation_rejected", {
+                guid = guid, player = player, reason = due.reason,
+                from = due.from, to = due.to,
+            })
+            if self.panel and type(self.panel._broadcast) == "function" then
+                pcall(self.panel._broadcast, self.panel,
+                    "变阵不成立：" .. tostring(due.reason))
+            end
+            return {
+                ok = false, needsFormation = true, formationReason = due.reason,
+                reason = due.reason, from = due.from, to = due.to,
+            }
+        end
+        if type(due) == "table" and due.ok == true then
+            formationDue = self:_queueFormationDue(guid, due)
+            self:_log("move.auto_formation_due", {
+                guid = guid, player = player, cost = formationDue and formationDue.cost or due.cost,
+                from = due.from, to = due.to, rule = due.rule,
+            })
+        end
+    end
     local ok, reach = pcall(self.opts.reachable, self, guid)
     if not ok or type(reach) ~= "table" or reach.ok ~= true then
         return nil
     end
-    -- 阵型/朝向是盘面状态：先按盘面重读一次。读出来了就照旧往下声明移动；
-    -- 读不出来就 pending，把可达域画出来让玩家看到能走哪，同时提示摆正。
-    local postureGap = readBoardPosture(self.panel, guid, unit)
     local pending = postureGap and "posture" or nil
     if pending ~= nil then
         self.reach = {
@@ -1394,6 +1485,24 @@ function M:_step(guid, from, to, target)
         return fail("panel writeback incomplete; retry first")
     end
     local checked = nil
+    -- 12.2 / 12.3.7：玩家可能在上一步之后把算子转成别的阵型（移动中旋转 90°）。
+    -- 落一步之前先结这笔账，交首步 pre_cost 扣 MP 并触发影响区临机反应。
+    if type(self.ruleUnits) == "table" and self.ruleUnits[guid] then
+        local due = self:_settleFormation(guid)
+        if type(due) == "table" and due.ok == false then
+            self:_restoreAfterPreview(guid, from)
+            return fail("formation change rejected: " .. tostring(due.reason), {
+                needsFormation = true, formationReason = due.reason,
+                from = due.from, to = due.to,
+            })
+        end
+        if type(due) == "table" and due.ok == true then
+            self:_queueFormationDue(guid, due)
+            self:_log("move.step_formation_due", {
+                guid = guid, cost = due.cost, from = due.from, to = due.to, rule = due.rule,
+            })
+        end
+    end
     if self.ruleUnits or self.opts.ruleMove then
         if not action or #self:_actionGuids(action) ~= 1 or not self.ruleUnits
             or not self.opts.ruleMove or type(self.opts.moveContext) ~= "function" then
@@ -1449,6 +1558,10 @@ function M:_step(guid, from, to, target)
         end
         action.rulePending=nil
         self.ruleUnits[guid]=deepcopy(checked.after)
+        if checked.formation_change and self.formationPending then
+            -- 变阵费已经在首步里扣掉，账清掉，别在下一步再收一次。
+            self.formationPending[guid]=nil
+        end
         if receipt and receipt.ok and self.consumeRuleReaction then self.consumeRuleReaction(receipt.ids) end
     end
     for _, g in ipairs(action and self:_actionGuids(action) or {}) do

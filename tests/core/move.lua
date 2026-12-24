@@ -201,6 +201,15 @@ eq(pm.status, "violation"); truthy(findV(pm.violations, "must_stop_in_enemy_zoi"
 eq(findV(pm.violations, "must_stop_in_enemy_zoi").overridable, false)
 eq(#pm.steps, 1)
 eq(move.planMove({ unit = inf({ remaining_mp = 6 }), map = flat, path = { b }, chart = chart, zones = zones }).stopped, true)
+-- 12.2 / 12.3.7：移动开始前的原地变阵费（如多格骑兵连半回旋 1MP）计入首步，只收一次；
+-- 起始格在敌方影响区里付这笔 MP，就是"在 ZOI 内消耗 MP"，照常触发临机反应（10.1.3）。
+local preStep = step(flat, inf({ facing = "E" }), a, b, { pre_cost = 1 })
+eq(preStep.pre_cost, 1); eq(preStep.cost, 3, "步兵平地 2 + 变阵 1")
+local prePlan = move.planMove({ unit = inf({ remaining_mp = 5 }), map = flat, path = { b, c }, chart = chart, pre_cost = 1 })
+eq(prePlan.status, "ok"); eq(prePlan.pre_cost, 1); eq(prePlan.total_cost, 5, "首步 (2+1) + 第二步 2，变阵费只收一次")
+eq(prePlan.remaining_mp, 0)
+local preZoi = step(flat, inf({ facing = "E" }), b, c, { zones = zonesLeaving, pre_cost = 1 })
+eq(preZoi.opportunity.opportunity_fire, true, "影响区内付变阵费触发机会射击")
 -- 12.6.7 多格横队冲进：只有一格贴着敌方单位时才允许在影响区里继续回旋。
 -- 这是 10.2.1 的例外，资格必须逐条核：多格、步兵横队、恰一格贴敌、走完仍保持接触。
 local lineTwo = inf({ formation = "line", facing = "E" })

@@ -338,6 +338,22 @@ function M.costChart(chart)
     return costs, nil
 end
 
+-- 12.3.7 / 12.6.4.3：骑兵横队与连纵队的连半回旋（原地旋转 90°）。
+-- 条件：多格、不需要在占据格之间重新分配兵力，即每格不超过 4 点兵力；只花 1MP。
+-- 单格骑兵横队↔纵队不是连半回旋（连纵队本来就多格），走 12.2 的阵型改变消耗表。
+local function quarterTurnEligible(spec, arm, from, to)
+    if arm ~= "cavalry" then return false, "quarter_turn_only_for_cavalry" end
+    if not ((from == "line" and to == "column") or (from == "column" and to == "line")) then
+        return false, "quarter_turn_must_be_line_column_pair"
+    end
+    local cells = tonumber(spec.cells or spec.cell_count)
+    if not cells or cells < 2 then return false, "quarter_turn_requires_multi_cell" end
+    local points = tonumber(spec.points or spec.strength)
+    if not points then return false, "quarter_turn_points_missing" end
+    if points > 4 * cells then return false, "quarter_turn_exceeds_4_points_per_cell" end
+    return true
+end
+
 -- 12.2 / 12.3.7 / 12.7.2：阵型变换 MP 消耗（不变阵 0；非自愿通用/混乱/PGD 0）。
 function M.changeCost(spec)
     if type(spec) ~= "table" then return missing("spec_missing") end
@@ -353,10 +369,33 @@ function M.changeCost(spec)
         if arm ~= "cavalry" then return invalid("quarter_turn_only_for_cavalry") end
         local okPair = (from == "line" and to == "column") or (from == "column" and to == "line")
         if not okPair then return invalid("quarter_turn_must_be_line_column_pair") end
+        -- 显式声明时：盘面给了格数与兵力就核验 12.3.7 的"每格不超过 4 点"；
+        -- 没给也不替玩家猜（保持老调用方只问"连半回旋多少钱"）。
+        local eligible, why = quarterTurnEligible(spec, arm, from, to)
+        if not eligible and why ~= "quarter_turn_requires_multi_cell" then
+            return invalid(why)
+        end
         return result("ok", nil, {
             cost = 1, reason = "quarter_turn", quarter_turn = true, arm = arm,
             from = from, to = to, rule = "12.3.7", note = "每格不得超过4点兵力"
         })
+    end
+    -- 12.3.7 / 12.6.4.3：盘面已经给出格数与兵力时，骑兵多格横队与连纵队的互换
+    -- 自动按连半回旋结算 1MP，不必再让玩家声明；每格超过 4 点则不成立（12.6.2 的格数上限）。
+    if arm == "cavalry" then
+        local cells = tonumber(spec.cells or spec.cell_count)
+        local pair = (from == "line" and to == "column") or (from == "column" and to == "line")
+        if pair and cells and cells >= 2 then
+            local eligible, why = quarterTurnEligible(spec, arm, from, to)
+            if eligible then
+                return result("ok", nil, {
+                    cost = 1, reason = "quarter_turn", quarter_turn = true, arm = arm,
+                    from = from, to = to, cells = cells, rule = "12.3.7 / 12.6.4.3",
+                    note = "每格不超过4点兵力，原地旋转90度"
+                })
+            end
+            return invalid(why, { cells = cells, points = tonumber(spec.points or spec.strength) })
+        end
     end
     if (spec.involuntary == true and (to == "general" or to == "disorder" or to == "pgd"))
         or to == "general" then
