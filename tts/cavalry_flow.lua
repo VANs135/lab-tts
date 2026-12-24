@@ -2291,7 +2291,7 @@ local function grandOrdinaryZones(api,panel,guid,u,map)
         or (u.state~="good" and u.state~="disorder") then return nil,"grand special influence requires resolver" end
     local fronts,zones=0,{}
     for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
-        if api.move.edgeRelation(u.facing,dir)=="front" then
+        if u.state=="disorder" or api.move.edgeRelation(u.facing,dir)=="front" then
             fronts=fronts+1
             local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
             if h then
@@ -2304,7 +2304,7 @@ local function grandOrdinaryZones(api,panel,guid,u,map)
             end
         end
     end
-    if fronts~=(u.formation=="line" and 2 or 3) then return nil,"grand actual ordinary facing unresolved" end
+    if fronts~=(u.state=="disorder" and 6 or (u.formation=="line" and 2 or 3)) then return nil,"grand actual ordinary facing unresolved" end
     return zones
 end
 local function grandRetreat(api,panel,player,spec,melee)
@@ -2550,7 +2550,14 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
             if projected.losses>=target.strength then return fail("grand terminal same-hex pursuit elimination requires resolver") end
             blocked=true;break
         end
-        local step,err=postStep(api,panel,rider,guid,ctx,current,to,false)
+        -- 9.0 and 19.10.1: after actual melee advance the rider is
+        -- disordered (all-around facing). Follow the actual retreat edge,
+        -- rather than pretending the original charge heading still limits
+        -- it. Occupancy, verified terrain and opportunity checks stay on.
+        local mover=copy(rider)
+        if mover.state~="disorder" then return fail("grand post-melee pursuit requires disordered rider") end
+        mover.facing={all_around=true}
+        local step,err=postStep(api,panel,mover,guid,ctx,current,to,false)
         if not step then return err end
         steps[#steps+1]=step;current=to;rule=projected
         if rule.losses>=target.strength then break end
