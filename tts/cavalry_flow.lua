@@ -888,7 +888,7 @@ function M.presentOutcome(api,panel,player,spec)
     if not status.ok or status.stage~="apply_results" or (losing.state~="good" and losing.state~="disorder") then return fail("ordinary charge outcome not pending") end
     local expected=board(panel)
     if not expected then return fail("charge outcome occupancy missing") end
-    local planned,pathPlan
+    local planned,pathPlan,automaticRetreatZones
     if not surrender then
     local zones=zoneSources(panel,losing,spec.zones)
     if not zones then return fail("charge retreat zones missing") end
@@ -901,6 +901,58 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
+    -- For actual one-step reserve AD, derive live infantry fronts from
+    -- the board. Empty caller zones cannot omit actual enemy influence.
+    if d.opportunity and d.result.opportunity_straight==2 and code:match("^AD%d+$") and not rout then
+        if #spec.zones~=0 or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then
+            return fail("reserve opportunity flinch uses verified automatic influence")
+        end
+        zones={}
+        for _,enemy in ipairs(enemies) do
+            local u=expected[enemy.id]
+            if enemy.kind~="infantry" or u.multi_hex or u.state~="good"
+                or (u.formation~="line" and u.formation~="column") then
+                return fail("reserve opportunity flinch special enemy influence pending",enemy.id)
+            end
+            local dirs={"E","SE","SW","W","NW","NE"}
+            local actualFronts={}
+            if u.formation=="column" then
+                local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
+                for i,dir in ipairs(dirs) do if dir==center then
+                    actualFronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
+                end end
+                if type(u.facing)=="table" and u.facing.front then for _,dir in ipairs(dirs) do
+                    if (api.move.edgeRelation(u.facing,dir)=="front")~=(actualFronts[dir]==true) then
+                        return fail("reserve opportunity conflicting column facing",enemy.id)
+                    end
+                end end
+            else
+                local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+                if not list(front) or #front~=2 then return fail("reserve opportunity line facing unverified",enemy.id) end
+                for i,dir in ipairs(dirs) do
+                    local second=dirs[i%6+1]
+                    if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then actualFronts={[dir]=true,[second]=true} end
+                end
+            end
+            local fronts=0
+            for _,dir in ipairs(dirs) do
+                if actualFronts[dir] then
+                    fronts=fronts+1
+                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                    if h then
+                        local terrain=map.terrain(h);local edge=map.crossing(u.hex,h)
+                        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                            or type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0 or edge.river~=0 then
+                            return fail("reserve opportunity flinch enemy front terrain unverified",enemy.id)
+                        end
+                        zones[#zones+1]={unit={id=enemy.id},side=u.side,arm="infantry",hex=h}
+                    end
+                end
+            end
+            if fronts~=(u.formation=="line" and 2 or 3) then return fail("reserve opportunity flinch enemy facing unverified",enemy.id) end
+        end
+        automaticRetreatZones=copy(zones)
+    end
     local ctx=api.title_movement.retreatContext(api,map,losing,{cover_ok=rout})
     if not ctx.ok then return ctx end
     local spaces=tonumber(code:sub(3)) or 0
@@ -1038,7 +1090,7 @@ function M.presentOutcome(api,panel,player,spec)
         if rout then patch.formation=after.formation;patch.facing=after.facing;patch.remaining_mp=0 end
         if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
     end
-    local result={status="ok",code=code,applied=applied,path=planned,surrender_guid=surrender and guid or nil,rout_guid=rout and guid or nil}
+    local result={status="ok",code=code,applied=applied,path=planned,surrender_guid=surrender and guid or nil,rout_guid=rout and guid or nil,automatic_retreat_zones=automaticRetreatZones}
     local receipt={kind="cavalry_charge_outcome",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="cavalry_charge_outcome",side=losing.side,
         options={{id="apply",label=surrender and "落实投降，等待实体移除" or (rout and "落实骑兵近战溃退至 " or "落实骑兵近战畏缩至 ")..after.hex}},rule_commit=receipt,
