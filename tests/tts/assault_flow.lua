@@ -518,6 +518,11 @@ local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 if (variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ds") then x.facing={edge="SE",front={"E","SE","SW"},flank={"NE","W"},rear={"NW"}} end
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
+if variant=="groups-firezero" then
+    x.points=1;x.strength=1;x.base=1;x.morale=11
+    z.points=1;z.strength=1;z.base=1;z.morale=11
+    variant="groups"
+end
 if (variant=="join" or variant=="join-line") then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     z.facing={edge="E",front={"NE","E","SE"}}
@@ -1942,3 +1947,57 @@ print("PASS mixed joined column and separate frontal attacker AD/AR/AS: two stac
     assert(LAB.assaultStatus(id).stage=="complete")
 end)()
 print("PASS joined line and distinct column: two checks, per-hex four firing points, three authentic shooters in one attack, same three melee participants and real advance")
+
+
+-- Both independent attacker counters are reduced to zero by the actual
+-- second-round simultaneous ledger. No synthetic melee or surrender.
+do
+local function run()
+    local id="actual-grouped-second-round-all-attackers-fire-zero"
+    local objects=setupMulti(id,false,nil,"groups-firezero")
+    local w="multi-defender-reserve"
+    confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional actual separate groups",
+        groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
+    confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional actual checks",
+        rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3},[w]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+    confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional actual checks",
+        rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+    local function one(power)
+        local die
+        for a=1,6 do for b=1,6 do
+            local d=a*10+b
+            local cell=LAB.fire.resolve({firepower=power,defense=defense,dice=d,table=combat})
+            if cell.effects and cell.effects.losses==1 then die=d end
+        end end
+        assert(die);return die
+    end
+    local ra={id=id,role="attacker",context_reviewed=true,evidence="fictional simultaneous attack shots",
+        rolls={first={fire=true,target_guid=uy,dice=11},second={fire=true,target_guid=w,dice=11}}}
+    local rd={id=id,role="defender",context_reviewed=true,evidence="fictional simultaneous defense shots",
+        rolls={first={fire=true,target_guid=ux,dice=one(24)},second={fire=true,target_guid=uz,dice=one(16)}}}
+    confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",ra));confirm("Red",LAB.presentAssaultMultiFireRoll("Red",rd))
+    local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional real four-fire ledger",map=retreatMap})
+    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    assert(ad.ruleUnits[ux].strength==0 and ad.ruleUnits[uz].strength==0 and ad.ruleUnits[uy].strength>0 and ad.ruleUnits[w].strength>0)
+    local st=LAB.assaultStatus(id);assert(st.ok and st.stage=="fire_elimination_removal" and st.terminal_fire and #st.guids==2,st.reason)
+    assert(not LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional forbidden melee",rolls={}}).ok)
+    assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+    assert(not LAB.presentElimination("Red",ux).ok and not LAB.presentElimination("Blue",ux).ok)
+    objects[ux].position={x=-100000,y=1,z=-100000}
+    local r=LAB.presentElimination("Blue",ux);confirm("Blue",r)
+    assert(LAB.assaultStatus(id).stage=="fire_elimination_removal" and #LAB.assaultStatus(id).guids==1)
+    objects[uz].position={x=-100000,y=1,z=-100000}
+    local r2=LAB.presentElimination("Blue",uz);confirm("Blue",r2)
+    assert(LAB.assaultStatus(id).stage=="cleanup")
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
+    assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="fire_elimination_removal")
+    objects[uz].position={x=-100000,y=1,z=-100000};confirm("Blue",r2)
+    local done=LAB.presentAssaultCleanup("Blue",{id=id});confirm("Blue",done)
+    assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[uy].assault_target and not ad.ruleUnits[w].assault_target)
+    assert(ad.ruleUnits[ux].removed and ad.ruleUnits[uz].removed)
+    assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",done)
+    print("PASS actual grouped second-round simultaneous attacker elimination, both physical removals, no fake melee, cleanup")
+end
+run()
+end

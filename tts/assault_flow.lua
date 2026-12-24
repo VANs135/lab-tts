@@ -399,11 +399,62 @@ local function terminalOrdinaryFire(panel,id)
         progress=previous and copy(previous.result.progress) or nil,
         reason=advance and "all_defenders_eliminated_by_fire" or "all_attackers_eliminated_by_fire"}
 end
+-- Second-round grouped simultaneous fire may remove every attacker.
+-- 16.1.1: no surviving attackers means no melee roll; use the exact
+-- exchange ledger and confirmed real removals, not a fabricated AS.
+local function terminalGroupedFire(panel,id)
+    if phaseRound(panel,id)~=2 then return nil end
+    local grouped=panel.ruleReceipts[key(id,"group-plan")]
+    local ex=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
+    if not grouped or grouped.kind~="assault_group_plan" or not ex or ex.kind~="assault_multi_exchange"
+        or not ex.postExpected or not grouped.result.participants then return nil end
+    local participants=grouped.result.participants
+    if #participants.attacker==0 or #participants.defender==0 then return fail("terminal grouped fire participants missing") end
+    for _,guid in ipairs(participants.attacker) do
+        local st=ex.postExpected[guid]
+        if not st then return fail("terminal grouped attacker receipt missing",guid) end
+        if st.strength~=0 then return nil end
+    end
+    if panel.ruleReceipts[roundKey(id,"melee",2)] or panel.ruleReceipts[roundKey(id,"outcome",2)]
+        or panel.ruleReceipts[key(id,"group-results-attacker")] or panel.ruleReceipts[key(id,"group-results-defender")] then
+        return fail("terminal grouped fire must not have melee or outcome receipts")
+    end
+    local expected=copy(ex.postExpected)
+    local pending={}
+    for _,role in ipairs({"attacker","defender"}) do
+        for _,guid in ipairs(participants[role]) do
+            local st,now=ex.postExpected[guid],panel:unitState(guid)
+            if not st or not now then return fail("terminal grouped fire participant missing",guid) end
+            if st.strength==0 then
+                local gone=panel.ruleReceipts["eliminate-"..guid]
+                if now.removed then
+                    if not gone or gone.kind~="elimination" or panel.adapter.positions[guid]~=nil
+                        or not equal(gone.expected[guid],st) or not equal(gone.postExpected[guid],now) then
+                        return fail("terminal grouped fire physical removal missing",guid)
+                    end
+                    expected[guid]=nil
+                elseif gone or not equal(now,st) or panel.adapter.positions[guid]~=st.hex then
+                    return fail("terminal grouped fire zero-strength snapshot changed",guid)
+                else pending[#pending+1]=guid end
+            elseif not equal(now,st) or panel.adapter.positions[guid]~=st.hex then return fail("terminal grouped fire survivor snapshot changed",guid) end
+        end
+    end
+    local board=positionSnapshot(panel)
+    if not board or not equal(board,expected) then return fail("terminal grouped fire board changed") end
+    if grouped.result.physical_order_required then
+        local ok,why=verifyPhysicalGroups(panel,grouped.result.stack_orders)
+        if not ok then return fail(why) end
+    end
+    table.sort(pending)
+    return {ok=true,assault_id=id,round=2,stage=#pending>0 and "fire_elimination_removal" or "cleanup",
+        guid=pending[1],guids=pending,terminal_fire=true,multi_unit=true,multi_group=true,
+        groups=copy(grouped.result.groups),participants=copy(participants),reason="all_grouped_attackers_eliminated_by_fire"}
+end
 function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
-    local terminal=terminalOrdinaryFire(panel,id)
+    local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id)
     if terminal then return terminal end
     local d,a,b,err=declaration(panel,id,api)
     if not d then return err end
