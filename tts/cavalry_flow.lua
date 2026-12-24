@@ -1759,9 +1759,11 @@ function M.grandChargeStatus(api,panel,id)
     if not panel or not token(id) then return fail("grand charge ID required") end
     local d,latest,n=grandLatest(panel,id)
     if not d then return fail("grand charge declaration required") end
+    local resistance=panel.ruleReceipts[grandKey(id,"resist")]
+    if resistance then latest=resistance end
     local now=board(panel)
     if not now or not equal(now,latest.postExpected or latest.expected) then return fail("grand charge board changed; real reaction resolver required") end
-    return {ok=true,stage=grandStage(latest.result.progress),sequence=n,result=copy(latest.result),participants=copy(d.request.participants)}
+    return {ok=true,stage=resistance and "grand_defensive_fire_pending" or grandStage(latest.result.progress),sequence=n,result=copy(latest.result),participants=copy(d.request.participants)}
 end
 function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
@@ -2021,6 +2023,78 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local receipt={kind="grand_charge_step",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="grand_charge_step",side=side,options={{id="apply",label="落实大冲锋同步一步"}},
         rule_commit=receipt,effects={units=patches,log="大冲锋推进 "..spec.id.." / "..spec.sequence}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+-- 19.16.10/11: only after ALL components have finished movement, resolve
+-- an isolated formed infantry target once, using the actual contact.
+-- Automatic square resistance, multi-contact modifiers and stacked targets
+-- keep their distinct unresolved state; no ordinary-charge receipt is forged.
+function M.presentGrandChargeResist(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.target)
+        or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.modifiers)
+        or #spec.modifiers~=0 then return fail("reviewed isolated grand resistance without other morale modifiers required") end
+    local d,latest,n=grandLatest(panel,spec.id)
+    if not d then return fail("grand charge declaration required") end
+    local id=grandKey(spec.id,"resist")
+    local original=(latest.postExpected or latest.expected)[spec.target]
+    if not original or panel:resolvePlayerSide(player,{})~=original.side or original.side==d.result.side then
+        return fail("wrong grand charge defender")
+    end
+    local request={id=spec.id,target=spec.target,dice=spec.dice,defensive_die=spec.defensive_die,
+        context_reviewed=true,evidence=spec.evidence,modifiers={}}
+    local duplicate=existing(panel,id,request,player,original.side)
+    if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_melee_pending" then return fail("all grand charge movement must finish before resistance",status) end
+    local progress=latest.result.progress
+    local riderGuid,contact
+    for _,guid in ipairs(d.request.participants) do
+        local c=progress.contacts[guid]
+        if c then
+            if riderGuid or c.target~=spec.target then return fail("grand multi-contact resistance requires separate resolver") end
+            riderGuid=guid;contact=c
+        end
+    end
+    if not riderGuid then return fail("actual grand charge contact required") end
+    local expected=board(panel)
+    local rider,target=expected[riderGuid],expected[spec.target]
+    if not eligibleRider(rider) or not rider.charge_contact or not rider.charge_active
+        or not single(panel,spec.target,target) or not target.charge_targeted or target.state~="good"
+        or (target.arm or target.kind)~="infantry" or (target.formation~="line" and target.formation~="column")
+        or target.in_assault~=false or type(target.morale)~="number" or target.morale<=13
+        or contact.from~=rider.hex or contact.target_hex~=target.hex
+        or not panel.adapter.coords.adjacent(rider.hex,target.hex,panel.adapter.grid) then
+        return fail("ordinary non-elite formed grand infantry target required")
+    end
+    local dir=actualContactDirection(api,panel,target,rider)
+    if dir~="front" and dir~="flank" and dir~="rear" then return fail("actual grand resistance direction unresolved") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    if not map or type(map.crossing)~="function" or type(map.terrain)~="function" then return fail("verified grand resistance map required") end
+    local edge=map.crossing(rider.hex,target.hex)
+    local terrain=map.terrain(target.hex)
+    local attackerTerrain=map.terrain(rider.hex)
+    if type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0
+        or type(terrain)~="table" or terrain.terrain~="Clear" or type(attackerTerrain)~="table" or attackerTerrain.terrain~="Clear" then
+        return fail("grand terrain or elevation resistance modifiers pending")
+    end
+    local event=api.morale.newEvent({id=id,cause="grand_charge_resistance"})
+    api.morale.addReason(event,{unit=spec.target,source="grand_charge_19_16_10",value=-12})
+    if dir=="flank" or dir=="rear" then
+        api.morale.addReason(event,{unit=spec.target,source="charge_from_"..dir,value=dir=="flank" and -12 or -6})
+    end
+    local morale=api.morale.resolve(event,{dice=spec.dice,stack={{id=spec.target,morale=target.morale,state=target.state}}})
+    local resisted=api.cavalry.resistCheck({unit=normalized(spec.target,target),morale=morale,
+        auto_resist=false,dice=spec.defensive_die,charge_kind="grand"})
+    if resisted.status~="ok" then return fail("grand resistance unresolved",resisted) end
+    local result={status="ok",rule="19.16.10/11",progress=copy(progress),target=spec.target,rider=riderGuid,
+        direction=dir,morale=morale,resistance=resisted}
+    local receipt={kind="grand_charge_resist",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=id,step="grand_charge_resist",side=target.side,
+        options={{id="apply",label="落实大冲锋抵抗检定"}},rule_commit=receipt,
+        effects={units={{guid=spec.target,state=resisted.state_after}},log="大冲锋抵抗 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
