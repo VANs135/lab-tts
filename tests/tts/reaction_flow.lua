@@ -82,3 +82,18 @@ assert(ad.positions[mover]==h2 and ad.ruleUnits[mover].remaining_mp==1)
 assert(p.ruleReceipts[started.action_id].used and p.ruleReceipts[declined.action_id].used)
 assert(not p:undoLast().ok)
 print("PASS real pending movement morale then defender decline, wrong sides, immutable dice, save/retry, receipt consumed once")
+
+-- 12.8.5：道路纵队的单位做士气检定，骰点自动 -12。同一个 66（12 点）在横队下通过，
+-- 摆成道路纵队就压成失败，不需要调用方记得补这条修正。
+ad,p=install()
+local boardRead=p.readPosture
+p.readPosture=function() return { ok = true, formation = "march_column", facing = { edges = { "E" } } } end
+ad.ruleUnits[mover].formation="march_column"
+p.units[mover].formation="march_column"
+assert(ad:declareMove("Blue",{id="morale-march",guid=mover,side="FR"}).ok)
+assert(not drop().ok)
+local marchCheck=LAB.presentLeaveZoneMorale("Blue",request(44))
+assert(marchCheck.ok,marchCheck.reason)
+assert(labPanelClick("Blue",marchCheck.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[mover].state=="disorder","road column morale -12 turns 66 into a failure")
+print("PASS 12.8.5 road column morale modifier reaches the board")

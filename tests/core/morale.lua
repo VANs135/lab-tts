@@ -246,3 +246,28 @@ assert(bad_on_failure_key.status == "invalid"
 local bad_on_failure_type = morale.resolve(event("E-HOOK-bad-keep-type"),
     { dice = 24, stack = { unit("inf", 24, { on_failure = "keep" }) } })
 assert(bad_on_failure_type.status == "invalid" and bad_on_failure_type.reason == "on_failure_must_be_a_table")
+
+
+-- 12.8.5：道路纵队做士气检定，骰点另修正 -12（原文示例：PGD 通过道路纵队格 -24 = -12 + -12）。
+local march_event = event("E-12.8.5-march")
+local march = morale.resolve(march_event,
+    { dice = 25, stack = { unit("inf", 24, { formation = "march_column" }) } })
+assert(march.status == "ok", march.reason)
+assert(march.results[1].total_modifier == -12)
+assert(march.results[1].modifiers[1].source == "march_column_morale_12_8_5")
+assert(march.results[1].outcome == "fail")
+-- 与其他修正叠加：-12 再加将领 +3 = -9
+local march_leader = event("E-12.8.5-march-leader")
+assert(morale.addReason(march_leader, { unit = "inf", source = "leader", value = 3 }).ok)
+local mixed = morale.resolve(march_leader,
+    { dice = 25, stack = { unit("inf", 24, { formation = "march_column" }) } })
+assert(mixed.results[1].total_modifier == -9)
+-- 精英值忽略负修正（20.1.2），-12 同样不加
+local march_elite = morale.resolve(event("E-12.8.5-elite"),
+    { dice = 21, stack = { unit("garde", 13, { formation = "march_column" }) } })
+assert(march_elite.results[1].total_modifier == 0)
+-- 非道路纵队不加这条
+local plain_form = morale.resolve(event("E-12.8.5-line"),
+    { dice = 25, stack = { unit("inf", 24, { formation = "line" }) } })
+assert(plain_form.results[1].total_modifier == 0)
+print("PASS 12.8.5 road column morale -12")

@@ -370,7 +370,7 @@ function M.presentResist(api,panel,player,spec)
         known[mod.source]=true
         if not api.morale.addReason(event,{unit=d.request.target,source=mod.source,value=mod.value}).ok then return fail("invalid resistance modifier") end
     end
-    local morale=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.target,morale=target.morale,state=target.state}}})
+    local morale=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.target,morale=target.morale,state=target.state,formation=target.formation}}})
     local resisted=api.cavalry.resistCheck({unit=normalized(d.request.target,target),morale=morale,auto_resist=false,dice=spec.defensive_die,charge_kind="cavalry"})
     if resisted.status~="ok" then return fail("charge resistance unresolved",resisted) end
     local result={status="ok",morale=morale,resistance=resisted}
@@ -598,7 +598,7 @@ function M.presentBounceMorale(api,panel,player,spec)
         known[reason.source]=true
         if not api.morale.addReason(event,{unit=d.request.guid,source=reason.source,value=reason.value}).ok then return fail("bounce morale modifier invalid") end
     end
-    local checked=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.guid,morale=rider.morale,state=rider.state}}})
+    local checked=api.morale.resolve(event,{dice=spec.dice,stack={{id=d.request.guid,morale=rider.morale,state=rider.state,formation=rider.formation}}})
     if checked.status~="ok" then return fail("bounce morale unresolved",checked) end
     local rule=api.cavalry.bounce({unit=normalized(d.request.guid,rider),morale=checked})
     if rule.status~="ok" or rule.mp~=moved.result.budget then return fail("author bounce rule unresolved",rule) end

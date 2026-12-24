@@ -241,6 +241,7 @@ function M.resolve(event, input)
             no_value = no_value,
             auto_pass = unit.auto_pass == true,
             state = unit.state,
+            formation = unit.formation,
             forced_outcome = forced,
             replace_on_failure = replace_on_failure
         }
@@ -288,6 +289,18 @@ function M.resolve(event, input)
             local sources = bucket and bucket.list or {}
             local total = chain
             entry.modifiers = {}
+            -- 12.8.5：道路纵队的单位做士气检定，骰点结果另修正 -12，不用调用方记得加。
+            -- 精英值忽略负修正的口径与其他修正项一致（20.1.2）。
+            local auto = {}
+            if unit.formation == "march_column" then
+                auto[#auto + 1] = { source = "march_column_morale_12_8_5", value = -12 }
+            end
+            for _, item in ipairs(auto) do
+                entry.modifiers[#entry.modifiers + 1] = item
+                if not (ELITE_VALUES[unit.morale] and item.value < 0) then
+                    total = total + item.value
+                end
+            end
             for _, item in ipairs(sources) do
                 entry.modifiers[#entry.modifiers + 1] = item
                 if not (ELITE_VALUES[unit.morale] and item.value < 0) then

@@ -185,7 +185,7 @@ function M.begin(shooting,panel,spec)
             expected[guid]=u
             if #guids>1 then bindingGroups[guid]=copy(guids) end
             stack[#stack+1]={id=guid,kind=gun and "artillery" or "infantry",artillery_state=gun and u.artillery_state or nil,
-                strength=u.strength,base=u.base,echelon=u.echelon,morale=u.morale}
+                strength=u.strength,base=u.base,echelon=u.echelon,morale=u.morale,formation=u.formation}
             if gun then gunCount=gunCount+1 else infantryCount=infantryCount+1 end
             total=total+u.strength
         end
@@ -833,7 +833,7 @@ function M.presentMorale(morale,panel,player,request,stacking)
         else
             if (not validUnit(st) and not validGun(st)) or not nonempty(st.state) or st.hex~=initial.hex then return fail("surviving_unit_state_required",guid) end
             guids[#guids+1]=guid;expected[guid]=st
-            stack[#stack+1]={id=guid,morale=st.morale,state=st.state}
+            stack[#stack+1]={id=guid,morale=st.morale,state=st.state,formation=st.formation}
             local unit=copy(st);unit.id=guid;units[#units+1]=unit
         end
     end

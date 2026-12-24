@@ -107,7 +107,7 @@ function M.presentMorale(morale,panel,player,spec)
         known[mod.source]=true
         if not morale.addReason(event,{unit=step.guid,source=mod.source,value=mod.value}).ok then return fail("invalid morale modifier") end
     end
-    local result=morale.resolve(event,{dice=spec.dice,stack={{id=step.guid,morale=st.morale,state=st.state}}})
+    local result=morale.resolve(event,{dice=spec.dice,stack={{id=step.guid,morale=st.morale,state=st.state,formation=st.formation}}})
     if result.status~="ok" then return fail("morale unresolved") end
     local outcome=result.results[1]
     local receipt=record(step,plan,"leave_zoi_morale",{[step.guid]=st},request,result)
@@ -473,7 +473,7 @@ function M.presentCasualtyMorale(morale,panel,player,spec)
         if cur and cur.removed~=true and type(cur.strength)=="number" and cur.strength>0 then
             guids[#guids+1]=guid
             states[guid]=cur
-            stack[#stack+1]={id=guid,morale=cur.morale,state=cur.state}
+            stack[#stack+1]={id=guid,morale=cur.morale,state=cur.state,formation=cur.formation}
         end
     end
     if #guids==0 then return fail("surviving opportunity casualty check required") end
