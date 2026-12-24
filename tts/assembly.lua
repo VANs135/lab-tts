@@ -1853,6 +1853,66 @@ function M:promptFormation(guid)
     return self:promptUnitState(guid, "formation")
 end
 
+-- 移动被判"先结算机会反应"：盘面上不给玩家任何提示就等于哑掉。这里只挂操作条，
+-- 真正的候选高亮与开火仍走 api.armReactionPick 那条既有链路。
+function M:presentReactionPending(guid, checked)
+    local unit = self.units and self.units[guid] or nil
+    local side = unit and unit.side or nil
+    local detail = type(checked) == "table" and checked.detail or nil
+    local opp = type(detail) == "table" and detail.opportunity or nil
+    local why = {}
+    if type(opp) == "table" and opp.opportunity_fire then why[#why + 1] = "离开影响区要受对方机会射击" end
+    if type(opp) == "table" and opp.opportunity_reactions then why[#why + 1] = "触发对方反应骑兵" end
+    if type(detail) == "table" and type(detail.morale_checks) == "table" and #detail.morale_checks > 0 then
+        why[#why + 1] = "离开影响区先过士气"
+    end
+    if #why == 0 then why[1] = "先结算反应" end
+    self.unitStatePrompt = nil
+    self.reactionControls = {
+        pendingGuid = guid,
+        pendingSide = side,
+        text = "移动被机会反应中断：" .. table.concat(why, "、")
+            .. "。防守方点『点亮可射击的炮』开始，指定完按确认开火；一门不点就是放弃。",
+    }
+    -- 这一步没有活动动作，renderCurrent 渲染不出来，所以自己生成一次面板。
+    local result = {
+        kind = "choice",
+        actionId = "机会射击",
+        step = "结算",
+        side = side,
+        options = {
+            { id = "reaction|arm", label = "点亮可射击的炮" },
+            { id = "reaction|cancel", label = "放弃本次机会射击" },
+        },
+        notes = { self.reactionControls.text },
+    }
+    local color = self:colorForSide(side)
+    local rendered = self.panel.render(result, { color = color, panelId = M.PANEL_ID })
+    local setRes = self:_setXml(rendered.xml)
+    if not setRes.ok then
+        return fail("ui write failed: " .. tostring(setRes.reason or "setXml"))
+    end
+    local showRes = self:_show(rendered.panelId or M.PANEL_ID)
+    if not showRes.ok then
+        return fail("ui show failed: " .. tostring(showRes.reason or "show"))
+    end
+    self.buttonData = {}
+    for _, record in ipairs(rendered.buttonData or {}) do
+        self.buttonData[record.id] = record.value
+    end
+    self.lastPanel = {
+        xml = rendered.xml,
+        result = result,
+        color = color,
+        buttons = rendered.buttons,
+        buttonData = self.buttonData,
+        panelId = rendered.panelId or M.PANEL_ID,
+    }
+    self.panelVisible = true
+    self.reactionPrompt = { guid = guid, side = side }
+    return { ok = true, kind = "reaction_pending", guid = guid }
+end
+
 function M:_resolveUnitStateClick(event)
     local prompt = self.unitStatePrompt
     if type(prompt) ~= "table" then
@@ -1923,6 +1983,19 @@ function M:onButtonClick(playerColor, value, buttonId)
         and event.button_id and self.buttonData then
         local data = self.buttonData[event.button_id]
         if data then event.value = data end
+    end
+    -- 机会射击提示面板没有活动动作，按钮在这里直接转投全局链路。
+    local reactionCmd = tostring(event.value or ""):match("|option:reaction|([a-z]+)$")
+    if reactionCmd then
+        local auth = self:authorizeClick(self.reactionPrompt and self.reactionPrompt.side, event)
+        if not auth.ok then
+            return auth
+        end
+        if type(self.reactionDispatch) ~= "function" then
+            return fail("reaction dispatch missing")
+        end
+        self.reactionPrompt = nil
+        return self.reactionDispatch(reactionCmd, event.player_color)
     end
     -- 阵型/朝向面板没有动作在跑（拾起阶段就开了），必须先于 no-active-panel 分支处理。
     local stateResult = self:_resolveUnitStateClick(event)

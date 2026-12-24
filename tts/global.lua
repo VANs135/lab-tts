@@ -987,6 +987,16 @@ return function(dice, night, policy, tts, bundle)
         if runtime.sharedRuleUnits and runtime.adapter and api.reactionFlow then
             runtime.adapter.ruleReactionReceipt=function(step,plan) return api.reactionFlow.receipt(runtime,step,plan) end
             runtime.adapter.consumeRuleReaction=function(ids) api.reactionFlow.consume(runtime,ids) end
+            -- 移动被机会反应中断时，面板只挂一条操作条；真正的候选高亮与开火
+            -- 仍走 armReactionPick / submitReactionPick 那条既有链路。
+            runtime.reactionDispatch=function(cmd, player)
+                if cmd == "arm" then
+                    return api.armReactionPick()
+                elseif cmd == "cancel" then
+                    return api.closeReactionPick()
+                end
+                return { ok = false, reason = "unknown reaction command: " .. tostring(cmd) }
+            end
         end
         if api.pendingPanelLoad ~= nil then
             local saved = api.pendingPanelLoad

@@ -1124,6 +1124,12 @@ function M:_step(guid, from, to, target)
             self:_restoreAfterPreview(guid,from)
             action.rulePending=deepcopy(checked)
             self:_log("move.rule_pending",{actionId=action.id,player=action.player,guid=guid,from=from,to=to,reason=checked.reason})
+            -- 机会反应/士气待结算不是"走不了"，而是"先结算再走"：把窗口交给面板，
+            -- 否则玩家只会看到算子弹回原格，不知道要做什么。
+            if checked.reason=="reaction_or_morale_pending" and self.panel
+                and type(self.panel.presentReactionPending)=="function" then
+                pcall(self.panel.presentReactionPending, self.panel, guid, checked)
+            end
             return checked
         end
         -- Confirm placement before state mutation. Failed host placement leaves MP
@@ -1282,8 +1288,11 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
         -- 缺朝向是盘面状态问题，不是路线问题：把朝向交给玩家点一次，
         -- 已声明的移动与可达高亮都留着，点完原地再落一次即可。
         local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+        local hasFacing = type(unit) == "table" and (
+            type(unit.facing) == "string"
+            or (type(unit.facing) == "table" and next(unit.facing) ~= nil))
         if type(step.reason) == "string" and step.reason:find("facing", 1, true)
-            and type(unit) == "table" and type(unit.facing) ~= "string"
+            and type(unit) == "table" and not hasFacing
             and self.panel and type(self.panel.promptUnitState) == "function" then
             pcall(self.panel.promptUnitState, self.panel, guid, "facing")
             local out = {}
