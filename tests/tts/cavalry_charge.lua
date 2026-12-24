@@ -1444,9 +1444,12 @@ local function grandSquareCrossing(decision)
     local startA="012.012";local startB=LAB.coords.neighbor(startA,"NE",grid)
     local function lane(h,n) for i=1,n do h=LAB.coords.neighbor(h,"SE",grid) end return h end
     local squareHex=lane(startB,11);local rear=lane(startB,12)
+    local blocked=decision=="blocked-pass" or decision=="blocked-fail"
+    local alternate=LAB.coords.neighbor(lane(startB,10),"NE",grid)
     local ux,uy,ue=rider(),rider(),target()
     ux.id=x;ux.hex=startA;ux.cavalry_class="heavy";ux.printed_movement=12
     uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=decision=="zero" and 15 or 14
+    if blocked then uy.printed_melee=1 end
     ue.id=e;ue.hex=squareHex;ue.formation="square";ue.facing={all_around=true};ue.strength=9;ue.points=9;ue.base=9
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=squareHex}
@@ -1460,7 +1463,7 @@ local function grandSquareCrossing(decision)
         members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
     assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
     local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok,drawn.reason)
-    local ground={terrain=function()return {terrain="Clear",sub=""}end,crossing=function(from,to)
+    local ground={terrain=function(h)return {terrain=blocked and (h==rear or h==alternate) and "Church" or "Clear",sub=""}end,crossing=function(from,to)
         if from==startA and to==lane(startA,1) or from==lane(startA,1) and to==lane(startA,2) then
             return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
         end
@@ -1480,6 +1483,58 @@ local function grandSquareCrossing(decision)
     local st=LAB.grandCavalryChargeStatus(id)
     assert(st.ok and st.result.progress.remaining[x]==0 and st.result.progress.remaining[y]==(decision=="zero" and 3 or 2)
         and not st.result.progress.active[x] and st.result.progress.active[y])
+    if blocked then
+        tick.sequence=11
+        local falseOverrun={id=id,sequence=11,rider=y,target=e,command_state=cmd,context_reviewed=true,
+            evidence="fictional blocked square cannot be overrun",fire=false,map=ground}
+        assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",falseOverrun).ok)
+        local contact=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(contact.ok,contact.reason)
+        assert(labPanelClick("Blue",contact.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==lane(startB,10) and ad.ruleUnits[y].charge_contact and ad.ruleUnits[e].charge_targeted)
+        assert(contact.result.progress.contacts[y].square_blocked and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        local resist={id=id,target=e,dice=decision=="blocked-pass" and 66 or 11,defensive_die=3,context_reviewed=true,
+            evidence="fictional actual blocked square resistance and +6",modifiers={},map=ground}
+        assert(not LAB.presentGrandCavalryChargeResist("Blue",resist).ok)
+        local rr=LAB.presentGrandCavalryChargeResist("Red",resist);assert(rr.ok,rr.reason)
+        local pass=decision=="blocked-pass"
+        assert(rr.result.automatic_square_resistance and rr.result.morale.results[1].total_modifier==-6
+            and rr.result.resistance.passed==pass and rr.result.resistance.firepower_multiplier==(pass and 2 or 1)
+            and rr.result.resistance.state_after=="good")
+        assert(labPanelClick("Red",rr.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[e].state=="good" and ad.ruleUnits[e].formation=="square")
+        local shot={id=id,fire=true,context_reviewed=true,evidence="fictional square actual defensive fire",additional_dice_shift=0,map=ground}
+        for a=1,6 do for b=1,6 do
+            local dice=a*10+b;local v=LAB.fire.resolve({firepower=pass and 18 or 9,defense=8,dice=dice,table=combat})
+            if v.effects and v.effects.losses==0 then shot.dice=dice end
+        end end
+        assert(shot.dice);local fire=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+        assert(fire.ok and fire.result.losses==0 and fire.result.firepower==(pass and 18 or 9),fire.reason)
+        assert(labPanelClick("Red",fire.action_id.."|option:apply","labBtn1").writeback.ok)
+        local melee={id=id,dice=11,context_reviewed=true,evidence="fictional actual square melee",time_of_day="day"}
+        local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee);assert(hit.ok,hit.reason)
+        local factors={}
+        for _,f in ipairs(hit.result.attack.trace.factors) do factors[f.id]=f.factor end
+        assert(hit.result.code=="AS" and factors.target_square==1/3)
+        assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+        local out={id=id,context_reviewed=true,evidence="fictional actual square AS"}
+        local result=LAB.presentGrandCavalryChargeOutcome("Blue",out);assert(result.ok,result.reason)
+        assert(labPanelClick("Blue",result.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[y].strength==0 and not LAB.presentElimination("Blue",y).ok)
+        objects[y].position={x=-100000,z=-100000,y=1}
+        local removal=LAB.presentElimination("Blue",y);assert(removal.ok)
+        assert(labPanelClick("Blue",removal.action_id.."|option:apply","labBtn1").writeback.ok)
+        local regroup={id=id,context_reviewed=true,evidence="fictional surviving rider declines",paths={[x]={}},zones={},charge_zone_clear=true,map=ground}
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local fin={id=id,evidence="fictional physical flags",marker_flipped={[x]=true,[y]=false}}
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[e].state=="good"
+            and ad.ruleUnits[e].formation=="square" and not ad.ruleUnits[e].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS actual grand blocked square "..decision.." automatic stand, actual fire, matrix AS and group finish")
+        return
+    end
     tick.sequence=11;tick.leader_to=lane(startA,11)
     assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted)
     local react={id=id,sequence=11,rider=y,target=e,command_state=cmd,context_reviewed=true,
@@ -1558,3 +1613,5 @@ end
 grandSquareCrossing("decline")
 grandSquareCrossing("zero")
 grandSquareCrossing("loss")
+grandSquareCrossing("blocked-pass")
+grandSquareCrossing("blocked-fail")
