@@ -914,9 +914,29 @@ function M.presentOutcome(api,panel,player,spec)
                 or (u.formation~="line" and u.formation~="column") then
                 return fail("reserve opportunity flinch special enemy influence pending",enemy.id)
             end
+            local dirs={"E","SE","SW","W","NW","NE"}
+            local actualFronts={}
+            if u.formation=="column" then
+                local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
+                for i,dir in ipairs(dirs) do if dir==center then
+                    actualFronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
+                end end
+                if type(u.facing)=="table" and u.facing.front then for _,dir in ipairs(dirs) do
+                    if (api.move.edgeRelation(u.facing,dir)=="front")~=(actualFronts[dir]==true) then
+                        return fail("reserve opportunity conflicting column facing",enemy.id)
+                    end
+                end end
+            else
+                local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+                if not list(front) or #front~=2 then return fail("reserve opportunity line facing unverified",enemy.id) end
+                for i,dir in ipairs(dirs) do
+                    local second=dirs[i%6+1]
+                    if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then actualFronts={[dir]=true,[second]=true} end
+                end
+            end
             local fronts=0
-            for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
-                if api.move.edgeRelation(u.facing,dir)=="front" then
+            for _,dir in ipairs(dirs) do
+                if actualFronts[dir] then
                     fronts=fronts+1
                     local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
                     if h then
