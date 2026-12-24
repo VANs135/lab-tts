@@ -9,8 +9,10 @@ local columns={infantry="步兵",cavalry="骑兵",artillery="炮兵",leader="将
 local open={Clear=true,Brush=true,Orchard=true,Cultivated=true,Village=true}
 -- 4.16：大多面堡、土垒、特殊建筑、沼泽、森林会把结阵单位强制变为通用阵型。
 -- 其中土垒与大多面堡按格内属性与正面格边判定（尚未接入），这里先接按格地形
--- 就能判定的森林与沼泽。
-local generalOrder={Forest=true,Marsh=true}
+-- 就能判定的森林、沼泽与特殊建筑（4.10：博罗季诺、乌斯片斯科耶的教堂与水车）。
+local generalOrder={Forest=true,Marsh=true,Church=true}
+-- 4.11.2/4.15.2：只有森林与沼泽额外要求“结阵单位”，特殊建筑没有这条限制。
+local formedRequired={Forest=true,Marsh=true}
 -- 堆叠表按地形分列，不是每格都用平地域那一列。
 local stackColumn={Clear="平地、耕地、城镇、果园、灌木",Brush="平地、耕地、城镇、果园、灌木",
     Orchard="平地、耕地、城镇、果园、灌木",Cultivated="平地、耕地、城镇、果园、灌木",
@@ -23,7 +25,8 @@ local hardReject={title_general_order_terrain_requires_formed_unit=true,
     title_artillery_cannot_unlimber_in_terrain=true,
     title_artillery_terrain_requires_road=true,
     title_square_requires_unlimbered_artillery=true,
-    title_artillery_general_order_stacking_required=true}
+    title_artillery_general_order_stacking_required=true,
+    title_terrain_not_permitted=true}
 local function reject(reason)
     if hardReject[reason] then return {ok=false,kind="invalid",reason=reason} end
     return missing(reason)
@@ -104,7 +107,7 @@ function M.stepCost(api,map,unit,from,to,opts)
     end
     local movement=api.table("moscowa.movement")
     local baseTerrain=terrain
-    if outGO then
+    if formedRequired[terrain] then
         -- 4.11.2/4.15.2：森林与沼泽只收结阵单位（散兵、混乱、PGD 不得进入）。
         if unit.formation=="skirmish" or unit.state=="disorder" or unit.state=="pgd" then
             return nil,"title_general_order_terrain_requires_formed_unit"
@@ -122,6 +125,9 @@ function M.stepCost(api,map,unit,from,to,opts)
         end
     end
     local base=M.movementValue(movement,baseTerrain,arm)
+    -- 移动表写 NP 是规则明确禁止进入（如 4.10 的骑兵与炮兵不得进入特殊建筑），
+    -- 与“这一格没填”不同。
+    if base=="NP" or base=="OT" then return nil,"title_terrain_not_permitted" end
     if type(base)~="number" then return nil,"title_movement_cell_missing" end
     local slopeExtra=0
     if (edge.slope or 0)>0 then
@@ -176,7 +182,7 @@ function M.context(api,step,unit,opts)
     if artMax==nil then artMax=tonumber(artText and artText:match("或(%d+)点牵引炮兵")) end
     -- 森林与沼泽列对炮兵只写“禁止进入”加脚注（经道路或小路以道路纵队进入、
     -- 不得在格内架设），没有给出与他单位共格的数值，因此炮兵只能单独占一格。
-    local artilleryAlone=generalOrder[terrain]==true
+    local artilleryAlone=formedRequired[terrain]==true
     local infMax,skiMax,cavMax,cavSki
     if artilleryAlone then
         infMax,skiMax=limits(infText)
@@ -189,8 +195,6 @@ function M.context(api,step,unit,opts)
         infMax,skiMax=limits(infText)
         cavMax,cavSki=limits(cavText)
     end
-    if not infMax or not skiMax or not cavMax or not cavSki then return missing("title_stacking_cell_missing") end
-    if not artMax then return missing("title_stacking_artillery_cell_missing") end
     local all={unit}
     for _,u in ipairs(opts.existing_units) do all[#all+1]=u end
     local infantry,cavalry,artillery,skirmish,cavSkirmish,combat=0,0,0,0,0,0
@@ -232,10 +236,19 @@ function M.context(api,step,unit,opts)
     end
     -- 18.5.2：与步兵同格的炮兵 1 点视作 6 点步兵，上限仍取该地形步兵那一格。
     if artilleryAlone and artillery>0 and combat>1 then return reject("title_artillery_general_order_stacking_required") end
-    local maxPoints
-    if cavalry>0 then maxPoints=cavSkirmish>0 and cavSki or cavMax
-    elseif infantry>0 then maxPoints=skirmish>0 and skiMax or infMax
-    else maxPoints=artMax end
+    local maxPoints,need
+    if cavalry>0 then
+        if cavSkirmish>0 then maxPoints=cavSki; need="title_stacking_skirmish_cell_missing"
+        else maxPoints=cavMax; need="title_stacking_cell_missing" end
+    elseif infantry>0 then
+        if skirmish>0 then maxPoints=skiMax; need="title_stacking_skirmish_cell_missing"
+        else maxPoints=infMax; need="title_stacking_cell_missing" end
+    else
+        maxPoints=artMax; need="title_stacking_artillery_cell_missing"
+    end
+    -- 只在实际用到的兵种缺格时报缺：特殊建筑列没有散兵值，散兵进该格仍属未定，
+    -- 但普通步兵进该格不必因为缺一行散兵数据被一起挡住。
+    if maxPoints==nil then return missing(need) end
     local limit={max_points=maxPoints}
     if combat==1 and infantry==1 and skirmish==0 then
         for _,u in ipairs(all) do if (u.arm or u.kind)=="infantry" and u.echelon=="regiment" then limit.max_battalions=1 end end

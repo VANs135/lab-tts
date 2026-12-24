@@ -5,7 +5,7 @@ dofile("dist/moscowa/Global.lua")
 local m = LAB.title_movement
 assert(type(m.stepCost) == "function", "stepCost not exported")
 assert(m.isGeneralOrderTerrain("Forest") and m.isGeneralOrderTerrain("Marsh"))
-assert(not m.isGeneralOrderTerrain("Church") and not m.isGeneralOrderTerrain("Clear"))
+assert(m.isGeneralOrderTerrain("Church") and not m.isGeneralOrderTerrain("Clear"))
 
 local cells = {
     ["901.000"] = { hex = "901.000", terrain = "Clear" },
@@ -25,6 +25,7 @@ link("901.000", "902.000")
 link("902.000", "903.000")
 link("901.000", "904.000")
 link("901.000", "905.000")
+link("905.000", "901.000")
 local map = {
     terrain = function(h) return cells[h] end,
     crossing = function(a, b) return edges[a .. ">" .. b] end,
@@ -73,11 +74,20 @@ assert(cost == 0.5, "artillery by road: " .. tostring(cost) .. " " .. tostring(w
 cost, why = m.stepCost(LAB, map, unit("artillery", "902.000", "limbered"), "902.000", "903.000", {})
 assert(cost == 1, "limbered artillery out of forest: " .. tostring(cost) .. " " .. tostring(why))
 
--- 沼泽与森林同口径；教堂仍属未接入的特殊地形，显式报缺。
+-- 沼泽与森林同口径。特殊建筑（4.10）：教堂步兵可进、代价 2；骑兵与炮兵
+-- 移动表写 NP，属规则明确禁止（脚注 5 只允许经道路或小路通过、不得停留）。
 cost = m.stepCost(LAB, map, unit("infantry", "901.000"), "901.000", "904.000", {})
 assert(cost == 3, "infantry into marsh: " .. tostring(cost))
 cost, why = m.stepCost(LAB, map, unit("infantry", "901.000"), "901.000", "905.000", {})
-assert(cost == nil and why == "title_special_terrain_rules_required", "church gate: " .. tostring(why))
+assert(cost == 2, "infantry into church: " .. tostring(cost) .. " " .. tostring(why))
+-- 特殊建筑不要求结阵（4.10 无此条），散兵与混乱单位的准入由堆叠列另行判定。
+cost, why = m.stepCost(LAB, map, unit("cavalry", "901.000", "line"), "901.000", "905.000", {})
+assert(cost == nil and why == "title_terrain_not_permitted", "cavalry into church: " .. tostring(why))
+cost, why = m.stepCost(LAB, map, unit("artillery", "901.000", "limbered"), "901.000", "905.000", {})
+assert(cost == nil and why == "title_terrain_not_permitted", "artillery into church: " .. tostring(why))
+-- 出特殊建筑回平地：地形 1 点 + 步兵变阵 1 点。
+cost, why = m.stepCost(LAB, map, unit("infantry", "905.000"), "905.000", "901.000", {})
+assert(cost == 2, "infantry out of church: " .. tostring(cost) .. " " .. tostring(why))
 
 -- 完整 context：堆叠列随地形切换（森林 10 点通用阵型，平地 18 点纵队）。
 local ctx = m.context(LAB, { from = "901.000", to = "902.000" }, unit("infantry", "901.000"),
@@ -88,4 +98,10 @@ assert(ctx.stacking.chart.terrains.Forest.max_points == 10,
 ctx = m.context(LAB, { from = "903.000", to = "903.000" }, unit("infantry", "903.000"),
     { map = map, zones = {}, enemy_combat_hexes = {}, existing_units = {} })
 assert(ctx.ok == false, "same-hex step must not produce a context")
+-- 特殊建筑列：任意 1 个营或 6 点通用阵型（4.10.2），不套用平地的 18 点。
+ctx = m.context(LAB, { from = "901.000", to = "905.000" }, unit("infantry", "901.000"),
+    { map = map, zones = {}, enemy_combat_hexes = {}, existing_units = {} })
+assert(ctx.ok ~= false, tostring(ctx.reason))
+assert(ctx.stacking.chart.terrains.Church.max_points == 6,
+    "church stacking column: " .. tostring(ctx.stacking.chart.terrains.Church.max_points))
 print("PASS general order terrain: 4.16/12.7 entry and exit costs, formed-only gate, artillery road rule, stacking column")

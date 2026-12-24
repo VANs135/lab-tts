@@ -14,7 +14,9 @@ local SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
 -- 地形代价并自动转通用阵型，离开另付 12.2 的阵型变更代价。其余（教堂/土垒/
 -- 大多面堡/水）走专规，自动可达域不替它们做决定。
 local OPEN = { Clear = true, Brush = true, Orchard = true, Cultivated = true, Village = true }
-local GENERAL_ORDER = { Forest = true, Marsh = true }
+local GENERAL_ORDER = { Forest = true, Marsh = true, Church = true }
+-- 4.11.2/4.15.2：只有森林与沼泽额外要求结阵单位；特殊建筑（4.10）没有这条。
+local FORMED_REQUIRED = { Forest = true, Marsh = true }
 
 local COLUMN = { infantry = "步兵", cavalry = "骑兵", artillery = "炮兵",
     leader = "将领", general = "将领" }
@@ -127,7 +129,7 @@ function M.compute(opts)
     heapPush(heap, { 0, from })
 
     local stats = { open = 0, specialTerrain = 0, water = 0, edgeUnknown = 0,
-        slopeMissing = 0, columnMissing = 0, formationChange = 0 }
+        slopeMissing = 0, columnMissing = 0, formationChange = 0, terrainNotPermitted = 0 }
 
     -- 一步的代价；nil 加统计项表示这一步不进可达域。
     local function costInto(hex, nxt, edge, fromGO)
@@ -145,7 +147,7 @@ function M.compute(opts)
             return nil, "specialTerrain"
         end
         local baseTerrain = terrain
-        if outGO then
+        if FORMED_REQUIRED[terrain] then
             -- 4.11.2/4.15.2 只收结阵单位；4.11.4/4.15.4 炮兵须经道路或小路且不得架设。
             if unit.formation == "skirmish" or unit.state == "disorder" or unit.state == "pgd" then
                 return nil, "specialTerrain"
@@ -162,8 +164,15 @@ function M.compute(opts)
             end
         end
         local base = movement.movementValue(doc, baseTerrain, arm)
+        -- 移动表写 NP 是规则明确禁止进入（如 4.10 骑兵与炮兵不得进入特殊建筑）。
+        if base == "NP" or base == "OT" then
+            return nil, "terrainNotPermitted"
+        end
+        if type(base) ~= "number" then
+            return nil, "columnMissing"
+        end
         local extra = slopeExtra(movement, doc, arm, edge)
-        if type(base) ~= "number" or extra == nil then
+        if extra == nil then
             return nil, "slopeMissing"
         end
         local change = 0
