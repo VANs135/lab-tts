@@ -737,7 +737,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
         return hex
     end
-    local enemyHex=(barrier=="bypass-contact" or barrier=="bypass-no-route" or barrier=="square-blocked") and lane(startA,1) or barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
+    local enemyHex=finishCode=="no-contact" and lane(startB,12) or (barrier=="bypass-contact" or barrier=="bypass-no-route" or barrier=="square-blocked") and lane(startA,1) or barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
     local function cv(guid,hex)
         local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
         v.facing={front={"SE","NE"}}
@@ -767,6 +767,10 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
     local ground={terrain=function(h)return {terrain=(barrier=="square-blocked" and (h==lane(startA,2) or h==LAB.coords.neighbor(startA,"NE",grid))) and "Church" or (barrier=="bypass-no-route" and h==LAB.coords.neighbor(startB,"NE",grid)) and "Church" or barrier and barrier~="bypass-contact" and barrier~="bypass-no-route" and barrier~="square-blocked" and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
         crossing=function(from,to)
             if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
+            if (finishCode=="slowmomentum" and from==lane(startA,5) and to==lane(startA,6))
+                or (finishCode=="no-contact" and from==startA and to==lane(startA,1)) then
+                return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+            end
             return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
         end}
     local req={id=id,mu_id="grand-mu",leader=l,leader_stack=x,direction=dir,participants={x,y},keep_readiness={[x]=false,[y]=false},
@@ -1018,7 +1022,44 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
         return
     end
-    for i=2,12 do
+    -- A valid target in the original individual zone may never be
+    -- contacted once the whole group pays a more expensive real edge.
+    if finishCode=="no-contact" then
+        assert(first.result.group_mp>1)
+        local i=2
+        while LAB.grandCavalryChargeStatus(id).stage=="grand_movement" do
+            assert(i<=12)
+            tick.sequence=i
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            i=i+1
+        end
+        local state=LAB.grandCavalryChargeStatus(id)
+        assert(state.stage=="grand_regroup_pending" and not next(state.result.progress.contacts)
+            and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[y].charge_contact
+            and state.result.progress.remaining[x]==0 and state.result.progress.remaining[y]==0)
+        local fin={id=id,evidence="fictional actual no-contact readiness markers",marker_flipped={[x]=true,[y]=true}}
+        assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+        local regroup={id=id,context_reviewed=true,evidence="fictional both surviving components decline",
+            paths={[x]={},[y]={}},zones={},charge_zone_clear=true,map=ground}
+        assert(not LAB.presentGrandCavalryChargeRegroup("Red",regroup).ok)
+        assert(not LAB.presentGrandCavalryChargeMelee("Blue",{id=id,dice=66,context_reviewed=true,evidence="fictional invalid no contact melee",time_of_day="day"}).ok)
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local endCharge=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(endCharge.ok,endCharge.reason)
+        assert(labPanelClick("Blue",endCharge.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete")
+        assert(ad.ruleUnits[x].readiness=="fatigued" and ad.ruleUnits[y].readiness=="fatigued"
+            and ad.ruleUnits[x].charge_flipped and ad.ruleUnits[y].charge_flipped
+            and not ad.ruleUnits[x].charge_active and not ad.ruleUnits[y].charge_active and not ad.ruleUnits[e].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        assert(p:undoLast().ok and ad.ruleUnits[x].readiness=="ready" and LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        assert(labPanelClick("Blue",endCharge.action_id.."|option:apply","labBtn1").writeback.ok)
+        print("PASS actual grand no-contact movement exhaustion, both regroup choices and single level readiness with no battle dice")
+        return
+    end
+    local limit=finishCode=="slowmomentum" and 11 or 12
+    for i=2,limit do
         tick.sequence=i
         if i==2 then
             tick.map={terrain=ground.terrain,crossing=ground.crossing,exists=function(h)return h~=lane(startA,2)end}
@@ -1038,7 +1079,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         if i<=7 then assert(ad.positions[y]==lane(startB,i))
         else
             assert(ad.positions[y]==lane(startB,7) and ad.ruleUnits[y].charge_contact and ad.ruleUnits[e].charge_targeted)
-            if i<12 then
+            if i<limit then
                 assert(LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
                 assert(not LAB.presentGrandCavalryChargeResist("Red",{id=id,target=e,dice=66,defensive_die=6,
                     context_reviewed=true,evidence="fictional isolated target",modifiers={},map=ground}).ok)
@@ -1079,7 +1120,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
     assert(LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
     assert(labPanelClick("Red",r.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.ruleUnits[e].state==expectedState and ad.positions[y]==lane(startB,7)
-        and ad.positions[x]==lane(startA,12) and LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending")
+        and ad.positions[x]==lane(startA,limit) and LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending")
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
     local shot={id=id,fire=false,context_reviewed=true,evidence="fictional actual nonfrontal grand contact",
         additional_dice_shift=0,map=ground}
@@ -1095,13 +1136,22 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
     local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee)
     assert(hit.ok,hit.reason)
     assert(hit.result.direction=="flank" and hit.result.straight_charge_hexes==8 and hit.result.code==hit.result.rolled.result)
+    local factors={}
+    for _,f in ipairs(hit.result.attack.trace.factors) do factors[f.id]=true end
+    if finishCode=="slowmomentum" then
+        assert(not hit.result.momentum_eligible and hit.result.last_charge_costs[1]>1
+            and not factors.heavy_charge_momentum and not factors.short_charge)
+        print("PASS grand expensive final straight group step suppresses heavy momentum without falsely halving charge")
+    else
+        assert(hit.result.momentum_eligible and factors.heavy_charge_momentum)
+    end
     assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(LAB.grandCavalryChargeStatus(id).stage=="grand_apply_results_pending")
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeMelee("Blue",melee).duplicate)
     melee.dice=meleeDie==11 and 66 or 11;assert(not LAB.presentGrandCavalryChargeMelee("Blue",melee).ok);melee.dice=meleeDie
     assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_roll_pending")
     assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
-    if finishCode then
+    if finishCode=="AS" or finishCode=="DS" then
         assert(hit.result.code==finishCode,hit.result.code.." expected "..finishCode)
         local loser=finishCode=="AS" and y or e
         local owner=finishCode=="AS" and "Blue" or "Red"
@@ -1184,6 +1234,8 @@ grandFixture("grand-clear-full-mp",false)
 grandFixture("grand-full-mp-resist-failure",false,nil,true)
 grandFixture("grand-actual-as",false,nil,false,"AS")
 grandFixture("grand-actual-ds",false,nil,false,"DS")
+grandFixture("grand-actual-costly-momentum",false,nil,false,"slowmomentum")
+grandFixture("grand-actual-no-contact",false,nil,false,"no-contact")
 grandFixture("grand-maximum-entering-cost",true)
 grandFixture("grand-proofread-church-block",false,true)
 grandFixture("grand-forced-general-formation",false,"forest")
