@@ -282,6 +282,8 @@ function M.context(api,step,unit,opts)
     local cost={costs={[arm]={[terrain]=total}},edge_costs=function() return 0 end}
     return {map=map,chart=cost,zones=opts.zones,enemy_combat_hexes=opts.enemy_combat_hexes,
         stacking={existing_units=opts.existing_units,chart={terrains={[terrain]=limit}}},
+        -- 12.6.7：多格横队的冲进资格由盘面给出，移动流程要原样带到计划里。
+        impetus=opts.impetus,
         approval=opts.approval,resolution=opts.resolution}
 end
 -- Ordinary nonvoluntary infantry path search checks all candidate edges,

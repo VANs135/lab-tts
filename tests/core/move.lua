@@ -201,9 +201,38 @@ eq(pm.status, "violation"); truthy(findV(pm.violations, "must_stop_in_enemy_zoi"
 eq(findV(pm.violations, "must_stop_in_enemy_zoi").overridable, false)
 eq(#pm.steps, 1)
 eq(move.planMove({ unit = inf({ remaining_mp = 6 }), map = flat, path = { b }, chart = chart, zones = zones }).stopped, true)
--- 横队步兵有 momentum 时可穿过步兵 ZOI（仍受其它限制）；这里直接检查单步 stop_required。
-r = step(flat, line, a, b, { zones = zones, momentum = true })
-eq(r.stop_required, false, "横队步兵 momentum 例外")
+-- 12.6.7 多格横队冲进：只有一格贴着敌方单位时才允许在影响区里继续回旋。
+-- 这是 10.2.1 的例外，资格必须逐条核：多格、步兵横队、恰一格贴敌、走完仍保持接触。
+local lineTwo = inf({ formation = "line", facing = "E" })
+r = step(flat, lineTwo, a, b, { zones = zones, momentum = true, cells = 2,
+    impetus_engaged_cells = 1, impetus_engaged_after = 1 })
+eq(r.stop_required, false, "多格横队冲进在影响区内不停")
+eq(r.line_impetus, true, "冲进资格成立")
+r = step(flat, line, a, b, { zones = zones, momentum = true, cells = 2, impetus_engaged_cells = 2 })
+eq(r.stop_required, true, "两格都贴敌不算冲进")
+eq(r.line_impetus_reason, "line_impetus_requires_one_engaged_cell")
+r = step(flat, line, a, b, { zones = zones, momentum = true, cells = 1, impetus_engaged_cells = 1 })
+eq(r.stop_required, true, "单格横队没有冲进例外")
+eq(r.line_impetus_reason, "line_impetus_requires_multi_hex")
+r = step(flat, line, a, b, { zones = zones, momentum = true, cells = 2, impetus_engaged_cells = 1,
+    impetus_engaged_after = 0 })
+eq(r.line_impetus, false, "走完不再接触敌方的回旋不算冲进")
+eq(r.line_impetus_reason, "line_impetus_must_close_on_enemy")
+r = step(flat, line, a, b, { zones = zones, momentum = true, cells = 2 })
+eq(r.line_impetus_reason, "line_impetus_engaged_cells_missing", "缺盘面贴敌数据不猜")
+local cavLine = inf({ arm = "cavalry", facing = "E" })
+r = step(flat, cavLine, a, b, { zones = zones, momentum = true, cells = 2, impetus_engaged_cells = 1 })
+eq(r.line_impetus_reason, "line_impetus_requires_infantry_line", "骑兵横队没有冲进")
+-- 冲进同时豁免"影响区到影响区"，改走 12.6.7 而不是 10.2.1。
+local zonesAB = {
+    { unit = { id = "z1" }, side = "red", hex = a, arm = "infantry" },
+    { unit = { id = "z2" }, side = "red", hex = b, arm = "infantry" },
+}
+r = step(flat, line, a, b, { zones = zonesAB, momentum = true, cells = 2,
+    impetus_engaged_cells = 1, impetus_engaged_after = 1 })
+eq(r.zone_to_zone_violation, nil, "冲进不受影响区到影响区限制")
+r = step(flat, line, a, b, { zones = zonesAB })
+eq(r.zone_to_zone_violation, "infantry_cannot_zone_to_zone", "普通步兵仍禁止影响区到影响区")
 -- 骑兵只在敌方骑兵影响区停止；步兵 ZOI 不停。
 local cavZonesInf = { { unit = { id = "z1" }, side = "red", hex = b, arm = "infantry" } }
 r = step(flat, inf({ arm = "cavalry", facing = "E" }), a, b, { zones = cavZonesInf })

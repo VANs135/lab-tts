@@ -482,6 +482,29 @@ function M.stepCost(spec)
 
     local cost = baseCost + edgeCost + surcharge
 
+    -- 12.6.7：多格横队的冲进。只有一格贴着敌方单位时，另一格可以回旋靠上来；
+    -- 这是 10.2.1 "进影响区必须停" 的例外，回旋穿过影响区不算违规，但在影响区
+    -- 里消耗 MP 仍然照常触发临机反应（10.1.3，下面 runOpp 走原路）。
+    local cellsNow = spec.cells or (type(unit.cells) == "table" and #unit.cells) or 1
+    local engagedBefore = spec.impetus_engaged_cells
+    local engagedAfter = spec.impetus_engaged_after
+    local lineImpetus, impetusWhy = false, nil
+    if spec.momentum == true then
+        if arm ~= "infantry" or formationName ~= "line" then
+            impetusWhy = "line_impetus_requires_infantry_line"
+        elseif cellsNow < 2 then
+            impetusWhy = "line_impetus_requires_multi_hex"
+        elseif engagedBefore == nil then
+            impetusWhy = "line_impetus_engaged_cells_missing"
+        elseif engagedBefore ~= 1 then
+            impetusWhy = "line_impetus_requires_one_engaged_cell"
+        elseif type(engagedAfter) == "number" and engagedAfter < 1 then
+            impetusWhy = "line_impetus_must_close_on_enemy"
+        else
+            lineImpetus = true
+        end
+    end
+
     -- 10.2/10.3 进入影响区与停止规则。
     local zones = spec.zones or {}
     local curZones = zoneCovering(zones, from)
@@ -499,7 +522,10 @@ function M.stepCost(spec)
         for _, z in ipairs(curZones) do if z.arm == "cavalry" then curCav = true end end
         for _, z in ipairs(destZones) do if z.arm == "cavalry" then destCav = true end end
         local mountedArtillery = (arm == "artillery" and unit.mounted == true)
-        if arm == "infantry" then
+        if lineImpetus then
+            -- 12.6.7 明文允许回旋穿过影响区，这里不再计较影响区之间的跨越。
+            zoneToZoneViolation = nil
+        elseif arm == "infantry" then
             if spec.after_assault_advance ~= true then
                 zoneToZoneViolation = "infantry_cannot_zone_to_zone"
             end
@@ -514,7 +540,8 @@ function M.stepCost(spec)
         end
     end
     if enteringZone and not isLeader then
-        local lineMomentum = (arm == "infantry" and formationName == "line" and spec.momentum == true)
+        -- 12.6.7：多格横队冲进时允许在影响区内继续回旋，规则原文点名这是 10.2.1 的例外。
+        local lineMomentum = lineImpetus
         if not lineMomentum then
             if arm == "infantry" then
                 stopRequired = true
@@ -591,6 +618,7 @@ function M.stepCost(spec)
         entered_zone = enteringZone, departed_zone = leaveMo,
         stop_required = stopRequired,
         entered_enemy_cavalry_zone = enteredEnemyCavalryZone,
+        line_impetus = lineImpetus, line_impetus_reason = impetusWhy,
         leave_requires_morale_check = leaveRequiresMorale,
         zone_to_zone_violation = zoneToZoneViolation,
         opportunity = opp

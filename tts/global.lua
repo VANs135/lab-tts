@@ -402,12 +402,44 @@ return function(dice, night, policy, tts, bundle)
                 cellsAfter = { pending.span.a, pending.span.b }
             end
         end
+        -- 12.6.7：多格横队冲进的资格从盘面算——动之前两格里只有一格贴着敌方战斗单位，
+        -- 这一步走完仍保持接触（回旋是"靠近"，不是借机走开）。
+        local impetus = nil
+        local coords = type(adapter) == "table" and adapter.coords or nil
+        if type(cellsAfter) == "table" and type(coords) == "table"
+            and type(coords.neighbor) == "function" then
+            local function engaged(hexes)
+                local n = 0
+                for _, hex in ipairs(hexes) do
+                    if type(hex) == "string" then
+                        for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+                            local near = coords.neighbor(hex, side, adapter.grid)
+                            if near and enemies[near] then n = n + 1 break end
+                        end
+                    end
+                end
+                return n
+            end
+            local before = { request.from }
+            if type(adapter.spans) == "table" then
+                local span = adapter.spans[request.guid]
+                if type(span) == "table" and type(span.a) == "string" and type(span.b) == "string" then
+                    before = { span.a, span.b }
+                end
+            end
+            impetus = {
+                cells = #before,
+                engaged_cells = engaged(before),
+                engaged_after = engaged(cellsAfter),
+            }
+        end
         local ctx = api.title_movement.context(api, { from = request.from, to = request.to }, unit, {
             map = map,
             zones = zones,
             enemy_combat_hexes = enemies,
             existing_units = occupants,
             cells_after = cellsAfter,
+            impetus = impetus,
         })
         if type(ctx) == "table" then
             ctx.ok = ctx.ok ~= false and ctx.reason == nil

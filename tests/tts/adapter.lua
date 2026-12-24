@@ -571,6 +571,36 @@ local stopped=dropAt(stopAdapter,"FR",nextHex)
 assert(stopped.ok and stopped.status=="done")
 print("PASS rule-backed move: missing/current state, player, MP, override receipt, save/load, reaction gate and stop")
 
+-- 12.6.7：多格横队在图包里是一个算子压格边，必须能带着两格走一步；
+-- 只有一格贴敌时冲进可在影响区内不停，资格不够就按普通移动停。
+local spanMate="011.010"
+local lineUnit={id="line-unit",arm="infantry",side="FR",formation="line",state="good",
+    facing="SE",remaining_mp=6,points=6,hex=start,cells={start,spanMate}}
+local function lineStep(actionId)
+    return {actionId=actionId,player="FR",side="FR",guid=regGuid,from=start,to=nextHex,step=1}
+end
+zone={{unit={id="enemy"},side="RU",hex=nextHex,arm="infantry"}}
+receipt=nil; approval=nil
+local lineCtx=context(nil)
+lineCtx.impetus={cells=2,engaged_cells=1,engaged_after=1}
+local impetusRun=ruleFlow.prepare(ruleMove,lineStep("line-impetus"),lineUnit,lineCtx)
+assert(impetusRun.ok and impetusRun.stopped==false,"12.6.7 冲进在影响区内不停")
+local plainCtx=context(nil)
+local plainRun=ruleFlow.prepare(ruleMove,lineStep("line-plain"),lineUnit,plainCtx)
+assert(plainRun.ok and plainRun.stopped==true,"没有冲进资格时进入影响区必停")
+local oneCellCtx=context(nil)
+oneCellCtx.impetus={cells=1,engaged_cells=1,engaged_after=1}
+local oneCellUnit={id="line-unit",arm="infantry",side="FR",formation="line",state="good",
+    facing="SE",remaining_mp=6,points=6,hex=start}
+assert(ruleFlow.prepare(ruleMove,lineStep("line-single"),oneCellUnit,oneCellCtx).stopped==true,
+    "单格横队没有冲进例外")
+local squareUnit={id="square-unit",arm="infantry",side="FR",formation="square",state="good",
+    facing="SE",remaining_mp=6,points=6,hex=start,cells={start,spanMate}}
+local squareRun=ruleFlow.prepare(ruleMove,lineStep("square-multi"),squareUnit,context(nil))
+assert(not squareRun.ok and squareRun.reason=="single_hex_unit_data_required",
+    "非横队的多格数据仍按单格要求处理")
+print("PASS 12.6.7 line impetus: multi-cell line moves a step, one engaged cell keeps it rolling in ZOI")
+
 
 -- Canonical unit state across movement and the actual panel writeback, not
 -- parallel mirrored properties. Test with the same rule adapter above.

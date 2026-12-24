@@ -27,13 +27,24 @@ function M.prepare(move,step,unit,context)
         or type(context.stacking.chart)~="table" then
         return fail("missing","movement_context_missing")
     end
-    if type(unit.id)~="string" or type(unit.points)~="number" or unit.multi_hex or (unit.cells and #unit.cells>1) then
+    if type(unit.id)~="string" or type(unit.points)~="number" then
         return fail("missing","single_hex_unit_data_required")
     end
+    -- 12.6.7：多格横队在图包里就是"一个算子压格边"，落子后由盘面重新给出两格。
+    -- 所以允许带着已有 cells 走一步；其它多格阵型仍按单格数据要求处理。
+    local multi = unit.multi_hex == true or (type(unit.cells)=="table" and #unit.cells>1)
+    if multi and unit.formation~="line" then
+        return fail("missing","single_hex_unit_data_required")
+    end
+    local impetus=context.impetus
     local spec={map=context.map,chart=context.chart,unit=copy(unit),from=step.from,to=step.to,
         path={step.to},voluntary=true,zones=copy(context.zones),enemy_combat_hexes=copy(context.enemy_combat_hexes),
         stacking={existing_units=copy(context.stacking.existing_units),chart=context.stacking.chart,
             scenario=context.stacking.scenario,date=context.stacking.date},
+        cells=(type(unit.cells)=="table" and #unit.cells) or unit.cells or 1,
+        momentum=type(impetus)=="table",
+        impetus_engaged_cells=type(impetus)=="table" and impetus.engaged_cells or nil,
+        impetus_engaged_after=type(impetus)=="table" and impetus.engaged_after or nil,
         use_road=context.use_road}
 
     local plan=move.planMove(spec)
