@@ -7,7 +7,45 @@ local terrainRows = {Clear="平地",Brush="灌木",Forest="森林、沼泽^3",Ma
 local columns={infantry="步兵",cavalry="骑兵",artillery="炮兵",leader="将领",general="将领",
     skirmish_infantry="散兵状态、步兵连"}
 local open={Clear=true,Brush=true,Orchard=true,Cultivated=true,Village=true}
+-- 4.16：大多面堡、土垒、特殊建筑、沼泽、森林会把结阵单位强制变为通用阵型。
+-- 其中土垒与大多面堡按格内属性与正面格边判定（尚未接入），这里先接按格地形
+-- 就能判定的森林与沼泽。
+local generalOrder={Forest=true,Marsh=true}
+-- 堆叠表按地形分列，不是每格都用平地域那一列。
+local stackColumn={Clear="平地、耕地、城镇、果园、灌木",Brush="平地、耕地、城镇、果园、灌木",
+    Orchard="平地、耕地、城镇、果园、灌木",Cultivated="平地、耕地、城镇、果园、灌木",
+    Village="平地、耕地、城镇、果园、灌木",Forest="森林、沼泽",Marsh="森林、沼泽",
+    Church="特殊建筑"}
+local formationLabel={infantry="步兵",cavalry="骑兵",artillery="炮兵(18.2)"}
 local function missing(reason) return {ok=false,kind="missing",reason=reason} end
+-- 规则明确禁止的情形与“表里没有这一格”不同，前者按无效处理而不是待核。
+local hardReject={title_general_order_terrain_requires_formed_unit=true,
+    title_artillery_cannot_unlimber_in_terrain=true,
+    title_artillery_terrain_requires_road=true,
+    title_artillery_general_order_stacking_required=true}
+local function reject(reason)
+    if hardReject[reason] then return {ok=false,kind="invalid",reason=reason} end
+    return missing(reason)
+end
+function M.isGeneralOrderTerrain(terrain) return generalOrder[terrain]==true end
+-- 12.2 阵型变换消耗表：步兵 1、炮兵 2、骑兵 3。
+function M.formationChangeCost(api,arm)
+    local label=formationLabel[arm]
+    if not label or not api or type(api.table)~="function" then return nil end
+    local doc=api.table("anxxx.formation_change_cost")
+    if type(doc)~="table" or doc.status~="proofread" then return nil end
+    local found
+    for _,r in ipairs(doc.rows or {}) do
+        if r.unit_type==label then
+            if found then return nil end
+            found=r
+        end
+    end
+    local text=found and found.cost
+    if type(text)~="string" then return nil end
+    local n=text:match("^(%d+)")
+    return n and tonumber(n) or nil
+end
 local function row(doc,key,value)
     if type(doc)~="table" or doc.status~="proofread" then return nil end
     local found
@@ -45,54 +83,110 @@ local function column(unit)
     end
     return columns[arm] and arm or nil
 end
+-- 单步进入代价（不含堆叠）：地形表、坡、以及 12.7 通用阵型地形进出的变阵代价。
+-- 返回 (cost, reason, edge, info)；reason 非空表示不可进入。
+function M.stepCost(api,map,unit,from,to,opts)
+    opts=opts or {}
+    local toCell=map.terrain(to)
+    local fromCell=map.terrain(from)
+    if type(toCell)~="table" then return nil,"title_move_map_or_unit_missing" end
+    local terrain=toCell.terrain
+    local inGO=type(fromCell)=="table" and generalOrder[fromCell.terrain]==true
+    local outGO=generalOrder[terrain]==true
+    if not open[terrain] and not outGO then return nil,"title_special_terrain_rules_required" end
+    local arm=column(unit)
+    if not arm then return nil,"title_unit_column_missing" end
+    local edge=map.crossing(from,to)
+    if not edge or not edge.known then return nil,"title_edge_review_pending" end
+    if (edge.river or 0)>0 or (edge.stream or 0)>0 or (edge.bridge or 0)>0 or (edge.ferry or 0)>0 then
+        return nil,"title_water_crossing_rule_required"
+    end
+    local movement=api.table("moscowa.movement")
+    local baseTerrain=terrain
+    if outGO then
+        -- 4.11.2/4.15.2：森林与沼泽只收结阵单位（散兵、混乱、PGD 不得进入）。
+        if unit.formation=="skirmish" or unit.state=="disorder" or unit.state=="pgd" then
+            return nil,"title_general_order_terrain_requires_formed_unit"
+        end
+        -- 4.11.4/4.15.4：炮兵除经道路或小路外不得进入，且不得在格内架设。
+        if arm=="artillery" then
+            if unit.formation=="unlimbered" then return nil,"title_artillery_cannot_unlimber_in_terrain" end
+            local byRoad=(edge.road or 0)>0
+            local byPath=(edge.path or 0)>0
+            -- 边上有道路或小路，就按专规“经道路或小路”进入处理，代价取道路/小路行。
+            if not (byRoad or byPath) then
+                return nil,"title_artillery_terrain_requires_road"
+            end
+            baseTerrain=byRoad and "road" or "path"
+        end
+    end
+    local base=M.movementValue(movement,baseTerrain,arm)
+    if type(base)~="number" then return nil,"title_movement_cell_missing" end
+    local slopeExtra=0
+    if (edge.slope or 0)>0 then
+        if edge.uphill==edge.downhill then return nil,"title_slope_direction_missing" end
+        local prefix=edge.slope==2 and "陡坡" or "斜坡"
+        local color=edge.slope==2 and "黑色" or "棕色"
+        local label=prefix..(edge.uphill and "上行" or "下行").."格子边（"..color.."）^6"
+        slopeExtra=M.cell(movement,label,arm,true)
+        if type(slopeExtra)~="number" then return nil,"title_slope_cost_missing_or_forbidden" end
+    end
+    -- 12.7.2：离开通用阵型地形必须同时付阵型变更代价。挂车炮兵不付。
+    local change=0
+    if inGO and not outGO and not (arm=="artillery" and unit.formation=="limbered") then
+        change=M.formationChangeCost(api,arm)
+        if type(change)~="number" then return nil,"title_formation_change_cost_missing" end
+    end
+    return base+slopeExtra+change,nil,edge,{terrain=terrain,baseTerrain=baseTerrain,arm=arm}
+end
 function M.context(api,step,unit,opts)
     opts=opts or {}
     local map=opts.map
     if type(unit)~="table" or not map or type(map.crossing)~="function" or type(map.terrain)~="function" then
         return missing("title_move_map_or_unit_missing")
     end
-    local to=map.terrain(step.to)
-    local terrain=type(to)=="table" and to.terrain or to
-    -- The special-terrain rows have compulsory formation changes, conditional
-    -- road passage, or fortification-facing constraints. Do not simplify them.
-    if not open[terrain] then return missing("title_special_terrain_rules_required") end
-    local edge=map.crossing(step.from,step.to)
-    if not edge or not edge.known then return missing("title_edge_review_pending") end
-    if (edge.river or 0)>0 or (edge.stream or 0)>0 or (edge.bridge or 0)>0 or (edge.ferry or 0)>0 then
-        return missing("title_water_crossing_rule_required")
-    end
-    local arm=column(unit)
-    if not arm then return missing("title_unit_column_missing") end
+    local total,why,edge,info=M.stepCost(api,map,unit,step.from,step.to,opts)
+    if not total then return reject(why) end
+    local terrain=info.terrain
+    local arm=info.arm
     if unit.formation=="march_column" then return missing("title_march_column_stacking_required") end
-    local movement=api.table("moscowa.movement")
     local stacking=api.table("moscowa.stacking")
-    local base=M.movementValue(movement,terrain,arm)
-    if type(base)~="number" then return missing("title_movement_cell_missing") end
-    local extra=0
-    if (edge.slope or 0)>0 then
-        if edge.uphill==edge.downhill then return missing("title_slope_direction_missing") end
-        local prefix=edge.slope==2 and "陡坡" or "斜坡"
-        local color=edge.slope==2 and "黑色" or "棕色"
-        local label=prefix..(edge.uphill and "上行" or "下行").."格子边（"..color.."）^6"
-        extra=M.cell(movement,label,arm,true)
-        if type(extra)~="number" then return missing("title_slope_cost_missing_or_forbidden") end
-    end
     if type(opts.existing_units)~="table" or type(opts.zones)~="table" or type(opts.enemy_combat_hexes)~="table" then
         return missing("title_occupancy_or_zones_missing")
     end
     local inf=row(stacking,"unit_type","步兵")
     local cav=row(stacking,"unit_type","骑兵")
     local art=row(stacking,"unit_type","炮兵^4")
-    local key="平地、耕地、城镇、果园、灌木"
+    local key=stackColumn[terrain]
+    if not key then return missing("title_stacking_terrain_column_missing") end
     local infText=inf and inf.cells and inf.cells[key]
     local cavText=cav and cav.cells and cav.cells[key]
     local artText=art and art.cells and art.cells[key]
-    local infMax=infText and tonumber(infText:match("或(%d+)点纵队"))
-    local skiMax=infText and tonumber(infText:match("或(%d+)点散兵"))
-    local cavMax=cavText and tonumber(cavText:match("或(%d+)点纵队"))
-    local cavSki=cavText and tonumber(cavText:match("或(%d+)点散兵"))
+    local function limits(text)
+        if type(text)~="string" then return nil end
+        local max=tonumber(text:match("或(%d+)点纵队")) or tonumber(text:match("或(%d+)点通用阵型"))
+        local ski=tonumber(text:match("或(%d+)点散兵"))
+        return max,ski
+    end
     local artMax=artText and tonumber(artText:match("^(%d+)点牵引炮兵"))
-    if not infMax or not skiMax or not artMax or not cavMax or not cavSki then return missing("title_stacking_cell_missing") end
+    if artMax==nil then artMax=tonumber(artText and artText:match("或(%d+)点牵引炮兵")) end
+    -- 森林与沼泽列对炮兵只写“禁止进入”加脚注（经道路或小路以道路纵队进入、
+    -- 不得在格内架设），没有给出与他单位共格的数值，因此炮兵只能单独占一格。
+    local artilleryAlone=generalOrder[terrain]==true
+    local infMax,skiMax,cavMax,cavSki
+    if artilleryAlone then
+        infMax,skiMax=limits(infText)
+        cavMax,cavSki=limits(cavText)
+        if not artMax then
+            local flatText=art and art.cells and art.cells[stackColumn.Clear]
+            artMax=flatText and tonumber(flatText:match("^(%d+)点牵引炮兵"))
+        end
+    else
+        infMax,skiMax=limits(infText)
+        cavMax,cavSki=limits(cavText)
+    end
+    if not infMax or not skiMax or not cavMax or not cavSki then return missing("title_stacking_cell_missing") end
+    if not artMax then return missing("title_stacking_artillery_cell_missing") end
     local all={unit}
     for _,u in ipairs(opts.existing_units) do all[#all+1]=u end
     local infantry,cavalry,artillery,skirmish,cavSkirmish,combat=0,0,0,0,0,0
@@ -119,6 +213,7 @@ function M.context(api,step,unit,opts)
     if skirmish>0 and (infantry~=skirmish or artillery>0 or cavalry>0) then return missing("title_mixed_skirmish_stack_required") end
     if cavSkirmish>0 and (cavalry~=cavSkirmish or infantry>0 or artillery>0) then return missing("title_mixed_skirmish_stack_required") end
     if infantry>0 and artillery>0 then return missing("title_mixed_artillery_stack_required") end
+    if artilleryAlone and artillery>0 and combat>1 then return reject("title_artillery_general_order_stacking_required") end
     local maxPoints
     if cavalry>0 then maxPoints=cavSkirmish>0 and cavSki or cavMax
     elseif infantry>0 then maxPoints=skirmish>0 and skiMax or infMax
@@ -127,7 +222,7 @@ function M.context(api,step,unit,opts)
     if combat==1 and infantry==1 and skirmish==0 then
         for _,u in ipairs(all) do if (u.arm or u.kind)=="infantry" and u.echelon=="regiment" then limit.max_battalions=1 end end
     end
-    local cost={costs={[arm]={[terrain]=base}},edge_costs=function() return extra end}
+    local cost={costs={[arm]={[terrain]=total}},edge_costs=function() return 0 end}
     return {map=map,chart=cost,zones=opts.zones,enemy_combat_hexes=opts.enemy_combat_hexes,
         stacking={existing_units=opts.existing_units,chart={terrains={[terrain]=limit}}},
         approval=opts.approval,resolution=opts.resolution}

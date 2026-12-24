@@ -10,9 +10,11 @@ local M = {}
 
 local SIDES = { "E", "SE", "SW", "W", "NW", "NE" }
 
--- 标题明确按普通地形处理的五种；其余（森林/沼泽/教堂/水/棱堡）走专规，
--- 自动可达域不替它们做决定。
+-- 标题明确按普通地形处理的五种；森林与沼泽是 4.16 的通用阵型地形，进入只付
+-- 地形代价并自动转通用阵型，离开另付 12.2 的阵型变更代价。其余（教堂/土垒/
+-- 大多面堡/水）走专规，自动可达域不替它们做决定。
 local OPEN = { Clear = true, Brush = true, Orchard = true, Cultivated = true, Village = true }
+local GENERAL_ORDER = { Forest = true, Marsh = true }
 
 local COLUMN = { infantry = "步兵", cavalry = "骑兵", artillery = "炮兵",
     leader = "将领", general = "将领" }
@@ -125,63 +127,79 @@ function M.compute(opts)
     heapPush(heap, { 0, from })
 
     local stats = { open = 0, specialTerrain = 0, water = 0, edgeUnknown = 0,
-        slopeMissing = 0, columnMissing = 0 }
+        slopeMissing = 0, columnMissing = 0, formationChange = 0 }
+
+    -- 一步的代价；nil 加统计项表示这一步不进可达域。
+    local function costInto(hex, nxt, edge, fromGO)
+        if (edge.river or 0) > 0 or (edge.stream or 0) > 0 then
+            if (edge.bridge or 0) == 0 and (edge.ferry or 0) == 0 then
+                return nil, "water"
+            end
+        end
+        local terrain = terrainOf(map, nxt, cache)
+        if terrain == nil then
+            return nil, "columnMissing"
+        end
+        local outGO = GENERAL_ORDER[terrain] == true
+        if not OPEN[terrain] and not outGO then
+            return nil, "specialTerrain"
+        end
+        local baseTerrain = terrain
+        if outGO then
+            -- 4.11.2/4.15.2 只收结阵单位；4.11.4/4.15.4 炮兵须经道路或小路且不得架设。
+            if unit.formation == "skirmish" or unit.state == "disorder" or unit.state == "pgd" then
+                return nil, "specialTerrain"
+            end
+            if arm == "artillery" then
+                if unit.formation == "unlimbered" then
+                    return nil, "specialTerrain"
+                end
+                local byRoad = (edge.road or 0) > 0
+                if not (byRoad or (edge.path or 0) > 0) then
+                    return nil, "specialTerrain"
+                end
+                baseTerrain = byRoad and "road" or "path"
+            end
+        end
+        local base = movement.movementValue(doc, baseTerrain, arm)
+        local extra = slopeExtra(movement, doc, arm, edge)
+        if type(base) ~= "number" or extra == nil then
+            return nil, "slopeMissing"
+        end
+        local change = 0
+        if fromGO and not outGO and not (arm == "artillery" and unit.formation == "limbered") then
+            if type(movement.formationChangeCost) ~= "function" then
+                return nil, "formationChange"
+            end
+            change = movement.formationChangeCost(opts.api, arm)
+            if type(change) ~= "number" then
+                return nil, "formationChange"
+            end
+        end
+        return base + extra + change
+    end
 
     while #heap > 0 do
         local cur = heapPop(heap)
         local mp, hex = cur[1], cur[2]
         if dist[hex] == mp then
+            local fromGO = GENERAL_ORDER[terrainOf(map, hex, cache) or ""] == true
             for _, side in ipairs(SIDES) do
                 local nxt = map.neighbour(hex, side)
                 if nxt then
                     local edge = crossingOf(map, hex, nxt, cache)
                     if not edge then
                         stats.edgeUnknown = stats.edgeUnknown + 1
-                    elseif (edge.river or 0) > 0 or (edge.stream or 0) > 0 then
-                        if (edge.bridge or 0) == 0 and (edge.ferry or 0) == 0 then
-                            stats.water = stats.water + 1
-                        else
-                            -- 桥/渡口：边特效按表算，地形按到达格算。
-                            local terrain = terrainOf(map, nxt, cache)
-                            if terrain == nil then
-                                stats.columnMissing = stats.columnMissing + 1
-                            elseif not OPEN[terrain] then
-                                stats.specialTerrain = stats.specialTerrain + 1
-                            else
-                                local base = movement.movementValue(doc, terrain, arm)
-                                local extra = slopeExtra(movement, doc, arm, edge)
-                                if type(base) ~= "number" or extra == nil then
-                                    stats.slopeMissing = stats.slopeMissing + 1
-                                else
-                                    local cost = base + extra
-                                    local nd = mp + cost
-                                    if cost > 0 and (budget == nil or nd <= budget)
-                                        and (dist[nxt] == nil or nd < dist[nxt]) then
-                                        dist[nxt] = nd
-                                        heapPush(heap, { nd, nxt })
-                                    end
-                                end
-                            end
-                        end
                     else
-                        local terrain = terrainOf(map, nxt, cache)
-                        if terrain == nil then
-                            stats.columnMissing = stats.columnMissing + 1
-                        elseif not OPEN[terrain] then
-                            stats.specialTerrain = stats.specialTerrain + 1
+                        local cost, skip = costInto(hex, nxt, edge, fromGO)
+                        if not cost then
+                            stats[skip] = (stats[skip] or 0) + 1
                         else
-                            local base = movement.movementValue(doc, terrain, arm)
-                            local extra = slopeExtra(movement, doc, arm, edge)
-                            if type(base) ~= "number" or extra == nil then
-                                stats.slopeMissing = stats.slopeMissing + 1
-                            else
-                                local cost = base + extra
-                                local nd = mp + cost
-                                if cost > 0 and (budget == nil or nd <= budget)
-                                    and (dist[nxt] == nil or nd < dist[nxt]) then
-                                    dist[nxt] = nd
-                                    heapPush(heap, { nd, nxt })
-                                end
+                            local nd = mp + cost
+                            if cost > 0 and (budget == nil or nd <= budget)
+                                and (dist[nxt] == nil or nd < dist[nxt]) then
+                                dist[nxt] = nd
+                                heapPush(heap, { nd, nxt })
                             end
                         end
                     end

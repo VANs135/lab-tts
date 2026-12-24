@@ -424,7 +424,7 @@ return function(dice, night, policy, tts, bundle)
         if type(budget) ~= "number" then return nil end
         return api.reachable.compute({
             map = map, movement = api.title_movement, doc = doc,
-            unit = unit, from = unit.hex, budget = budget,
+            unit = unit, from = unit.hex, budget = budget, api = api,
         })
     end
 
