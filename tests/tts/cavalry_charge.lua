@@ -1025,7 +1025,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
     assert(status.ok and status.stage=="grand_melee_pending" and status.result.progress.remaining[x]==0
         and status.result.progress.contacts[y].target==e and status.result.progress.stopped[x]=="mp_used")
     tick.sequence=13;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
-    local rr={id=id,target=e,dice=failResistance and 11 or 66,defensive_die=6,context_reviewed=true,
+    local rr={id=id,target=e,dice=failResistance and 11 or 66,defensive_die=finishCode and 3 or 6,context_reviewed=true,
         evidence="fictional isolated target with no additional general morale modifiers",modifiers={},map=ground}
     assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
     rr.target=y;assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.target=e
@@ -1041,7 +1041,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         assert(not r.result.resistance.passed and r.result.resistance.defensive_shift==0)
     else
         assert(r.result.resistance.passed and r.result.resistance.firepower_multiplier==2
-            and r.result.resistance.defensive_shift==2)
+            and r.result.resistance.defensive_shift==(finishCode and 0 or 2))
     end
     local expectedState=failResistance and "disorder" or "good"
     assert(onLoad(onSave()).ok)
