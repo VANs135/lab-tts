@@ -536,6 +536,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentGrandCavalryChargeAdvance(player,spec)
         return api.cavalryFlow.presentGrandChargeAdvance(api,api.panelRuntime,player,spec)
     end
+    function api.presentGrandCavalryChargePursuit(player,spec)
+        return api.cavalryFlow.presentGrandChargePursuit(api,api.panelRuntime,player,spec)
+    end
     function api.presentGrandCavalryChargeRegroup(player,spec)
         return api.cavalryFlow.presentGrandChargeRegroup(api,api.panelRuntime,player,spec)
     end
