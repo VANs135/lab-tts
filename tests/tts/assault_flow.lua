@@ -583,12 +583,13 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
     multiObjects[src]={position=world(h)}
 end
 if variant=="reserve-reaction" then
+    z.facing={edge="E",front={"NE","E","SE"},flank={"NW","SW"},rear={"W"}}
     local guid="reserve-opportunity-rider"
     local h=LAB.coords.neighbor(LAB.coords.neighbor(reserveOrigin,"W",grid),"W",grid)
     positions[guid]=h;local u=unit(guid,"RU",h)
     u.arm="cavalry";u.formation="line";u.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
     u.strength=6;u.points=6;u.base=6;u.readiness="ready";u.cavalry_class="light";u.echelon="regiment"
-    u.charge_active=false;u.charge_contact=false;u.charge_flipped=false;u.printed_movement=14;u.nationality="俄罗斯";u.lance="-"
+    u.charge_active=false;u.charge_contact=false;u.charge_flipped=false;u.printed_movement=14;u.printed_melee=1;u.nationality="俄罗斯";u.lance="-"
     units[guid]=u;multiObjects[guid]={position=world(h)}
 end
 local extraDir=more=="three" and "SW" or "NE"
@@ -2307,7 +2308,40 @@ local function run(decision)
         assert(choice.result.decision=="opportunity_charge" and ad.positions[rider]==middle and ad.ruleUnits[uz].charge_targeted)
         assert(LAB.assaultStatus(id).reserve_reaction.stage=="contact_pending" and not LAB.presentAssaultReserveCommit("Blue",req).ok)
         assert(not LAB.presentAssaultReserveDecline("Blue",{id=id,role="attacker",decline=true,context_reviewed=true,evidence="fictional premature close"}).ok)
-        print("PASS actual successful reserve opportunity contact locks commitment pending battle")
+        local battle=choice.action_id
+        assert(LAB.cavalryChargeStatus(battle).stage=="reaction")
+        local check={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual reserve resistance",modifiers={}}
+        assert(not LAB.presentCavalryResist("Red",check).ok)
+        confirm("Blue",LAB.presentCavalryResist("Blue",check))
+        assert(LAB.assaultStatus(id).reserve_reaction.stage=="contact_pending")
+        local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+        confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+        local melee=LAB.presentCavalryMelee("Red",{id=battle,dice=11,target_direction="rear",time_of_day="day",leader_modifier=0,
+            context_reviewed=true,evidence="fictional actual one-step opportunity melee"})
+        assert(melee.ok and melee.result.code=="AS" and melee.result.straight_charge_hexes==2 and melee.result.opportunity_source==battle,
+            melee.reason or melee.result.code);confirm("Red",melee)
+        local outcome=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual AS",choices={},zones={},harassment_clear=true,map=retreatMap})
+        assert(outcome.ok,outcome.reason);confirm("Red",outcome)
+        assert(not LAB.presentAssaultReserveCommit("Blue",req).ok and LAB.cavalryChargeStatus(battle).stage=="surrender_removal")
+        objects[rider].position={x=-100000,y=1,z=-100000}
+        confirm("Red",LAB.presentElimination("Red",rider))
+        assert(not LAB.presentAssaultReserveCommit("Blue",req).ok)
+        confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional real AS removal and finish"}))
+        assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+        local ready=LAB.assaultStatus(id)
+        assert(ready.ok and ready.stage=="reserve_reaction_result_pending" and ready.reserve_reaction.battle_id==battle,ready.reason)
+        assert(onLoad(onSave()).ok)
+        local stopped=LAB.presentAssaultReserveCommit("Blue",req)
+        assert(stopped.ok and #stopped.result.committed==0 and #stopped.result.failed==0 and stopped.result.interrupted[1].id==uz,stopped.reason)
+        confirm("Blue",stopped)
+        assert(ad.positions[uz]==reserveOrigin and ad.ruleUnits[uz].remaining_mp==0 and not ad.ruleUnits[uz].in_assault and ad.ruleUnits[rider].removed)
+        assert(LAB.assaultStatus(id).stage=="commit_reserves_defender" and not LAB.assaultStatus(id).reserve_reaction)
+        assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="reserve_reaction_result_pending")
+        confirm("Blue",stopped)
+        assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
+        confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=id,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
+        assert(LAB.assaultStatus(id).ok and not LAB.assaultStatus(id).reserve_reaction)
+        print("PASS actual one-step reserve opportunity AS, real removal/finish and interruption of original reserve")
         return
     end
     assert(choice.result.decision=="decline" and ad.positions[rider]==old and ad.ruleUnits[rider].state=="good")

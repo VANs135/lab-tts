@@ -616,10 +616,24 @@ function M.status(api,panel,id)
         local decided=panel.ruleReceipts[reserveProposal.result.opportunity.reaction_proposals[1].."-decided"]
         if decided and decided.decision~="decline" then
             local board=positionSnapshot(panel)
-            if decided.kind~="cavalry_reaction_decision" or decided.guid~=reserveProposal.result.rider_guid or not board
-                or not equal(board,decided.postExpected) then return fail("successful reserve opportunity contact changed") end
+            local battleId=reserveProposal.result.opportunity.reaction_proposals[1].."-decided"
+            if decided.kind~="cavalry_reaction_decision" or decided.guid~=reserveProposal.result.rider_guid or not board then return fail("successful reserve opportunity contact changed") end
+            local proof=api.reactionFlow.completedOpportunityAS(panel,reserveId,reserveProposal.guid)
+            if proof.ok then
+                return {ok=true,assault_id=id,round=1,stage="reserve_reaction_result_pending",
+                    reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="battle_complete",battle_id=battleId}}
+            end
+            -- During genuine combat the two counters can change; don't
+            -- demand the stale pre-combat board, or permit any new reserve.
+            for guid,u in pairs(reserveProposal.expected) do
+                if guid~=reserveProposal.guid and guid~=decided.guid and not equal(board[guid],u) then return fail("reserve opportunity other participant changed",guid) end
+            end
+            for guid in pairs(board) do if not reserveProposal.expected[guid] then return fail("reserve opportunity new participant",guid) end end
+            if not equal(board,decided.postExpected) and not panel.ruleReceipts["charge-"..#battleId..":"..battleId..":resist"] then
+                return fail("successful reserve opportunity contact changed")
+            end
             return {ok=true,assault_id=id,round=1,stage="reserve_reaction_contact_pending",
-                reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="contact_pending",battle_id=reserveProposal.result.opportunity.reaction_proposals[1].."-decided"}}
+                reserve_reaction={proposal_id=reserveId,guid=reserveProposal.guid,rider=decided.guid,stage="contact_pending",battle_id=battleId}}
         end
     end
     local d,a,b,err=declaration(panel,id,api)
@@ -933,6 +947,10 @@ function M.presentReserveDecline(api,panel,player,spec)
     for _,attempt in ipairs(attempts) do
         for _,unit in ipairs(attempt.result.committed or {}) do result.committed[#result.committed+1]=copy(unit) end
         for _,unit in ipairs(attempt.result.failed or {}) do result.failed[#result.failed+1]=copy(unit) end
+        if attempt.result.interrupted then
+            result.interrupted=result.interrupted or {}
+            for _,unit in ipairs(attempt.result.interrupted) do result.interrupted[#result.interrupted+1]=copy(unit) end
+        end
     end
     local expected={}
     for guid,hex in pairs(panel.adapter.positions) do
@@ -1249,14 +1267,34 @@ function M.presentReserveCommit(api,panel,player,spec)
     if intermediate then request.more=true end
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.round~=1 or status.stage~="commit_reserves_"..spec.role then return fail("reserve commitment order required",status) end
+    if not status.ok or status.round~=1 or (status.stage~="commit_reserves_"..spec.role and status.stage~="reserve_reaction_result_pending") then return fail("reserve commitment order required",status) end
     local proposal,proposalId,proposalError=pendingReserveReaction(panel,spec.id)
     if proposalError then return proposalError end
     if proposal and (proposal.result.commit_id~=id or not equal(proposal.request,request)) then return fail("reserve reaction commitment is locked") end
     local reactionDecision
     if proposal then
         reactionDecision=panel.ruleReceipts[proposal.result.opportunity.reaction_proposals[1].."-decided"]
-        if reactionDecision and reactionDecision.decision~="decline" then return fail("successful reserve opportunity contact requires actual battle",status.reserve_reaction) end
+        if reactionDecision and reactionDecision.decision~="decline" then
+            local proof=api.reactionFlow.completedOpportunityAS(panel,proposalId,spec.guid)
+            if status.stage~="reserve_reaction_result_pending" or not proof.ok then return fail("successful reserve opportunity contact requires actual battle",status.reserve_reaction) end
+            -- 19.18.3 step 6: even if the reacting rider surrendered,
+            -- the target may not continue the voluntary reserve entry.
+            -- Record a distinct interruption, not a failed reserve die
+            -- or a fake decline. This commitment's own ID is final.
+            local expected=positionSnapshot(panel)
+            if not expected or not ordinary(st) or st.in_assault~=false or st.assault_target~=false or st.charge_targeted~=false
+                or panel.adapter.positions[spec.guid]~=proposal.result.from then return fail("reserve interruption survivor changed") end
+            local result={status="ok",committed={},failed={},interrupted={{id=spec.guid,reason="opportunity_combat_AS",battle_id=proof.decision_id}},
+                reserve_reaction_decision=proof.decision_id,opportunity_finish=proof.finish_id}
+            if intermediate then result.sequence=#attempts+1 end
+            local receipt={kind=intermediate and "assault_reserve_attempt" or "assault_reserve_commit",request=request,result=result,
+                expected=expected,position_snapshot=copy(panel.adapter.positions)}
+            local action=panel.session.newAction({id=id,step="assault_reserve_commit",side=side,
+                options={{id="apply",label="实际机会冲锋结束，原预备投入中断"}},
+                rule_commit=receipt,effects={units={{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
+            local shown=panel:present(action);if not shown.ok then return shown end
+            return {ok=true,action_id=id,result=copy(result),panel=shown}
+        end
     end
     if #attempts>0 and not intermediate then return fail("finalize multiple reserve attempts with explicit no-more-reserves decision") end
     for _,attempt in ipairs(attempts) do if attempt.request.guid==spec.guid then return fail("reserve candidate already attempted") end end
