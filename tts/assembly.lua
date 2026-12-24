@@ -342,6 +342,25 @@ local function defaultRuntime(opts)
         return fail("UI.setXml unavailable")
     end
 
+    -- 存档编解码优先用宿主的 JSON（TTS 的 JSON.encode/decode 是 C 实现）。
+    -- 纯 Lua 的逐字符拼接在 431 单位 + 1600 条 roster 上会把 onSave/onLoad
+    -- 拖到一分钟以上，实机上等于卡死。
+    function runtime.encode(value)
+        local lib = _G.JSON
+        if type(lib) == "table" and type(lib.encode) == "function" then
+            return lib.encode(value)
+        end
+        return nil
+    end
+
+    function runtime.decode(text)
+        local lib = _G.JSON
+        if type(lib) == "table" and type(lib.decode) == "function" then
+            return lib.decode(text)
+        end
+        return nil
+    end
+
     function runtime.show(id)
         local ui = _G.UI
         if ui and type(ui.show) == "function" then
