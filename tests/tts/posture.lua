@@ -110,6 +110,21 @@ assertEq(posture.markerKind("延展标记"), nil, "延伸标记不当阵型标�
 assertEq(posture.markerKind("法军空心方阵"), "square", "法军方阵标记")
 assertEq(posture.markerKind("俄军空心方阵"), "square", "俄军方阵标记")
 assertEq(posture.markerKind("停止冲锋"), nil, "停止冲锋不是阵型标记")
+-- 图包里的道路纵队标记物件名就是「道路纵队」（pack-base.json 实清点），
+-- 名字认不出来时整条 12.8 链路都是死代码，这里逐名钉住
+assertEq(posture.markerKind("道路纵队"), "march_column", "图包道路纵队标记")
+assertEq(posture.markerKind("行军纵队"), "march_column", "规则译名行军纵队")
+assertEq(posture.markerKind("俄军道路纵队"), "march_column", "带阵营前缀的道路纵队")
+-- 贴在道路纵队单位上、朝格边的步兵 → march_column（12.8.1）
+local roadCol = posture.resolve({ arm = "infantry", flipped = false, deg = 0,
+    markers = { march_column = true } })
+assertEq(roadCol.formation, "march_column", "道路纵队标记生效")
+assertEq(roadCol.facing, "E", "道路纵队朝向格边")
+-- 12.8.1 行军队列有正面/背面格，必须朝格边；玩家摆成格角时交回盘面摆正，不替玩家选
+local roadColV = posture.resolve({ arm = "infantry", flipped = false, deg = 90,
+    markers = { march_column = true } })
+assertEq(roadColV.ok, false, "道路纵队朝格角不成立")
+assertEq(roadColV.undetermined, "facing_vertex_for_edge_formation", "交回盘面摆正")
 
 -- 朝向歪到读不出来时按 9.0 末段视为纵队，并记下 assumed
 local tilted = posture.resolve({ arm = "infantry", flipped = false, deg = 15 })

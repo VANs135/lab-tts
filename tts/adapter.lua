@@ -1147,22 +1147,31 @@ function M:_settleFormation(guid)
     -- 因为最外侧骑兵需通过 2 格；收缩到最左格花 4MP）。两端同时往中间收时取两支的较大者。
     -- 步兵每格另 +1（12.3.4.1）。地形成本取不到就明确报缺，不拿 0 顶。
     local extendTotal, extensionCells = 0, 0
+    -- 12.8.2.1：道路纵队收缩时，每个延展标记"花费全额移动消耗以重新加入单位算子
+    -- （依然视为使用道路/小路移动）"——按道路值全额计，不按该格实际地形，也不加步兵 +1。
+    local roadColumn = (paid.formation == "march_column") or (now == "march_column")
+    local costRule = nil
     if #added > 0 or #removed > 0 then
         local costOf = self.opts.terrainMoveCost
         if type(costOf) ~= "function" then
             return { ok = false, reason = "extension_terrain_cost_missing", from = paid.formation, to = now,
                 added = added, removed = removed }
         end
-        local function chainCost(list)
+        local function chainCost(list, contracting)
             local sum = 0
+            local road = roadColumn and contracting == true
             for _, hex in ipairs(list) do
-                local base = costOf(hex, arm)
+                local base
+                if road then
+                    base = costOf(hex, arm, "道路")
+                else
+                    base = costOf(hex, arm)
+                end
                 if type(base) ~= "number" then return nil, hex end
-                sum = sum + base + (arm == "infantry" and 1 or 0)
+                sum = sum + base + ((arm == "infantry" and not road) and 1 or 0)
             end
             return sum, #list
         end
-        -- 把"变了的那批格"按原序列切成前导段与尾随段，各段单独成链。
         local function segments(fromList, keepSet)
             local head, tail = {}, {}
             local i = 1
@@ -1178,24 +1187,28 @@ function M:_settleFormation(guid)
         local paidSet, nowSet = {}, {}
         for _, h in ipairs(paidCells) do if type(h) == "string" then paidSet[h] = true end end
         for _, h in ipairs(nowCells) do if type(h) == "string" then nowSet[h] = true end end
+        -- 收缩链（paid 里有、now 里没有的格）与延展链分开算，只有收缩链走 12.8.2.1
         local chains = {}
         if #removed > 0 then
             local head, tail = segments(paidCells, nowSet)
-            chains[#chains + 1] = head; chains[#chains + 1] = tail
+            chains[#chains + 1] = { cells = head, contracting = true }
+            chains[#chains + 1] = { cells = tail, contracting = true }
         end
         if #added > 0 then
             local head, tail = segments(nowCells, paidSet)
-            chains[#chains + 1] = head; chains[#chains + 1] = tail
+            chains[#chains + 1] = { cells = head, contracting = false }
+            chains[#chains + 1] = { cells = tail, contracting = false }
         end
         for _, chain in ipairs(chains) do
-            if #chain > 0 then
-                local sum, errHex = chainCost(chain)
+            if #chain.cells > 0 then
+                local sum, errHex = chainCost(chain.cells, chain.contracting)
                 if sum == nil then
                     return { ok = false, reason = "extension_terrain_cost_missing",
                         hex = errHex, from = paid.formation, to = now }
                 end
                 if sum > extendTotal then
-                    extendTotal = sum; extensionCells = #chain
+                    extendTotal = sum; extensionCells = #chain.cells
+                    costRule = (roadColumn and chain.contracting) and "12.8.2.1" or nil
                 end
             end
         end
@@ -1231,6 +1244,7 @@ function M:_settleFormation(guid)
         ok = true, cost = res.cost, from = paid.formation, to = now,
         quarter_turn = res.quarter_turn == true, rule = res.rule or "12.2",
         extension_cost = res.extension_cost, road_column_exit = res.road_column_exit,
+        extension_rule = costRule,
         cells_from = spec.cells_from, cells_to = spec.cells_to,
     }
 end

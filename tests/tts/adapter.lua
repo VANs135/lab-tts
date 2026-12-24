@@ -779,6 +779,45 @@ assert(follow.extensions[regGuid].hexes[1] == coords.neighbor(roadC, "E", G),
 follow.ruleUnits[regGuid].formation = "line"
 assert(follow:_followRoadColumnMarkers(regGuid, roadA, roadB) == nil, "横队标记不随移动")
 print("PASS 12.8.2 road column extension and marker follow")
+
+-- 12.8.2.1：收缩时每个延展标记花全额移动消耗，且"依然视为使用道路/小路移动"
+-- ——按道路值（本局 1/2）全额，不按该格实际地形，也不加步兵的 +1。
+local function newRoadShrinkAdapter(arm, formation)
+    local inst = adapterModule.new({ coords = coords, grid = G, anchors = anchors,
+        runtime = regRuntime, ruleMove = ruleFlow, move = ruleMove,
+        moveContext = cavContext, formationChange = formationChangeHook,
+        terrainMoveCost = function(hex, a, force)
+            if force == "道路" then return 0.5 end
+            return 1   -- 该格实际地形（模拟平地）
+        end,
+        ruleUnits = { [regGuid] = { id = "road-col", arm = arm, side = "FR",
+            formation = formation or "march_column", points = 9, state = "good",
+            facing = { edges = { "E" } }, remaining_mp = 2,
+            hex = roadA, cells = { roadA, roadB, roadC } } } })
+    inst.spans = { [regGuid] = { a = roadA, b = roadB, side = "E", cells = { roadA, roadB, roadC } } }
+    return inst
+end
+local shrinkInf = newRoadShrinkAdapter("infantry")
+assert(shrinkInf:_settleFormation(regGuid) == nil, "3 格道路纵队的首次基线不收费")
+shrinkInf.ruleUnits[regGuid].cells = { roadA, roadB }
+shrinkInf.spans[regGuid] = { a = roadA, b = roadB, side = "E", cells = { roadA, roadB } }
+local shrinkDue = shrinkInf:_settleFormation(regGuid)
+assert(type(shrinkDue) == "table" and shrinkDue.ok == true,
+    "道路纵队收缩应能结账：" .. tostring(shrinkDue and shrinkDue.reason))
+assert(shrinkDue.cost == 0.5, "步兵道路纵队收 1 格 = 道路 1/2 MP（不加 +1），实际 "
+    .. tostring(shrinkDue.cost))
+assert(shrinkDue.extension_rule == "12.8.2.1", "收缩按 12.8.2.1 记账，实际 "
+    .. tostring(shrinkDue.extension_rule))
+-- 对照：同样收 1 格，横队骑兵按该格地形值（1）收，不走道路口径
+local shrinkLine = newRoadShrinkAdapter("cavalry", "line")
+assert(shrinkLine:_settleFormation(regGuid) == nil)
+shrinkLine.ruleUnits[regGuid].cells = { roadA, roadB }
+shrinkLine.spans[regGuid] = { a = roadA, b = roadB, side = "E", cells = { roadA, roadB } }
+local lineDue = shrinkLine:_settleFormation(regGuid)
+assert(type(lineDue) == "table" and lineDue.ok == true and lineDue.cost == 1
+    and lineDue.extension_rule == nil,
+    "横队收缩仍按地形成本 1MP，实际 " .. tostring(lineDue and lineDue.cost))
+print("PASS 12.8.2.1 road column contraction pays road cost in full")
 end
 
 

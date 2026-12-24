@@ -195,7 +195,7 @@ function M.resolve(spec)
     if markers.march_column == true then
         -- 12.8.1：行军队列有正面格与背面格。
         if cls.kind == "edge" then
-            return done("march_column", cls.side, "行军队列标记（12.8）")
+            return done("march_column", cls.side, "道路纵队标记（12.8）")
         end
         return stop("facing_vertex_for_edge_formation", "行军队列朝格边，盘面却摆在格角")
     end
@@ -228,13 +228,16 @@ function M.resolve(spec)
     return done("column", cls.nearest_edge, "朝向不明确按纵队（9.0 末段）")
 end
 
--- 同格标记的名字表。图包里的物件名（Custom_Tile 昵称）：
---   方阵：法军空心方阵 / 俄军空心方阵（Infinite_Bag 各含一枚同名片）。
---   行军队列：本图包没有该标记物件，留空即永不命中，绝不拿延伸标记冒充
---   （延伸标记另有三种用途：5.3.6 多格展开、12.6.6 缩回侧翼、12.8.2 行军队列延伸）。
+-- 同格标记的名字表。图包里的物件名（Custom_Tile / Infinite_Bag 昵称，2026-12-25 按
+-- pack-base.json 全量清点核对）：
+--   方阵：法军空心方阵 / 俄军空心方阵（各有一枚 Custom_Tile 与一个 Infinite_Bag）。
+--   道路纵队：物件名就是「道路纵队」（Custom_Tile + Infinite_Bag），规则书译名另有
+--   「行军纵队 / 行军队列」，三个名字都收，免得改名后静默失效。
+--   延展标记不是阵型标记，绝不拿它冒充（它另有三种用途：5.3.6 多格展开、12.6.6
+--   缩回侧翼、12.8.2 行军队列延伸）。
 M.MARKER_NAMES = {
     square = { "空心方阵" },
-    march_column = { "行军队列" },
+    march_column = { "道路纵队", "行军纵队", "行军队列" },
 }
 
 -- 物件名 → 标记类别（nil 表示不是阵型标记）

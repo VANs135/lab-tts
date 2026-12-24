@@ -830,8 +830,10 @@ return function(dice, night, policy, tts, bundle)
         end
         -- 12.3.4 / 12.3.6：延展或收缩一格的地形成本（不含格边附加），按移动表取该格地形值。
         -- 步兵在调用方另加 +1（12.3.4.1），这里只给纯地形成本。
+        -- force_terrain：12.8.2.1 道路纵队收缩"依然视为使用道路/小路移动"，
+        -- 调用方指定按哪种地形的值取（"道路"），不看该格实际地形。
         if merged.terrainMoveCost == nil then
-            merged.terrainMoveCost = function(hex, arm)
+            merged.terrainMoveCost = function(hex, arm, force_terrain)
                 local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
                 local doc = api.table and api.table("moscowa.movement") or nil
                 local movement = api.title_movement
@@ -839,8 +841,11 @@ return function(dice, night, policy, tts, bundle)
                     or type(movement) ~= "table" or type(movement.movementValue) ~= "function" then
                     return nil
                 end
-                local terrain = map.terrain(hex)
-                if type(terrain) == "table" then terrain = terrain.terrain or terrain.name end
+                local terrain = force_terrain
+                if type(terrain) ~= "string" then
+                    terrain = map.terrain(hex)
+                    if type(terrain) == "table" then terrain = terrain.terrain or terrain.name end
+                end
                 if type(terrain) ~= "string" then return nil end
                 local value = movement.movementValue(doc, terrain, arm)
                 if type(value) ~= "number" then return nil end
