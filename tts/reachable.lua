@@ -122,6 +122,13 @@ function M.compute(opts)
     if not arm then
         return { ok = false, kind = "missing", reason = "unit_column_missing" }
     end
+    -- 阵型附加 MP（12.6.4 横队 / 12.9.2 方阵）与 move.stepCost 共用同一个模块，
+    -- 缺模块时显式报缺，不按 0 处理。
+    local formation = opts.formation
+        or (type(opts.api) == "table" and opts.api.formation) or nil
+    if type(formation) ~= "table" or type(formation.movementSurcharge) ~= "function" then
+        return { ok = false, kind = "missing", reason = "formation_module_missing" }
+    end
 
     local cache = { terrain = {}, edge = {} }
     local dist = { [from] = 0 }
@@ -185,9 +192,25 @@ function M.compute(opts)
                 return nil, "formationChange"
             end
         end
-        -- 12.9.2：处于方阵的步兵每进入一格另付 1 点。
-        local square = (arm == "infantry" and unit.formation == "square") and 1 or 0
-        return base + extra + change + square
+        -- 12.6.4/12.6.4.1/12.9.2：横队步兵每进一格 +1、多格横队骑兵每进另一个格子 +1、
+        -- 老近卫军横队、方阵步兵同样 +1。与 move.stepCost 共用 formation.movementSurcharge，
+        -- 保证「可达域画多大」与「真走一步扣多少」永远同一口径。
+        local surcharge = 0
+        if type(formation.movementSurcharge) ~= "function" then
+            return nil, "columnMissing"
+        end
+        local sc = formation.movementSurcharge({
+            arm = arm, formation = unit.formation,
+            cells = unit.cells or unit.cell_count or 1,
+            old_guard = unit.old_guard == true,
+        })
+        if sc.status == "invalid" then
+            return nil, "terrainNotPermitted"
+        elseif sc.status ~= "ok" then
+            return nil, "columnMissing"
+        end
+        surcharge = sc.surcharge_per_hex or 0
+        return base + extra + change + surcharge
     end
 
     while #heap > 0 do

@@ -2,6 +2,7 @@
 local loader = dofile("titles/moscowa/map/index.lua")
 local movement = dofile("titles/moscowa/rules/movement.lua")
 local reachable = dofile("tts/reachable.lua")
+local formation = dofile("core/an_xxx/rules/formation.lua")
 
 local a, b, c, d, e = "901.001", "902.001", "903.001", "901.002", "901.000"
 local cells = {
@@ -42,39 +43,46 @@ assert(map.crossing(a, b).known == false)
 
 local infantry = { id = "u1", arm = "infantry", points = 4, formation = "line" }
 local r = reachable.compute({
-    map = map, movement = movement, doc = doc, unit = infantry, from = a, budget = 3,
+    map = map, movement = movement, doc = doc, formation = formation,
+    unit = infantry, from = a, budget = 5,
 })
 assert(r.ok, r.reason)
-assert(r.hexes[b] == 2, "brush costs 2 for infantry (a brook adds nothing, 4.6), got " .. tostring(r.hexes[b]))
-assert(r.hexes[c] == 3, "uphill +1 on top of brush, got " .. tostring(r.hexes[c]))
+-- 12.6.4：横队步兵每进一格 +1，所以灌木 2 点实际扣 3。
+assert(r.hexes[b] == 3, "brush 2 plus the 12.6.4 line surcharge, got " .. tostring(r.hexes[b]))
+assert(r.hexes[c] == 5, "same surcharge again on C (the uphill edge is free for infantry), got " .. tostring(r.hexes[c]))
 assert(r.hexes[d] == nil, "river without bridge must not be traversable")
 -- 4.3–4.8 的过河条文未接入，桥本身不足以放行；不做乐观高亮，免得亮着却落不了格。
 assert(r.hexes[e] == nil, "river with bridge still waits for the crossing rule")
-assert(r.list[1].hex == b and r.list[1].mp == 2, "list sorted by mp then hex")
-assert(r.budget == 3 and r.advisory == true)
+assert(r.list[1].hex == b and r.list[1].mp == 3, "list sorted by mp then hex")
+assert(r.budget == 5 and r.advisory == true)
+
+-- 同一格换纵队列：没有横队附加，灌木就是表上的 2 点。
+local columnUnit = { id = "u1c", arm = "infantry", points = 4, formation = "column" }
+local col = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = columnUnit, from = a, budget = 3 })
+assert(col.ok and col.hexes[b] == 2, "column pays the chart value only, got " .. tostring(col.hexes[b]))
 
 -- 预算收紧后 C 出界，B 仍在
-local tight = reachable.compute({ map = map, movement = movement, doc = doc, unit = infantry, from = a, budget = 2 })
-assert(tight.ok and tight.hexes[b] == 2 and tight.hexes[c] == nil)
+local tight = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = infantry, from = a, budget = 3 })
+assert(tight.ok and tight.hexes[b] == 3 and tight.hexes[c] == nil)
 
 -- 12.9.2：方阵每进入一格另付 1 点，可达域必须同步，否则高亮会比实际能走的更远。
 local square = { id = "u1s", arm = "infantry", points = 6, formation = "square" }
-local sq = reachable.compute({ map = map, movement = movement, doc = doc, unit = square, from = a, budget = 3 })
+local sq = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = square, from = a, budget = 3 })
 assert(sq.ok and sq.hexes[b] == 3, "square pays +1 on top of brush, got " .. tostring(sq.hexes[b]))
 assert(sq.hexes[c] == nil, "square must not reach C within 3 MP")
 
 -- 表里没有的兵种列：不给域，也不当 0
 local odd = { id = "u2", arm = "elephant", points = 3 }
-local noColumn = reachable.compute({ map = map, movement = movement, doc = doc, unit = odd, from = a, budget = 3 })
+local noColumn = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = odd, from = a, budget = 3 })
 assert(noColumn.ok == false and noColumn.reason == "unit_column_missing")
 
 -- 炮兵进灌木是 5 MP，预算 3 走不到；桥那一格 1 MP 仍可到
 local artillery = { id = "u3", arm = "artillery", points = 3, formation = "limbered" }
-local art = reachable.compute({ map = map, movement = movement, doc = doc, unit = artillery, from = a, budget = 3 })
+local art = reachable.compute({ map = map, movement = movement, doc = doc, formation = formation, unit = artillery, from = a, budget = 3 })
 assert(art.ok and art.hexes[b] == nil and art.hexes[e] == nil)
 
 -- 缺移动表 / 缺地图入口都明确报缺，不静默给空域
-local broken = reachable.compute({ map = map, movement = movement, doc = nil, unit = infantry, from = a, budget = 3 })
+local broken = reachable.compute({ map = map, movement = movement, doc = nil, formation = formation, unit = infantry, from = a, budget = 3 })
 assert(broken.ok == false and broken.reason == "movement_table_missing")
 
 -- 原始入口不改底表，也不接受图上不存在的格
