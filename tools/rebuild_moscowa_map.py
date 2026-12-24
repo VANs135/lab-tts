@@ -43,9 +43,32 @@ Usage (from the repository root):
 proves (a) that this Python rebuild reproduces the repo's ``M.normalize``
 byte-for-byte on the original table and (b) that ``M.normalize`` no longer
 changes a single field of the rebuilt table.
+
+C. ``--patch FILE`` -- land a map-editor export (``05_地图编辑器/
+   moscowa_patch_*.json``) on the rebuilt table.
+
+   The editor exports a *field-level diff* of its own edge table, one entry per
+   changed ``(格,侧)`` pair plus the mirror side of an internal edge (说明.md
+   §5: 只导差异).  The format has no row deletion at all -- the editor's own
+   note is "右键/Shift 删除＝还原库初值", and ``apply_patch.py`` only ever sets
+   columns -- so landing a patch edits the fields of existing rows and never
+   removes, adds or renumbers a row.  Keys are spelled without leading zeros
+   ("24.16|E"); each one is resolved against ``(hex_a, side_a)`` and against
+   ``(hex_b, side_b)``, exactly like ``apply_patch.py``.
+
+   Every key must resolve, ``meta.edge_changes`` must equal the number of
+   entries, every entry field must be one the editor can emit, a field with no
+   column in this repository's ``edges.csv`` (the editor's ``trail``/``notank``/
+   ``bridge_kind``) may only be left at its empty value, and a column outside
+   the slope/water group must already agree with the table -- a difference
+   there means the editor's edge table and this one are not the same edge, so
+   the script refuses to write instead of guessing.  Layers this repository has
+   no column for are reported, never silently dropped.
 """
 import argparse
+import hashlib
 import io
+import json
 import os
 import re
 import shutil
@@ -59,7 +82,15 @@ OPPOSITE = {"E": "W", "W": "E", "SE": "NW", "NW": "SE", "SW": "NE", "NE": "SW"}
 STEP = {"E": (1, 0), "SE": (1, 1), "SW": (0, 1), "W": (-1, 0), "NW": (-1, -1), "NE": (0, -1)}
 NUMERIC_FIELDS = ("road", "path", "rail", "bridge", "ferry", "river", "stream", "slope")
 DIR_FIELDS = ("slope_up_hex", "front_hex")
-EDGE_FIELDS = ("hex_a", "side_a", "hex_b", "side_b") + NUMERIC_FIELDS + DIR_FIELDS + ("border",)
+# Issue #166 F (水库／阻塞水线): two appended columns, named with the map
+# editor's own vocabulary (05_地图编辑器 patch / apply_patch.py).  They are
+# markable slots, so "not yet marked" is spelled the way the editor spells it:
+# water_class "" (WATER_CLASS[0]) and water_kind "0" (WKIND_NAME[0] = "").
+WATER_FIELDS = ("water_class", "water_kind")
+EDGE_FIELDS = (("hex_a", "side_a", "hex_b", "side_b") + NUMERIC_FIELDS + DIR_FIELDS
+               + ("border",) + WATER_FIELDS)
+# The 15 columns of the pre-#166-F export, for reading an older --original table.
+LEGACY_EDGE_FIELDS = EDGE_FIELDS[:len(EDGE_FIELDS) - len(WATER_FIELDS)]
 HEX_FIELDS = ("hex", "col", "row", "cx", "cy", "terrain", "terrain_zh", "sub",
               "settlement", "settlement_name", "on_map")
 
@@ -132,7 +163,7 @@ def read_grid(root):
     return grid
 
 
-def parse_csv(path, fields):
+def parse_csv(path, fields, allow_legacy=False):
     raw = path.read_bytes()
     if raw.startswith(b"\xef\xbb\xbf"):
         raise SystemExit("BOM in " + str(path))
@@ -146,7 +177,25 @@ def parse_csv(path, fields):
         lines.pop()
     header = lines[0].split(",")
     if tuple(header) != tuple(fields):
-        raise SystemExit("unexpected header in %s: %r" % (path, header))
+        # The one tolerated older shape is the table *before* issue #166 F added
+        # the water columns: same columns, same order, just without the two
+        # appended markable slots.  They are read as 尚未标记 and written back,
+        # which is how the migration happens and stays re-runnable.
+        if not (allow_legacy and tuple(header) == tuple(LEGACY_EDGE_FIELDS)):
+            raise SystemExit("unexpected header in %s: %r" % (path, header))
+        print("%s carries the pre-#166-F header (%d columns); reading the two water columns "
+              "as 尚未标记" % (path.name, len(header)))
+        rows = []
+        for number, line in enumerate(lines[1:], start=2):
+            values = line.split(",")
+            if len(values) != len(header):
+                raise SystemExit("%s:%d has %d fields, expected %d"
+                                 % (path, number, len(values), len(header)))
+            row = dict(zip(header, values))
+            for field in fields[len(header):]:
+                row[field] = "0" if field == "water_kind" else ""
+            rows.append(row)
+        return text, rows, list(fields)
     rows = []
     for number, line in enumerate(lines[1:], start=2):
         values = line.split(",")
@@ -157,11 +206,44 @@ def parse_csv(path, fields):
     return text, rows, header
 
 
+def parse_csv_legacy(path):
+    """Read a table that predates the water columns: its own header decides.
+
+    ``--original`` points at the pre-rebuild export, which carries the 15
+    columns of LEGACY_EDGE_FIELDS.  The mirror comparison must serialise with
+    that same header, otherwise the two byte strings describe different
+    columns and the comparison proves nothing.
+    """
+    raw = path.read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise SystemExit("BOM in " + str(path))
+    text = raw.decode("utf-8")
+    if "\r" in text:
+        raise SystemExit("CR in " + str(path))
+    if '"' in text:
+        raise SystemExit("quoted fields in " + str(path) + ": this file has no quoting")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    header = lines[0].split(",")
+    missing = [field for field in LEGACY_EDGE_FIELDS if field not in header]
+    if missing:
+        raise SystemExit("%s lacks the canonical edge columns %s" % (path, missing))
+    rows = []
+    for number, line in enumerate(lines[1:], start=2):
+        values = line.split(",")
+        if len(values) != len(header):
+            raise SystemExit("%s:%d has %d fields, expected %d"
+                             % (path, number, len(values), len(header)))
+        rows.append(dict(zip(header, values)))
+    return text, rows, header
+
+
 def write_csv(path, header, rows):
     out = io.StringIO()
     out.write(",".join(header) + "\n")
     for row in rows:
-        values = [row[key] for key in header]
+        values = [row.get(key, "") for key in header]
         for value in values:
             if any(ch in value for ch in ',"\r\n'):
                 raise SystemExit("field value needs quoting, refusing to write: %r" % value)
@@ -191,6 +273,15 @@ def make_edge(h, s, b, sb, border, row0, other, null_policy):
             else:
                 value = ""
         edge[key] = value
+    # The water-line layer is markable state, carried verbatim and never
+    # derived: a row whose source has no water mark keeps the "not yet marked"
+    # marker, which is "" for water_class and (with the shipped null policy)
+    # "0" for water_kind.
+    for key in WATER_FIELDS:
+        if row0 is None:
+            edge[key] = "0" if (key == "water_kind" and null_policy == "zero") else ""
+        else:
+            edge[key] = row0.get(key, "")
     return edge
 
 
@@ -270,6 +361,230 @@ def audit_rows(rebuilt, origin):
                      % (row0["hex_a"], row0["side_a"], row0["hex_b"], row0["side_b"])}
             (cleared if after == "" else moved).append(entry)
     return no_source, moved, cleared
+
+
+# ---------------------------------------------------------------------------
+# C. Landing a map-editor patch.  See the module docstring; the short version
+# is that the format is a field-level diff with no row deletion, so every entry
+# edits the fields of an existing row and nothing here ever removes a row.
+# ---------------------------------------------------------------------------
+# Every key edgeEntry() can emit, plus the derived owner/side/means annotations.
+PATCH_ENTRY_FIELDS = frozenset((
+    "water_class", "water_kind", "water_kind_name",
+    "road_present", "road_class", "rail_present", "bridge", "bridge_kind",
+    "notank", "trail", "stream", "ferry",
+    "slope", "slope_kind", "slope_up", "slope_up_owner", "slope_up_hex",
+    "slope_up_side", "slope_up_means",
+    "fleche_front", "fleche_front_owner", "fleche_front_hex", "fleche_front_side",
+))
+# apply_patch.py's WATER2W: the editor stores the contract layer as 0/1/2 and
+# exports it as a name.  The aliases are accepted on import; the canonical
+# export names are only "" / river / lake, so 水库/湖岸/阻塞水线 都 collapse into
+# "lake" (w=2, 说明.md §3 "0/1=河/2=湖线或阻塞水线").  No separate code exists.
+PATCH_WATER_CLASS = {"": "", "none": "", "river": "river", "stream": "river",
+                     "creek": "river", "lake": "lake", "sea": "lake",
+                     "canal": "lake", "block": "lake"}
+PATCH_ROAD_CLASS = {"": 0, "primary": 1, "secondary": 2}
+# Editor layers this repository's edges.csv has no column for.  A patch entry
+# may leave them at their empty value (it then says nothing about them); an
+# entry that actually sets one cannot be landed faithfully.
+PATCH_UNREPRESENTED = (("notank", False), ("trail", False), ("bridge_kind", ""))
+# Columns a patch may move.  Everything else must already agree with the table:
+# a difference there means the editor's edge and this row are not the same edge.
+PATCH_MOVABLE_COLUMNS = ("slope", "slope_up_hex", "front_hex", "water_class", "water_kind")
+UNMARKED = ("", "0")
+
+
+def patch_hex(text):
+    """Editor key spelling (no leading zeros) -> the CSV's 3+3 spelling."""
+    match = re.match(r"^(\d{1,3})\.(\d{1,3})$", text or "")
+    if not match:
+        raise SystemExit("patch key %r is not a hex id" % text)
+    return "%03d.%03d" % (int(match.group(1)), int(match.group(2)))
+
+
+def patch_sort_key(key):
+    head, _, side = key.partition("|")
+    try:
+        return (0, int(head.split(".")[0]), int(head.split(".")[1]), SIDES.index(side))
+    except (ValueError, IndexError):
+        return (1, 0, 0, 0)
+
+
+def load_patch(path):
+    raw = Path(path).read_bytes()
+    if raw.startswith(b"\xef\xbb\xbf"):
+        raise SystemExit("BOM in " + str(path))
+    return json.loads(raw.decode("utf-8")), hashlib.sha256(raw).hexdigest()
+
+
+def patch_entry_columns(entry, row):
+    """Column -> value asked for by one patch entry, plus unrepresentable asks."""
+    want, unmet = {}, []
+
+    def asked(name):
+        return name in entry
+
+    if asked("road_present") or asked("road_class"):
+        klass = entry.get("road_class") or ""
+        if klass not in PATCH_ROAD_CLASS:
+            unmet.append("road_class=%r is not in the editor's vocabulary" % klass)
+        else:
+            want["road"] = str(PATCH_ROAD_CLASS[klass] if entry.get("road_present") else 0)
+    for name, column in (("rail_present", "rail"), ("bridge", "bridge"), ("stream", "stream")):
+        if asked(name):
+            want[column] = "1" if entry[name] else "0"
+    if asked("slope"):
+        code = int(entry["slope"])
+        if code not in (0, 1, 2):
+            unmet.append("slope=%r is not 0/1/2" % entry["slope"])
+        want["slope"] = str(code)
+    if asked("slope_up"):
+        code = int(entry["slope_up"])
+        if code == 0:
+            want["slope_up_hex"] = ""
+        elif code in (1, 2):
+            named = entry.get("slope_up_hex") or ""
+            if named:
+                want["slope_up_hex"] = patch_hex(named)
+            else:
+                want["slope_up_hex"] = (row["hex_a"] if entry.get("slope_up_owner") == "A"
+                                        else row["hex_b"])
+        else:
+            unmet.append("slope_up=%r is not 0/1/2" % entry["slope_up"])
+    if asked("fleche_front"):
+        code = int(entry["fleche_front"])
+        if code == 0:
+            want["front_hex"] = ""
+        elif code in (1, 2):
+            named = entry.get("fleche_front_hex") or ""
+            if named:
+                want["front_hex"] = patch_hex(named)
+            else:
+                want["front_hex"] = (row["hex_a"] if entry.get("fleche_front_owner") == "A"
+                                     else row["hex_b"])
+        else:
+            unmet.append("fleche_front=%r is not 0/1/2" % entry["fleche_front"])
+    if asked("water_class"):
+        klass = entry["water_class"]
+        if klass not in PATCH_WATER_CLASS:
+            unmet.append("water_class=%r is not in the editor's vocabulary" % klass)
+        else:
+            want["water_class"] = PATCH_WATER_CLASS[klass]
+    if asked("water_kind"):
+        kind = int(entry["water_kind"])
+        if kind < 0 or kind > 4:
+            unmet.append("water_kind=%r is not 0..4" % entry["water_kind"])
+        want["water_kind"] = str(kind)
+    for name, untouched in PATCH_UNREPRESENTED:
+        if asked(name) and entry[name] != untouched:
+            unmet.append("%s=%r: edges.csv has no column for the editor's %s layer"
+                         % (name, entry[name], name))
+    return want, unmet
+
+
+def apply_editor_patch(edges, patch_path):
+    """Land one editor patch on ``edges`` in place; return a report.
+
+    Refuses (SystemExit) anything it cannot land faithfully, so a half-applied
+    patch is never written.
+    """
+    data, digest = load_patch(patch_path)
+    path = Path(patch_path).resolve()
+    meta = data.get("meta") or {}
+    entries = data.get("edges") or {}
+    hex_edits = data.get("hexes") or {}
+    problems = []
+    if meta.get("edge_changes") != len(entries):
+        problems.append("meta.edge_changes=%r but the file holds %d edge entries"
+                        % (meta.get("edge_changes"), len(entries)))
+    if hex_edits:
+        problems.append("the patch also edits %d hex rows; this script lands edge layers only"
+                        % len(hex_edits))
+    if meta.get("ferries_included"):
+        problems.append("the patch carries ferry edits; ferries live in map/ferries.csv")
+    if data.get("ferries"):
+        problems.append("the patch carries %d ferry entries" % len(data["ferries"]))
+    own, mirror = {}, {}
+    for row in edges:
+        own[(row["hex_a"], row["side_a"])] = row
+        if row["hex_b"]:
+            mirror[(row["hex_b"], row["side_b"])] = row
+    report = {"name": path.name, "sha256": digest, "built_at": meta.get("built_at"),
+              "declared_edge_changes": meta.get("edge_changes"),
+              "counts": meta.get("counts"), "entries": len(entries),
+              "rows": [], "changed_rows": 0, "changed_columns": {}, "grid_mismatch": []}
+    for key in sorted(entries, key=patch_sort_key):
+        head, _, side = key.partition("|")
+        entry = entries[key]
+        unknown = sorted(set(entry) - PATCH_ENTRY_FIELDS)
+        if unknown:
+            problems.append("entry %s carries fields the editor cannot emit: %s" % (key, unknown))
+            continue
+        if side not in SIDES:
+            problems.append("entry %s has an unknown side" % key)
+            continue
+        hexid = patch_hex(head)
+        row, how = own.get((hexid, side)), "hex_a|side_a"
+        if row is None:
+            row, how = mirror.get((hexid, side)), "hex_b|side_b"
+        if row is None:
+            problems.append("entry %s matches no row of the table" % key)
+            continue
+        want, unmet = patch_entry_columns(entry, row)
+        problems.extend("entry %s asks for %s" % (key, line) for line in unmet)
+        # 编辑器的边表每条内部边两侧各一行，导出时两侧都写；只出现一侧说明
+        # 编辑器的库里这条边只有一侧（贴图边），可与本表的 border 列互证。
+        if row["hex_b"]:
+            other = (row["hex_b"], row["side_b"]) if how == "hex_a|side_a" else (row["hex_a"], row["side_a"])
+            closure = "%d.%d|%s" % (int(other[0][:3]), int(other[0][4:]), other[1])
+            editor_internal = closure in entries
+        else:
+            closure, editor_internal = "", False
+        mismatch = (row["border"] == "0") != editor_internal
+        conflicts, changed = [], []
+        for column in sorted(want):
+            before, after = row.get(column, ""), want[column]
+            if before == after:
+                continue
+            if column not in PATCH_MOVABLE_COLUMNS or (before not in UNMARKED and after not in UNMARKED):
+                conflicts.append("%s: table=%r patch=%r" % (column, before, after))
+                continue
+            row[column] = after
+            changed.append("%s %s->%s" % (column, before or "''", after or "''"))
+            report["changed_columns"][column] = report["changed_columns"].get(column, 0) + 1
+        problems.extend("entry %s conflicts with the table: %s" % (key, line) for line in conflicts)
+        if changed:
+            report["changed_rows"] += 1
+        entry_report = {"key": key, "hex_a": row["hex_a"], "side_a": row["side_a"], "how": how,
+                        "border": row["border"], "editor_internal": editor_internal,
+                        "closure": closure, "grid_mismatch": mismatch, "changed": changed,
+                        "target": {k: v for k, v in want.items() if k in PATCH_MOVABLE_COLUMNS}}
+        report["rows"].append(entry_report)
+        if mismatch:
+            report["grid_mismatch"].append(entry_report)
+    if problems:
+        for line in problems:
+            print("!! patch %s: %s" % (path.name, line))
+        raise SystemExit("editor patch does not map onto this table; refusing to write")
+    return report
+
+
+def layer_counts(edges):
+    """The markable layers whose state an editor patch can move."""
+
+    def marked(row, key):
+        return row.get(key, "") not in UNMARKED
+
+    return {
+        "slope_marked": sum(1 for r in edges if marked(r, "slope")),
+        "slope_gentle": sum(1 for r in edges if r.get("slope") == "1"),
+        "slope_severe": sum(1 for r in edges if r.get("slope") == "2"),
+        "slope_up_hex_set": sum(1 for r in edges if r.get("slope_up_hex")),
+        "front_hex_set": sum(1 for r in edges if r.get("front_hex")),
+        "water_class_set": sum(1 for r in edges if marked(r, "water_class")),
+        "water_kind_set": sum(1 for r in edges if marked(r, "water_kind")),
+    }
 
 
 def grid_stats(hexes, edges, grid):
@@ -410,7 +725,8 @@ COUNT_LABELS = (
 
 
 def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cleared,
-                          col9_missing_before, extra_lines):
+                          col9_missing_before, extra_lines, edges=None, patches=()):
+    edges = edges or []
     out = []
     add = out.append
     add("# 未标格边与重建登记（Issue #166 A/B）")
@@ -487,11 +803,129 @@ def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cl
     add("```sh")
     add("python tools/rebuild_moscowa_map.py --check        # 只报计数，不写文件")
     add("python tools/rebuild_moscowa_map.py --verify-lua   # 重建并跑 index.lua / coords.lua 自查")
+    add("python tools/rebuild_moscowa_map.py \\")
+    add("    --patch <05_地图编辑器/moscowa_patch_*.json> --registration titles/moscowa/map/未标格边登记.md")
     add("```")
+    add("")
+    add("第三、四节登记的是**本次运行看到的差异**：对一张已经重建好的表再跑，A+B 当年那些")
+    add("逐条记录就是空的（表已是 `M.normalize` 的不动点）。要复现 A+B 当时的逐条登记，把")
+    add("`--source` 指向重建前的 map 目录、`--out` 指向临时目录再跑一次即可，本文件不追改。")
     add("")
     for line in extra_lines:
         add(line)
     add("")
+    if edges:
+        add(water_registration(edges))
+    for report in patches:
+        add(patch_registration(report))
+    return "\n".join(out)
+
+
+def water_registration(edges):
+    """The 水库／阻塞水线 layer: what is markable, what is marked, what is not."""
+    out = []
+    add = out.append
+    counts = layer_counts(edges)
+    add("## 六、水线层（水库／阻塞水线）待人工标注")
+    add("")
+    add("两个新列沿用地图编辑器的列名与取值口径（`05_地图编辑器` 的补丁与")
+    add("`apply_patch.py`）：`water_class`（编辑器契约列 `w`，导出名 `\"\"`/`river`/`lake`）与")
+    add("`water_kind`（编辑器判据列 `wk`，0/1/2/3/4）。两者的“尚未标记”就是编辑器自己的")
+    add("零值：`water_class` 空、`water_kind` `0`（`WATER_CLASS[0]=\"\"`、`WKIND_NAME[0]=\"\"`）；")
+    add("**0 不是“确认没有”**，本作没有任何批量置零或批量标“已核”。")
+    add("")
+    add("编辑器的取值里没有单独表示“水库/阻塞水线”的码：`说明.md` §3 的 `w` 是")
+    add("`0/1=河/2=湖线或阻塞水线`，所以水库与阻塞水线在本库都落在 `water_kind=2`")
+    add("（`lake_shore`，湖岸）与 `water_class=lake`。")
+    add("")
+    add("| 层 | 已标 | 未标 |")
+    add("|---|---:|---:|")
+    add("| `water_class`（水库／湖岸／阻塞水线／河） | %d | %d |"
+        % (counts["water_class_set"], len(edges) - counts["water_class_set"]))
+    add("| `water_kind`（格边河流/湖岸/干河床/渡口） | %d | %d |"
+        % (counts["water_kind_set"], len(edges) - counts["water_kind_set"]))
+    add("")
+    marked_any = sum(1 for r in edges
+                     if r.get("water_class", "") not in UNMARKED
+                     or r.get("water_kind", "") not in UNMARKED)
+    add("全表 %d 行里已有水线标注的 %d 行、尚未标记的 %d 行。下表把**已经存在的图源依据**分组"
+        "列出，供维护者照单勾选；`river` / `stream` 是重建前就有的判据，两个新列与它们"
+        "**互不推导**（没有按邻居推断、没有按对称猜），所以下面每行的 `water_class`/"
+        "`water_kind` 都留空等人工判定。"
+        % (len(edges), marked_any, len(edges) - marked_any))
+    add("")
+    groups = (
+        ("6.1 已判为格边河流且已判为溪（`river=1`、`stream=1`）",
+         lambda r: r["river"] not in ("0", "") and r["stream"] not in ("0", "")),
+        ("6.2 只判为格边河流（`river=1`、`stream=0`）",
+         lambda r: r["river"] not in ("0", "") and r["stream"] in ("0", "")),
+        ("6.3 只判为溪／干河床（`stream=1`、`river=0`）",
+         lambda r: r["river"] in ("0", "") and r["stream"] not in ("0", "")),
+    )
+    grouped = 0
+    for title, keep in groups:
+        rows = [r for r in edges if keep(r)]
+        grouped += len(rows)
+        add("### %s：%d 行" % (title, len(rows)))
+        add("")
+        if not rows:
+            add("（无）")
+            add("")
+            continue
+        add("| 格 A | 侧 A | 格 B | 侧 B | border | river | stream | bridge | water_class | water_kind |")
+        add("|---|---|---|---|---:|---:|---:|---:|---|---|")
+        for row in rows:
+            add("| %s | %s | %s | %s | %s | %s | %s | %s |  |  |"
+                % (row["hex_a"], row["side_a"], row["hex_b"] or "（出界）",
+                   row["side_b"] or "（出界）", row["border"], row["river"], row["stream"],
+                   row["bridge"]))
+        add("")
+    add("其余 %d 行没有任何水线判据（`river=0`、`stream=0`），不在本表逐条列出；"
+        % (len(edges) - grouped))
+    add("它们同样处于“尚未标记”，判定入口就是 `edges.csv` 的这两个空列。")
+    add("")
+    return "\n".join(out)
+
+
+def patch_registration(report):
+    out = []
+    add = out.append
+    add("## 七、编辑器补丁落地记录（%s）" % report["name"])
+    add("")
+    add("- sha256：`%s`" % report["sha256"])
+    add("- 补丁自述：`built_at=%s`，`meta.edge_changes=%s`，文件内条目 %d 条。"
+        % (report["built_at"], report["declared_edge_changes"], report["entries"]))
+    add("- 落点：本次运行改动 %d 行；按列 `%s`。下表“补丁要求”一列是该补丁要求的最终值，"
+        "与是否复跑无关。" % (report["changed_rows"],
+                             "、".join("`%s` %d 处" % kv for kv in sorted(report["changed_columns"].items()))
+                             or "无（本次为幂等复跑）"))
+    add("- 补丁里的 `meta.counts`（编辑器自己边表的计数）：`%s`" % report["counts"])
+    add("- 可动列只有 `%s`。其余层（`road`/`rail`/`bridge`/`stream` 等）的补丁取值已与本表"
+        "逐条核对一致，故不列；“不可动”的列只要与补丁不同，脚本一律拒绝写入。"
+        % "、".join("`%s`" % c for c in PATCH_MOVABLE_COLUMNS))
+    add("")
+    add("| 补丁键 | 落到本表 | 解析 | border | 编辑器侧是否成对 | 补丁要求 | 本次改动 |")
+    add("|---|---|---|---:|---|---|---|")
+    for entry in report["rows"]:
+        add("| %s | %s\\|%s | %s | %s | %s | %s | %s |"
+            % (entry["key"].replace("|", "\\|"), entry["hex_a"], entry["side_a"], entry["how"],
+               entry["border"], entry["editor_internal"],
+               "、".join("`%s`=%s" % (k, v if v != "" else "（空）")
+                        for k, v in sorted(entry.get("target", {}).items())),
+               "；".join(entry["changed"]) or "无"))
+    add("")
+    if report["grid_mismatch"]:
+        add("### 7.1 键与两端状态不一致（%d 条）" % len(report["grid_mismatch"]))
+        add("")
+        add("编辑器的边表里，一条内部边两侧各一行，导出时两侧都写；只出现一侧说明编辑器")
+        add("认为这条格边出界。下面这些键在本表里是内部边（`border=0`）而补丁只给了单侧键：")
+        add("两份表对“这条格边的对面格是谁”的判断不同，**本脚本照键落地、不替它改判**。")
+        add("")
+        for entry in report["grid_mismatch"]:
+            add("- `%s` → 本表 `%s|%s`（`border=%s`，成对键 `%s` 不在补丁里）"
+                % (entry["key"], entry["hex_a"], entry["side_a"], entry["border"],
+                   entry["closure"] or "（本表此处出界）"))
+        add("")
     return "\n".join(out)
 
 
@@ -557,7 +991,8 @@ local function serialize(header, rows)
 end
 
 local EDGE_FIELDS = {"hex_a","side_a","hex_b","side_b","road","path","rail","bridge",
-    "ferry","river","stream","slope","slope_up_hex","front_hex","border"}
+    "ferry","river","stream","slope","slope_up_hex","front_hex","border",
+    "water_class","water_kind"}
 
 local _, edgeHeader, edgeRows = parse(edgesPath)
 local _, hexHeader, hexRows = parse(hexesPath)
@@ -719,9 +1154,9 @@ def verify_lua(root, lua, source_dir, original_path, out_dir, scratch_root=None)
                 raise SystemExit("--original is byte-identical to the rebuilt table; "
                                  "point it at the pre-rebuild export")
             hint = scratch / "python-mirror.csv"
-            _, old_edges, _ = parse_csv(original_path, EDGE_FIELDS)
+            _, old_edges, old_header = parse_csv_legacy(original_path)
             mirror, _ = rebuild_edges(HEXES_CACHE, old_edges, GRID_CACHE, "empty")
-            write_csv(hint, list(EDGE_FIELDS), mirror)
+            write_csv(hint, old_header, mirror)
             lua_dump = scratch / "lua-normalized.csv"
             run(["normalize-original", str(original_path), str(source_dir / "hexes.csv"),
                  str(lua_dump)])
@@ -780,6 +1215,9 @@ def main():
                         help="pre-rebuild edges.csv, to prove the mirror matches M.normalize")
     parser.add_argument("--registration", default=None,
                         help="write the markdown registration of rebuilt/unmarked edges here")
+    parser.add_argument("--patch", action="append", default=None, metavar="FILE",
+                        help="land a 05_地图编辑器 moscowa_patch_*.json export on the rebuilt "
+                             "table (repeatable; applied in the order given)")
     args = parser.parse_args()
 
     root = Path(args.root).resolve()
@@ -789,7 +1227,7 @@ def main():
     GRID_CACHE = grid
 
     htext, hexes, hex_header = parse_csv(source / "hexes.csv", HEX_FIELDS)
-    etext, edges, edge_header = parse_csv(source / "edges.csv", EDGE_FIELDS)
+    etext, edges, edge_header = parse_csv(source / "edges.csv", EDGE_FIELDS, allow_legacy=True)
     HEXES_CACHE = hexes
     print("read %s: hexes=%d bytes=%d, edges=%d bytes=%d\n"
           % (source, len(hexes), len(htext.encode()), len(edges), len(etext.encode())))
@@ -802,6 +1240,47 @@ def main():
           % sorted({sorted(p)[0][:3] for p in missing_pairs}))
 
     rebuilt, origin = rebuild_edges(hexes, edges, grid, args.null_policy)
+
+    # C. Land the maintainer's map-editor exports on the rebuilt table.  Only
+    # attribute fields of existing rows move; the counts below are the
+    # before/after the issue asks for.
+    patch_reports = []
+    if args.patch:
+        layers_before = layer_counts(rebuilt)
+        print("\n== C editor patches ==")
+        print("   layers before: %s"
+              % ", ".join("%s=%d" % kv for kv in sorted(layers_before.items())))
+        for patch_path in args.patch:
+            report = apply_editor_patch(rebuilt, patch_path)
+            patch_reports.append(report)
+            print("\n   -- %s --" % report["name"])
+            print("      sha256=%s" % report["sha256"])
+            print("      built_at=%s declared edge_changes=%s entries=%d"
+                  % (report["built_at"], report["declared_edge_changes"], report["entries"]))
+            print("      editor meta.counts: %s" % report["counts"])
+            print("      rows changed=%d; columns changed: %s"
+                  % (report["changed_rows"],
+                     ", ".join("%s=%d" % kv for kv in sorted(report["changed_columns"].items()))
+                     or "none (already landed: idempotent re-run)"))
+            for entry in report["rows"]:
+                print("      %-11s -> %s|%-2s (%s) border=%s editor_paired=%s  %s"
+                      % (entry["key"], entry["hex_a"], entry["side_a"], entry["how"],
+                         entry["border"], entry["editor_internal"],
+                         "; ".join(entry["changed"]) or "-"))
+            if report["grid_mismatch"]:
+                print("      !! %d/%d keys resolve to an internal row the editor treats as a "
+                      "one-sided (off-board) edge: %s"
+                      % (len(report["grid_mismatch"]), len(report["rows"]),
+                         ", ".join(e["key"] for e in report["grid_mismatch"])))
+                print("         two tables disagree about who this hex side faces; landed by key "
+                      "as the editor's own apply_patch.py does, reported not guessed")
+        layers_after = layer_counts(rebuilt)
+        print("\n   layers after:  %s"
+              % ", ".join("%s=%d" % kv for kv in sorted(layers_after.items())))
+        print("   delta:         %s"
+              % ", ".join("%s%+d" % (key, layers_after[key] - layers_before[key])
+                          for key in sorted(layers_before)))
+
     after, _, _ = grid_stats(hexes, rebuilt, grid)
     report_counts("A after (rebuilt)", after)
     print("   attribute provenance: %s"
@@ -883,7 +1362,8 @@ def main():
                   % (origin.get("internal/own", 0) + origin.get("border/own", 0),
                      origin.get("internal/other", 0))]
         markdown = registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cleared,
-                                         sorted(missing_pairs, key=lambda p: sorted(p)), extras)
+                                         sorted(missing_pairs, key=lambda p: sorted(p)), extras,
+                                         rebuilt, patch_reports)
         path = Path(args.registration)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(markdown.encode("utf-8"))

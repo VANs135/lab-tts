@@ -14,6 +14,14 @@ function M.edgeId(a,b)
     return a.."|"..b
 end
 local numeric = {"road","path","rail","bridge","ferry","river","stream","slope","border"}
+-- Issue #166 F：水库／阻塞水线层。两个列名与取值都沿用地图编辑器的词汇
+-- （05_地图编辑器 的补丁与 apply_patch.py）：water_class 是契约列 w 的导出名
+-- （""/river/lake），water_kind 是判据列 wk（0 未标 / 1 格边河流 / 2 湖岸 /
+-- 3 干河床 / 4 渡口）。编辑器的取值里**没有**单独表示“水库/阻塞水线”的码：
+-- 说明.md §3 把 w=2 记作“湖线或阻塞水线”，所以水库与阻塞水线在本库都落在
+-- water_kind=2（lake_shore，湖岸）与 water_class=lake。没有自造新的码。
+local waterFields = {"water_class","water_kind"}
+local WKIND_NAME = {[0]="",[1]="hexside_river",[2]="lake_shore",[3]="dry_streambed",[4]="ford"}
 
 -- 对面格以图板格网为准。edges.csv 是从外部转换来的，若生成时用错行偏移方向，
 -- 整表的 hex_b/side_b 会差半格（例：001.000 的 SW 被写成边界，009 列的行间边
@@ -48,6 +56,10 @@ end
 local function makeEdge(h, s, b, sb, border, row0, other)
     local e = {hex_a=h, side_a=s, hex_b=b, side_b=sb, border=border}
     for _, k in ipairs(edgeFields) do
+        e[k] = (row0 and row0[k]) or ""
+    end
+    -- 水线层是人工标注状态，逐字沿用，不按邻居或对称推。
+    for _, k in ipairs(waterFields) do
         e[k] = (row0 and row0[k]) or ""
     end
     for _, k in ipairs(dirFields) do
@@ -108,6 +120,38 @@ function M.normalize(hexRows, edgeRows, grid)
     return hexRows, out
 end
 
+-- 水线层状态：把编辑器的词汇翻成“有没有标、算不算不通行”。
+-- marked=false 一律表示**尚未标记**（未知），不是“确认没有”；词表外的值也报未标，
+-- 并带上自己的 reason，绝不悄悄当成 0。
+-- 水库／阻塞水线／湖岸／海／运河都不通行；格边河流、干河床、渡口不算不通行水线
+-- （专规 4.3–4.8.3 由 rule 层按 river/stream 判，这里只给该层的事实）。
+local function waterState(e)
+    local class, kind = e.water_class, e.water_kind
+    local classSet = type(class)=="string" and class~=""
+    local kindSet = type(kind)=="number" and kind~=0
+    if not classSet and not kindSet then
+        return {marked=false, reason="edge_water_unmarked"}
+    end
+    local classBlocked, kindBlocked
+    if classSet then
+        if class=="lake" then classBlocked=true
+        elseif class=="river" then classBlocked=false
+        else return {marked=false, reason="edge_water_class_invalid", value=class} end
+    end
+    if kindSet then
+        if kind==2 then kindBlocked=true
+        elseif kind==1 or kind==3 or kind==4 then kindBlocked=false
+        else return {marked=false, reason="edge_water_kind_invalid", value=kind} end
+    end
+    if classSet and kindSet and classBlocked~=kindBlocked then
+        return {marked=false, reason="edge_water_conflict", class=class, kind=kind}
+    end
+    local blocked
+    if classSet then blocked=classBlocked else blocked=kindBlocked end
+    return {marked=true, blocked=blocked and true or false,
+            class=class or "", kind=kind or 0, kind_name=WKIND_NAME[kind or 0] or ""}
+end
+
 function M.new(hexRows, edgeRows, review)
     assert(type(hexRows)=="table" and type(edgeRows)=="table", "map CSV rows required")
     review = review or {}
@@ -128,6 +172,13 @@ function M.new(hexRows, edgeRows, review)
         local e=copy(r)
         for _,k in ipairs(numeric) do
             if e[k]~="" then e[k]=tonumber(e[k]) else e[k]=nil end
+        end
+        -- 水线层不在 numeric 里：它不参与 crossing() 的“数值字段齐全”检查，
+        -- 未标的水线由水线层自己显式报缺。空/0 ＝ 尚未标记，转成 nil。
+        for _,k in ipairs(waterFields) do
+            local v=e[k]
+            if v==nil or v=="" then e[k]=nil
+            elseif k=="water_kind" then e[k]=tonumber(v) or v end
         end
         if r.hex_b and r.hex_b~="" then
             assert(cells[r.hex_b] and r.side_b==opposite[r.side_a], "invalid edge B")
@@ -167,11 +218,33 @@ function M.new(hexRows, edgeRows, review)
             return {known=false,reason="edge_missing",from=from,to=to}
         end
         local proof=review[id]
-        -- A reviewer must explicitly confirm all incomplete layers, including the
-        -- not-yet-exported reservoir/blocked-waterline layer. No default zeros.
-        if type(proof)~="table" or type(proof.evidence)~="string" or proof.evidence==""
-            or proof.blocked_waterline~=false then
-            return {known=false,reason="edge_review_pending",id=id,from=from,to=to}
+        local reviewed = type(proof)=="table" and type(proof.evidence)=="string"
+            and proof.evidence~=""
+        -- Issue #166 F：水库／阻塞水线层。标过的边由该层给出 blocked_waterline；
+        -- 没标的边显式报缺（edge_water_unmarked），不把 0 当“确认没有”，也不批量
+        -- 标“已核”。复核记录里的 blocked_waterline 仍是一条独立来源，两者必须一致。
+        local water=waterState(e)
+        local proofBlocked
+        if type(proof)=="table" and type(proof.blocked_waterline)=="boolean" then
+            proofBlocked=proof.blocked_waterline
+        end
+        if water.marked and proofBlocked~=nil and proofBlocked~=water.blocked then
+            return {known=false,reason="edge_water_conflict",id=id,from=from,to=to,
+                    water_class=water.class,water_kind=water.kind,
+                    review_blocked_waterline=proofBlocked}
+        end
+        if not water.marked and proofBlocked==nil then
+            return {known=false,reason=water.reason,id=id,from=from,to=to,
+                    water_class=water.class,water_kind=water.kind}
+        end
+        local blocked_waterline
+        if water.marked then blocked_waterline=water.blocked else blocked_waterline=proofBlocked end
+        -- A reviewer must explicitly confirm all incomplete layers. No default zeros.
+        if not reviewed then
+            return {known=false,reason="edge_review_pending",id=id,from=from,to=to,
+                    blocked_waterline=blocked_waterline,
+                    water_class=water.class,water_kind=water.kind,
+                    water_kind_name=water.kind_name}
         end
         for _,k in ipairs(numeric) do
             if type(e[k])~="number" or e[k]<0 then
@@ -190,6 +263,9 @@ function M.new(hexRows, edgeRows, review)
         out.steep=e.slope==2; out.gentle=e.slope==1; out.flat=e.slope==0
         out.uphill=e.slope_up_hex==to; out.downhill=e.slope_up_hex==from
         out.front=e.front_hex==to
+        out.blocked_waterline=blocked_waterline
+        out.water_class=water.class; out.water_kind=water.kind
+        out.water_kind_name=water.kind_name
         return out
     end
     -- 原始边标注：只确认两个格都在图上、边已配对、数值字段齐全，不看复核签名。
@@ -207,6 +283,16 @@ function M.new(hexRows, edgeRows, review)
         out.uphill=e.slope_up_hex==to
         out.downhill=e.slope_up_hex==from
         out.side=e.hex_a==from and e.side_a or e.side_b
+        -- 未标的水线层在这里**不出现**（nil），消费方不能把它读成 0。
+        local water=waterState(e)
+        if water.marked then
+            out.blocked_waterline=water.blocked
+            out.water_class=water.class
+            out.water_kind=water.kind
+            out.water_kind_name=water.kind_name
+        else
+            out.water_layer_missing=water.reason
+        end
         return out
     end
     return map

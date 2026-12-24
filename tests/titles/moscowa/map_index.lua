@@ -16,6 +16,68 @@ assert(r.known and r.downhill and not r.front)
 f.slope=99; assert(map.crossing(a,b).slope==2 and edges[1].slope=="2")
 assert(map.crossing(a,"903.001").known==false)
 assert(not pcall(loader.new,cells,{edges[1],edges[1]}))
+
+-- Issue #166 F：水库／阻塞水线层的两态断言。全部是自造合成夹具（904/905 段），
+-- 不用任何真实图源数据。列名与取值沿用地图编辑器：water_class ""/river/lake、
+-- water_kind 0/1/2/3/4；空/0 ＝**尚未标记**，不是“确认没有”。
+local function wsMap(edge_extra, review_extra)
+    local c1,c2="904.001","905.001"
+    local e={hex_a=c1,side_a="E",hex_b=c2,side_b="W",road="0",path="0",rail="0",bridge="0",
+        ferry="0",river="0",stream="0",slope="0",slope_up_hex="",front_hex="",border="0"}
+    for k,v in pairs(edge_extra or {}) do e[k]=v end
+    local cs={{hex=c1,terrain="Clear",on_map="1"},{hex=c2,terrain="Clear",on_map="1"}}
+    local review=review_extra and {[loader.edgeId(c1,c2)]=review_extra} or nil
+    return loader.new(cs,{e},review), loader.edgeId(c1,c2), c1, c2
+end
+local wa,wb="904.001","905.001"
+local wmap,wid=wsMap(nil,{evidence="water fixture"})
+
+-- 未标：显式报缺，且**不得**给出 blocked_waterline（未知不等于 0）
+local wmiss=wmap.crossing(wa,wb)
+assert(wmiss.known==false and wmiss.reason=="edge_water_unmarked",
+    "水线未标必须显式报缺 edge_water_unmarked")
+assert(wmiss.blocked_waterline==nil, "水线未标时不得给出 blocked_waterline（未知不等于 0）")
+local wr=wmap.rawCrossing(wa,wb)
+assert(wr.water_layer_missing=="edge_water_unmarked" and wr.blocked_waterline==nil,
+    "rawCrossing 对未标水线必须留缺，不得补 0")
+
+-- 已标为不通行水：编辑器 wk=2 湖岸（说明.md §3 的 w=2＝湖线或阻塞水线）
+local blk=wsMap({water_kind="2"},{evidence="water fixture"}).crossing(wa,wb)
+assert(blk.known==true and blk.blocked_waterline==true and blk.water_kind==2
+    and blk.water_kind_name=="lake_shore",
+    "wk=2 必须给出 blocked_waterline=true 与 lake_shore")
+assert(wsMap({water_kind="2"},{evidence="water fixture"}).rawCrossing(wa,wb).blocked_waterline==true,
+    "rawCrossing 也应给出已标水线")
+
+-- 已标为格边河流 wk=1：不是“不通行水线”
+local riv=wsMap({water_kind="1"},{evidence="water fixture"}).crossing(wa,wb)
+assert(riv.known==true and riv.blocked_waterline==false and riv.water_kind_name=="hexside_river",
+    "wk=1 格边河流不得报成阻塞水线")
+
+-- 只标契约列 water_class：lake 不通行、river 通行
+assert(wsMap({water_class="lake"},{evidence="water fixture"}).crossing(wa,wb).blocked_waterline==true,
+    "water_class=lake 不通行")
+assert(wsMap({water_class="river"},{evidence="water fixture"}).crossing(wa,wb).blocked_waterline==false,
+    "water_class=river 通行")
+
+-- 两列互相矛盾、词表外的取值：一律显式报缺，绝不悄悄当成 0
+assert(wsMap({water_class="lake",water_kind="1"},{evidence="x"}).crossing(wa,wb).reason
+    =="edge_water_conflict", "两列矛盾必须报冲突")
+assert(wsMap({water_class="sea"},{evidence="x"}).crossing(wa,wb).reason
+    =="edge_water_class_invalid", "词表外的水类必须报未标")
+assert(wsMap({water_kind="9"},{evidence="x"}).crossing(wa,wb).reason
+    =="edge_water_kind_invalid", "词表外的水类码必须报未标")
+
+-- 水线列与复核记录矛盾：报冲突，不挑一个当真
+local cconf=wsMap({water_kind="2"},{evidence="water fixture",blocked_waterline=false})
+assert(cconf.crossing(wa,wb).reason=="edge_water_conflict",
+    "水线列与复核记录的 blocked_waterline 矛盾必须报冲突")
+-- 复核记录仍是独立来源：水线列未标而复核记录确认“不是阻塞水线”时照旧放行
+local wrev=wsMap(nil,{evidence="water fixture",blocked_waterline=false}).crossing(wa,wb)
+assert(wrev.known==true and wrev.blocked_waterline==false,
+    "复核记录确认 blocked_waterline=false 时照旧放行")
+print("PASS water layer: marked/unmarked/conflict two-state assertions")
+
 -- Actual CSV read is only a structural test. It does not approve annotations.
 dofile("dist/moscowa/Global.lua")
 local production=assert(LAB.newTitleMap())
@@ -102,3 +164,44 @@ end
 assert(holes==0, "production map: 存在没有边对象的格侧 "..holes)
 assert(odd==0, "production map: 存在不成对的邻接 "..odd)
 print("PASS edge neighbour follows the board grid; every hex side is paired")
+
+-- Issue #166 F：水线层对整张真实表的不变量（不依赖任何具体标注值）。
+-- 打包表由 tools/build.py 的定长记录生成，末尾 3 位是保留位，本轮**没有**带上
+-- water_class/water_kind，所以实机 fromPacked 一律报“未标”：CSV 路径（M.new /
+-- fromBundle）才是本轮的落点。这里检查的正是“已标 ⇔ 给出 blocked_waterline，
+-- 未标 ⇔ 显式报缺”，所以维护者开始标注后这条断言照样成立。
+local wmarked, wmissing, wborder = 0, 0, 0
+for _, h in ipairs(production.hexes()) do
+    for _, s in ipairs(sides) do
+        local e = production.edge(h, s)
+        if e then
+            local n = production.neighbour(h, s)
+            local marked = (e.water_class ~= nil and e.water_class ~= "")
+                or (e.water_kind ~= nil and e.water_kind ~= 0)
+            if not n then
+                wborder = wborder + 1
+            else
+                local c = production.crossing(h, n)
+                assert((c.blocked_waterline ~= nil) == marked,
+                    "水线层状态与 crossing().blocked_waterline 不一致 @ " .. h .. "/" .. s)
+                if marked then
+                    wmarked = wmarked + 1
+                    assert(type(c.blocked_waterline) == "boolean", "已标水线必须给布尔值")
+                    assert(not c.water_layer_missing, "已标水线不得再报缺")
+                else
+                    wmissing = wmissing + 1
+                    assert(c.known == false and c.reason == "edge_water_unmarked",
+                        "未标水线必须显式报缺 @ " .. h .. "/" .. s)
+                    assert(c.blocked_waterline == nil, "未标水线不得给出 0")
+                    assert(production.rawCrossing(h, n).water_layer_missing == "edge_water_unmarked",
+                        "rawCrossing 对未标水线必须留缺 @ " .. h .. "/" .. s)
+                end
+            end
+        end
+    end
+end
+assert(wmarked + wmissing + wborder == 2 * production.edgeCount - wborder,
+    "水线层遍历应覆盖每条边的两侧（内部边两侧、出界边一侧）")
+assert(wmarked + wmissing > 40000, "水线层遍历的格侧数太少：" .. (wmarked + wmissing))
+print("PASS water layer on the real table: " .. wmarked .. " marked sides, "
+    .. wmissing .. " explicitly missing, " .. wborder .. " table-edge sides")
