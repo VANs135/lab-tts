@@ -78,4 +78,19 @@ local count = 0
 for _ in pairs(rescanAd.positions) do count = count + 1 end
 eq(count, again.onBoard, "positions 条数应等于本次扫到的格数，不得累积旧值")
 
-print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力明确失败")
+-- 配置了 bootConfig 时，加载即装配：扫盘 + 起面板；没配置就什么都不做
+eq(LAB.autoBootIfConfigured(), nil, "未配置 bootConfig 时不应自行装配")
+LAB.bootConfig = {
+    rosterState = { byGuid = { g1 = "inst1" }, instances = { inst1 = { id = "inst1", unitId = "u1" } },
+        units = { u1 = { id = "u1", side = "FR" } } },
+    ruleUnits = {},
+    panelOpts = {},
+}
+local booted = LAB.autoBootIfConfigured()
+yes(booted and booted.ok, "配置后应自动扫盘成功")
+eq(booted.onBoard, 1, "只落白名单里的那枚棋子")
+eq(booted.panel, "ready", "应自动起面板运行时")
+yes(LAB.panelRuntime ~= nil, "autoBoot 后面板运行时应存在")
+LAB.bootConfig = nil
+
+print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力失败、配置即装配")

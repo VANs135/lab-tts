@@ -322,6 +322,11 @@ return function(dice, night, policy, tts, bundle)
 
         if key == "onLoad" then
             local saved = ...
+            -- 图包带装配配置时，加载即扫盘并起面板（不依赖外部脚本先跑一遍）
+            local booted = api.autoBootIfConfigured()
+            if booted then
+                api.lastBoot = booted
+            end
             if saved ~= nil and saved ~= "" then
                 if not instance then
                     api.pendingLoad = saved
@@ -509,6 +514,27 @@ return function(dice, night, policy, tts, bundle)
         ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside,
             unbound = unbound, rosterBound = byGuid ~= nil }
         return ad.bootScan
+    end
+
+    -- 图包注入侧把装配数据放在 LAB.bootConfig（rosterState/ruleUnits/panelOpts），
+    -- 加载时由 autoBootIfConfigured 一次性完成扫盘与面板装配。
+    -- 没配置就什么都不做，不猜任何单位数据。
+    function api.autoBootIfConfigured()
+        local cfg = api.bootConfig
+        if type(cfg) ~= "table" then
+            return nil
+        end
+        local scan = api.bootBoard(cfg)
+        if not scan or not scan.ok then
+            return scan
+        end
+        if cfg.panel ~= false and api.panelRuntime == nil then
+            local ok, res = pcall(api.createPanelRuntime, cfg.panelOpts or {})
+            scan.panel = ok and "ready" or tostring(res)
+        else
+            scan.panel = api.panelRuntime ~= nil and "existing" or "skipped"
+        end
+        return scan
     end
 
     -- 新增真实 TTS 面板装配（Issue #30）：注入 session/panel/runtime，
