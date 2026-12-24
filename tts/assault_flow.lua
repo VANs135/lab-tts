@@ -234,7 +234,7 @@ local function declaration(panel,id)
             local p=multiAdvanceProgress(panel,id,groupAdvancePrefix(g.id))
             if p then
                 for _,guid in ipairs(g.attacker) do groupAdvancing[guid]=true end
-                for guid,kind in pairs(p.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true else groupRouted[guid]=true end end
+                for guid,kind in pairs(p.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true elseif kind=="pgd" then groupRouted[guid]=true end end
                 for guid in pairs(p.defender_removals or {}) do groupSurrendered[guid]=true;groupMomentumRemoved[guid]=true end
                 if p.progress.defender_eliminated and not next(p.defender_removals or {}) then groupSurrendered[g.defender[1]]=true;groupMomentumRemoved[g.defender[1]]=true end
             end
@@ -243,7 +243,7 @@ local function declaration(panel,id)
     local advance=multiAdvanceProgress(panel,id)
     local momentumRemoval=advance and advance.progress and advance.progress.defender_eliminated
     if momentumRemoval then surrendered=d.result.defender end
-    if advance then for guid,kind in pairs(advance.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true else groupRouted[guid]=true end end end
+    if advance then for guid,kind in pairs(advance.progress.interrupted or {}) do if kind=="eliminated" then groupSurrendered[guid]=true elseif kind=="pgd" then groupRouted[guid]=true end end end
     local function valid(guid,st,flag)
         if flag=="in_assault" and verifiedPendingInterruption(panel,id,guid,st) then return true end
         if surrendered==guid or groupSurrendered[guid] or (applied and applied.result.surrender_guids and applied.result.surrender_guids[guid]) then
@@ -2497,11 +2497,31 @@ function M.presentMultiAdvance(api,panel,player,spec)
             or not equal(spec.zones,staged.plan.request.zones) then return fail("multi-advance order, zones or sequence changed") end
         progress=staged.progress;origins=staged.plan.result.origins;stackMembers=staged.plan.result.stack_members or stackMembers
         local effectiveZones,defenders={},{}
+        local completedCombat
+        if spec.interruption==true then
+            local record=panel.ruleReceipts[id.."-proposal"]
+            if record and record.result and record.result.opportunity and record.result.opportunity.opportunity_reactions then
+                local proof=api.reactionFlow.completedOpportunityAS(panel,id.."-proposal",record.guid)
+                if not proof.ok then return proof end
+                completedCombat=proof
+            end
+        end
+        local removedSources={}
+        for _,proof in pairs(progress.cavalry_interruptions or {}) do
+            local gone=panel.ruleReceipts[proof.removal_id]
+            local unit=panel:unitState(proof.rider)
+            if not gone or gone.kind~="elimination" or not unit or not unit.removed
+                or not equal(gone.postExpected[proof.rider],unit) or panel.adapter.positions[proof.rider]~=nil then
+                return fail("previous opportunity cavalry removal changed",proof.rider)
+            end
+            removedSources[proof.rider]=true
+        end
+        if completedCombat then removedSources[completedCombat.rider]=true end
         for _,guid in ipairs(participants.defender) do defenders[guid]=true end
         for _,z in ipairs(spec.zones) do
             local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
             local src=defenders[source] and panel:unitState(source)
-            if not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
+            if not removedSources[source] and not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
         end
         local zones=zonesFor(panel,a,effectiveZones);if not zones then return fail("invalid multi-advance influence sources") end
         local function influence(hex)
@@ -2655,6 +2675,24 @@ function M.presentMultiAdvance(api,panel,player,spec)
             if not record or record.kind~="assault_advance_proposal" or record.used or not record.result then return fail("confirmed interruption proposal required") end
             local guid=record.guid;local st=expected[guid]
             if not st or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end
+            if completedCombat then
+                -- 19.18.3: this was a successful real opportunity charge,
+                -- even though its cavalry lost. The original step is canceled,
+                -- never converted into a decline. Other stacks continue.
+                if record.result.advance_kind~="entry" or spec.group_id~=nil or not ordinary(st) or st.state~="disorder"
+                    or st.hex~=record.result.from or progress.entered>=#spec.order or spec.order[progress.entered+1]~=guid then
+                    return fail("opportunity combat aftermath outside ordinary initial entry")
+                end
+                progress.interrupted=progress.interrupted or {}
+                if progress.interrupted[guid] then return fail("attacker interruption already resolved") end
+                progress.interrupted[guid]="cavalry_stopped"
+                progress.cavalry_interruptions=progress.cavalry_interruptions or {}
+                progress.cavalry_interruptions[guid]=copy(completedCombat)
+                consumed=copy(completedCombat.ids)
+                patches[#patches+1]={guid=guid,remaining_mp=0}
+                progress.entered=progress.entered+1
+                label="真实机会冲锋结束：取消本攻堆推进，锁剩余移动力"
+            else
             local res=api.reactionFlow.receipt(panel,{actionId=proposalId,step=1,guid=guid,from=record.result.from,to=record.result.to,side=a.side},
                 {opportunity=record.result.opportunity,morale_checks={},special={proposal_id=proposalId,record=record}})
             if not res.ok then return res end
@@ -2702,6 +2740,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             end
             if record.result.advance_kind=="entry" then progress.entered=progress.entered+1 end
             label="落实机会射击中断，取消本攻堆推进"
+            end
         elseif progress.entered<#spec.order then
             if spec.momentum_die~=nil or spec.momentum_path~=nil or spec.momentum_facing~=nil then return fail("complete initial entries before momentum") end
             local guid=spec.order[progress.entered+1]
