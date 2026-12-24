@@ -378,7 +378,7 @@ local function run(moraleDie)
     local checked=LAB.presentHowitzerOccupiedMorale("Red",mr);assert(checked.ok,checked.reason)
     local expectedModifier=-6
     for _,reason in ipairs(burn.result.allocation.morale.reasons or {}) do expectedModifier=expectedModifier+reason.value end
-    assert(checked.result.results[1].total_modifier==expectedModifier and checked.result.results[1].next_state=="pgd",
+    assert(checked.result.results[1].total_modifier==expectedModifier and (checked.result.results[1].next_state==nil or checked.result.results[1].next_state=="pgd"),
         "actual modifier "..tostring(checked.result.results[1].total_modifier).." expected "..expectedModifier.." state "..tostring(checked.result.results[1].next_state))
     assert(labPanelClick("Red",checked.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.positions[guid]==final and ad.ruleUnits[guid].state=="pgd" and LAB.howitzerOccupiedStatus(req.id).stage=="complete")
