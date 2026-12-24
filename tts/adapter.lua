@@ -347,6 +347,7 @@ function M.new(opts)
     self.transform = opts.transform or nil
     self.calibration = nil
     self.positions = {}
+    self.spans = {}
     self.ruleUnits = opts.ruleUnits and deepcopy(opts.ruleUnits) or nil
     self.stacks = {}
     self.selected = nil
@@ -430,7 +431,7 @@ function M:rebuildStacks()
     end
 end
 
-function M:syncPosition(guid, hex, restoringEliminated)
+function M:syncPosition(guid, hex, restoringEliminated, span)
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true and not restoringEliminated then
         return fail("eliminated counter cannot occupy a hex")
     end
@@ -439,6 +440,25 @@ function M:syncPosition(guid, hex, restoringEliminated)
     end
     if not self.coords or not self.coords.parseHex(hex) then
         return fail("hex required")
+    end
+    -- 落子时挂起的跨格信息：只有落在同一格上才取用，之后清掉。
+    if span == nil and self.spanPending then
+        local pend = self.spanPending[guid]
+        if pend and pend.hex == hex then
+            span = pend.span
+        end
+        self.spanPending[guid] = nil
+    end
+    -- 跨格阵型：算子压在一条格边上就同时占据这两格（延展标记再往外延长，
+    -- 那是标记侧的事，这里只认算子自身压住的这两格）。
+    if span ~= nil then
+        if type(span) ~= "table" or not self.coords.parseHex(span.a)
+            or not self.coords.parseHex(span.b) then
+            return fail("span needs two hexes")
+        end
+        if not self.coords.adjacent(span.a, span.b, self.grid) then
+            return fail("span hexes must be adjacent")
+        end
     end
     local old = self.positions[guid]
     if old and self.stacks[old] then
@@ -453,6 +473,24 @@ function M:syncPosition(guid, hex, restoringEliminated)
         end
     end
     self.positions[guid] = hex
+    if span ~= nil then
+        self.spans[guid] = {
+            a = span.a, b = span.b, side = span.side,
+            cells = { span.a, span.b },
+        }
+        local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+        if type(unit) == "table" then
+            unit.cells = { span.a, span.b }
+            unit.deployed_hexes = 2
+        end
+    elseif self.spans[guid] ~= nil then
+        self.spans[guid] = nil
+        local unit = self.ruleUnits and self.ruleUnits[guid] or nil
+        if type(unit) == "table" then
+            unit.cells = nil
+            unit.deployed_hexes = 1
+        end
+    end
     local list = self.stacks[hex]
     if not list then
         list = {}
@@ -462,6 +500,15 @@ function M:syncPosition(guid, hex, restoringEliminated)
         list[#list + 1] = guid
     end
     return { ok = true, guid = guid, from = old, hex = hex }
+end
+
+-- 跨格阵型读回：该算子压在一条格边上时返回 { a, b, side, cells }，单格单位返回 nil。
+function M:spanOf(guid)
+    local span = self.spans and self.spans[guid] or nil
+    if type(span) ~= "table" then
+        return nil
+    end
+    return deepcopy(span)
 end
 
 function M:describeGuid(guid)
@@ -479,6 +526,11 @@ function M:describeGuid(guid)
                 info.kind = unit.kind
             end
         end
+    end
+    local span = self:spanOf(guid)
+    if span then
+        info.cells = span.cells
+        info.spanSide = span.side
     end
     return info
 end
@@ -709,6 +761,9 @@ function M:onPickUp(player, object, world)
         return fail("object guid required")
     end
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
+    if self.spanPending then
+        self.spanPending[guid] = nil
+    end
     -- 换了一枚算子就撤掉上一枚的可达高亮。
     if self.reach and self.reach.guid ~= guid then
         self:_clearReach()
@@ -1406,6 +1461,18 @@ function M:onDrop(player, object, world)
         return fail("panel writeback incomplete; retry first")
     end
     local located = self:_hexFromWorld(point)
+    -- 压在格边上＝跨格阵型（两格）。先挂起，由随后任何一次 syncPosition
+    -- 落到同一格时取用；规则结算本轮仍按主格 span.a 走。
+    local span = nil
+    if self.coords and self.transform and self.grid then
+        span = self.coords.spanAtWorld(point, self.transform, self.grid)
+        if span and located.ok and span.a == located.hex then
+            self.spanPending = self.spanPending or {}
+            self.spanPending[guid] = { hex = span.a, span = span }
+        elseif self.spanPending then
+            self.spanPending[guid] = nil
+        end
+    end
     local unit=self.ruleUnits and self.ruleUnits[guid]
     if unit and unit.removed==true then return fail("counter eliminated; undo removal to restore it") end
     if unit and (unit.arm or unit.kind)=="caisson" and unit.ammo==0 and unit.wrecked~=true and unit.destroyed~=true then
@@ -1449,7 +1516,9 @@ function M:onDrop(player, object, world)
     if self.preview and self.preview.guid == guid then
         self.preview = nil
     end
-    if located.ambiguous then
+    -- 落在两格正中时会被判成"格边不明确"，但盘面口径里这正是跨格阵型，
+    -- 不该反问玩家选哪一格；只有既不成跨格又贴边的情况才要确认。
+    if located.ambiguous and not span then
         local p = self:_preview("ambiguous", player, guid, from, hex, {
             ambiguous = true,
             candidates = deepcopy(located.candidates or {}),

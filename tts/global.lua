@@ -736,6 +736,7 @@ return function(dice, night, policy, tts, bundle)
         end
         local listed = runtime.listObjects()
         local positions, outside = {}, {}
+        local spans = {}
         local markerAssets = {}
         local scanned, unbound = 0, 0
         -- 有 rosterState 时只认它登记过的 guid（棋子）；否则按"全部有坐标对象"处理，
@@ -781,11 +782,21 @@ return function(dice, night, policy, tts, bundle)
                 else
                     local point = type(runtime.position) == "function" and runtime.position(guid) or nil
                     local world = point and point3(point) or nil
-                    local located = world and ad:_hexFromWorld(world) or nil
-                    if located and located.ok then
-                        positions[guid] = located.hex
+                    -- 压在格边上＝两格阵型（盘面口径，延展标记再往外延长）。
+                    -- 先试跨格，认定不了才按单格落格。
+                    local span = world and ad.coords and ad.transform
+                        and ad.coords.spanAtWorld(world, ad.transform, ad.grid) or nil
+                    if span then
+                        positions[guid] = span.a
+                        spans[guid] = { a = span.a, b = span.b, side = span.side,
+                            cells = { span.a, span.b } }
                     else
-                        outside[#outside + 1] = guid
+                        local located = world and ad:_hexFromWorld(world) or nil
+                        if located and located.ok then
+                            positions[guid] = located.hex
+                        else
+                            outside[#outside + 1] = guid
+                        end
                     end
                 end
             end
@@ -794,13 +805,22 @@ return function(dice, night, policy, tts, bundle)
         -- positions 表示"盘面此刻在哪"，重复扫盘必须重建，否则旧的落格会累积成脏数据。
         if opts.merge ~= true then
             ad.positions = {}
+            ad.spans = {}
         end
+        if ad.spans == nil then
+            ad.spans = {}
+        end
+        local spanCount = 0
         for guid, hex in pairs(positions) do
             ad.positions[guid] = hex
             onBoard = onBoard + 1
         end
+        for guid, span in pairs(spans) do
+            ad.spans[guid] = span
+            spanCount = spanCount + 1
+        end
         ad.bootScan = { ok = true, scanned = scanned, onBoard = onBoard, outside = #outside,
-            unbound = unbound, rosterBound = byGuid ~= nil }
+            unbound = unbound, rosterBound = byGuid ~= nil, spans = spanCount }
         if next(markerAssets) ~= nil then
             ad.markerAssets = markerAssets
             ad.bootScan.markerAssets = markerAssets

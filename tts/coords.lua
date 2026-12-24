@@ -288,6 +288,62 @@ function M.hexAtImage(x, y, g, opts)
     }
 end
 
+-- 落点压在一条格边上（到两个相邻格心的距离几乎相等）＝ 两格阵型。
+-- 盘面口径：算子摆在格边上就是跨这两格的阵型，再往长里摆就靠延展标记。
+-- spanTolerance 是"两格距离差"的绝对容差（图像像素），默认取列宽的四分之一：
+-- 摆格心时 |d1-d2| = 格宽，摆边中点时 |d1-d2| = 0，四分之一定在两者之间，
+-- 算子中心偏出格心 1/4 格宽以内仍算单格，再往边上去才判跨格。
+function M.spanAtImage(x, y, g, opts)
+    copyGrid(g)
+    if not finite(x) or not finite(y) then
+        return fail("image point required")
+    end
+    opts = opts or {}
+    local best, second = nearestHex(x, y, g)
+    if not best or not second then
+        return nil
+    end
+    local tol = opts.spanTolerance or g.spanTolerance or (g.col / 4)
+    if second.d - best.d > tol then
+        return nil
+    end
+    if not M.adjacent(best.hex, second.hex, g) then
+        return nil
+    end
+    local side
+    for _, s in ipairs(M.SIDES) do
+        if M.neighbor(best.hex, s, g) == second.hex then
+            side = s
+            break
+        end
+    end
+    if not side then
+        return nil
+    end
+    return {
+        ok = true,
+        a = best.hex,
+        b = second.hex,
+        side = side,
+        cells = { best.hex, second.hex },
+        image = { x = x, y = y },
+        offset = second.d - best.d,
+    }
+end
+
+function M.spanAtWorld(world, tf, g, opts)
+    local img = M.worldToImage(world, tf)
+    if not img then
+        return nil
+    end
+    local span = M.spanAtImage(img.x, img.y, g, opts)
+    if not span then
+        return nil
+    end
+    span.world = { x = world.x, z = world.z }
+    return span
+end
+
 local function solve3(A, b)
     local m = {
         { A[1][1], A[1][2], A[1][3], b[1] },

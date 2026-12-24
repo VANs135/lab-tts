@@ -1,0 +1,144 @@
+-- 跨格阵型的盘面口径：算子摆在格边上就是同时占这两格，摆格心仍是单格。
+-- 延展标记再往长里延长，那是标记侧的事，这里只测算子自身压住的两格。
+local coords = dofile("tts/coords.lua")
+local adapterModule = dofile("tts/adapter.lua")
+
+local function yes(v, msg)
+    assert(v, msg)
+end
+
+local function eq(got, want, msg)
+    assert(got == want, msg .. ": expected " .. tostring(want) .. ", got " .. tostring(got))
+end
+
+local G = {
+    ox = 138.1236, oy = 12813.3178, col = 121.5, row = 105.22208655980927,
+    radius = 70.14805770653952, half = 60.75,
+    colMin = 1, colMax = 68, rowMin = 0, rowMax = 120, edgeTolerance = 0.75,
+    -- 真实图板是奇数行左偏半格；跨格判定必须在这个错位网格上成立，
+    -- 用平网格测会算出另一条边。
+    stagger = { parity = "odd", offset = -0.5 },
+}
+
+local BOARD = { cos = 1, sin = 0, scale = 0.5, tx = 3000, tz = -1200 }
+local function boardWorld(u, v)
+    return { x = BOARD.tx + BOARD.scale * u, z = BOARD.tz - BOARD.scale * v }
+end
+local function worldAt(hex)
+    local c = coords.hexCenter(hex, G)
+    assert(c, "hex center required: " .. tostring(hex))
+    return boardWorld(c.x, c.y)
+end
+local function worldBetween(a, b)
+    local ca = coords.hexCenter(a, G)
+    local cb = coords.hexCenter(b, G)
+    return boardWorld((ca.x + cb.x) / 2, (ca.y + cb.y) / 2)
+end
+
+-- 三个不共线锚点建立仿射变换
+local anchorHexes = { "006.010", "040.005", "025.090" }
+local anchors = {}
+for _, hex in ipairs(anchorHexes) do
+    anchors[#anchors + 1] = { hex = hex, world = worldAt(hex) }
+end
+
+local objects = {}
+local runtime = { placed = {}, broadcasts = {} }
+function runtime.getObject(guid)
+    return objects[guid]
+end
+function runtime.broadcast(text)
+    runtime.broadcasts[#runtime.broadcasts + 1] = text
+end
+function runtime.place(guid, world, hex)
+    runtime.placed[#runtime.placed + 1] = { guid = guid, hex = hex }
+    if objects[guid] then
+        objects[guid]._world = world
+    end
+end
+function runtime.position(guid)
+    return objects[guid] and objects[guid]._world or nil
+end
+
+local function makeObject(guid, world)
+    local o = { guid = guid, _world = world }
+    function o:getGUID()
+        return guid
+    end
+    function o:getPosition()
+        return self._world
+    end
+    return o
+end
+
+local guid = "span-guid-01"
+objects[guid] = makeObject(guid, worldAt("034.060"))
+
+local ruleUnits = { [guid] = { id = "span-unit", arm = "infantry", points = 6, formation = "line", hex = "034.060" } }
+local ad = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, runtime = runtime,
+    ruleUnits = ruleUnits, positions = {}, validateObjects = false,
+})
+
+-- ① 摆格心：单格，没有跨格记录
+ad:syncPosition(guid, "034.060")
+ad:onDrop("FR", objects[guid])
+eq(ad.positions[guid], "034.060", "格心落格")
+yes(ad:spanOf(guid) == nil, "摆格心不应产生跨格")
+yes(ad.ruleUnits[guid].cells == nil, "单格单位不写 cells")
+
+-- ② 摆格边中点：跨两格，主格是最近格，两格相邻
+local sideHex = coords.neighbor("034.060", "SE", G)
+yes(sideHex ~= nil, "SE 邻格应存在")
+objects[guid]._world = worldBetween("034.060", sideHex)
+local dropped = ad:onDrop("FR", objects[guid])
+yes(dropped.ok, "落在格边上应被受理")
+local span = ad:spanOf(guid)
+yes(span ~= nil, "落在格边上应记成跨格")
+local cells = { [span.a] = true, [span.b] = true }
+yes(cells["034.060"] and cells[sideHex],
+    "跨格两格应为 034.060/" .. sideHex .. "，实际 " .. span.a .. "/" .. span.b)
+eq(#span.cells, 2, "跨格必须两格")
+yes(coords.adjacent(span.a, span.b, G), "跨格两格必须相邻")
+eq(ad.positions[guid], span.a, "positions 记在主格")
+eq(ad.ruleUnits[guid].deployed_hexes, 2, "跨格单位 deployed_hexes = 2")
+eq(#ad.ruleUnits[guid].cells, 2, "跨格单位写回两格")
+
+-- ③ 读回：describeGuid 带 cells，堆叠仍按主格
+local info = ad:describeGuid(guid)
+yes(info.cells ~= nil and #info.cells == 2, "describeGuid 应给出两格")
+yes(info.spanSide ~= nil, "describeGuid 应给出跨格朝向")
+yes(ad.stacks[span.a] and #ad.stacks[span.a] >= 1, "堆叠仍挂在主格上")
+
+-- ④ 再摆回格心：跨格记录必须清掉，不能留脏数据
+objects[guid]._world = worldAt("034.061")
+ad:onDrop("FR", objects[guid])
+yes(ad:spanOf(guid) == nil, "摆回格心应清除跨格")
+eq(ad.positions[guid], "034.061", "位置更新为新区格心")
+eq(ad.ruleUnits[guid].deployed_hexes, 1, "回到单格时 deployed_hexes 归 1")
+yes(ad.ruleUnits[guid].cells == nil, "回到单格时清掉 cells")
+
+-- ⑤ 直接给 syncPosition 传不相邻的两格必须被拒
+local bad = ad:syncPosition(guid, "034.061", nil, { a = "034.061", b = "040.100" })
+yes(not bad.ok and bad.reason == "span hexes must be adjacent", "不相邻的两格不得记为跨格")
+local bad2 = ad:syncPosition(guid, "034.061", nil, { a = "034.061" })
+yes(not bad2.ok and bad2.reason == "span needs two hexes", "只给一格不得记为跨格")
+
+-- ⑥ 扫盘：盘上压在格边上的算子装配成跨格，摆格心的仍是单格
+local scanAd = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, runtime = runtime,
+    ruleUnits = ruleUnits, positions = {}, validateObjects = false,
+})
+scanAd.spans = {}
+local spanAd = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, runtime = runtime,
+    ruleUnits = ruleUnits, positions = {}, validateObjects = false,
+})
+local world2 = worldBetween("035.030", coords.neighbor("035.030", "E", G))
+local placed = scanAd.coords.spanAtWorld(world2, scanAd.transform, G)
+yes(placed ~= nil and #placed.cells == 2, "扫盘用 spanAtWorld 应识别出格边中点")
+local atCenter = scanAd.coords.spanAtWorld(worldAt("035.030"), scanAd.transform, G)
+yes(atCenter == nil, "扫盘用 spanAtWorld 判格心为单格")
+yes(spanAd ~= nil, "adapter 可重复构造")
+
+print("span: ok")

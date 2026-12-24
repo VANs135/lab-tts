@@ -338,9 +338,9 @@ local badVersion = missingAdapter:onLoad('{"version":99}')
 yes(not badVersion.ok, "unknown save version rejected without mutating state")
 eq(missingAdapter.positions["tst-guid-01"], confirmed.to, "rejected load leaves state untouched")
 
--- ④ 格边不明确：预览确认后才落格 ---------------------------------------------
+-- ④ 格边中点＝跨格阵型：直接落格并记成两格，不再反问玩家选哪一格 ---------
 
--- 用另一个未宣告行动的绑定单位测试自由摆放的格边确认。
+-- 用另一个未宣告行动的绑定单位测试自由摆放的格边落子。
 local freeGuid = "tst-guid-06"
 objects[freeGuid]._world = worldAt("034.030")
 local syncSeam = restored:onDrop("FR", objects[freeGuid])
@@ -348,25 +348,21 @@ local syncSeam = restored:onDrop("FR", objects[freeGuid])
 yes(syncSeam.ok and syncSeam.kind == "free" and syncSeam.to == "034.030", "non-participant drop stays free")
 
 objects[freeGuid]._world = midWorld
-local ambiguous = restored:onDrop("FR", objects[freeGuid])
-yes(ambiguous.ok and ambiguous.kind == "preview" and ambiguous.ambiguous and ambiguous.needsConfirm,
-    "edge midpoint asks for confirmation")
-eq(ambiguous.to == "034.030" or ambiguous.to == "035.030", true, "ambiguous target is one candidate")
-eq(restored.positions[freeGuid], "034.030", "ambiguous drop not committed")
-local chosen = "035.030"
-local pickedHex = assert(restored:confirmDrop({ hex = chosen }))
-yes(pickedHex.ok and pickedHex.kind == "free" and pickedHex.to == chosen, "confirmed ambiguous hex commits free position")
-eq(restored.positions[freeGuid], chosen, "confirmed position stored")
-local chosenWorld = worldAt(chosen)
-local lastPlaced = freshRuntime.placed[#freshRuntime.placed]
-yes(lastPlaced ~= nil, "confirmed ambiguous drop calls runtime.place")
-eq(lastPlaced.hex, chosen, "confirmed ambiguous drop places object at chosen hex")
-near(lastPlaced.world.x, chosenWorld.x, 1e-5, "confirmed ambiguous drop places object at chosen hex x")
-near(lastPlaced.world.z, chosenWorld.z, 1e-5, "confirmed ambiguous drop places object at chosen hex z")
-local rejectHex = restored:onDrop("FR", objects[freeGuid], boardWorld((c1.x + c2.x) / 2, (c1.y + c2.y) / 2))
-yes(rejectHex.ambiguous, "ambiguous again")
-local badChoice = restored:confirmDrop({ hex = "034.031" })
-yes(not badChoice.ok, "non-candidate confirmation rejected")
+local spanDrop = restored:onDrop("FR", objects[freeGuid])
+yes(spanDrop.ok and spanDrop.kind == "free", "格边中点直接落格，不要求确认选哪一格")
+local seamSpan = restored:spanOf(freeGuid)
+yes(seamSpan ~= nil, "格边中点应记成跨格阵型")
+local seamPair = { [seamSpan.a] = true, [seamSpan.b] = true }
+yes(seamPair["034.030"] and seamPair["035.030"],
+    "跨格应为拼缝两侧这两格，实际 " .. tostring(seamSpan.a) .. "/" .. tostring(seamSpan.b))
+eq(#seamSpan.cells, 2, "跨格必须两格")
+
+-- 落回格心：跨格记录要清掉，不能留脏数据。
+objects[freeGuid]._world = worldAt("035.030")
+restored:onDrop("FR", objects[freeGuid])
+eq(restored.positions[freeGuid], "035.030", "格心落格")
+yes(restored:spanOf(freeGuid) == nil, "回到格心应清除跨格")
+yes(not restored:confirmDrop({ hex = "034.031" }).ok, "没有待确认落点时 confirmDrop 直接失败")
 
 -- ⑤ GUID <-> 实例绑定与重绑：歧义需玩家确认，确认后保留兵力损失 ---------------
 

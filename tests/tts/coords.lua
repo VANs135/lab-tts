@@ -117,3 +117,33 @@ yes(ad.transform == LAB.calibration.transform, "不自定 grid 时应采用作�
 local ad2 = LAB.installAdapter({ grid = flat, positions = {}, ruleUnits = {}, validateObjects = false,
     runtime = { getObject = function() return nil end, place = function() return true end } })
 yes(ad2.transform == nil, "自定 grid 时不得套用作品标定")
+
+-- ⑪ 盘面口径：算子摆在格边上就是跨这两格的两格阵型
+local function mid(a, b)
+    local ac, ar = coords.parseHex(a)
+    local bc, br = coords.parseHex(b)
+    local ax, ay = coords.center(ac, ar, hex)
+    local bx, by = coords.center(bc, br, hex)
+    return (ax + bx) / 2, (ay + by) / 2
+end
+for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+    local a = "034.060"
+    local b = coords.neighbor(a, side, hex)
+    local mx, my = mid(a, b)
+    local span = coords.spanAtImage(mx, my, hex)
+    yes(span ~= nil, side .. " 方向的格边中点应判为跨格")
+    local set = { [span.a] = true, [span.b] = true }
+    yes(set[a] and set[b],
+        string.format("%s 方向跨格应为 %s/%s，实际 %s/%s", side, a, b, span.a, span.b))
+    yes(#span.cells == 2, "跨格必须给出两格")
+    assert(coords.neighbor(span.a, span.side, hex) == span.b,
+        side .. " 方向的 side 应从 a 指向 b")
+    -- 摆格心是单格阵型，不能误判成跨格
+    local ax, ay = coords.center(coords.parseHex(a), select(2, coords.parseHex(a)), hex)
+    yes(coords.spanAtImage(ax, ay, hex) == nil, side .. " 方向摆格心不应判为跨格")
+end
+-- 世界坐标同口径：边中点跨格、格心单格
+local sx, sy = mid("034.060", coords.neighbor("034.060", "SE", hex))
+local sw = coords.imageToWorld({ x = sx, y = sy }, tf)
+local wspan = coords.spanAtWorld(sw, tf, hex)
+yes(wspan ~= nil and #wspan.cells == 2, "世界坐标下格边中点也应判为跨格")
