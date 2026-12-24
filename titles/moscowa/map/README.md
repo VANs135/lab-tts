@@ -8,8 +8,9 @@
 | 文件 | 内容 |
 |---|---|
 | `hexes.csv` | 格：格号、列、行、格心、主地形、次级地形、聚落 |
-| `edges.csv` | 格边：**一条共享边一行**，方向性属性标明归属格号 |
+| `edges.csv` | 格边：**一条共享边一行**（24007 条共享边 ＋ 994 条图边），方向性属性标明归属格号 |
 | `ferries.csv` | 渡口连线：格对、类型、MP、经由格 |
+| `未标格边登记.md` | Issue #166 A/B 的重建前后计数、格心修正量，以及**没有图源依据的格边**逐条登记（由 `tools/rebuild_moscowa_map.py` 生成） |
 
 ## 格号与格网
 
@@ -29,9 +30,11 @@
 | 原点 OX | 138.1236 |
 | 原点 OY | 12813.3178 |
 
-`cx = OX + COL × col`，`cy = OY − ROW × row`；得到图面坐标后，再按图板摆放的缩放与平移映射为 TTS 世界坐标。
+`cx = OX + COL × col`、`cy = OY − ROW × row`；得到图面坐标后，再按图板摆放的缩放与平移映射为 TTS 世界坐标。
 
-**行间错位**　本作图板是**奇数行左偏半格**（`stagger = {parity="odd", offset=-0.5}`）：奇数行的格心横坐标还要再减 `0.5 × COL`＝60.75 px，即 `cx = OX + COL × (col − 0.5)`（奇数行）。这一条只对**格心**成立，不影响格边属性——`hex_a|side_a` 的 `side_a` 是格自身的物理边方向，与 parity 无关；受 parity 影响的是**对面格**（`hex_b|side_b`）。`edges.csv` 里的 `hex_b/side_b` 曾按偶数行口径算出、每条差半格，装配期已由 `titles/moscowa/map/index.lua` 的 `M.normalize` 按格网重算（详见 `docs/数据核对待办.md`）。`hexes.csv` 的 `cx/cy` 列仍是未修正的旧值，**消费方请用 `tts/coords.lua` 的 `center` / `hexCenter` 现算**，不要直接读这两列。
+**行间错位**　本作图板是**奇数行左偏半格**（`stagger = {parity="odd", offset=-0.5}`）：奇数行的格心横坐标还要再减 `0.5 × COL`＝60.75 px，即 `cx = OX + COL × (col − 0.5)`（奇数行）。这一条只对**格心**成立，不影响格边属性——`hex_a|side_a` 的 `side_a` 是格自身的物理边方向，与 parity 无关；受 parity 影响的是**对面格**（`hex_b|side_b`）。
+
+`hexes.csv` 的 `cx/cy` 列与 `edges.csv` 的 `hex_b/side_b` 都**已按本格网重算**（Issue #166 A/B，脚本 `tools/rebuild_moscowa_map.py`）：奇数行 4020 个格心已减去 60.75 px（偶数行与第 0 行不动），`hex_b/side_b` 与 `M.normalize` 的输出逐字相同，即 `M.normalize` 现在是**恒等变换**。消费方可直接读这两列，也可用 `tts/coords.lua` 的 `center` / `hexCenter` 现算复核。重建前后计数、格心改动量，以及**没有图源依据的格边**逐条登记，见 `未标格边登记.md`。
 拼缝两侧按统一格网取邻接（参见 `docs/architecture.md`）。
 
 ## 取值表
