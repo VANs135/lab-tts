@@ -30,6 +30,8 @@
 | 原点 OY | 12813.3178 |
 
 `cx = OX + COL × col`，`cy = OY − ROW × row`；得到图面坐标后，再按图板摆放的缩放与平移映射为 TTS 世界坐标。
+
+**行间错位**　本作图板是**奇数行左偏半格**（`stagger = {parity="odd", offset=-0.5}`）：奇数行的格心横坐标还要再减 `0.5 × COL`＝60.75 px，即 `cx = OX + COL × (col − 0.5)`（奇数行）。这一条只对**格心**成立，不影响格边属性——`hex_a|side_a` 的 `side_a` 是格自身的物理边方向，与 parity 无关；受 parity 影响的是**对面格**（`hex_b|side_b`）。`edges.csv` 里的 `hex_b/side_b` 曾按偶数行口径算出、每条差半格，装配期已由 `titles/moscowa/map/index.lua` 的 `M.normalize` 按格网重算（详见 `docs/数据核对待办.md`）。`hexes.csv` 的 `cx/cy` 列仍是未修正的旧值，**消费方请用 `tts/coords.lua` 的 `center` / `hexCenter` 现算**，不要直接读这两列。
 拼缝两侧按统一格网取邻接（参见 `docs/architecture.md`）。
 
 ## 取值表
@@ -89,8 +91,8 @@
 用例见 `tests/titles/moscowa/map.lua`，随 `tests/run.lua` 执行。
 
 
-## 生产包入口（当前非骑兵单子切片）
+## 生产包入口
 
-`LAB.newTitleMap(review)` 从包内 CSV 建立索引（共享边 ID 为字典序排列的两个格号、以 `|` 相连）。`map.edge` 供查看原始标注，`map.crossing` 只在独立复核记录明确提供 `evidence` 并确认 `blocked_waterline=false` 时返回已知跨边；未核则返回 `known=false`。不可批量把所有边标为已核。剧本装配可通过 `LAB.newScenarioAssembly({map=map,...})` 注入索引。
+`LAB.newTitleMap(review)` 从包内 CSV 建立索引（共享边 ID 为字典序排列的两个格号、以 `|` 相连），并按 `titleBindings.grid` 的 `stagger` 走 `M.normalize` 重建对面格。`map.edge` 供查看原始标注，`map.crossing` 只在独立复核记录明确提供 `evidence` 并确认 `blocked_waterline=false` 时返回已知跨边；未核则返回 `known=false`。不可批量把所有边标为已核。剧本装配可通过 `LAB.newScenarioAssembly({map=map,...})` 注入索引。
 
-`LAB.titleMoveContext(step, unit, opts)` 读取已校读移动、堆叠表；`opts` 需包含上述地图、当前格内已有单位、当前影响区与敌战斗单位格等真实上下文。仅支持当前已接入的普通地形、明确方向坡、非骑兵单格单位；水线、特殊地形、混堆规则尚缺完整接入，显式 missing。数值查询可通过 `LAB.title_movement.movementValue` 保留 1/2、3/4 的准确分数。适配器的 `moveContext` 回调可调用该接口；不能把合成数据用于正式游戏。
+`LAB.titleMoveContext(step, unit, opts)` 读取已校读移动、堆叠表；`opts` 需包含上述地图、当前格内已有单位、当前影响区与敌战斗单位格等真实上下文。已接入的移动面：步兵／骑兵／炮兵的单格普通移动，明确方向坡，通用阵型地形（森林、沼泽，专规 4.16／通规 12.7），方阵叠加炮兵（12.9.3 注／12.9.4.2）与方阵每格 +1 MP（12.9.2）。**仍未接入**：跨越水线（含桥梁／渡口的通行判定）、特殊建筑（教堂、大多面堡内的分格规则）、多格阵型推进、骑兵与步炮的混堆上限（堆叠表无此列，显式 `title_cavalry_mixed_stack_required`）。数值查询可通过 `LAB.title_movement.movementValue` 保留 1/2、3/4 的准确分数。适配器的 `moveContext` 回调可调用该接口；不能把合成数据用于正式游戏。
