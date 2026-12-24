@@ -203,14 +203,15 @@ local function opportunityContact(panel,id)
     local guid=rec.guid
     local pre=rec.expected[guid];local post=rec.postExpected[guid]
     if not eligibleRider(pre) or not post or not post.charge_active or not post.charge_contact or not post.charge_flipped
-        or post.readiness~="fatigued" or post.hex~=pre.hex then return nil end
+        or post.readiness~="fatigued" then return nil end
     local suffix="-"..pre.side
     if type(rec.proposal_id)~="string" or rec.proposal_id:sub(-#suffix)~=suffix
         or id~=rec.proposal_id.."-decided" then return nil end
     local pid=rec.proposal_id:sub(1,#rec.proposal_id-#suffix)
     local proposal=panel.ruleReceipts[pid]
-    if not proposal or proposal.kind~="assault_advance_proposal" or proposal.used==true or not proposal.result
+    if not proposal or (proposal.kind~="assault_advance_proposal" and proposal.kind~="assault_reserve_reaction_proposal") or proposal.used==true or not proposal.result
         or not proposal.result.opportunity or not proposal.result.opportunity.opportunity_reactions then return nil end
+    local reserve=proposal.kind=="assault_reserve_reaction_proposal"
     local listed=false
     for _,source in ipairs(proposal.result.opportunity.reaction_sources or {}) do
         local sourceGuid=type(source.unit)=="table" and source.unit.id or source.unit
@@ -223,11 +224,29 @@ local function opportunityContact(panel,id)
         or beforeTarget.formation~="line" and beforeTarget.formation~="column"
         or beforeTarget.state~="good" and beforeTarget.state~="disorder"
         or afterTarget.hex~=beforeTarget.hex or afterTarget.charge_targeted~=true then return nil end
-    if not panel.adapter.coords.adjacent(pre.hex,beforeTarget.hex,panel.adapter.grid) or not rec.result or not rec.result.core or rec.result.core.move_hexes~=0
-        or not rec.result.morale or not rec.result.morale.results or not rec.result.morale.results[1]
+    if not rec.result or not rec.result.core or not rec.result.morale or not rec.result.morale.results or not rec.result.morale.results[1]
         or rec.result.morale.results[1].outcome~="pass" or rec.result.core.readiness_loss~=1 then return nil end
+    local straight=1
+    if reserve then
+        -- The reserve window was actually created before the proposed
+        -- entry, and the acting rider moved one verified straight hex.
+        -- No ordinary declaration or fictional movement is inserted.
+        local move=rec.position_moves and rec.position_moves[guid]
+        if proposal.result.rider_guid~=guid or proposal.guid~=target or proposal.result.from~=beforeTarget.hex
+            or post.hex~=proposal.result.rider_to or not move or move.from~=pre.hex or move.to~=post.hex
+            or not equal(proposal.expected,rec.expected) or not equal(proposal.position_snapshot,rec.position_snapshot)
+            or rec.result.core.move_hexes~=1 or beforeTarget.in_assault~=false or beforeTarget.assault_target~=false
+            or beforeTarget.state~="good" or not panel.adapter.coords.adjacent(post.hex,beforeTarget.hex,panel.adapter.grid) then return nil end
+        local dir
+        for _,side in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if panel.adapter.coords.neighbor(pre.hex,side,panel.adapter.grid)==post.hex
+                and panel.adapter.coords.neighbor(post.hex,side,panel.adapter.grid)==beforeTarget.hex then dir=side end
+        end
+        if not dir then return nil end
+        straight=2
+    elseif post.hex~=pre.hex or not panel.adapter.coords.adjacent(pre.hex,beforeTarget.hex,panel.adapter.grid) or rec.result.core.move_hexes~=0 then return nil end
     return {opportunity=true,source_id=id,source=rec,request={id=id,guid=guid,target=target,keep_readiness=false},
-        result={origin=pre.hex,target_hex=beforeTarget.hex},postExpected=rec.postExpected}
+        result={origin=pre.hex,target_hex=beforeTarget.hex,opportunity_straight=straight},postExpected=rec.postExpected}
 end
 local function charge(panel,id)
     local d=panel.ruleReceipts[key(id,"declare")] or opportunityContact(panel,id)
@@ -586,7 +605,7 @@ function M.presentMelee(api,panel,player,spec)
         if actualContactDirection(api,panel,target,rider)~=spec.target_direction then return fail("opportunity melee actual target direction mismatch") end
     elseif spec.target_direction~="front" then return fail("ordinary charge side/rear entry requires separate resolver") end
     local moved=panel.ruleReceipts[key(spec.id,"move")]
-    local straight=d.opportunity and 1 or measuredCharge(panel,d,moved)
+    local straight=d.opportunity and d.result.opportunity_straight or measuredCharge(panel,d,moved)
     if not straight then return fail("straight charge distance unresolved") end
     local fire=panel.ruleReceipts[key(spec.id,"defensive-fire")]
     local resist=panel.ruleReceipts[key(spec.id,"resist")]
