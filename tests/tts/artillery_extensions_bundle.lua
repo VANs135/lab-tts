@@ -82,6 +82,8 @@ print("PASS actual detached howitzer declaration: whole hour, three supplied dep
 -- hex shortcut. A separate authentic empty Village can burn even with
 -- no counter present, using one actual reviewed marker and natural dice.
 assert(not LAB.presentHowitzerEmptyResult("Blue",{plan_id="fictional-howitzer-plan",dice=65,context_reviewed=true,evidence="fictional occupied rejection"}).ok)
+local occupiedIgnition=LAB.presentHowitzerOccupiedResult("Blue",{plan_id="fictional-howitzer-plan",dice=65,context_reviewed=true,evidence="fictional occupied ignition pending",map=req.map})
+assert(not occupiedIgnition.ok and occupiedIgnition.reason=="occupied special terrain or ignition requires dedicated resolver",occupiedIgnition.reason)
 local ad,p,req,landing,physical,markerGuid=howitzerFixture(false,true)
 local empty=LAB.presentHowitzerPlan("Blue",req);assert(empty.ok and #empty.result.occupants==0,empty.reason)
 assert(labPanelClick("Blue",empty.action_id.."|option:apply","labBtn1").writeback.ok)
@@ -146,6 +148,12 @@ local function occupied(strength,enemy,zeroLoss)
     resultReq.dice=die==11 and 12 or 11
     assert(not LAB.presentHowitzerOccupiedResult("Blue",resultReq).ok);resultReq.dice=die
     for _,d in ipairs(req.guns) do assert(ad.ruleUnits[d.guid].ammo==2 and not ad.ruleUnits[d.guid].first_fire_used) end
+    if st.strength==0 or loss>0 then
+        local nextId=req.id;req.id="fictional-next-howitzer"
+        local blocked=LAB.presentHowitzerPlan("Blue",req)
+        assert(not blocked.ok and blocked.reason=="occupied howitzer consequences pending",blocked.reason)
+        req.id=nextId
+    end
     if st.strength==0 then
         assert(LAB.howitzerOccupiedStatus(req.id).stage=="removal_pending")
         assert(not LAB.presentElimination(enemy and "Red" or "Blue",guid).ok)
