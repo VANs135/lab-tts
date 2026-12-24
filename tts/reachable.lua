@@ -132,11 +132,11 @@ function M.compute(opts)
         slopeMissing = 0, columnMissing = 0, formationChange = 0, terrainNotPermitted = 0 }
 
     -- 一步的代价；nil 加统计项表示这一步不进可达域。
+    -- 与 title 层 stepCost 同一口径：溪与干河床（4.6）对移动无影响，
+-- 河流（含其上的桥）与渡口的专门条文未接入前一律不进可达域，宁可少画。
     local function costInto(hex, nxt, edge, fromGO)
-        if (edge.river or 0) > 0 or (edge.stream or 0) > 0 then
-            if (edge.bridge or 0) == 0 and (edge.ferry or 0) == 0 then
-                return nil, "water"
-            end
+        if (edge.river or 0) > 0 or (edge.ferry or 0) > 0 then
+            return nil, "water"
         end
         local terrain = terrainOf(map, nxt, cache)
         if terrain == nil then

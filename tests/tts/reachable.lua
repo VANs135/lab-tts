@@ -13,7 +13,7 @@ local cells = {
 }
 local edges = {
     { hex_a = a, side_a = "E", hex_b = b, side_b = "W", road = "0", path = "0", rail = "0",
-        bridge = "0", ferry = "0", river = "0", stream = "0", slope = "0", slope_up_hex = "", front_hex = "", border = "0" },
+        bridge = "0", ferry = "0", river = "0", stream = "1", slope = "0", slope_up_hex = "", front_hex = "", border = "0" },
     -- 灌木 → 平地，上坡到 C（棕色斜坡 +1 步兵）
     { hex_a = b, side_a = "E", hex_b = c, side_b = "W", road = "0", path = "0", rail = "0",
         bridge = "0", ferry = "0", river = "0", stream = "0", slope = "1", slope_up_hex = c, front_hex = "", border = "0" },
@@ -45,11 +45,12 @@ local r = reachable.compute({
     map = map, movement = movement, doc = doc, unit = infantry, from = a, budget = 3,
 })
 assert(r.ok, r.reason)
-assert(r.hexes[b] == 2, "brush costs 2 for infantry, got " .. tostring(r.hexes[b]))
+assert(r.hexes[b] == 2, "brush costs 2 for infantry (a brook adds nothing, 4.6), got " .. tostring(r.hexes[b]))
 assert(r.hexes[c] == 3, "uphill +1 on top of brush, got " .. tostring(r.hexes[c]))
 assert(r.hexes[d] == nil, "river without bridge must not be traversable")
-assert(r.hexes[e] == 1, "bridge lets infantry cross at terrain cost")
-assert(r.list[1].hex == e and r.list[1].mp == 1, "list sorted by mp then hex")
+-- 4.3–4.8 的过河条文未接入，桥本身不足以放行；不做乐观高亮，免得亮着却落不了格。
+assert(r.hexes[e] == nil, "river with bridge still waits for the crossing rule")
+assert(r.list[1].hex == b and r.list[1].mp == 2, "list sorted by mp then hex")
 assert(r.budget == 3 and r.advisory == true)
 
 -- 预算收紧后 C 出界，B 仍在
@@ -70,7 +71,7 @@ assert(noColumn.ok == false and noColumn.reason == "unit_column_missing")
 -- 炮兵进灌木是 5 MP，预算 3 走不到；桥那一格 1 MP 仍可到
 local artillery = { id = "u3", arm = "artillery", points = 3, formation = "limbered" }
 local art = reachable.compute({ map = map, movement = movement, doc = doc, unit = artillery, from = a, budget = 3 })
-assert(art.ok and art.hexes[b] == nil and art.hexes[e] == 1)
+assert(art.ok and art.hexes[b] == nil and art.hexes[e] == nil)
 
 -- 缺移动表 / 缺地图入口都明确报缺，不静默给空域
 local broken = reachable.compute({ map = map, movement = movement, doc = nil, unit = infantry, from = a, budget = 3 })

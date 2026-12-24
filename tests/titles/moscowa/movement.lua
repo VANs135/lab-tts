@@ -22,7 +22,15 @@ assert(result.ok and result.spent==4)
 edge.known=false
 assert(m.context(LAB,step,unit,opts).reason=="title_edge_review_pending")
 edge.known=true;edge.stream=1
+-- 专规 4.6：溪与干河床对移动无影响，不该拦也不该加价。
+ctx=m.context(LAB,step,unit,opts)
+assert(ctx.ok~=false, "brook must not block: "..tostring(ctx.reason))
+result=LAB.moveFlow.prepare(LAB.move,step,unit,ctx)
+assert(result.ok and result.spent==4, "brook step keeps the same cost: "..tostring(result.reason))
+-- 河流与渡口仍等 4.3–4.8 的专门条文，不按平地放过。
+edge.river=1
 assert(m.context(LAB,step,unit,opts).reason=="title_water_crossing_rule_required")
+edge.river=nil
 print("PASS proofread title movement values, fractions, directional slope and special-rule missing gates")
 
 -- 骑兵普通移动：堆叠表的骑兵行同样给出"18 点纵队 / 3 点散兵"的每格上限，

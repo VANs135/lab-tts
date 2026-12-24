@@ -102,7 +102,9 @@ function M.stepCost(api,map,unit,from,to,opts)
     if not arm then return nil,"title_unit_column_missing" end
     local edge=map.crossing(from,to)
     if not edge or not edge.known then return nil,"title_edge_review_pending" end
-    if (edge.river or 0)>0 or (edge.stream or 0)>0 or (edge.bridge or 0)>0 or (edge.ferry or 0)>0 then
+    -- 专规 4.6：溪与干河床对移动无影响，不额外加价也不拦；河流（含其上的桥）
+    -- 与渡口的通行还要按 4.3–4.8 的专门条文结算，未接入前一律报缺，不按平地放过。
+    if (edge.river or 0)>0 or (edge.ferry or 0)>0 then
         return nil,"title_water_crossing_rule_required"
     end
     local movement=api.table("moscowa.movement")
