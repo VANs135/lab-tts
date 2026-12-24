@@ -468,6 +468,13 @@ function M.presentResist(api,panel,player,spec)
 end
 -- 19.1.2: defensive fire takes place before melee and causes -6 per
 -- casualty. Only a verified ordinary frontal infantry shot is supported.
+local function actualContactDirection(api,panel,defender,attacker)
+    for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+        if panel.adapter.coords.neighbor(defender.hex,dir,panel.adapter.grid)==attacker.hex then
+            return api.move.edgeRelation(defender.facing,dir)
+        end
+    end
+end
 function M.presentDefensiveFire(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.fire)~="boolean"
         or type(spec.defender_front_verified)~="boolean" or spec.context_reviewed~=true
@@ -483,11 +490,9 @@ function M.presentDefensiveFire(api,panel,player,spec)
     local status=M.chargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="defensive_fire" or target.state~="good" and not (d.opportunity and target.state=="disorder") then return fail("ordinary defensive fire not pending; disorder rules required") end
     if d.opportunity then
-        local frontal=false
-        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
-            if panel.adapter.coords.neighbor(target.hex,dir,panel.adapter.grid)==rider.hex and api.move.edgeRelation(target.facing,dir)=="front" then frontal=true end
-        end
-        if frontal~=spec.defender_front_verified then return fail("opportunity defensive fire actual facing mismatch") end
+        local direction=actualContactDirection(api,panel,target,rider)
+        if direction~="front" and direction~="flank" and direction~="rear" then return fail("opportunity defender actual facing incomplete") end
+        if (direction=="front")~=spec.defender_front_verified then return fail("opportunity defensive fire actual facing mismatch") end
     end
     if spec.fire~=spec.defender_front_verified then return fail("defensive fire requires frontal contact") end
     local result={status="ok",fired=false,losses=0,melee_dice_shift=0}
@@ -565,7 +570,7 @@ local function meleeValue(api,st,guid,context,other)
 end
 function M.presentMelee(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
-        or spec.target_direction~="front" or (spec.time_of_day~="day" and spec.time_of_day~="dusk" and spec.time_of_day~="night")
+        or (spec.target_direction~="front" and spec.target_direction~="flank" and spec.target_direction~="rear") or (spec.time_of_day~="day" and spec.time_of_day~="dusk" and spec.time_of_day~="night")
         or type(spec.leader_modifier)~="number" or spec.leader_modifier%1~=0 then return fail("reviewed frontal cavalry melee context required") end
     local d,rider,target,err=charge(panel,spec.id)
     if not d then return err end
@@ -577,6 +582,9 @@ function M.presentMelee(api,panel,player,spec)
     if duplicate then return duplicate end
     local status=M.chargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="melee" then return fail("charge melee not pending") end
+    if d.opportunity then
+        if actualContactDirection(api,panel,target,rider)~=spec.target_direction then return fail("opportunity melee actual target direction mismatch") end
+    elseif spec.target_direction~="front" then return fail("ordinary charge side/rear entry requires separate resolver") end
     local moved=panel.ruleReceipts[key(spec.id,"move")]
     local straight=d.opportunity and 1 or measuredCharge(panel,d,moved)
     if not straight then return fail("straight charge distance unresolved") end
@@ -584,7 +592,7 @@ function M.presentMelee(api,panel,player,spec)
     local resist=panel.ruleReceipts[key(spec.id,"resist")]
     local combatRider=copy(rider)
     if d.opportunity then combatRider.readiness=d.source.expected[d.request.guid].readiness end
-    local attack,attackErr=meleeValue(api,combatRider,d.request.guid,{role="attacker",target_direction="front",target_formation=target.formation,
+    local attack,attackErr=meleeValue(api,combatRider,d.request.guid,{role="attacker",target_direction=spec.target_direction,target_formation=target.formation,
         short_charge=straight<3,straight_charge_hexes=straight,maintained_readiness=d.request.keep_readiness,
         time_of_day=spec.time_of_day,require_complete=true,is_stack_top=true},normalized(d.request.target,target))
     local defend,defendErr=meleeValue(api,target,d.request.target,{role="defender",target_formation=rider.formation,
@@ -604,7 +612,7 @@ function M.presentMelee(api,panel,player,spec)
         leader_modifier=spec.leader_modifier,column=odds.column,table=chart})
     if rolled.status~="ok" then return fail("cavalry melee table unresolved",rolled) end
     local result={status="ok",code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,
-        odds=odds,rolled=rolled,source_status=chart.status,opportunity_source=d.source_id}
+        odds=odds,rolled=rolled,source_status=chart.status,opportunity_source=d.source_id,target_direction=spec.target_direction}
     local receipt={kind="cavalry_charge_melee",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}}
     local action=panel.session.newAction({id=id,step="cavalry_charge_melee",side=rider.side,
         options={{id="apply",label="记录骑兵近战结果，等待后续落实"}},

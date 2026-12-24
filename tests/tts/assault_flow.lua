@@ -515,6 +515,7 @@ local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
 local reactionKillPower=24
 local function setupMulti(ma,weak,more,variant)
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
+if variant=="reaction-cavalry-charge" then x.facing={edge="SE",front={"E","SE","SW"},flank={"NE","W"},rear={"NW"}} end
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 if (variant=="join" or variant=="join-line") then
@@ -938,9 +939,14 @@ local function defenderLoss(code,three,advance,variant)
                     local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual flank contact",additional_dice_shift=0,map=retreatMap}
                     local shot=LAB.presentCavalryDefensiveFire("Blue",fire);confirm("Blue",shot)
                     assert(onLoad(onSave()).ok and LAB.cavalryChargeStatus(battle).stage=="melee")
-                    local fought=LAB.presentCavalryMelee("Red",{id=battle,dice=11,context_reviewed=true,evidence="fictional actual opportunity melee",target_direction="front",time_of_day="day",leader_modifier=0})
+                    local mreq={id=battle,dice=11,context_reviewed=true,evidence="fictional actual opportunity melee",target_direction="front",time_of_day="day",leader_modifier=0}
+                    assert(not LAB.presentCavalryMelee("Red",mreq).ok)
+                    mreq.target_direction="flank"
+                    local fought=LAB.presentCavalryMelee("Red",mreq)
                     confirm("Red",fought)
-                    assert(fought.result.opportunity_source==battle and fought.result.code=="AS",fought.result.code)
+                    assert(fought.result.opportunity_source==battle and fought.result.target_direction=="flank" and fought.result.code=="AS",fought.result.code)
+                    local factors={};for _,factor in ipairs(fought.result.attack.trace.factors) do factors[factor.id]=factor.factor end
+                    assert(factors.cavalry_charge_flank==2 and factors.short_charge==0.5 and not factors.fatigued)
                     local loss=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
                     confirm("Red",loss)
                     assert(LAB.cavalryChargeStatus(battle).stage=="surrender_removal")
