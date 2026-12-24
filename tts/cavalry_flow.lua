@@ -1762,13 +1762,42 @@ function M.grandChargeStatus(api,panel,id)
     local resistance=panel.ruleReceipts[grandKey(id,"resist")]
     local fired=panel.ruleReceipts[grandKey(id,"defensive-fire")]
     local melee=panel.ruleReceipts[grandKey(id,"melee")]
-    latest=melee or fired or resistance or latest
+    local outcome=panel.ruleReceipts[grandKey(id,"outcome")]
+    local advance=panel.ruleReceipts[grandKey(id,"advance")]
+    local regroup=panel.ruleReceipts[grandKey(id,"regroup")]
+    local finish=panel.ruleReceipts[grandKey(id,"finish")]
+    latest=finish or regroup or advance or outcome or melee or fired or resistance or latest
     local now=board(panel)
-    if not now or not equal(now,latest.postExpected or latest.expected) then return fail("grand charge board changed; real reaction resolver required") end
-    local stage=melee and "grand_apply_results_pending" or fired and
-        (fired.result.eliminated_guid and "grand_defensive_removal_pending" or "grand_melee_roll_pending") or
-        resistance and "grand_defensive_fire_pending" or grandStage(latest.result.progress)
-    return {ok=true,stage=stage,sequence=n,result=copy(latest.result),participants=copy(d.request.participants)}
+    local snap=copy(latest.postExpected or latest.expected)
+    local removed=false
+    local source=outcome or (fired and fired.result.eliminated_guid and fired)
+    local loser=source and source.result.eliminated_guid
+    if loser then
+        local st=panel:unitState(loser)
+        local removal=panel.ruleReceipts["eliminate-"..loser]
+        if st and st.removed then
+            if not removal or removal.kind~="elimination" or removal.guid~=loser
+                or not equal(removal.expected[loser],(source.postExpected or source.expected)[loser])
+                or not equal(removal.postExpected[loser],st) or panel.adapter.positions[loser]~=nil then
+                return fail("grand charge physical removal receipt missing")
+            end
+            snap[loser]=nil;removed=true
+        elseif removal or advance or regroup or finish then return fail("grand charge removal snapshot changed") end
+    end
+    if not now or not equal(now,snap) then return fail("grand charge board changed; real reaction resolver required") end
+    local stage
+    if finish then stage="complete"
+    elseif regroup then stage="grand_finish_pending"
+    elseif advance then stage="grand_regroup_pending"
+    elseif source then
+        if not removed then stage=outcome and "grand_surrender_removal_pending" or "grand_defensive_removal_pending"
+        elseif outcome and outcome.result.code=="DS" then stage="grand_advance_pending"
+        else stage="grand_regroup_pending" end
+    else
+        stage=melee and "grand_apply_results_pending" or fired and "grand_melee_roll_pending" or
+            resistance and "grand_defensive_fire_pending" or grandStage(latest.result.progress)
+    end
+    return {ok=true,stage=stage,sequence=n,result=copy(latest.result),participants=copy(d.request.participants),removed_guid=removed and loser or nil}
 end
 function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
@@ -2159,6 +2188,7 @@ function M.presentGrandChargeDefensiveFire(api,panel,player,spec)
         result.firepower=value.value;result.defense=defense;result.shot=shot;result.allocation=allocated
         if loss==rider.strength then result.eliminated_guid=riderGuid end
         patches={{guid=riderGuid,strength=rider.strength-loss},{guid=targetGuid,first_fire_used=true}}
+        if result.eliminated_guid then patches[1].charge_active=false;patches[1].charge_contact=false end
     elseif spec.dice~=nil then return fail("non-frontal grand target must not roll defensive fire") end
     local receipt={kind="grand_charge_defensive_fire",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
@@ -2226,6 +2256,197 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     local action=panel.session.newAction({id=id,step="grand_charge_melee",side=rider.side,
         options={{id="apply",label="记录大冲锋近战结果，等待落实"}},rule_commit=receipt,
         effects={log="大冲锋近战 "..spec.id.." "..rolled.result}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+-- Single actual AS/DS cell: losing side applies the real matrix result,
+-- then the ordinary physical elimination panel must independently retire
+-- the zero-strength counter. The other parts of the grand charge remain.
+function M.presentGrandChargeOutcome(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
+        return fail("reviewed grand charge outcome required")
+    end
+    local melee=panel.ruleReceipts[grandKey(spec.id,"melee")]
+    if not melee then return fail("actual grand melee result required") end
+    local code=melee.result.code
+    if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
+    local riderGuid,targetGuid=melee.result.rider,melee.result.target
+    local loser=code=="AS" and riderGuid or targetGuid
+    local losing=panel:unitState(loser)
+    if not losing or panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong grand surrender player") end
+    local id=grandKey(spec.id,"outcome")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence}
+    local duplicate=existing(panel,id,request,player,losing.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_apply_results_pending" then return fail("grand surrender is not pending",status) end
+    local expected=board(panel)
+    local function printed(g,st)local u=normalized(g,st);u.melee=st.printed_melee;u.fire=st.printed_fire;return u end
+    local group={id="grand-charge",attacker={printed(riderGuid,expected[riderGuid])},defender={printed(targetGuid,expected[targetGuid])}}
+    local function unsupported()return {status="missing",reason="grand result needs dedicated resolver"}end
+    local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
+        plan_retreat=unsupported,apply_retreat=unsupported,destroy_artillery=unsupported,plan_advance=unsupported,
+        apply_move=unsupported,resolve_opportunity=unsupported,commander_injury=function()return {status="ok",not_applicable=true}end,
+        remove_stack=function(_,stack,reason)
+            if reason~="surrender" or #stack~=1 or stack[1].id~=loser then return unsupported() end
+            stack[1].strength=0
+            return {status="ok",surrendered=true,unit=loser,physical_removal_pending=true}
+        end})
+    local applied=resolver.applyMeleeResults({id=spec.id,state={}},{{code=code,group=group,detail=melee.result.rolled}})
+    local after=code=="AS" and group.attacker[1] or group.defender[1]
+    if applied.status~="ok" or after.strength~=0 then return fail("grand surrender rule unresolved",applied) end
+    local patch={guid=loser,strength=0}
+    if code=="AS" then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
+    local result={status="ok",progress=copy(melee.result.progress),code=code,eliminated_guid=loser,
+        rider=riderGuid,target=targetGuid,applied=applied}
+    local receipt={kind="grand_charge_outcome",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=id,step="grand_charge_outcome",side=losing.side,
+        options={{id="apply",label="落实大冲锋投降，等待实体移除"}},rule_commit=receipt,
+        effects={units={patch},log="大冲锋近战结果 "..spec.id.." "..code}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+-- 19.10/11/19.16.12: DS target actually removed; advance into the empty
+-- hex. No pursuit or recall roll against a removed unit. A live unrelated
+-- enemy requires the separate opportunity resolver; never trust empty zones.
+function M.presentGrandChargeAdvance(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
+    local d=grandLatest(panel,spec.id)
+    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand advance player") end
+    local id=grandKey(spec.id,"advance")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
+    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
+    if not status.ok or status.stage~="grand_advance_pending" or not outcome or outcome.result.code~="DS" then
+        return fail("grand defender surrender removal must finish first",status)
+    end
+    local guid=outcome.result.rider
+    local rider=panel:unitState(guid);local target=panel:unitState(outcome.result.target)
+    if not target or not target.removed or not eligibleRider(rider) or not rider.charge_contact then return fail("grand advance participants changed") end
+    local expected=board(panel)
+    for _,u in pairs(expected) do if u.side~=d.result.side and grandCombatant(u) then return fail("grand advance live enemy opportunity requires resolver") end end
+    local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
+    if #ctx.zones~=0 then return fail("grand advance zone context changed") end
+    local rule=api.cavalry.advance({unit=normalized(guid,rider),empty_hexes={{hex=target.hex}}})
+    if rule.status~="ok" or not rule.must_advance or rule.hexes~=1 then return fail("grand advance rule unresolved",rule) end
+    local mover=copy(rider);mover.state=rule.state_after
+    local step,why=postStep(api,panel,mover,guid,ctx,rider.hex,target.hex,false);if not step then return why end
+    local result={status="ok",progress=copy(outcome.result.progress),rider=guid,target=outcome.result.target,
+        rules=rule,step=step,pursuit="target_removed_no_pursuit"}
+    local receipt={kind="grand_charge_advance",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves={[guid]={from=rider.hex,to=step.to}}}
+    local action=panel.session.newAction({id=id,step="grand_charge_advance",side=d.result.side,
+        options={{id="apply",label="大冲锋占原目标格并陷入混乱"}},rule_commit=receipt,
+        effects={units={{guid=guid,hex=step.to,state=rule.state_after}},log="大冲锋推进 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+-- 19.12/19.16.13: each surviving ordinary component explicitly chooses
+-- its regroup path (including a real empty decision). Keep forward
+-- single-counter, disjoint clear routes only; live enemy reactions remain
+-- blocked rather than silently waived. Readiness is a separate closeout.
+function M.presentGrandChargeRegroup(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
+        or type(spec.paths)~="table" or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand regroup choices required") end
+    local d=grandLatest(panel,spec.id)
+    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand regroup player") end
+    local id=grandKey(spec.id,"regroup")
+    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,paths=copy(spec.paths),zones=copy(spec.zones),charge_zone_clear=true}
+    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
+    local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
+    if not status.ok or status.stage~="grand_regroup_pending" or not (outcome or fire and fire.result.eliminated_guid) then
+        return fail("grand surrender or defensive elimination aftermath not complete",status)
+    end
+    local expected=board(panel)
+    local liveEnemy=false
+    for _,u in pairs(expected) do if u.side~=d.result.side and grandCombatant(u) then liveEnemy=true end end
+    local seen,moves,patches,decisions,reserved={},{},{},{},{}
+    for _,guid in ipairs(d.request.participants) do
+        local rider=expected[guid]
+        if rider then
+            if not eligibleRider(rider,true) or not rider.charge_active or not list(spec.paths[guid]) then
+                return fail("explicit surviving ordinary rider regroup choice required",guid)
+            end
+            seen[guid]=true
+            local current,spent,steps=rider.hex,0,{}
+            local path=spec.paths[guid]
+            if #path>0 then
+                if liveEnemy then return fail("grand regroup live enemy opportunity requires resolver",guid) end
+                local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
+                if #ctx.zones~=0 then return fail("grand regroup zone context changed") end
+                local visited={[current]=true}
+                for _,to in ipairs(path) do
+                    if visited[to] or reserved[to] then return fail("grand regroup routes must be disjoint",guid) end
+                    local step,why=postStep(api,panel,rider,guid,ctx,current,to,true);if not step then return why end
+                    spent=spent+step.cost;current=to;visited[to]=true;reserved[to]=guid;steps[#steps+1]=step
+                end
+            end
+            local rule=api.cavalry.regroup({unit=normalized(guid,rider),mp_spent=spent,mp_limit=5})
+            if rule.status~="ok" or not rule.allowed then return fail("grand regroup rule unresolved",rule) end
+            decisions[guid]={rules=rule,steps=steps,declined=#path==0,hex=current}
+            if current~=rider.hex then
+                moves[guid]={from=rider.hex,to=current};patches[#patches+1]={guid=guid,hex=current}
+            end
+        elseif status.removed_guid~=guid then return fail("grand member removal not verified",guid) end
+    end
+    for guid in pairs(spec.paths) do if not seen[guid] then return fail("extra grand regroup choice",guid) end end
+    local result={status="ok",progress=copy(status.result.progress),decisions=decisions}
+    local receipt={kind="grand_charge_regroup",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="grand_charge_regroup",side=d.result.side,
+        options={{id="apply",label="落实大冲锋各存活分部重新集结"}},rule_commit=receipt,
+        effects={units=patches,log="大冲锋重新集结 "..spec.id}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+function M.presentGrandChargeFinish(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.evidence) or type(spec.marker_flipped)~="table" then
+        return fail("verified grand charge readiness marker choices required")
+    end
+    local d=grandLatest(panel,spec.id)
+    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand finish player") end
+    local id=grandKey(spec.id,"finish")
+    local request={id=spec.id,evidence=spec.evidence,marker_flipped=copy(spec.marker_flipped)}
+    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_finish_pending" then return fail("grand regroup required before finishing",status) end
+    local expected=board(panel)
+    local melee=panel.ruleReceipts[grandKey(spec.id,"melee")]
+    local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
+    local regroup=panel.ruleReceipts[grandKey(spec.id,"regroup")]
+    local units,patches,seen={},{},{}
+    for _,guid in ipairs(d.request.participants) do
+        local rider=expected[guid]
+        if rider then
+            if not regroup.result.decisions[guid] or not eligibleRider(rider,true) or not rider.charge_active
+                or spec.marker_flipped[guid]~=true then return fail("grand surviving marker and regroup receipt required",guid) end
+            units[#units+1]={unit=normalized(guid,rider),
+                melee=melee~=nil and melee.result.rider==guid and not d.request.keep_readiness[guid],charge_kind={grand=true}}
+            seen[guid]=true
+        elseif status.removed_guid~=guid or spec.marker_flipped[guid]~=false then
+            return fail("grand removed rider cannot have a flipped marker",guid)
+        else seen[guid]=true end
+    end
+    for guid in pairs(spec.marker_flipped) do if not seen[guid] then return fail("extra grand finish marker choice",guid) end end
+    local completed=api.cavalry.completeCharges({phase=d.request.activation.turn,units=units})
+    if completed.status~="ok" or #completed.updates~=#units then return fail("grand readiness unresolved",completed) end
+    for _,u in ipairs(completed.updates) do
+        patches[#patches+1]={guid=u.unit,readiness=u.to,charge_flipped=true,charge_active=false,charge_contact=false}
+    end
+    local target=melee and melee.result.target or fire.result.target
+    if expected[target] then patches[#patches+1]={guid=target,charge_targeted=false} end
+    local result={status="complete",progress=copy(regroup.result.progress),readiness=completed,removed_guid=status.removed_guid}
+    local receipt={kind="grand_charge_finish",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=id,step="grand_charge_finish",side=d.result.side,
+        options={{id="apply",label="完成大冲锋群组并落实备战度标记"}},rule_commit=receipt,
+        effects={units=patches,log="完成大冲锋 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
