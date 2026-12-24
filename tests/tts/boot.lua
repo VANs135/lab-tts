@@ -93,4 +93,16 @@ eq(booted.panel, "ready", "应自动起面板运行时")
 yes(LAB.panelRuntime ~= nil, "autoBoot 后面板运行时应存在")
 LAB.bootConfig = nil
 
-print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力失败、配置即装配")
+-- rosterState 由 OOB 定义 + guid 清单构造；对不上的 guid 只记不猜
+local defs = {
+    { id = "u1", side = "FR", kind = "步兵", strength = 6 },
+    { id = "u2", side = "RU", kind = "骑兵", strength = 5, copies = 2 },
+}
+local state = LAB.buildRosterState(defs, { g1 = "u1", g2 = "u2", g3 = "nope", g4 = "u2", g5 = "u2", g6 = "u2" })
+eq(state.boundCount, 4, "u1 一枚 + u2 主实例与两张副本各一枚")
+eq(state.skippedCount, 2, "未定义单位的 guid 与超出实例数的 guid 都应跳过")
+eq(state.byGuid.g1, "u1/regiment", "g1 应绑到 u1 的 regiment 实例")
+eq(state.byGuid.g3, nil, "对不上的 guid 不得凭空绑定")
+eq(state.units.u1.side, "FR", "单位定义应带进 rosterState")
+
+print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力失败、配置即装配、roster 构造")

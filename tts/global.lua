@@ -516,8 +516,50 @@ return function(dice, night, policy, tts, bundle)
         return ad.bootScan
     end
 
+    -- 由 OOB 单位定义 + 图包 guid->unitId 清单构造 rosterState。
+    -- 一个单位可能有多枚棋子（regiment + 营 + 副本），按 guid 稳定排序依次占位；
+    -- 单位没定义、或棋子比实例多时，把多出来的 guid 列进 skippedGuids，不猜。
+    function api.buildRosterState(defs, byGuid)
+        assert(type(api.roster) == "table" and type(api.roster.new) == "function",
+            "roster module not bundled")
+        assert(type(defs) == "table", "unit definitions required")
+        local state = api.roster.new(defs)
+        local groups = {}
+        for guid, unitId in pairs(byGuid or {}) do
+            local list = groups[unitId]
+            if not list then
+                list = {}
+                groups[unitId] = list
+            end
+            list[#list + 1] = guid
+        end
+        local bound, skipped = 0, {}
+        for unitId, guids in pairs(groups) do
+            table.sort(guids)
+            local unit = state.units[unitId]
+            local slots = {}
+            if unit then
+                if unit.regiment then slots[#slots + 1] = unit.regiment.id end
+                for _, copy in ipairs(unit.copies or {}) do slots[#slots + 1] = copy.id end
+                for _, bn in ipairs(unit.battalions or {}) do slots[#slots + 1] = bn.id end
+            end
+            for i, guid in ipairs(guids) do
+                local slotId = slots[i]
+                local res = slotId and api.roster.bind(state, guid, slotId) or nil
+                if type(res) == "table" and res.ok then
+                    bound = bound + 1
+                else
+                    skipped[#skipped + 1] = guid
+                end
+            end
+        end
+        state.boundCount = bound
+        state.skippedCount = #skipped
+        state.skippedGuids = skipped
+        return state
+    end
+
     -- 图包注入侧把装配数据放在 LAB.bootConfig（rosterState/ruleUnits/panelOpts），
-    -- 加载时由 autoBootIfConfigured 一次性完成扫盘与面板装配。
     -- 没配置就什么都不做，不猜任何单位数据。
     function api.autoBootIfConfigured()
         local cfg = api.bootConfig
