@@ -22,6 +22,7 @@ local function missing(reason) return {ok=false,kind="missing",reason=reason} en
 local hardReject={title_general_order_terrain_requires_formed_unit=true,
     title_artillery_cannot_unlimber_in_terrain=true,
     title_artillery_terrain_requires_road=true,
+    title_square_requires_unlimbered_artillery=true,
     title_artillery_general_order_stacking_required=true}
 local function reject(reason)
     if hardReject[reason] then return {ok=false,kind="invalid",reason=reason} end
@@ -137,7 +138,10 @@ function M.stepCost(api,map,unit,from,to,opts)
         change=M.formationChangeCost(api,arm)
         if type(change)~="number" then return nil,"title_formation_change_cost_missing" end
     end
-    return base+slopeExtra+change,nil,edge,{terrain=terrain,baseTerrain=baseTerrain,arm=arm}
+    -- 12.9.2：处于方阵的步兵每进入一格另付 1 点。
+    local square=0
+    if arm=="infantry" and unit.formation=="square" then square=1 end
+    return base+slopeExtra+change+square,nil,edge,{terrain=terrain,baseTerrain=baseTerrain,arm=arm}
 end
 function M.context(api,step,unit,opts)
     opts=opts or {}
@@ -212,7 +216,21 @@ function M.context(api,step,unit,opts)
     if cavalry>0 and (infantry>0 or artillery>0) then return missing("title_cavalry_mixed_stack_required") end
     if skirmish>0 and (infantry~=skirmish or artillery>0 or cavalry>0) then return missing("title_mixed_skirmish_stack_required") end
     if cavSkirmish>0 and (cavalry~=cavSkirmish or infantry>0 or artillery>0) then return missing("title_mixed_skirmish_stack_required") end
-    if infantry>0 and artillery>0 then return missing("title_mixed_artillery_stack_required") end
+    -- 12.9.3 注 / 12.9.4.2：方阵里的炮兵必须放列，挂车炮兵不得与方阵步兵同格。
+    if infantry>0 and artillery>0 then
+        local square=false
+        for _,u in ipairs(all) do
+            if (u.arm or u.kind)=="infantry" and u.formation=="square" then square=true end
+        end
+        if square then
+            for _,u in ipairs(all) do
+                if (u.arm or u.kind)=="artillery" and u.formation=="limbered" then
+                    return reject("title_square_requires_unlimbered_artillery")
+                end
+            end
+        end
+    end
+    -- 18.5.2：与步兵同格的炮兵 1 点视作 6 点步兵，上限仍取该地形步兵那一格。
     if artilleryAlone and artillery>0 and combat>1 then return reject("title_artillery_general_order_stacking_required") end
     local maxPoints
     if cavalry>0 then maxPoints=cavSkirmish>0 and cavSki or cavMax
