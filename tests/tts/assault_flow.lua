@@ -519,7 +519,8 @@ if (variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ds") then x
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
 local defenderFireZero=variant=="groups-defzero"
-local partialDefender=variant=="groups-defzero-first" and "first" or variant=="groups-defzero-second" and "second"
+local blockedPartial=variant=="groups-defzero-first-blocked"
+local partialDefender=(variant=="groups-defzero-first" or blockedPartial) and "first" or variant=="groups-defzero-second" and "second"
 if defenderFireZero or partialDefender then
     if defenderFireZero or partialDefender=="first" then y.points=1;y.strength=1;y.base=1;y.morale=11 end
     if partialDefender=="second" then y.facing={edges={"NW","NE"},front={"NW","NE"},flank={"W","E"},rear={"SW","SE"}} end
@@ -560,7 +561,7 @@ elseif variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or
     local origin=LAB.coords.neighbor(groupContact,(variant=="groups" or variant=="groups-terrain") and "NW" or "W",grid)
     positions[groupDef]=origin;units[groupDef]=unit(groupDef,"RU",origin);units[groupDef].facing="SE"
     if defenderFireZero or partialDefender=="second" then local u=units[groupDef];u.points=1;u.strength=1;u.base=1;u.morale=11 end
-    if partialDefender=="first" then units[groupDef].facing={edge="SW",front={"SE","SW","W"},flank={"E","NW"},rear={"NE"}} end
+    if partialDefender=="first" and not blockedPartial then units[groupDef].facing={edge="SW",front={"SE","SW","W"},flank={"E","NW"},rear={"NE"}} end
     if variant=="groups-flank" then
         units[groupDef].formation="line";units[groupDef].facing={edges={"NE","E"},front={"NE","E"},flank={"NW","SE"},rear={"W","SW"}}
     elseif variant=="groups-rear" then
@@ -2173,9 +2174,10 @@ end
 -- still fights its genuine blank melee. The surviving infantry's actual
 -- front geometry must be respected; the vacant group is not a fake DS.
 do
-local function run(lost)
-    local id="actual-partial-defender-fire-vacancy-"..lost
-    local objects=setupMulti(id,false,nil,"groups-defzero-"..lost)
+local function run(lost,blocked)
+    local suffix=lost..(blocked and "-blocked" or "")
+    local id="actual-partial-defender-fire-vacancy-"..suffix
+    local objects=setupMulti(id,false,nil,"groups-defzero-"..suffix)
     local w="multi-defender-reserve";local secondTarget=ad.positions[w]
     confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
         groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
@@ -2228,6 +2230,14 @@ local function run(lost)
     status=LAB.assaultStatus(id);assert(status.ok and status.stage=="post_advance" and status.current_group==lost,status.reason)
     assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
     local mp=ad.ruleUnits[mover].remaining_mp;local initial=LAB.presentAssaultAdvance("Blue",req)
+    if blocked then
+        local from=ad.positions[mover]
+        assert(from==LAB.coords.neighbor(ad.positions[live],"E",grid) or from==LAB.coords.neighbor(ad.positions[live],"SE",grid) or from==LAB.coords.neighbor(ad.positions[live],"SW",grid),"fixture requires actual living infantry front")
+        assert(not initial.ok and initial.reason=="fire vacancy opportunity resolver pending",initial.reason or "surviving actual influence omitted")
+        assert(LAB.assaultStatus(id).stage=="post_advance" and ad.positions[mover]==from and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        print("PASS partial grouped defender fire vacancy actual surviving infantry influence blocks advance")
+        return
+    end
     assert(initial.ok,initial.reason);confirm("Blue",initial)
     assert(ad.positions[mover]==target and ad.ruleUnits[mover].state=="good" and ad.ruleUnits[mover].remaining_mp==mp)
     if LAB.assaultStatus(id).stage=="post_advance" then
@@ -2241,5 +2251,5 @@ local function run(lost)
         and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
     print("PASS partial grouped defender fire vacancy "..lost..", actual remaining blank and real advance")
 end
-run("first");run("second")
+run("first");run("second");run("first",true)
 end
