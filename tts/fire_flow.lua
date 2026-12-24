@@ -1635,15 +1635,9 @@ function M.presentHowitzerOccupiedResult(api,panel,player,spec)
                 return fail("occupied howitzer leader fire bonus requires separate review") end
         end
     end
-    local tables=api.title_fire_tables
-    local combat=tables.combat(api.table("anxxx.fire_combat"))
-    local defenses=tables.defense(api.table("moscowa.fire_defense"))
-    local densities=tables.density(api.table("anxxx.fire_roll_mods"),target.strength)
-    if not combat.ok or not defenses.ok or not densities.ok then return fail("proofread howitzer combat lookups required") end
-    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation="column",terrain="Clear",facing="front"})
-    local density=api.shooting.density({strength=target.strength},densities)
-    if defense.status~="ok" or density.status~="ok" then return fail("occupied howitzer defense or density unresolved") end
-    local shot=api.fire.resolve({firepower=plan.result.long_fire,defense=defense.defense,dice=spec.dice,table=combat,dice_shift=density.modifier})
+    local lookup=api.title_fire_tables.howitzerColumnLookups(api,target)
+    if not lookup.ok then return lookup end
+    local shot=api.fire.resolve({firepower=plan.result.long_fire,defense=lookup.defense,dice=spec.dice,table=lookup.combat,dice_shift=lookup.density})
     if not accepted(shot) or not shot.effects or type(shot.effects.losses)~="number" then return fail("occupied howitzer combat unresolved",shot) end
     local allocation=api.casualty.allocate({event=id,cause="fire_combat",losses=shot.effects.losses,
         stack={{id=guid,kind="infantry",strength=target.strength,base=target.base,echelon=target.echelon,capabilities=copy(target.capabilities)}},
@@ -1651,7 +1645,7 @@ function M.presentHowitzerOccupiedResult(api,panel,player,spec)
     if (allocation.status~="ok" and allocation.status~="incomplete") or allocation.applied~=math.min(shot.effects.losses,target.strength) then
         return fail("occupied howitzer loss allocation unresolved",allocation) end
     local strength=target.strength-allocation.applied
-    local result={status="ok",target_guid=guid,target_hex=hex,target_side=target.side,firepower=plan.result.long_fire,defense=defense.defense,
+    local result={status="ok",target_guid=guid,target_hex=hex,target_side=target.side,firepower=plan.result.long_fire,defense=lookup.defense,
         rolled=shot,allocation=allocation,strength_after=strength,ammo_spent=0,morale_required=strength>0 and allocation.morale.required==true}
     local patches={};if allocation.applied>0 then patches[1]={guid=guid,strength=strength} end
     local action=panel.session.newAction({id=id,step="howitzer_occupied_result",side=plan.request.side,
