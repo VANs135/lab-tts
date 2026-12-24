@@ -1582,11 +1582,16 @@ function M.howitzerOccupiedStatus(panel,planId)
         end
         return {ok=true,stage="removal_pending",guid=guid}
     end
+    -- 18.15.5/12.12.2: an already-disordered occupant routs immediately
+    -- on a new ignition, independently of any casualty morale die.
+    local rout=panel.ruleReceipts[id.."-rout"]
+    if rec.result.automatic_fire_rout and (not rout or rout.kind~="howitzer_occupied_rout") then
+        return {ok=true,stage="rout_pending",guid=guid,automatic_fire_rout=true}
+    end
     if rec.result.morale_required then
         local morale=panel.ruleReceipts[id.."-morale"]
         if not morale or morale.kind~="howitzer_occupied_morale" then return {ok=true,stage="morale_pending",guid=guid} end
-        if morale.result.results[1].next_state=="pgd" then
-            local rout=panel.ruleReceipts[id.."-rout"]
+        if not rec.result.automatic_fire_rout and morale.result.results[1].next_state=="pgd" then
             if not rout or rout.kind~="howitzer_occupied_rout" then return {ok=true,stage="rout_pending",guid=guid} end
         end
     end
@@ -1628,7 +1633,8 @@ function M.presentHowitzerOccupiedResult(api,panel,player,spec)
     local terrain=map and map.terrain(hex)
     if not equal(terrain,plan.result.terrain) or type(terrain)~="table" or (terrain.terrain~="Clear" and terrain.terrain~="Village")
         or api.title_fire_tables.howitzerFlammable(api,terrain)==nil then return fail("occupied target terrain unresolved") end
-    if not validUnit(target) or target.hex~=hex or target.formation~="column" or target.state~="good"
+    local alreadyDisordered=target and target.state=="disorder" and terrain.terrain=="Village" and (spec.dice==65 or spec.dice==66)
+    if not validUnit(target) or target.hex~=hex or target.formation~="column" or (target.state~="good" and not alreadyDisordered)
         or target.in_assault~=false or target.assault_target~=false or not singleBound(panel,guid,target)
         or target.morale==nil then return fail("single ordinary bound good infantry column required") end
     -- No assumption about additional artillery leader fire bonuses. This
@@ -1668,6 +1674,7 @@ function M.presentHowitzerOccupiedResult(api,panel,player,spec)
         target={hex=hex,terrain=terrain.terrain,terrain_flammable=api.title_fire_tables.howitzerFlammable(api,terrain),
             already_lit=burning~=nil,units={guid}},dice=spec.dice})
     if ignition.status~="result" and ignition.status~="ok" and ignition.status~="none" then return fail("occupied ignition unresolved",ignition) end
+    if alreadyDisordered and not ignition.marker_added then return fail("disordered target requires new actual ignition") end
     local markers={}
     if ignition.marker_added then
         local markerGuid=spec.marker_guid
@@ -1679,9 +1686,14 @@ function M.presentHowitzerOccupiedResult(api,panel,player,spec)
         local marker=copy(ignition.marker);marker.id="howitzer-fire:"..hex;marker.guid=markerGuid;marker.kind="fire"
         markers.add={marker};ignition.actual_marker=copy(marker);ignition.marker_key=marker.id.."|"..markerGuid
     elseif spec.marker_guid~=nil then return fail("no extra fire marker without new ignition") end
-    result.ignition=ignition;result.state_after=ignition.marker_added and strength>0 and "disorder" or target.state
+    result.ignition=ignition
+    result.automatic_fire_rout=alreadyDisordered and ignition.marker_added and strength>0 or nil
+    result.state_after=result.automatic_fire_rout and "pgd" or ignition.marker_added and strength>0 and "disorder" or target.state
     local patches={}
-    if allocation.applied>0 or result.state_after~=target.state then patches[1]={guid=guid,strength=strength,state=result.state_after} end
+    if allocation.applied>0 or result.state_after~=target.state then
+        patches[1]={guid=guid,strength=strength,state=result.state_after}
+        if result.automatic_fire_rout then patches[1].formation="pgd";patches[1].facing={all_around=true};patches[1].remaining_mp=0 end
+    end
     local action=panel.session.newAction({id=id,step="howitzer_occupied_result",side=plan.request.side,
         options={{id="apply",label="落实散射格联合火力损失"}},rule_commit={kind="howitzer_occupied_result",request=request,result=result,
             expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={units=patches,markers=markers,log="榴弹炮分队实际火力 "..hex}})
@@ -1705,10 +1717,16 @@ function M.presentHowitzerOccupiedMorale(api,panel,player,spec)
     end
     local expected=howitzerBoard(panel);local guid=rec.result.target_guid
     local status=M.howitzerOccupiedStatus(panel,spec.plan_id)
-    if not status.ok or status.stage~="morale_pending" or not expected or not equal(expected,rec.postExpected)
+    local basis=rec
+    if rec.result.automatic_fire_rout then
+        basis=panel.ruleReceipts[resultId.."-rout"]
+        if not basis or basis.kind~="howitzer_occupied_rout" then return fail("automatic fire rout must precede casualty morale") end
+    end
+    if not status.ok or status.stage~="morale_pending" or not expected or not equal(expected,basis.postExpected)
         or not validUnit(expected[guid]) or expected[guid].state~=(rec.result.state_after or "good") then return fail("howitzer morale snapshot or stage changed") end
     local event=api.morale.newEvent({id=id,cause="fire_combat"});local seen={current_morale_state=true}
-    if expected[guid].state=="disorder" and not api.morale.addReason(event,{unit=guid,source="current_morale_state",value=-3}).ok then return fail("current morale state unresolved") end
+    local stateMod=expected[guid].state=="disorder" and -3 or expected[guid].state=="pgd" and -6 or nil
+    if stateMod and not api.morale.addReason(event,{unit=guid,source="current_morale_state",value=stateMod}).ok then return fail("current morale state unresolved") end
     for _,reason in ipairs(rec.result.allocation.morale.reasons or {}) do
         if not api.morale.addReason(event,reason).ok then return fail("howitzer loss morale reason invalid") end
         seen[reason.source]=true
@@ -1782,8 +1800,9 @@ function M.presentHowitzerOccupiedRout(api,panel,player,spec)
     local resultId=howitzerId(spec.plan_id)
     local rec=resultId and panel.ruleReceipts[resultId]
     local morale=resultId and panel.ruleReceipts[resultId.."-morale"]
-    if not rec or not morale or rec.kind~="howitzer_occupied_result" or panel:resolvePlayerSide(player,{})~=rec.result.target_side then
-        return fail("confirmed fire morale and target player required") end
+    if not rec or rec.kind~="howitzer_occupied_result" or (not rec.result.automatic_fire_rout and not morale)
+        or panel:resolvePlayerSide(player,{})~=rec.result.target_side then
+        return fail("confirmed fire morale or automatic ignition rout and target player required") end
     local id=resultId.."-rout"
     local request={plan_id=spec.plan_id,choices=copy(spec.choices),zones=copy(spec.zones),context_reviewed=true,
         evidence=spec.evidence,harassment_clear=true}
@@ -1795,7 +1814,8 @@ function M.presentHowitzerOccupiedRout(api,panel,player,spec)
     end
     local status=M.howitzerOccupiedStatus(panel,spec.plan_id)
     local expected=howitzerBoard(panel);local guid=rec.result.target_guid;local st=expected and expected[guid]
-    if not status.ok or status.stage~="rout_pending" or not equal(expected,morale.postExpected) or not validUnit(st)
+    local basis=rec.result.automatic_fire_rout and rec or morale
+    if not status.ok or status.stage~="rout_pending" or not equal(expected,basis.postExpected) or not validUnit(st)
         or st.state~="pgd" or st.formation~="pgd" or not singleBound(panel,guid,st) then return fail("howitzer PGD board or stage changed") end
     local result,problem=ordinaryFireRout(api,panel,spec,expected,guid,st,id)
     if not result then return problem end

@@ -19,7 +19,7 @@ print("PASS packaged #94/#95 artillery extension APIs retain explicit data block
 -- The packaged title leader facts are now available without a fixture-only
 -- setLeaderFacts call. Actual detached howitzer declarations use them.
 assert(LAB.leaderFacts==LAB.title_leader_facts and LAB.leaderFacts.byUnitId("mos-FR-2423b2d99cb3").special_artillery)
-local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarget,village,secondFire)
+local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarget,village,secondFire,initialDisorder)
     local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
         radius=70.14805770653952,half=60.75,colMin=1,colMax=68,rowMin=0,rowMax=120,edgeTolerance=0.75}
     local function world(hex)local p=LAB.coords.hexCenter(hex,grid);return {x=p.x,z=p.y,y=1} end
@@ -38,7 +38,7 @@ local function howitzerFixture(nearEnemy,emptyLanding,occupiedStrength,enemyTarg
     if not occupiedStrength then positions[leader]=positions[decl[1].guid];units[leader]={id=leader,unitId="mos-FR-2423b2d99cb3",arm="general",side="FR",hex=positions[leader],state="good",strength=0,points=0} end
     if not emptyLanding then
         positions["fiction-friendly-drift"]=landing
-        units["fiction-friendly-drift"]={id="fiction-friendly-drift",arm="infantry",side=enemyTarget and "RU" or "FR",hex=landing,formation=occupiedStrength and "column" or "line",facing="E",state="good",strength=occupiedStrength or 4,points=occupiedStrength or 4,base=occupiedStrength or 4,echelon="battalion",morale=33,printed_movement=4,in_assault=false,assault_target=false}
+        units["fiction-friendly-drift"]={id="fiction-friendly-drift",arm="infantry",side=enemyTarget and "RU" or "FR",hex=landing,formation=occupiedStrength and "column" or "line",facing="E",state=initialDisorder and "disorder" or "good",strength=occupiedStrength or 4,points=occupiedStrength or 4,base=occupiedStrength or 4,echelon="battalion",morale=33,printed_movement=4,in_assault=false,assault_target=false}
     end
     if nearEnemy then
         local hex=LAB.coords.neighbor(positions[decl[2].guid],"NE",grid)
@@ -328,4 +328,61 @@ end
 fireReorg(false,true)
 fireReorg(true,false)
 print("PASS full burning-hex reorg plan: all morale/PGD before dice, actual recovery facing, two markers, failed morale still rolls, save/undo and no reroll")
+end
+
+-- 18.15.5: a newly burning hex with an already-disordered ordinary
+-- counter makes it PGD immediately. No failed morale die is fabricated.
+-- 12.12.2: finish the actual rout first; any 17.3.1 casualty
+-- morale is still recorded against that real PGD state, without rerouting.
+do
+local function run(moraleDie)
+    local ad,p,req,landing,objects,marker=howitzerFixture(false,false,6,true,true,false,true)
+    local plan=LAB.presentHowitzerPlan("Blue",req);assert(plan.ok,plan.reason)
+    assert(labPanelClick("Blue",plan.action_id.."|option:apply","labBtn1").writeback.ok)
+    local guid=plan.result.occupants[1]
+    local fireReq={plan_id=req.id,dice=65,context_reviewed=true,evidence="fictional new Village fire in disorder",map=req.map,
+        marker_guid=marker,marker_reviewed=true}
+    local defenses=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense"))
+    local defense=defenses.rows["infantry|general|disorder"].cells["Village|front"].defense
+    local burn=LAB.presentHowitzerOccupiedResult("Blue",fireReq)
+    assert(burn.ok and burn.result.automatic_fire_rout and burn.result.state_after=="pgd" and burn.result.defense==defense,burn.reason)
+    assert(burn.result.allocation.applied>0 and burn.result.morale_required,"fixture requires actual casualty morale")
+    assert(labPanelClick("Blue",burn.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.ruleUnits[guid].state=="pgd" and ad.ruleUnits[guid].formation=="pgd" and ad.positions[guid]==landing and objects[marker].present)
+    assert(LAB.howitzerOccupiedStatus(req.id).stage=="rout_pending")
+    local mr={plan_id=req.id,dice=moraleDie,context_reviewed=true,evidence="fictional actual post-rout casualty morale",modifiers={}}
+    assert(not LAB.presentHowitzerOccupiedMorale("Red",mr).ok)
+    local other={};for k,v in pairs(req) do other[k]=v end;other.id="other-plan-during-automatic-rout"
+    assert(not LAB.presentHowitzerPlan("Blue",other).ok)
+    local route={plan_id=req.id,context_reviewed=true,evidence="fictional actual automatic fire rout",harassment_clear=true,choices={},zones={},map=req.map}
+    assert(not LAB.presentHowitzerOccupiedRout("Blue",route).ok)
+    local moved=LAB.presentHowitzerOccupiedRout("Red",route)
+    for _=1,12 do
+        if moved.ok then break end
+        assert(moved.detail and moved.detail.options and #moved.detail.options>0,moved.reason)
+        local choices={}
+        for i=2,#moved.detail.path do choices[#choices+1]=moved.detail.path[i] end
+        local preferred=req.map.neighbour(moved.detail.path[#moved.detail.path],"E")
+        local chosen=moved.detail.options[1].next_hex
+        for _,option in ipairs(moved.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+        choices[#choices+1]=chosen;route.choices=choices
+        moved=LAB.presentHowitzerOccupiedRout("Red",route)
+    end
+    assert(moved.ok and moved.result.path.total_cost==6 and moved.result.path.remaining_mp==0,moved.reason)
+    assert(labPanelClick("Red",moved.action_id.."|option:apply","labBtn1").writeback.ok)
+    local final=ad.positions[guid]
+    assert(final~=landing and objects[marker].present and LAB.howitzerOccupiedStatus(req.id).stage=="morale_pending")
+    assert(onLoad(onSave()).ok and LAB.presentHowitzerOccupiedRout("Red",route).duplicate)
+    assert(p:undoLast().ok and ad.positions[guid]==landing and LAB.howitzerOccupiedStatus(req.id).stage=="rout_pending")
+    assert(labPanelClick("Red",moved.action_id.."|option:apply","labBtn1").writeback.ok)
+    local checked=LAB.presentHowitzerOccupiedMorale("Red",mr);assert(checked.ok,checked.reason)
+    assert(checked.result.results[1].total_modifier==-6 and checked.result.results[1].next_state=="pgd")
+    assert(labPanelClick("Red",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[guid]==final and ad.ruleUnits[guid].state=="pgd" and LAB.howitzerOccupiedStatus(req.id).stage=="complete")
+    assert(objects[marker].present and onLoad(onSave()).ok)
+    assert(p:undoLast().ok and LAB.howitzerOccupiedStatus(req.id).stage=="morale_pending")
+    assert(labPanelClick("Red",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+    print("PASS actual initial disorder fire automatic PGD and full rout before casualty morale "..moraleDie)
+end
+run(66);run(11)
 end
