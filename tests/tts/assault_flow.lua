@@ -2009,7 +2009,7 @@ do
 local function run(lost,wanted)
     wanted=wanted or "blank"
     local id="actual-partial-group-fire-"..lost.."-"..wanted
-    local objects=setupMulti(id,false,nil,"groups-firezero")
+    local objects=setupMulti(id,wanted=="AS",nil,"groups-firezero")
     local w="multi-defender-reserve"
     confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
         groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
@@ -2086,5 +2086,5 @@ local function run(lost,wanted)
     confirm("Blue",done)
     print("PASS actual partial grouped second-round fire elimination "..lost.." "..wanted..", surviving group only melee and cleanup")
 end
-run("first");run("second");run("first","AS")
+run("first");run("second");run("second","AS")
 end
