@@ -110,6 +110,10 @@ end
 local SCENARIO_FILES = {
     ["moscowa-schevardino"] = "schevardino",
     ["moscowa-borodino"] = "borodino",
+    ["moscowa-fleches"] = "fleches",
+    ["moscowa-great-redoubt"] = "great_redoubt",
+    ["moscowa-utitsa"] = "utitsa",
+    ["moscowa-barclay"] = "barclay",
 }
 
 -- name 可以是剧本 id、文件名，或已装载的配置 table（测试与调用方传内存配置用）。
