@@ -326,8 +326,13 @@ def _pack_hex_map(files):
         known.add((ci, ri))
         cells[ci * rows + ri] = "1" + "%02d" % terrain_index[r["terrain"]] + "0"
 
-    # n(1) ncol(2) nrow(3) eight numeric layers(8) uphill(1) front(1) border(1) pad(3)
+    # n(1) ncol(2) nrow(3) eight numeric layers(8) uphill(1) front(1) border(1)
+    # water_kind(1) water_class(1) pad(1)
+    # 水线层（#166 F）：wk 0 未标/1 格边河流/2 湖岸/3 干河床/4 渡口/5 阻塞水线；
+    # wc ""/river/lake → 0/1/2。打包路径不带这两列时实机 crossing() 永远看不到
+    # blocked_waterline（CSV 路径已正确），所以必须随边记录一起带。
     edge_len = 20
+    water_class_code = {"": 0, "river": 1, "lake": 2}
     # 9 in the flag slot marks "this grid cell does not exist".
     absent = "9" + "0" * (edge_len - 1)
     edges = [absent] * (cols * rows * len(MAP_SIDES))
@@ -347,8 +352,15 @@ def _pack_hex_map(files):
 
     def record(flag, ncol, nrow, row, slope_up, front_side):
         layers = "".join(str(int(row[k])) for k in MAP_EDGE_FIELDS)
-        text = "%d%02d%03d%s%d%d%d000" % (
-            flag, ncol, nrow, layers, slope_up, front_side, int(row["border"]))
+        wk = int(row.get("water_kind") or 0)
+        wc = row.get("water_class") or ""
+        if wk < 0 or wk > 5:
+            raise ValueError("water_kind out of range: " + row["hex_a"] + " " + str(wk))
+        if wc not in water_class_code:
+            raise ValueError("water_class invalid: " + row["hex_a"] + " " + wc)
+        text = "%d%02d%03d%s%d%d%d%d%d0" % (
+            flag, ncol, nrow, layers, slope_up, front_side, int(row["border"]),
+            wk, water_class_code[wc])
         if len(text) != edge_len:
             raise ValueError("packed edge width drifted: " + text)
         return text

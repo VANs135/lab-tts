@@ -390,6 +390,12 @@ function M.fromPacked(p, review, grid)
                         fields[packedFields[fi]] = tostring(tonumber(rec:sub(6 + fi, 6 + fi)))
                     end
                     local up, front = tonumber(rec:sub(15, 15)), tonumber(rec:sub(16, 16))
+                    -- 水线层（#166 F）：第 18 位 wk、第 19 位 wc，与 CSV 路径同源；
+                    -- 不带这两列的旧打包记录在这里会直接断言失败，不静默当未标。
+                    local wk = tonumber(rec:sub(18, 18))
+                    local wc = tonumber(rec:sub(19, 19))
+                    assert(wk and wk >= 0 and wk <= 5, "packed water kind invalid")
+                    assert(wc and wc >= 0 and wc <= 2, "packed water class invalid")
                     local function sourceCode(code)
                         if code == 1 then return here end
                         if code == 2 then return other end
@@ -403,6 +409,8 @@ function M.fromPacked(p, review, grid)
                         stream = fields.stream, slope = fields.slope,
                         slope_up_hex = sourceCode(up), front_hex = sourceCode(front),
                         border = tostring(tonumber(rec:sub(17, 17))),
+                        water_kind = tostring(wk),
+                        water_class = ({ "", "river", "lake" })[wc + 1],
                     }
                 end
             end

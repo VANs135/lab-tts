@@ -123,7 +123,7 @@ for _,h in ipairs(hexes) do
     end
 end
 local edgeFields={"hex_a","side_a","hex_b","side_b","road","path","rail","bridge","ferry",
-    "river","stream","slope","slope_up_hex","front_hex","border"}
+    "river","stream","slope","slope_up_hex","front_hex","border","water_class","water_kind"}
 local sides=csvMap.sides
 for _,h in ipairs(hexes) do
     for _,s in ipairs(sides) do
@@ -197,12 +197,11 @@ assert(holes==0, "production map: 存在没有边对象的格侧 "..holes)
 assert(odd==0, "production map: 存在不成对的邻接 "..odd)
 print("PASS edge neighbour follows the board grid; every hex side is paired")
 
--- Issue #166 F：水线层对整张真实表的不变量（不依赖任何具体标注值）。
--- 打包表由 tools/build.py 的定长记录生成，末尾 3 位是保留位，本轮**没有**带上
--- water_class/water_kind，所以实机 fromPacked 一律报“未标”：CSV 路径（M.new /
--- fromBundle）才是本轮的落点。这里检查的正是“已标 ⇔ 给出 blocked_waterline，
--- 未标 ⇔ 显式报缺”，所以维护者开始标注后这条断言照样成立。
-local wmarked, wmissing, wborder = 0, 0, 0
+-- Issue #166 F：水线层对整张真实表的不变量。打包记录第 18/19 位带 wk/wc
+-- （tools/build.py），fromPacked 还原后与 CSV 路径逐字段一致（上面的对偶循环
+-- 已把 water_class/water_kind 纳入比对）。这里检查“已标 ⇔ 给出 blocked_waterline，
+-- 未标 ⇔ 显式报缺”，并锁住阻塞水线（wk=5，17 行 → 34 个格侧）真的进了实机路径。
+local wmarked, wmissing, wborder, wblocked = 0, 0, 0, 0
 for _, h in ipairs(production.hexes()) do
     for _, s in ipairs(sides) do
         local e = production.edge(h, s)
@@ -220,6 +219,7 @@ for _, h in ipairs(production.hexes()) do
                     wmarked = wmarked + 1
                     assert(type(c.blocked_waterline) == "boolean", "已标水线必须给布尔值")
                     assert(not c.water_layer_missing, "已标水线不得再报缺")
+                    if c.blocked_waterline then wblocked = wblocked + 1 end
                 else
                     wmissing = wmissing + 1
                     assert(c.known == false and c.reason == "edge_water_unmarked",
@@ -235,5 +235,11 @@ end
 assert(wmarked + wmissing + wborder == 2 * production.edgeCount - wborder,
     "水线层遍历应覆盖每条边的两侧（内部边两侧、出界边一侧）")
 assert(wmarked + wmissing > 40000, "水线层遍历的格侧数太少：" .. (wmarked + wmissing))
-print("PASS water layer on the real table: " .. wmarked .. " marked sides, "
-    .. wmissing .. " explicitly missing, " .. wborder .. " table-edge sides")
+-- wk=5 阻塞水线 17 行（2026-12-25 维护者补丁）每行两侧都该在实机路径判不通行；
+-- 湖岸（wc=lake / wk=2）另计，所以这里是下限不是等值。
+assert(wblocked >= 34, "实机路径的阻塞水线格侧太少：" .. wblocked)
+-- 水库格地形必须随打包格记录进实机（terrain 列表是动态的，这里锁住值本身）。
+assert(production.terrain("006.026").terrain == "Reservoir/Mill", "水库格地形没进打包路径")
+print("PASS water layer on the real table: " .. wmarked .. " marked sides ("
+    .. wblocked .. " blocked), " .. wmissing .. " explicitly missing, "
+    .. wborder .. " table-edge sides")
