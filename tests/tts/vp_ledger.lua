@@ -200,4 +200,77 @@ local legacy = assembly.new({ session = session, panel = panel, runtime = newRun
 assertEq(vpLedger.net(legacy.vp), 0, "空台账净差 0")
 assertEq(vpLedger.net(vpLedger.normalize(nil)), 0, "旧档缺 vp 段 → 空台账，不猜")
 
+-- ⑧ 自动段：按盘面重算只认兵种三栏，7.1.1–7.1.4 的点名部队不归类、只登记待手录。
+local fake = {
+    units = {
+        u1 = { id = "u1", side = "RU", kind = "步兵", name = "第 3 维斯瓦河团" },
+        u2 = { id = "u2", side = "RU", kind = "骑兵", name = "哥萨克第 2 团" },
+        u3 = { id = "u3", side = "FR", kind = "步兵", name = "老近卫军第 1 掷弹兵团" },
+        u4 = { id = "u4", side = "FR", kind = "炮兵", name = "老近卫军第 5 骑炮连" },
+        u5 = { id = "u5", side = "FR", kind = "将领", name = "拿破仑" },
+        u6 = { id = "u6", side = "RU", kind = "骑兵", name = "近卫骑兵团" },
+    },
+    instances = {
+        { unitId = "u1", base = 9, strength = 5 },
+        { unitId = "u2", base = 6, strength = 6 },
+        { unitId = "u3", base = 8, strength = 0 },
+        { unitId = "u4", base = 4, strength = 2 },
+        { unitId = "u5", base = 0, strength = 0 },
+        { unitId = "u6", base = 6, strength = 0 },
+    },
+}
+local auto = vpLedger.autoFromInstances(fake)
+assertEq(auto.ok, true, "自动重算可跑")
+assertEq(auto.points.RU.infantry, 4, "俄军步兵损 4 点（9-5）")
+assertEq(auto.points.FR.infantry, 0, "老近卫步兵不进步兵栏")
+assertEq(auto.deferred.FR.old_guard.count, 2, "老近卫步兵+炮兵两枚待手录")
+assertEq(auto.deferred.FR.old_guard.points, 10, "待手录合计 8+2=10 点")
+assertEq(auto.deferred.RU.cossack, nil, "没损失的哥萨克不登记")
+assertEq(auto.points.RU.cavalry, 6, "俄军近卫骑兵按普通骑兵入栏 6 点（7.1.1 只算法军）")
+assertEq(auto.counted, 2, "入了 2 个实例（俄军步兵 + 俄军骑兵）")
+assertEq(vpLedger.autoFromInstances(nil).ok, false, "没有 roster 就报缺，不猜")
+
+-- 自动段与手录段分开记：重算只覆盖自动，手录一直叠加；清空自动不动手录。
+local mixed = vpLedger.new()
+vpLedger.setAuto(mixed, auto.points)
+assertEq(vpLedger.lossPoints(mixed, "RU"), 16, "自动 4 步兵 + 6 骑兵×2 = 加权 16")
+vpLedger.addLoss(mixed, "RU", "cossack", 3)
+assertEq(vpLedger.lossPoints(mixed, "RU"), 19, "手录 3 哥萨克叠在自动之上")
+local manualSplit, autoSplit = vpLedger.lossSplit(mixed, "RU")
+assertEq(manualSplit, 3, "手录 3")
+assertEq(autoSplit, 16, "自动 16")
+vpLedger.setAuto(mixed, auto.points)
+assertEq(vpLedger.lossPoints(mixed, "RU"), 19, "再重算一次不重复累加")
+local autoZero = vpLedger.new()
+vpLedger.setAuto(autoZero, {})
+vpLedger.addLoss(autoZero, "FR", "cavalry", 5)
+vpLedger.setAuto(mixed, {})
+assertEq(vpLedger.lossPoints(mixed, "RU"), 3, "清空自动后只剩手录 3")
+local roundTrip = vpLedger.normalize(mixed)
+assertEq(vpLedger.lossPoints(roundTrip, "RU"), 3, "存档往返保留手录段")
+vpLedger.setAuto(roundTrip, auto.points)
+assertEq(vpLedger.lossPoints(roundTrip, "RU"), 19, "往返后仍可再算自动")
+
+-- ⑨ 面板：计分总览点「按盘面重算损失（自动）」，自动段入账、特殊部队在损失屏提示。
+asm.rosterState = fake
+asm.vp = vpLedger.new()
+asm.vpScreen = nil
+asm:showPhase()
+local autoId = nil
+for id, code in pairs(asm.buttonData) do
+    if code == "vp|auto" then autoId = id end
+end
+assertTruthy(autoId ~= nil, "总览给自动重算按钮")
+assertEq(asm:onButtonClick("Blue", "按盘面重算损失（自动）", autoId).ok, true, "点自动重算")
+assertEq(asm.vp.RU.auto.infantry, 8, "俄军步兵自动段 8 半点 = 4 点")
+assertEq(asm.vp.FR.auto.old_guard, 0, "老近卫不进自动段")
+assertEq(vpLedger.net(asm.vp), 1.6, "只算自动：俄军损 16 → 净差 1.6")
+assertTruthy(rt.lastXml():find("自动段", 1, true) ~= nil, "总览写自动段")
+local frLoss = nil
+for id, code in pairs(asm.buttonData) do
+    if code == "vp|loss:FR" then frLoss = id end
+end
+asm:onButtonClick("Blue", "法军记损失", frLoss)
+assertTruthy(rt.lastXml():find("未计入，请手录", 1, true) ~= nil, "损失屏提示特殊部队待手录")
+
 print("  vp_ledger: ok")

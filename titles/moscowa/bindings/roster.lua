@@ -83,6 +83,7 @@ function M.addUnit(r, def)
         id = def.id,
         side = def.side,
         kind = def.kind,
+        name = def.name,
         form = "regiment",
         regiment = nil,
         battalions = {},

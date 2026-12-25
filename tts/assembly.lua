@@ -962,6 +962,7 @@ function M.new(opts)
     self.vpLedger = opts.vpLedger
     self.victory = opts.victory
     self.vp = type(opts.vpLedger) == "table" and opts.vpLedger.new() or nil
+    self.vpAutoResult = nil
     -- 计分页的子屏：nil = 总览，\"FR\"/\"RU\" = 该方记损失，\"loc:FR\"/\"loc:RU\" = 该方记地点。
     self.vpScreen = nil
 
@@ -1694,6 +1695,22 @@ function M:vpTableKey()
     return nil
 end
 
+-- 按盘面重算损失（7.1）：读 roster 实例的「起始兵力 − 当前兵力」，按单位类别折进三栏，
+-- 名字命中 7.1.1–7.1.4 点名部队的不归类、只登记，由玩家手录。只覆盖 auto 段，手录不动。
+function M:vpAuto()
+    local ledger = self.vpLedger
+    if type(ledger) ~= "table" or type(self.vp) ~= "table" then
+        return { ok = false, reason = "vp ledger not enabled" }
+    end
+    local auto = ledger.autoFromInstances(self.rosterState)
+    if auto.ok ~= true then
+        return auto
+    end
+    ledger.setAuto(self.vp, auto.points)
+    self.vpAutoResult = auto
+    return auto
+end
+
 function M:vpResult()
     local ledger = self.vpLedger
     local state = self.vp
@@ -1706,14 +1723,29 @@ function M:vpResult()
     -- 子屏：某方记损失（7.1 的七个栏）
     if screen == "FR" or screen == "RU" then
         local notes = {}
+        local bucket = state[screen]
         for _, category in ipairs(ledger.CATEGORIES) do
-            local half = state[screen].half[category.key] or 0
-            notes[#notes + 1] = string.format("%s：权重 %s · 已记 %s 点（%s）",
-                category.label, tostring(category.weight), tostring(half / 2), category.rule)
+            local manual = (type(bucket.half) == "table" and bucket.half[category.key]) or 0
+            local auto = (type(bucket.auto) == "table" and bucket.auto[category.key]) or 0
+            notes[#notes + 1] = string.format("%s：权重 %s · 自动 %s / 手录 %s 点（%s）",
+                category.label, tostring(category.weight), tostring(auto / 2),
+                tostring(manual / 2), category.rule)
+        end
+        -- 自动重算时不认得的特殊部队列出来，提醒按 7.1.1–7.1.4 手录。
+        local deferred = self.vpAutoResult and type(self.vpAutoResult.deferred) == "table"
+            and self.vpAutoResult.deferred[screen] or nil
+        if type(deferred) == "table" then
+            for _, category in ipairs(ledger.CATEGORIES) do
+                local hit = deferred[category.key]
+                if type(hit) == "table" and (hit.count or 0) > 0 then
+                    notes[#notes + 1] = string.format("%s：%d 个单位已损失 %s 点未计入，请手录（%s）",
+                        category.label, hit.count, tostring(hit.points), category.rule)
+                end
+            end
         end
         for _, category in ipairs(ledger.CATEGORIES) do
             local text = ledger.CATEGORY_NOTES[category.key]
-            if text and #notes < 12 then
+            if text then
                 notes[#notes + 1] = text
             end
         end
@@ -1724,11 +1756,13 @@ function M:vpResult()
                 label = category.label .. " ＋",
             }
         end
+        buttons[#buttons + 1] = { value = "vp|auto", label = "按盘面重算损失（自动）" }
+        buttons[#buttons + 1] = { value = "vp|autoclear", label = "清空自动段" }
         buttons[#buttons + 1] = { value = "vp|back", label = "返回计分总览" }
         return {
             kind = "status", actionId = "vp",
             title = ledger.sideName(screen) .. "损失（专规 7.1）",
-            text = "输入框填这一栏损失的兵力点数，再点栏名；程序按 7.1 权重折算",
+            text = "程序已按盘面自动记；要补就填兵力点数再点栏名（正数累加到该栏）",
             notes = notes, buttons = buttons, side = screen, input = true,
             panel_height = phasePanelHeight(notes, buttons),
         }
@@ -1790,6 +1824,20 @@ function M:vpResult()
     end
     local key = self:vpTableKey()
     local grade = key and type(self.victory) == "table" and self.victory.grade(key, net) or nil
+    if self.vpAutoResult and self.vpAutoResult.ok then
+        notes[#notes + 1] = string.format(
+            "自动段：按盘面 %d 个实例重算，已损 %s 点兵力（特殊部队未归类 %d 组，见各方损失屏）",
+            self.vpAutoResult.counted or 0, tostring(self.vpAutoResult.lossTotal or 0),
+            (function()
+                local n = 0
+                for _, side in ipairs(ledger.SIDES) do
+                    for _ in pairs((self.vpAutoResult.deferred or {})[side] or {}) do n = n + 1 end
+                end
+                return n
+            end)())
+    else
+        notes[#notes + 1] = "自动段：还没按盘面重算（点「按盘面重算损失（自动）」）"
+    end
     if grade then
         notes[#notes + 1] = string.format("按 %s（%s）：%s", grade.table_label, grade.rule, grade.label)
         if grade.overlap then
@@ -1802,6 +1850,7 @@ function M:vpResult()
     local buttons = {
         { value = "vp|loss:FR", label = "法军记损失" },
         { value = "vp|loss:RU", label = "俄军记损失" },
+        { value = "vp|auto", label = "按盘面重算损失（自动）" },
         { value = "vp|loc:FR", label = "法军地点＋" },
         { value = "vp|loc:RU", label = "俄军地点＋" },
         { value = "vp|table", label = "选择胜利条件表" },
@@ -1827,6 +1876,8 @@ function M:vpCommand(event)
     if value == "vp|open" then
         self.vpOpen = true
         self.vpScreen = nil
+        -- 打开就按盘面重算一次：玩家的损失本来就在盘面上，别让他一项项手敲。
+        self:vpAuto()
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
     if value == "vp|close" then
@@ -1836,6 +1887,25 @@ function M:vpCommand(event)
     end
     if value == "vp|back" then
         self.vpScreen = nil
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "vp|auto" then
+        local res = self:vpAuto()
+        if res.ok ~= true then
+            self:_broadcast("计分：读不到盘面编制（" .. tostring(res.reason or "?") .. "），自动记账跳过")
+            return fail(tostring(res.reason or "auto_failed"), { panel = self:showPhase() })
+        end
+        self:_log("vp.auto", { counted = res.counted, skipped = res.skipped,
+            noUnit = res.noUnit, lossTotal = res.lossTotal })
+        self:_broadcast(string.format("计分：按盘面重算，%d 个实例已损 %s 点兵力（自动段已更新，手录保留）",
+            res.counted or 0, tostring(res.lossTotal or 0)))
+        return { ok = true, status = "ok", auto = res, panel = self:showPhase() }
+    end
+    if value == "vp|autoclear" then
+        ledger.clearAuto(self.vp)
+        self.vpAutoResult = nil
+        self:_log("vp.autoclear", {})
+        self:_broadcast("计分：自动段已清空（手录数值保留）")
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
     if value == "vp|table" then
@@ -3743,6 +3813,7 @@ function M:onLoad(saved)
     self.vpTablePick = type(data.vpTable) == "string" and data.vpTable or nil
     self.vpOpen = nil
     self.vpScreen = nil
+    self.vpAutoResult = nil
 
     local ui = nil
     if self.current and self.showOnLoad then
