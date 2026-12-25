@@ -1915,10 +1915,128 @@ function M.declareGrandCharge(api,panel,player,spec)
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
+-- Separate actual contact pairs, ordered by the declared MU roster.
+-- A shared target still requires a dedicated combined-combat resolver.
+local function grandContactGroups(d,movement)
+    local groups,seen={},{}
+    for _,guid in ipairs(d.request.participants) do
+        local c=movement.result.progress.contacts[guid]
+        if c then
+            if seen[c.target] then return nil,"grand shared target requires combined resolver" end
+            seen[c.target]=true;groups[#groups+1]={rider=guid,target=c.target}
+        end
+    end
+    return groups
+end
+local function grandBattleKey(id,step,target,multi)
+    return grandKey(id,multi and ("target-"..#target..":"..target..":"..step) or step)
+end
+local function grandMultiScope(panel,id,target)
+    local d,movement=grandLatest(panel,id)
+    if not d then return nil,"grand charge declaration required" end
+    local groups,why=grandContactGroups(d,movement)
+    if not groups then return nil,why end
+    if #groups<2 then return {multi=false,d=d} end
+    if not token(target) then return nil,"grand multiple contacts require explicit target ID" end
+    for _,g in ipairs(groups) do if g.target==target then return {multi=true,d=d,group=g} end end
+    return nil,"grand target is not an actual contact"
+end
+local function grandMultiStatus(panel,id,d,movement,n,groups)
+    local progress=movement.result.progress
+    if next(progress.active) or #groups~=2 or next(progress.square_overruns or {}) then
+        return fail("grand multiple contact shape requires separate resolver")
+    end
+    local snap=copy(movement.postExpected)
+    local latest=movement
+    local removed,done,victories={},{},{}
+    local function status(stage,g,guid)
+        local now=board(panel)
+        if not now or not equal(now,snap) then return fail("grand multi-contact board changed") end
+        return {ok=true,stage=stage,sequence=n,result=copy(latest.result),participants=copy(d.request.participants),
+            multi_contact=true,contact_groups=copy(groups),current_target=g and g.target or nil,current_rider=g and g.rider or nil,
+            removed_guid=guid,removed_guids=copy(removed)}
+    end
+    local function consume(rec,kind,g)
+        if not rec or rec.kind~=kind or not rec.postExpected or not equal(rec.expected,snap)
+            or rec.request.id~=id or rec.request.target~=g.target or rec.result.target~=g.target
+            or rec.result.rider~=g.rider or not equal(rec.result.progress,progress) then return false end
+        latest=rec;snap=copy(rec.postExpected);return true
+    end
+    local function physical(rec,g)
+        local guid=rec.result.eliminated_guid
+        local loser=rec.result.code=="DS" and g.target or g.rider
+        if guid~=loser or not snap[guid] or snap[guid].strength~=0 then return nil,"grand multi-contact unexpected removal" end
+        local st=panel:unitState(guid)
+        local gone=panel.ruleReceipts["eliminate-"..guid]
+        if st and not st.removed and not gone then return false end
+        if not st or not st.removed or not gone or gone.kind~="elimination" or gone.guid~=guid
+            or not equal(gone.expected[guid],snap[guid]) or not equal(gone.postExpected[guid],st)
+            or panel.adapter.positions[guid]~=nil then return nil,"grand multi-contact physical removal missing" end
+        snap[guid]=nil;removed[guid]=true;done[g.target]=true
+        return true
+    end
+    for _,g in ipairs(groups) do
+        local r=panel.ruleReceipts[grandBattleKey(id,"resist",g.target,true)]
+        if not r then return status("grand_melee_pending",g) end
+        if not consume(r,"grand_charge_resist",g) then return fail("grand multi-contact resistance chain changed") end
+    end
+    for _,g in ipairs(groups) do
+        local r=panel.ruleReceipts[grandBattleKey(id,"defensive-fire",g.target,true)]
+        if not r then return status("grand_defensive_fire_pending",g) end
+        if not consume(r,"grand_charge_defensive_fire",g) then return fail("grand multi-contact fire chain changed") end
+        if r.result.eliminated_guid then
+            local yes,why=physical(r,g)
+            if yes==nil then return fail(why) elseif not yes then return status("grand_defensive_removal_pending",g,r.result.eliminated_guid) end
+        end
+    end
+    for _,g in ipairs(groups) do if not done[g.target] then
+        local r=panel.ruleReceipts[grandBattleKey(id,"melee",g.target,true)]
+        if not r then return status("grand_melee_roll_pending",g) end
+        if not consume(r,"grand_charge_melee",g) then return fail("grand multi-contact melee chain changed") end
+    end end
+    for _,g in ipairs(groups) do if not done[g.target] then
+        local melee=panel.ruleReceipts[grandBattleKey(id,"melee",g.target,true)]
+        if melee.result.code~="AS" and melee.result.code~="DS" then return status("grand_multi_outcome_pending",g) end
+        local r=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
+        if not r then return status("grand_apply_results_pending",g) end
+        if not consume(r,"grand_charge_outcome",g) or r.result.code~=melee.result.code then return fail("grand multi-contact surrender chain changed") end
+        local yes,why=physical(r,g)
+        if yes==nil then return fail(why) elseif not yes then return status("grand_surrender_removal_pending",g,r.result.eliminated_guid) end
+        if r.result.code=="DS" then victories[#victories+1]=g end
+    end end
+    -- All real outcomes and removals precede winner movement, so another
+    -- defeated target cannot supply a false surviving influence source.
+    for _,g in ipairs(victories) do
+        local r=panel.ruleReceipts[grandBattleKey(id,"advance",g.target,true)]
+        if not r then return status("grand_advance_pending",g) end
+        if not consume(r,"grand_charge_advance",g) or r.result.pursuit~="target_removed_no_pursuit"
+            or not r.position_moves or not r.position_moves[g.rider]
+            or r.position_moves[g.rider].from~=movement.postExpected[g.rider].hex
+            or r.position_moves[g.rider].to~=movement.postExpected[g.target].hex
+            or not snap[g.rider] or snap[g.rider].state~="disorder"
+            or snap[g.rider].hex~=movement.postExpected[g.target].hex then return fail("grand multi-contact DS advance changed") end
+    end
+    local regroup=panel.ruleReceipts[grandKey(id,"regroup")]
+    if not regroup then return status("grand_regroup_pending") end
+    if regroup.kind~="grand_charge_regroup" or not equal(regroup.expected,snap) or not regroup.postExpected
+        or not equal(regroup.result.progress,progress) then return fail("grand multi-contact regroup chain changed") end
+    latest=regroup;snap=copy(regroup.postExpected)
+    local finish=panel.ruleReceipts[grandKey(id,"finish")]
+    if not finish then return status("grand_finish_pending") end
+    if finish.kind~="grand_charge_finish" or not equal(finish.expected,snap) or not finish.postExpected
+        or not equal(finish.result.progress,progress) then return fail("grand multi-contact finish chain changed") end
+    latest=finish;snap=copy(finish.postExpected)
+    return status("complete")
+end
 function M.grandChargeStatus(api,panel,id)
     if not panel or not token(id) then return fail("grand charge ID required") end
     local d,latest,n=grandLatest(panel,id)
     if not d then return fail("grand charge declaration required") end
+    if not next(latest.result.progress.active) then
+        local groups,why=grandContactGroups(d,latest)
+        if not groups then return fail(why) end
+        if #groups>1 then return grandMultiStatus(panel,id,d,latest,n,groups) end
+    end
     local pendingSquare=panel.ruleReceipts[grandKey(id,"square-window-"..n)]
     local squareMorale=panel.ruleReceipts[grandKey(id,"square-morale-"..n)]
     local resistance=panel.ruleReceipts[grandKey(id,"resist")]
@@ -2447,7 +2565,9 @@ function M.presentGrandChargeResist(api,panel,player,spec)
         or #spec.modifiers~=0 then return fail("reviewed isolated grand resistance without other morale modifiers required") end
     local d,latest,n=grandLatest(panel,spec.id)
     if not d then return fail("grand charge declaration required") end
-    local id=grandKey(spec.id,"resist")
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local id=grandBattleKey(spec.id,"resist",spec.target,scope.multi)
     local original=(latest.postExpected or latest.expected)[spec.target]
     if not original or panel:resolvePlayerSide(player,{})~=original.side or original.side==d.result.side then
         return fail("wrong grand charge defender")
@@ -2457,12 +2577,12 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     local duplicate=existing(panel,id,request,player,original.side)
     if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="grand_melee_pending" then return fail("all grand charge movement must finish before resistance",status) end
+    if not status.ok or status.stage~="grand_melee_pending" or scope.multi and status.current_target~=spec.target then return fail("all grand charge movement must finish before resistance in target order",status) end
     local progress=latest.result.progress
     local riderGuid,contact
     for _,guid in ipairs(d.request.participants) do
         local c=progress.contacts[guid]
-        if c then
+        if c and (not scope.multi or c.target==spec.target) then
             if riderGuid or c.target~=spec.target then return fail("grand multi-contact resistance requires separate resolver") end
             riderGuid=guid;contact=c
         end
@@ -2525,16 +2645,18 @@ function M.presentGrandChargeDefensiveFire(api,panel,player,spec)
         or not token(spec.evidence) or type(spec.fire)~="boolean" or spec.additional_dice_shift~=0 then
         return fail("reviewed grand defensive fire decision required")
     end
-    local resist=panel.ruleReceipts[grandKey(spec.id,"resist")]
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local resist=panel.ruleReceipts[grandBattleKey(spec.id,"resist",spec.target,scope.multi)]
     if not resist then return fail("actual grand resistance required") end
     local targetGuid,riderGuid=resist.result.target,resist.result.rider
     local target,rider=panel:unitState(targetGuid),panel:unitState(riderGuid)
     if not target or not rider or panel:resolvePlayerSide(player,{})~=target.side then return fail("wrong grand defender") end
-    local id=grandKey(spec.id,"defensive-fire")
-    local request={id=spec.id,fire=spec.fire,dice=spec.dice,additional_dice_shift=0,context_reviewed=true,evidence=spec.evidence}
+    local id=grandBattleKey(spec.id,"defensive-fire",spec.target,scope.multi)
+    local request={id=spec.id,target=scope.multi and spec.target or nil,fire=spec.fire,dice=spec.dice,additional_dice_shift=0,context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,target.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="grand_defensive_fire_pending" then return fail("grand defensive fire not pending",status) end
+    if not status.ok or status.stage~="grand_defensive_fire_pending" or scope.multi and status.current_target~=spec.target then return fail("grand defensive fire not pending",status) end
     local direction=actualContactDirection(api,panel,target,rider)
     if direction~=resist.result.direction or spec.fire~=(direction=="front") then return fail("actual grand contact requires frontal defensive fire only") end
     local expected=board(panel)
@@ -2598,15 +2720,17 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or spec.time_of_day~="day" then return fail("reviewed daytime grand charge melee required") end
     local d,movement,n=grandLatest(panel,spec.id)
-    local resist=panel.ruleReceipts[grandKey(spec.id,"resist")]
-    local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local resist=panel.ruleReceipts[grandBattleKey(spec.id,"resist",spec.target,scope.multi)]
+    local fire=panel.ruleReceipts[grandBattleKey(spec.id,"defensive-fire",spec.target,scope.multi)]
     if not d or not resist or not fire then return fail("actual grand resistance and fire required") end
     if panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand attacker") end
-    local id=grandKey(spec.id,"melee")
-    local request={id=spec.id,dice=spec.dice,time_of_day=spec.time_of_day,context_reviewed=true,evidence=spec.evidence}
+    local id=grandBattleKey(spec.id,"melee",spec.target,scope.multi)
+    local request={id=spec.id,target=scope.multi and spec.target or nil,dice=spec.dice,time_of_day=spec.time_of_day,context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="grand_melee_roll_pending" then return fail("grand melee not pending",status) end
+    if not status.ok or status.stage~="grand_melee_roll_pending" or scope.multi and status.current_target~=spec.target then return fail("grand melee not pending",status) end
     local expected=board(panel)
     local riderGuid,targetGuid=resist.result.rider,resist.result.target
     local rider,target=expected[riderGuid],expected[targetGuid]
@@ -2955,9 +3079,12 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence) then
         return fail("reviewed grand charge outcome required")
     end
-    local melee=panel.ruleReceipts[grandKey(spec.id,"melee")]
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local melee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",spec.target,scope.multi)]
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
+    if scope.multi and code~="AS" and code~="DS" then return fail("grand multiple contact non-surrender outcome requires separate resolver",code) end
     if code=="blank" then return grandBounceMove(api,panel,player,spec,melee) end
     if code=="AR" or code=="DR" or code:match("^[AD]D%d+$") then return grandRetreat(api,panel,player,spec,melee) end
     if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
@@ -2965,11 +3092,11 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local loser=code=="AS" and riderGuid or targetGuid
     local losing=panel:unitState(loser)
     if not losing or panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong grand surrender player") end
-    local id=grandKey(spec.id,"outcome")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence}
+    local id=grandBattleKey(spec.id,"outcome",spec.target,scope.multi)
+    local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,losing.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="grand_apply_results_pending" then return fail("grand surrender is not pending",status) end
+    if not status.ok or status.stage~="grand_apply_results_pending" or scope.multi and status.current_target~=spec.target then return fail("grand surrender is not pending",status) end
     local expected=board(panel)
     local function printed(g,st)local u=normalized(g,st);u.melee=st.printed_melee;u.fire=st.printed_fire;return u end
     local group={id="grand-charge",attacker={printed(riderGuid,expected[riderGuid])},defender={printed(targetGuid,expected[targetGuid])}}
@@ -3005,12 +3132,14 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
     local d=grandLatest(panel,spec.id)
     if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand advance player") end
-    local id=grandKey(spec.id,"advance")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local id=grandBattleKey(spec.id,"advance",spec.target,scope.multi)
+    local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
     local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
-    if not status.ok or status.stage~="grand_advance_pending" or not outcome then
+    local outcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",spec.target,scope.multi)]
+    if not status.ok or status.stage~="grand_advance_pending" or not outcome or scope.multi and status.current_target~=spec.target then
         return fail("grand defender physical retreat or surrender must finish first",status)
     end
     local guid=outcome.result.rider
@@ -3132,7 +3261,7 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
     local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
     local progress=status.ok and status.result.progress
     local noContact=progress and not next(progress.active) and not next(progress.contacts) and not outcome and not fire
-    if not status.ok or status.stage~="grand_regroup_pending" or not (noContact or outcome or fire and fire.result.eliminated_guid) then
+    if not status.ok or status.stage~="grand_regroup_pending" or not (status.multi_contact or noContact or outcome or fire and fire.result.eliminated_guid) then
         return fail("grand movement or battle aftermath not complete",status)
     end
     local expected=board(panel)
@@ -3171,7 +3300,7 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
             if current~=rider.hex then
                 moves[guid]={from=rider.hex,to=current};patches[#patches+1]={guid=guid,hex=current}
             end
-        elseif status.removed_guid~=guid then return fail("grand member removal not verified",guid) end
+        elseif status.removed_guid~=guid and not (status.removed_guids and status.removed_guids[guid]) then return fail("grand member removal not verified",guid) end
     end
     for guid in pairs(spec.paths) do if not seen[guid] then return fail("extra grand regroup choice",guid) end end
     local result={status="ok",progress=copy(status.result.progress),decisions=decisions}
@@ -3217,10 +3346,16 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
             if not decision or not rider.charge_active or spec.marker_flipped[guid]~=true then
                 return fail("grand surviving marker and regroup receipt required",guid)
             end
+            local actualMelee=melee~=nil and melee.result.rider==guid
+            if status.multi_contact then
+                for _,g in ipairs(status.contact_groups) do if g.rider==guid then
+                    actualMelee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",g.target,true)]~=nil
+                end end
+            end
             units[#units+1]={unit=charged,
-                melee=melee~=nil and melee.result.rider==guid and not d.request.keep_readiness[guid],charge_kind={grand=true}}
+                melee=actualMelee and not d.request.keep_readiness[guid],charge_kind={grand=true}}
             seen[guid]=true
-        elseif status.removed_guid~=guid or spec.marker_flipped[guid]~=false then
+        elseif (status.removed_guid~=guid and not (status.removed_guids and status.removed_guids[guid])) or spec.marker_flipped[guid]~=false then
             return fail("grand removed rider cannot have a flipped marker",guid)
         else seen[guid]=true end
     end
@@ -3232,7 +3367,10 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
     end
     local target=melee and melee.result.target or fire and fire.result.target
     if target and expected[target] then patches[#patches+1]={guid=target,charge_targeted=false} end
-    local result={status="complete",progress=copy(regroup.result.progress),readiness=completed,removed_guid=status.removed_guid}
+    if status.multi_contact then
+        for _,g in ipairs(status.contact_groups) do if expected[g.target] then patches[#patches+1]={guid=g.target,charge_targeted=false} end end
+    end
+    local result={status="complete",progress=copy(regroup.result.progress),readiness=completed,removed_guid=status.removed_guid,removed_guids=copy(status.removed_guids)}
     local receipt={kind="grand_charge_finish",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_finish",side=d.result.side,
         options={{id="apply",label="完成大冲锋群组并落实备战度标记"}},rule_commit=receipt,
