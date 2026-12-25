@@ -1661,14 +1661,14 @@ grandSquareCrossing("disorder")
 -- Two real distinct contacts on parallel forward lanes. The second
 -- contact happens later; no resistance may occur while that part moves.
 do
-local function multiGrand()
-    local id="grand-two-real-targets"
+local function multiGrand(code)
+    local id="grand-two-real-targets-"..code
     local x,y,l,e,f="multi-grand-a","multi-grand-b","multi-grand-leader","multi-grand-first","multi-grand-second"
     local startA="012.012";local startB=LAB.coords.neighbor(startA,"E",grid)
     local function lane(h,n) for _=1,n do h=LAB.coords.neighbor(h,"SE",grid) end return h end
     local aHex,bHex=lane(startA,10),lane(startB,8)
     local ux,uy=rider(),rider()
-    for _,u in ipairs({ux,uy}) do u.cavalry_class="heavy";u.printed_movement=12;u.printed_melee=1;u.facing={front={"SE","NE"}} end
+    for _,u in ipairs({ux,uy}) do u.cavalry_class="heavy";u.printed_movement=12;u.printed_melee=code=="DS" and 200 or 1;u.facing={front={"SE","NE"}} end
     ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
     local ue,uf=target(),target()
     for _,u in ipairs({ue,uf}) do u.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}};u.morale=21 end
@@ -1729,13 +1729,42 @@ local function multiGrand()
     local first=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",first)
     shot.target=f;local second=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",second)
     assert(second.action_id~=first.action_id and not ad.ruleUnits[e].first_fire_used and not ad.ruleUnits[f].first_fire_used)
-    local ms={id=id,target=e,dice=11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
+    local ms={id=id,target=e,dice=code=="DS" and 66 or 11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
     local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
-    assert(ml.ok and ml.result.code=="AS" and ml.result.straight_charge_hexes==10,ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
+    assert(ml.ok and ml.result.code==code and ml.result.straight_charge_hexes==10,ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
     ms.target=f
     local ml2=LAB.presentGrandCavalryChargeMelee("Blue",ms)
-    assert(ml2.ok and ml2.result.code=="AS" and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
-    local out={id=id,target=e,context_reviewed=true,evidence="fictional actual first AS"}
+    assert(ml2.ok and ml2.result.code==code and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
+    local out={id=id,target=e,context_reviewed=true,evidence="fictional actual surrender"}
+    if code=="DS" then
+        local adv={id=id,target=e,context_reviewed=true,evidence="fictional actual distinct winner advance",zones={},charge_zone_clear=true,map=ground}
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
+        assert(not LAB.presentGrandCavalryChargeOutcome("Blue",out).ok)
+        confirm("Red",LAB.presentGrandCavalryChargeOutcome("Red",out))
+        assert(ad.ruleUnits[e].strength==0 and LAB.grandCavalryChargeStatus(id).stage=="grand_surrender_removal_pending")
+        objects[e].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",e))
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
+        out.target=f
+        confirm("Red",LAB.presentGrandCavalryChargeOutcome("Red",out))
+        objects[f].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",f))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending" and LAB.grandCavalryChargeStatus(id).current_target==e)
+        adv.target=f;assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok);adv.target=e
+        local first=LAB.presentGrandCavalryChargeAdvance("Blue",adv);confirm("Blue",first)
+        assert(ad.positions[x]==aHex and ad.ruleUnits[x].state=="disorder" and first.result.pursuit=="target_removed_no_pursuit")
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeAdvance("Blue",adv).duplicate)
+        adv.target=f;local second=LAB.presentGrandCavalryChargeAdvance("Blue",adv);confirm("Blue",second)
+        assert(second.action_id~=first.action_id and ad.positions[y]==bHex and ad.ruleUnits[y].state=="disorder")
+        local rg={id=id,paths={[x]={},[y]={}},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional both winners decline regroup",map=ground}
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",rg))
+        local fin={id=id,evidence="fictional both real readiness markers",marker_flipped={[x]=true,[y]=true}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[e].removed and ad.ruleUnits[f].removed
+            and ad.ruleUnits[x].readiness=="exhausted" and ad.ruleUnits[y].readiness=="exhausted"
+            and not ad.ruleUnits[x].charge_active and not ad.ruleUnits[y].charge_active)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two real parallel contacts, distinct DS removals, two actual advances and both readiness losses")
+        return
+    end
     assert(not LAB.presentGrandCavalryChargeOutcome("Red",out).ok)
     confirm("Blue",LAB.presentGrandCavalryChargeOutcome("Blue",out))
     assert(ad.ruleUnits[x].strength==0 and LAB.grandCavalryChargeStatus(id).stage=="grand_surrender_removal_pending")
@@ -1756,5 +1785,5 @@ local function multiGrand()
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
-multiGrand()
+multiGrand("AS");multiGrand("DS")
 end
