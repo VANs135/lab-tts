@@ -637,6 +637,8 @@ def build(title):
         "local vpLedger = " + module(ROOT / "tts/vp_ledger.lua"),
         # 20.3 军士气等级：折算走 core 的 morale_level，这里只接盘面统计与轨表。
         "local moralePanel = " + module(ROOT / "tts/morale_panel.lua") + ".attach(moraleLevel)",
+        # 20.3 军士气标记联动：把 moralePanel 的等级报告接到盘面 CORPS 标记实物。
+        "local moraleMarkers = " + module(ROOT / "tts/morale_markers.lua"),
         "local posture = " + module(ROOT / "tts/posture.lua"),
         "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
@@ -707,6 +709,7 @@ def build(title):
         "chitFlow = chitFlow",
         "vpLedger = vpLedger",
         "moralePanel = moralePanel",
+        "moraleMarkers = moraleMarkers",
         "posture = posture",
         "cavalry = cavalry",
         "cavalryFlow = cavalryFlow",

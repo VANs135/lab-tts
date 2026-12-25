@@ -1327,6 +1327,10 @@ return function(dice, night, policy, tts, bundle)
         if merged.moraleTracks == nil then
             merged.moraleTracks = api.moraleTracks
         end
+        -- 军士气标记联动：把等级报告接到盘面 CORPS 标记（随损失自动移到当前等级框）。
+        if merged.moraleMarkers == nil then
+            merged.moraleMarkers = api.moraleMarkers
+        end
         -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
         if merged.posture == nil then
             merged.posture = api.posture

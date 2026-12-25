@@ -971,6 +971,8 @@ function M.new(opts)
     -- 里法/俄两张士气轨；两样都在才有这一屏。手调值按编队名存，跟存档一起走。
     self.moralePanel = opts.moralePanel
     self.moraleTracks = opts.moraleTracks
+    -- 标记联动模块（tts/morale_markers.lua）：重算/手调后把各军 CORPS 标记移到当前等级框。
+    self.moraleMarkers = opts.moraleMarkers
     self.moraleManual = {}
     self.moraleOpen = nil
     -- 军士气屏的子屏：nil/"overview" = 汇总，"FR"/"RU" = 该方选军，"FR:I Corps" = 单军手调。
@@ -2029,7 +2031,22 @@ function M:moraleRecount()
     end
     local report = self.moralePanel.report(self.moraleTracks, counts.counts, { manual = self.moraleManual })
     self.moraleAuto = { counts = counts, report = report }
+    -- 辅助卡联动：等级报告一出就把盘面 CORPS 标记移到当前等级框（随损失自动移动）。
+    self.moraleMarkerSync = self:_moraleSyncMarkers(report)
     return { ok = report.ok == true, counts = counts, report = report, reason = report.reason }
+end
+
+-- 把等级报告同步到盘面标记。需要标记模块与 adapter 的 runtime（getObject/place）。
+-- 任一缺失就静默跳过（面板仍可用，只是不动实物），不阻断重算。
+function M:_moraleSyncMarkers(report)
+    if type(self.moraleMarkers) ~= "table" or type(self.moraleMarkers.sync) ~= "function" then
+        return nil
+    end
+    local runtime = self.adapter and self.adapter.runtime
+    if type(runtime) ~= "table" then return nil end
+    local ok, res = pcall(self.moraleMarkers.sync, report, runtime)
+    if ok and type(res) == "table" then return res end
+    return nil
 end
 
 -- 某一方的各行（顺序照轨表：法军 I…VIII、青年/老近卫；俄军 II…VIII、民兵）。
@@ -2089,8 +2106,15 @@ function M:_moraleOverview(counts, report)
         { value = "mor|pick:FR", label = "法军手调" },
         { value = "mor|pick:RU", label = "俄军手调" },
         { value = "mor|recount", label = "按盘面重算" },
+        { value = "mor|syncmarkers", label = "标记归位" },
         { value = "mor|<", label = "返回阶段条" },
     }
+    -- 标记联动状态：重算后已把几个军的 CORPS 标记移到当前等级框（辅助卡↔盘面）。
+    local sync = self.moraleMarkerSync
+    if type(sync) == "table" then
+        notes[#notes + 1] = string.format("· 盘面标记已归位 %d 个军（随损失自动移动）",
+            #(sync.moved or {}))
+    end
     return self:_moraleTitle(text, notes, buttons)
 end
 
@@ -2209,6 +2233,21 @@ function M:moraleCommand(event)
     local pickSide = value:match("^mor|pick:(%a+)$")
     if pickSide then
         self.moraleScreen = pickSide
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "mor|syncmarkers" then
+        -- 标记归位：按当前等级报告把盘面 CORPS 标记重新摆到对应等级框（玩家手摆后一键复位）。
+        -- 没有报告就先重算一次；只移标记，不改损失。
+        local report = self.moraleAuto and self.moraleAuto.report
+        if type(report) ~= "table" then
+            local res = self:moraleRecount()
+            report = res.report
+        end
+        local sync = self:_moraleSyncMarkers(report)
+        self.moraleMarkerSync = sync
+        local n = type(sync) == "table" and #(sync.moved or {}) or 0
+        self:_broadcast(string.format("军士气：盘面标记已归位 %d 个军", n))
+        self.moraleScreen = "overview"
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
     if value == "mor|recount" then
