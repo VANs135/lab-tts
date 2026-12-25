@@ -3154,10 +3154,32 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     if not target or not dest or (surrender and not target.removed) or (not surrender and (target.removed or target.hex==dest))
         or not eligibleRider(rider) or not rider.charge_contact then return fail("grand advance participants changed") end
     local expected=board(panel)
-    for other,u in pairs(expected) do if u.side~=d.result.side and grandCombatant(u) and (surrender or other~=outcome.result.target) then
-        return fail("grand advance unrelated live enemy opportunity requires resolver") end end
     local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
     if #ctx.zones~=0 then return fail("grand advance uses automatically derived target influence") end
+    local survivingSources={}
+    for other,u in pairs(expected) do
+        if u.side~=d.result.side and grandCombatant(u) and (surrender or other~=outcome.result.target) then
+            -- Only a real, separately resolved AS defender can supply this
+            -- narrow mixed-outcome advance context. Never assume an enemy absent.
+            local survivor
+            if scope.multi and surrender then
+                for _,g in ipairs(status.contact_groups) do
+                    if g.target==other then
+                        local resolved=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",other,true)]
+                        if resolved and resolved.result.code=="AS" and resolved.result.eliminated_guid==g.rider
+                            and status.removed_guids[g.rider] then survivor=true end
+                    end
+                end
+            end
+            if not survivor or (u.arm or u.kind)~="infantry" or (u.state~="good" and u.state~="disorder") then
+                return fail("grand advance unrelated live enemy opportunity requires resolver",other)
+            end
+            local actual,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
+            if not actual then return fail(reason,other) end
+            survivingSources[#survivingSources+1]=other
+            for _,z in ipairs(actual) do ctx.zones[#ctx.zones+1]=z end
+        end
+    end
     if not surrender then
         local actual,why=grandOrdinaryZones(api,panel,outcome.result.target,target,ctx.map)
         if not actual then return fail(why) end
@@ -3168,7 +3190,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     local mover=copy(rider);mover.state=rule.state_after
     local step,why=postStep(api,panel,mover,guid,ctx,rider.hex,dest,false);if not step then return why end
     local result={status="ok",progress=copy(outcome.result.progress),rider=guid,target=outcome.result.target,
-        rules=rule,step=step,pursuit=surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending"}
+        rules=rule,step=step,surviving_influence_sources=survivingSources,automatic_zones=copy(ctx.zones),pursuit=surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending"}
     local receipt={kind="grand_charge_advance",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions),position_moves={[guid]={from=rider.hex,to=step.to}}}
     local action=panel.session.newAction({id=id,step="grand_charge_advance",side=d.result.side,
