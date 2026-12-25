@@ -103,7 +103,7 @@ return {
         { id = "w03-RU-02", round = 5, side = "RU", unit = "mos-RU-61aae03d5a99" },
         { id = "w03-RU-03", round = 5, side = "RU", unit = "mos-RU-b291efe4c779" },
         { id = "w04-FR-01", round = 8, side = "FR", unit = "mos-FR-dff30b0ddaa9" },
-        { id = "w04-FR-02", round = 8, side = "FR", unit = "mos-FR-b1e9f60efa28" },
+        { id = "w04-FR-02", round = 8, side = "FR", unit = "mos-FR-ec8a4c1e80e6" },
         { id = "w04-FR-03", round = 8, side = "FR", unit = "mos-FR-22581f7d16a7" },
         { id = "w04-FR-04", round = 8, side = "FR", unit = "mos-FR-75fcbf33c91c" },
         { id = "w04-FR-05", round = 8, side = "FR", unit = "mos-FR-942c80dcdbec" },
@@ -224,6 +224,7 @@ return {
         "11.5 原文 14:00 波次再次列出「波兰第 4 骑炮兵连」，与 12:00 为同一枚算子，按实体只收最早一处",
         "11.5 原文 14:00 波次再次列出「威斯特伐利亚第 2 骑炮兵连」，与 12:00 为同一枚算子，按实体只收最早一处",
         "11.5 原文 14:00 波次再次列出「萨克森第 2“冯·希勒”骑炮兵连」，与 12:00 为同一枚算子，按实体只收最早一处",
-        "11.5 增援为「自抽出增援签时」入场，round 字段是该波次最早可用的回合，不是到点自动到场",
+        "11.5 增援多为「自抽出增援签后」入场，round 字段是该波次最早可用的回合，不是到点自动到场",
+        "11.5 的 14:00 俄军「于克尼亚济科沃村 5 格范围内部署」与 14:40 俄军「于 RV 格 5 格范围内部署」两块原文未写「自抽出增援签」，按字面属定时到场，round 字段即到场回合",
     },
 }

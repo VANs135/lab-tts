@@ -144,6 +144,12 @@ eq(byRound11["11|RU"], 13, "13:00（第 11 回合）俄军 13 个")
 eq(byRound11["14|FR"], 28, "14:00（第 14 回合）法军 28 个")
 eq(byRound11["14|RU"], 5, "14:00（第 14 回合）俄军 5 个")
 eq(byRound11["16|RU"], 10, "14:40（第 16 回合）俄军 10 个")
+-- 11.5 12:00 法军近卫炮兵块：「第 3 近卫师第 1 步炮连（青近）」在库内的名字是「老近卫军第 1 步炮连（青近）」，
+-- 裸炮连名兜底会误落到「青年近卫军第 1 步炮连（老近）」，必须按括注指定。
+check(seenR11["mos-FR-ec8a4c1e80e6"] == true,
+    "12:00 法军应含「老近卫军第 1 步炮连（青近）」（mos-FR-ec8a4c1e80e6）")
+check(seenR11["mos-FR-b1e9f60efa28"] == nil,
+    "12:00 法军不得误收「青年近卫军第 1 步炮连（老近）」")
 
 local t11 = table.concat(work11.verify, "\n")
 check(string.find(t11, "第 2 步炮团第 2 连", 1, true) ~= nil,
@@ -152,6 +158,9 @@ check(string.find(t11, "近卫候补步兵团", 1, true) ~= nil,
     "第 11 章库缺条目必须逐条点名（近卫候补步兵团）")
 check(string.find(t11, "只收最早一处", 1, true) ~= nil,
     "11.5 原文重复列出同一枚算子时必须登记只收最早一处")
+-- 11.5 的 14:00 / 14:40 两个俄军块原文没有「自抽出增援签」字样，verify 必须分述而不是一律写抽签入场。
+check(string.find(t11, "原文未写「自抽出增援签」", 1, true) ~= nil,
+    "第 11 章 verify 必须分述 14:00/14:40 两块按定时到场")
 check(cfg11.special and cfg11.special["moscowa.fixed_battery"] ~= nil,
     "11.3 固定炮兵连规则要进 special")
 

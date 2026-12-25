@@ -116,6 +116,28 @@
     "10": {
       "chapter": 10,
       "title": "巴格拉季昂箭堡",
+      "units_recognized": 161,
+      "uncovered_fragments": [
+        "第二西方军团",
+        "季昂箭堡群的每个箭头堡内部署一个营",
+        "第24师第2整合掷弹兵营",
+        "仅有半个连",
+        "帝国男爵青年近卫军第1师第1步炮连",
+        "老近青年近卫军第1师第2步炮连",
+        "青近青年近卫军第2师第3步炮连",
+        "老近青年近卫军第2师第3步炮连",
+        "对于中央炮连",
+        "未能查询到该团",
+        "第1轻枪骑兵团",
+        "符腾堡第1整合步兵营",
+        "符腾堡第2整合步兵营",
+        "符腾堡第3整合轻步兵营",
+        "戈格尔上尉轻炮连",
+        "在此之前被视为被视为军团",
+        "萨克森察斯特罗胸甲骑兵团",
+        "第一西方军团",
+        "以上第4师的单位被视为军团"
+      ],
       "landed": {
         "file": "titles/moscowa/scenarios/fleches.lua",
         "rounds": "19 回合，06:00 起（10.0 原文「结束于下午 12 时（次日 0 时）」与 19×20 分钟自洽到 12:00）",
@@ -157,6 +179,30 @@
     "11": {
       "chapter": 11,
       "title": "大多面堡",
+      "units_recognized": 166,
+      "uncovered_fragments": [
+        "梁4格范围内的高地上部署以下炮兵连",
+        "这些炮兵连",
+        "以上猎兵团",
+        "第2步炮团",
+        "萨克森阿尔布雷希特亲王轻骑兵团",
+        "第一西方军团",
+        "第3近卫师第2步炮连",
+        "第3近卫师第1步炮连",
+        "第4步炮连",
+        "第5步炮连",
+        "第6步炮连",
+        "本霍芬Bubenhofen轻骑兵团",
+        "近卫候补步兵团",
+        "第1步炮连",
+        "第2步炮连",
+        "第1骑炮连",
+        "第2轻枪骑兵团",
+        "第4轻枪骑兵团",
+        "萨克森察斯特罗胸甲骑兵团",
+        "戈格尔上尉轻炮连",
+        "禁卫师炮兵旅被视为军团"
+      ],
       "landed": {
         "file": "titles/moscowa/scenarios/great_redoubt.lua",
         "rounds": "20 回合，09:40 起",
@@ -205,6 +251,12 @@
     "12": {
       "chapter": 12,
       "title": "乌季察",
+      "units_recognized": 62,
+      "uncovered_fragments": [
+        "洛夫一世Bykhalov-I骑兵团",
+        "仅有半个连",
+        "波兰第14骑炮连"
+      ],
       "landed": {
         "file": "titles/moscowa/scenarios/utitsa.lua",
         "rounds": "25 回合，09:00 起",
@@ -239,6 +291,13 @@
     "13": {
       "chapter": 13,
       "title": "巴克莱接管指挥",
+      "units_recognized": 0,
+      "uncovered_fragments": [
+        "继续让巴克莱指挥所有西方军团",
+        "13.1.2.1炮连",
+        "格中的炮兵单位仍处在炮连",
+        "弹药车规则和炮连"
+      ],
       "landed": {
         "file": "titles/moscowa/scenarios/barclay.lua",
         "rounds": "48 回合，06:00 起；可续战 9 月 8 日再 48 回合（13.1.1，非强制）",
@@ -446,5 +505,5 @@
       "missing_front_or_back": 0
     }
   },
-  "chapters_note": "chapters 里 units_recognized / uncovered_fragments 是首轮粗扫（旧匹配规则、未补前缀与写法差异）的记录；已落地章节的权威值以 scenarios/schevardino.lua、scenarios/borodino.lua 与 borodino_detail 为准。 第 10–13 章于第二批落地，chapters[10..13].landed 为落地值；chapters[8..9] 的 uncovered_fragments 是首轮粗扫的未覆盖片段，已转正的条目仍留在该列表里，仅作历史记录。"
+  "chapters_note": "chapters 里 units_recognized / uncovered_fragments 是首轮粗扫（旧匹配规则、未补前缀与写法差异）的记录；已落地章节的权威值以 scenarios/ 下对应剧本文件与 schevardino_detail / borodino_detail 为准。第 10–13 章于第二批落地，chapters[10..13].landed 是在首轮记录之上追加的落地值；chapters[8..13] 的 uncovered_fragments 是首轮粗扫的未覆盖片段，已转正的条目仍留在该列表里，仅作历史记录。"
 }
