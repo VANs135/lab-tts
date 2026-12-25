@@ -2398,7 +2398,7 @@ local function run(lost,blocked,as)
     local code=type(as)=="string" and as or as and "AS" or "blank"
     local suffix=lost..(blocked and "-blocked" or "")
     local id="actual-partial-defender-fire-vacancy-"..suffix..("-"..code)
-    local objects=setupMulti(id,as~=nil and as~=false,nil,"groups-defzero-"..suffix)
+    local objects=setupMulti(id,code=="DS" and "strong" or as~=nil and as~=false,nil,"groups-defzero-"..suffix)
     local w="multi-defender-reserve";local secondTarget=ad.positions[w]
     confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
         groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
@@ -2448,7 +2448,36 @@ local function run(lost,blocked,as)
     local melee=LAB.presentAssaultMultiMelee("Blue",mr)
     assert(melee.ok and #melee.result.outcomes==1 and melee.result.outcomes[1].code==code,melee.reason);confirm("Blue",melee)
     local surrendered=lost=="first" and uz or ux
-    if code~="blank" then
+    if code=="DS" then
+        local winner=surrendered
+        local winHex=ad.positions[live]
+        local results={id=id,role="attacker",context_reviewed=true,evidence="fictional actual remaining defender DS",harassment_clear=true,choices={},zones={},map=retreatMap}
+        assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        confirm("Blue",LAB.presentAssaultGroupResults("Blue",results))
+        results.role="defender";results.choices={[live]={}}
+        local ds=LAB.presentAssaultGroupResults("Red",results)
+        assert(ds.ok and ds.result.surrender_guids[live] and ds.result.winning_groups[1]==active,ds.reason)
+        confirm("Red",ds)
+        assert(ad.ruleUnits[live].strength==0 and not ad.ruleUnits[live].removed and LAB.assaultStatus(id).stage=="surrender_removal")
+        assert(not LAB.presentAssaultAdvance("Blue",req).ok)
+        objects[live].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",live))
+        local win=LAB.assaultStatus(id)
+        assert(win.ok and win.stage=="group_advances_pending" and win.current_group==active,win.reason)
+        local advance={id=id,group_id=active,sequence=0,order={winner},context_reviewed=true,evidence="fictional actual melee winner",
+            zones={},charge_zone_clear=true,map=retreatMap}
+        assert(not LAB.presentAssaultAdvance("Blue",req).ok)
+        assert(not LAB.presentAssaultMultiAdvance("Red",advance).ok)
+        advance.zones={{unit={id=live},side="RU",arm="infantry",hex=winHex}}
+        assert(not LAB.presentAssaultMultiAdvance("Blue",advance).ok);advance.zones={}
+        confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
+        advance.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
+        assert(ad.positions[winner]==winHex and ad.ruleUnits[winner].state=="disorder")
+        assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        advance.sequence=2;advance.momentum_die=4
+        confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
+        assert(onLoad(onSave()).ok and ad.ruleUnits[live].removed)
+        assert(ad.positions[mover]~=target and ad.ruleUnits[mover].state=="good")
+    elseif code~="blank" then
         assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
         local results={id=id,role="attacker",context_reviewed=true,evidence="fictional actual remaining attacker loss",harassment_clear=true,choices={[surrendered]={}},zones={},map=retreatMap}
         assert(not LAB.presentAssaultGroupResults("Red",results).ok)
@@ -2514,6 +2543,7 @@ local function run(lost,blocked,as)
 end
 run("first");run("second");run("first",true);run("first",false,true);run("second",false,true)
 run("first",false,"AD2");run("second",false,"AD2");run("first",false,"AR");run("second",false,"AR")
+run("first",false,"DS");run("second",false,"DS")
 end
 
 -- 16.8.3 / 19.18: a genuine eligible reserve starts two frontal hexes
