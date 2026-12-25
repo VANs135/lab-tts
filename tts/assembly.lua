@@ -1047,6 +1047,9 @@ function M.new(opts)
     self.undoStack = {}
     self.pendingWriteback = nil
     self.fireBatch = nil
+    -- 射击节（15.5）实机入口：指定屏是否开着（会话态，不入存档）与最近一次操作失败原因。
+    self.fireBoardOpen = nil
+    self.fireBoardNote = nil
     self.fireHistory = {}
     self.ruleReceipts = {}
     self.current = nil
@@ -1667,6 +1670,19 @@ function M:phaseResult()
     if sideName then
         text = string.format("%s · 当前行动：%s", label, sideName)
     end
+    -- 射击节（15.5）实机入口：指定屏 / 逐项掷骰屏优先于常驻阶段条。
+    if self.fireBoardOpen then
+        local boardScreen = self:fireBoardResult()
+        if boardScreen ~= nil then
+            return boardScreen
+        end
+    end
+    if self:_fireEntryReady() then
+        local diceScreen = self:fireDiceResult()
+        if diceScreen ~= nil then
+            return diceScreen
+        end
+    end
     -- 计分页（专规 7.0–7.2）：玩家自己记，程序只按规则算加权点数与净差。
     if self.vpOpen then
         local scored = self:vpResult()
@@ -1757,6 +1773,10 @@ function M:phaseResult()
         -- 军士气等级（20.3）：按盘面统计各军被消灭/PGD 的营，查图包士气轨。
         if self:_moraleReady() then
             buttons[#buttons + 1] = { value = "mor|open", label = "军士气（20.3）" }
+        end
+        -- 射击节（15.5）：火力战阶段开双方指定屏（点算子指定 → 双方确认 → 逐项掷骰 → 统一结算）。
+        if self:_fireEntryReady() and state.phase == "fire" and not state.setup then
+            buttons[#buttons + 1] = { value = "fire|open", label = "射击节（15.5）" }
         end
         buttons[#buttons + 1] = { value = "turn|min", label = "收起面板" }
     end
@@ -3456,6 +3476,223 @@ function M:_resolveUnitStateClick(event)
     return nil
 end
 
+-- 射击节（15.5）实机入口 -------------------------------------------------------
+-- 界面画在常驻阶段条这一屏里（fire_board 状态机在 tts/global.lua）：
+--   点「射击节（15.5）」→ 点己方算子选射手、点敌方堆叠指定 → 双方确认 → 同时结算
+--   → 逐项掷骰（输入框填双骰点数）→ 统一结算伤亡/士气 → 落实。
+
+function M:_fireEntryReady()
+    return type(self.fireBoardDispatch) == "function"
+end
+
+function M:_fireSideName(side)
+    if side == "FR" then return "法军" end
+    if side == "RU" then return "俄军" end
+    return tostring(side)
+end
+
+-- 指定屏：读 fire_board 状态机摘要，画成一屏。
+function M:fireBoardResult()
+    if not self:_fireEntryReady() then
+        self.fireBoardOpen = nil
+        return nil
+    end
+    local ok, summary = pcall(self.fireBoardDispatch, "board_summary")
+    if not ok or type(summary) ~= "table" or summary.open ~= true then
+        self.fireBoardOpen = nil
+        return nil
+    end
+    local notes, buttons, counts = {}, {}, {}
+    for _, side in ipairs(summary.order or {}) do
+        local bucket = summary.sides[side] or {}
+        counts[#counts + 1] = string.format("%s %d 项（%s）", self:_fireSideName(side), #(bucket.shots or {}),
+            bucket.confirmed and "已确认" or "指定中")
+        for i, shot in ipairs(bucket.shots or {}) do
+            notes[#notes + 1] = string.format("%s %d. %s → %s", self:_fireSideName(side), i,
+                tostring(shot.shooter), tostring(shot.target))
+        end
+    end
+    if #notes == 1 then
+        notes[2] = "先点己方算子选射手，再点敌方堆叠指定目标（15.5.2 同一目标格只指定一次）"
+    end
+    if type(summary.pending) == "table" then
+        notes[#notes + 1] = string.format("%s 已选射手 %s，请点敌方目标格",
+            self:_fireSideName(summary.pending.side), tostring(summary.pending.shooter))
+    end
+    if summary.message ~= nil then notes[#notes + 1] = tostring(summary.message) end
+    if self.fireBoardNote then notes[#notes + 1] = tostring(self.fireBoardNote) end
+    if #notes == 0 then
+        notes[1] = "先点己方算子选射手，再点敌方堆叠指定目标（15.5.2 同一目标格只指定一次）"
+    end
+    local ready = true
+    for _, side in ipairs(summary.order or {}) do
+        local bucket = summary.sides[side] or {}
+        buttons[#buttons + 1] = { value = "fire|confirm:" .. side,
+            label = self:_fireSideName(side) .. (bucket.confirmed and "取消确认" or "确认") }
+        buttons[#buttons + 1] = { value = "fire|clear:" .. side,
+            label = "撤" .. self:_fireSideName(side) .. "上一项" }
+        if not bucket.confirmed then ready = false end
+    end
+    if ready then
+        buttons[#buttons + 1] = { value = "fire|settle", label = "同时结算（15.5）" }
+    end
+    buttons[#buttons + 1] = { value = "fire|close", label = "关闭射击节" }
+    return {
+        kind = "status", actionId = "fireboard", title = "射击节（15.5）",
+        text = #counts > 0 and table.concat(counts, " · ") or "双方指定射击",
+        notes = notes, buttons = buttons, panel_height = phasePanelHeight(notes, buttons),
+    }
+end
+
+-- 列出已声明但还没掷骰的射手（batch.declared 的别名键去过重）。
+function M:firePendingShots()
+    local batch = self.fireBatch
+    if type(batch) ~= "table" or batch.stage ~= "open" then return nil end
+    local seen, keys = {}, {}
+    for key, d in pairs(batch.declared or {}) do
+        if type(d) == "table" and type(key) == "string"
+            and not key:find("@", 1, true) and not seen[d] then
+            seen[d] = true
+            keys[#keys + 1] = key
+        end
+    end
+    table.sort(keys)
+    local done = {}
+    for _, record in ipairs(batch.shots or {}) do
+        local req = record.request or {}
+        if req.shooter_unit then done[req.shooter_unit] = true end
+        for _, guid in ipairs(record.guids or {}) do done[guid] = true end
+    end
+    local pending = {}
+    for _, key in ipairs(keys) do
+        if not done[key] then
+            local d = batch.declared[key]
+            pending[#pending + 1] = { guid = key, side = d.side, target_hex = d.target_hex }
+        end
+    end
+    return pending, #keys, batch
+end
+
+-- 逐项掷骰屏：射击环节 stage=="open" 时列出每个待掷骰射手与「结算本环节」按钮。
+function M:fireDiceResult()
+    if not self:_fireEntryReady() then return nil end
+    local batch = self.fireBatch
+    if type(batch) ~= "table" or batch.stage ~= "open" then return nil end
+    local pending, total = self:firePendingShots()
+    pending = pending or {}
+    local notes, buttons = {}, {}
+    notes[#notes + 1] = "在输入框填双骰点数（如 51 或 5,1），再点对应射手的按钮（15.5）"
+    for _, item in ipairs(pending) do
+        notes[#notes + 1] = string.format("%s %s → %s", self:_fireSideName(item.side),
+            tostring(item.guid), tostring(item.target_hex))
+        buttons[#buttons + 1] = { value = "fire|roll:" .. tostring(item.guid),
+            label = "掷骰 " .. tostring(item.guid) .. " → " .. tostring(item.target_hex) }
+    end
+    if #pending == 0 then
+        notes[#notes + 1] = "所有射击均已掷骰，点下方按钮统一结算伤亡与士气"
+        buttons[#buttons + 1] = { value = "fire|present", label = "结算本环节（伤亡/士气）" }
+    else
+        notes[#notes + 1] = string.format("已掷 %d / %d 项", #(batch.shots or {}), total or 0)
+    end
+    if self.fireBoardNote then notes[#notes + 1] = tostring(self.fireBoardNote) end
+    buttons[#buttons + 1] = { value = "fire|cancel", label = "取消本环节" }
+    return {
+        kind = "status", actionId = "firedice", title = "射击节（15.5）· 逐项掷骰",
+        text = "射击环节 " .. tostring(batch.id), notes = notes, buttons = buttons,
+        -- 逐项掷骰要玩家手填双骰点数：面板必须带输入框（labInput）。
+        input = true,
+        panel_height = phasePanelHeight(notes, buttons),
+    }
+end
+
+-- fire| 按钮分发：open / close / confirm:XX / clear:XX / settle / roll:<guid> / present / cancel。
+function M:fireCommand(event)
+    local value = tostring(event.value or "")
+    if not self:_fireEntryReady() then return fail("fire phase entry not enabled") end
+    local function refresh()
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "fire|open" then
+        local state = self.turnState
+        if type(state) == "table" and type(state.phase) == "string" and state.phase ~= "fire" then
+            return fail("fire_phase_only", { message = "射击节（15.5）只在火力战阶段开放" })
+        end
+        if type(self.fireBatch) == "table" and self.fireBatch.stage == "open" then
+            -- 已有进行中的射击环节：直接显示掷骰屏。
+            self.fireBoardOpen = nil
+            return refresh()
+        end
+        local opened = self.fireBoardDispatch("board_open", nil, event.player_color)
+        if type(opened) ~= "table" or not opened.ok then
+            return fail(tostring(opened and opened.reason or "fire_board_open_failed"))
+        end
+        self.fireBoardOpen = true
+        self.fireBoardNote = nil
+        self:_log("fire.board_open", { by = event.player_color })
+        self:_broadcast("射击节（15.5）：点己方算子选射手，再点敌方堆叠指定目标")
+        return refresh()
+    end
+    if value == "fire|close" then
+        self.fireBoardDispatch("board_close")
+        self.fireBoardOpen = nil
+        self.fireBoardNote = nil
+        return refresh()
+    end
+    if value == "fire|settle" then
+        local res = self.fireBoardDispatch("board_settle", nil, event.player_color)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "结算未通过：" .. reason
+            self:_broadcast("射击节（15.5）结算未通过：" .. reason)
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardOpen = nil
+        self.fireBoardNote = nil
+        self:_log("fire.board_settle", { id = res.id or res.phase_id or res.batch or nil })
+        self:_broadcast("射击节（15.5）：双方已确认，逐项掷骰并在输入框填骰点")
+        return refresh()
+    end
+    local rollGuid = value:match("^fire|roll:(.+)$")
+    if rollGuid then
+        local input = self:_readInput("labInput")
+        local res = self.fireBoardDispatch("roll", rollGuid, event.player_color, input)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "掷骰未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        return refresh()
+    end
+    if value == "fire|present" then
+        local res = self.fireBoardDispatch("present", nil, event.player_color)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "统一结算未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        return res
+    end
+    if value == "fire|cancel" then
+        self.fireBoardDispatch("cancel")
+        self.fireBoardNote = nil
+        self:_broadcast("射击节（15.5）：已取消本环节")
+        return refresh()
+    end
+    if value:match("^fire|confirm:") or value:match("^fire|clear:") then
+        local res = self.fireBoardDispatch("board_click", value, event.player_color)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "操作未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        return refresh()
+    end
+    return fail("unknown fire command " .. value)
+end
+
 function M:onButtonClick(playerColor, value, buttonId)
     local event = normalizeEvent(playerColor, value, buttonId)
     -- 面板按钮的 value 是给人看的标签，真实动作编码在 present 时按 id 存过；
@@ -3472,6 +3709,10 @@ function M:onButtonClick(playerColor, value, buttonId)
     -- 军士气等级（通规 20.3）：同样整块走 mor| 前缀。
     if tostring(event.value or ""):sub(1, 4) == "mor|" then
         return self:moraleCommand(event)
+    end
+    -- 射击节（15.5）实机入口：整块走 fire| 前缀（开指定屏/确认/结算/掷骰/落实）。
+    if tostring(event.value or ""):sub(1, 5) == "fire|" then
+        return self:fireCommand(event)
     end
     -- 常驻阶段条的"推进阶段"按钮：没有活动动作，直接走回合流程。
     if tostring(event.value or "") == "turn|advance" then

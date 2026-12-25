@@ -172,4 +172,16 @@ assert(not board.toPhaseSpec(payloadOf({ FR = { { "g1", "h2" } } }),
 assert(not board.toPhaseSpec(payloadOf({ FR = { { "nope", "h2" } } }), ctx()).ok, "unknown shooter rejected")
 assert(not board.toPhaseSpec(payloadOf({}), ctx()).ok, "empty payload rejected")
 
+-- 桌面两击点选：第一次点己方算子记射手，第二次点敌方即完成指定（并发 lastShooter）
+local picked = board.new({ mode = "phase", ui = { setXml = function() end, show = function() end } })
+local p1 = picked:objectPicked("FR", "g1", "h1", true)
+assert(p1.ok and picked.pending and picked.pending.shooter == "g1", "friendly pick selects shooter")
+local p2 = picked:objectPicked("FR", "r1", "h2", false)
+assert(p2.ok and p2.count == 1 and picked.pending == nil, "enemy pick designates and clears pending")
+assert(picked.sides.FR.shots[1].shooter == "g1" and picked.sides.FR.shots[1].target == "h2", "picked shot recorded")
+assert(picked.lastShooter == "g1" and picked.lastShooterSide == "FR", "lastShooter recorded after pick")
+assert(picked:clearShot("FR", picked.lastShooter).ok, "clear works with lastShooter after pick")
+assert(not picked:objectPicked("FR", "r1", "h2", false).ok, "enemy pick without pending rejected")
+assert(picked:objectPicked("FR", "g1", "h1", true).ok, "can pick shooter again after clear")
+
 print("PASS fire board: two-side designation, confirm gate, simultaneous payload, rules-to-phase-spec and render")

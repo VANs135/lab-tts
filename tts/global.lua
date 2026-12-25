@@ -618,6 +618,10 @@ return function(dice, night, policy, tts, bundle)
                 value = args.value
                 buttonId = args.id
             end
+            -- 射击节（15.5）桌面点选：物件脚本转投 "fbp|<guid>"（先点己方算子，再点敌方堆叠）。
+            if type(value) == "string" and value:sub(1, 4) == "fbp|" then
+                return api.fireBoardPick(playerColor, value:sub(5))
+            end
             -- 盘面上点炮（物件 onClick 脚本转投这里）与面板"机会射击"按钮共用一条通道。
             if type(value) == "string" and value:sub(1, 5) == "pick|" then
                 local cmd = value:sub(6)
@@ -631,8 +635,11 @@ return function(dice, night, policy, tts, bundle)
                     return api.reactionPick(cmd, playerColor)
                 end
             end
+            -- "fire|" 按钮（射击节开/确认/结算/掷骰/落实）由常驻面板统一处理；
+            -- 没有面板运行时才退回 fire_board 自己的 onClick。
             local board = api.fireBoardRuntime
-            if board and type(value) == "string" and value:sub(1, 5) == "fire|" then
+            if board and type(value) == "string" and value:sub(1, 5) == "fire|"
+                    and not (panel and type(panel.onButtonClick) == "function") then
                 local boardResult = board:onClick(playerColor, value)
                 if boardResult ~= nil then
                     return boardResult
@@ -1399,6 +1406,10 @@ return function(dice, night, policy, tts, bundle)
         end
         local runtime = api.assembly.new(merged)
         api.panelRuntime = runtime
+        -- 前次退出遗留的射击节指定屏（会话态）：重建面板时一并关掉，免得残留点击脚本。
+        if api.fireBoardRuntime then
+            pcall(api.closeFireBoard)
+        end
         -- adapter 通过 createAdapter 注入的 phaseGate 回调转到这里：判定口径只有一套
         -- （tts/turn_flow.lua），盘面与面板不会各说各话。
         runtime.phaseGate = function(kind)
@@ -1421,6 +1432,10 @@ return function(dice, night, policy, tts, bundle)
                 end
                 return { ok = false, reason = "unknown reaction command: " .. tostring(cmd) }
             end
+        end
+        -- 射击节（15.5）实机入口：面板上的"射击节/掷骰/结算"按钮转到这里。
+        runtime.fireBoardDispatch = function(cmd, arg, playerColor, input)
+            return api.firePhaseDispatch(cmd, arg, playerColor, input)
         end
         if api.pendingPanelLoad ~= nil then
             local saved = api.pendingPanelLoad
@@ -1673,6 +1688,326 @@ return function(dice, night, policy, tts, bundle)
             begun.adjacent_rule = "player_judged"
         end
         return begun
+    end
+
+    -- 射击节（15.5）实机入口：面板按钮/桌面点选都走 api.fireBoardDispatch。
+    -- fire_board 自己的 xml 面板在 TTS 里会和常驻面板抢同一份 UI.setXml（整份替换），
+    -- 所以这里只把它当状态机用，界面由 assembly 按 api.fireBoardSummary() 画进常驻面板。
+    api.ui = api.ui or {
+        setXml = function() return { ok = true, noop = true } end,
+        show = function() return { ok = true, noop = true } end,
+        hide = function() return { ok = true, noop = true } end,
+    }
+
+    local FIRE_BOARD_CLICK_SCRIPT = table.concat({
+        "-- LAB 射击节：点算子＝选射手/指定目标，由 Global.lua 统一处理。",
+        "function onClick(player_color)",
+        "    local guid = self.getGUID()",
+        "    if Global and Global.call then",
+        "        Global.call(\"labPanelClick\", { player_color = player_color, value = \"fbp|\" .. guid })",
+        "    end",
+        "end",
+    }, "\n")
+
+    local function fireBoardObject(runtime, guid)
+        local ok, obj = pcall(runtime.getObject, guid)
+        if ok and obj ~= nil then return obj end
+        return nil
+    end
+
+    local function attachFireBoardClicks()
+        local adapter = api.adapterInstance
+        local runtime = adapter and adapter.runtime
+        local originals, attached = {}, {}
+        if not runtime or type(runtime.getObject) ~= "function" then
+            return originals
+        end
+        for guid in pairs(adapter.positions or {}) do
+            local obj = fireBoardObject(runtime, guid)
+            if obj ~= nil then
+                local existing = ""
+                local okRead, text = pcall(function() return obj.getLuaScript() end)
+                if okRead and type(text) == "string" then existing = text end
+                if existing:find("LAB 射击节", 1, true) then
+                    attached[#attached + 1] = guid
+                else
+                    local merged = existing == "" and FIRE_BOARD_CLICK_SCRIPT
+                        or (existing .. "\n" .. FIRE_BOARD_CLICK_SCRIPT)
+                    if pcall(obj.setLuaScript, obj, merged) then
+                        attached[#attached + 1] = guid
+                        originals[guid] = existing
+                    end
+                end
+            end
+        end
+        return originals
+    end
+
+    local function detachFireBoardClicks()
+        local clicks = api.fireBoardClicks
+        api.fireBoardClicks = nil
+        if type(clicks) ~= "table" then return 0 end
+        local adapter = api.adapterInstance
+        local runtime = adapter and adapter.runtime
+        local n = 0
+        if runtime and type(runtime.getObject) == "function" then
+            for guid, restore in pairs(clicks) do
+                local obj = fireBoardObject(runtime, guid)
+                if obj ~= nil then
+                    if pcall(obj.setLuaScript, obj, type(restore) == "string" and restore or "") then
+                        n = n + 1
+                    end
+                end
+            end
+        end
+        return n
+    end
+
+    function api.fireBoardSummary()
+        local board = api.fireBoardRuntime
+        if not board then return { open = false } end
+        local out = { open = true, mode = board.mode, message = board.message,
+            settled = board.settled == true, order = {}, sides = {} }
+        for _, side in ipairs(board.order or {}) do
+            local bucket = (board.sides and board.sides[side]) or {}
+            local shots = {}
+            for _, s in ipairs(bucket.shots or {}) do
+                shots[#shots + 1] = { shooter = s.shooter, target = s.target }
+            end
+            out.order[#out.order + 1] = side
+            out.sides[side] = { confirmed = bucket.confirmed == true, shots = shots }
+        end
+        if type(board.pending) == "table" then
+            out.pending = { side = board.pending.side, shooter = board.pending.shooter }
+        end
+        return out
+    end
+
+    -- 桌面点选算子（物件脚本转投 "fbp|<guid>"）：先点己方算子再点敌方堆叠即完成一次指定。
+    function api.fireBoardPick(playerColor, guid)
+        local board = api.fireBoardRuntime
+        local panel = api.panelRuntime
+        if not board then return { ok = false, reason = "fire_board_not_open" } end
+        if not panel then return { ok = false, reason = "panel_missing" } end
+        local side = panel:resolvePlayerSide(playerColor, {})
+        if side == nil then return { ok = false, reason = "unknown_player_color" } end
+        local adapter = api.adapterInstance
+        local hex = adapter and adapter.positions and adapter.positions[guid]
+        if not hex then return { ok = false, reason = "unit_off_board" } end
+        local st = panel:unitState(guid)
+        local friendly = st ~= nil and st.side == side
+        local res = board:objectPicked(side, guid, hex, friendly)
+        if type(panel.showPhase) == "function" then pcall(panel.showPhase, panel) end
+        return res
+    end
+
+    api.fireBoardDispatch = nil
+    function api.firePhaseDispatch(cmd, arg, playerColor, input)
+        local panel = api.panelRuntime
+        local adapter = api.adapterInstance
+        if cmd == "board_open" then
+            if api.fireBoardRuntime then
+                detachFireBoardClicks()
+                api.closeFireBoard()
+            end
+            local board = api.fireBoard.new({
+                ui = api.ui,
+                mode = "phase",
+                labels = { FR = "法军", RU = "俄军" },
+                order = { "FR", "RU" },
+            })
+            api.fireBoardRuntime = board
+            api.fireBoardClicks = attachFireBoardClicks()
+            return { ok = true }
+        end
+        if cmd == "board_close" then
+            detachFireBoardClicks()
+            api.closeFireBoard()
+            return { ok = true }
+        end
+        if cmd == "board_summary" then
+            return api.fireBoardSummary()
+        end
+        if cmd == "board_click" then
+            local board = api.fireBoardRuntime
+            if not board then return { ok = false, reason = "fire_board_not_open" } end
+            local value = tostring(arg or "")
+            local side = value:match("^fire|confirm:(%u%u)$") or value:match("^fire|clear:(%u%u)$")
+            if side and panel then
+                local mapped = panel:resolvePlayerSide(playerColor, {})
+                if mapped ~= nil and mapped ~= side then
+                    return { ok = false, reason = "wrong_side_player" }
+                end
+            end
+            local res = board:onClick(playerColor, value)
+            return res or { ok = false, reason = "fire_board_unknown_action" }
+        end
+        if cmd == "board_settle" then
+            local board = api.fireBoardRuntime
+            if not board then return { ok = false, reason = "fire_board_not_open" } end
+            if not panel or not adapter or type(adapter.positions) ~= "table" then
+                return { ok = false, reason = "adapter_missing" }
+            end
+            local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
+            if not map or type(map.terrain) ~= "function" then
+                return { ok = false, reason = "title_map_missing" }
+            end
+            local settled = board:settle()
+            if not settled.ok then return settled end
+            local function resetBoard()
+                board.settled = false
+                board.message = nil
+            end
+            local payload = settled.payload
+            local function adjacent(a, b)
+                return adapter.coords and type(adapter.coords.adjacent) == "function"
+                    and adapter.coords.adjacent(a, b, adapter.grid) == true
+            end
+            local history = panel.fireHistory or {}
+            local phaseId = nil
+            for n = 1, 9999 do
+                local candidate = "fire-live-" .. n
+                if not history[candidate]
+                    and not (panel.fireBatch and panel.fireBatch.id == candidate) then
+                    phaseId = candidate
+                    break
+                end
+            end
+            if not phaseId then resetBoard(); return { ok = false, reason = "fire_phase_id_exhausted" } end
+            local finishSide = panel:resolvePlayerSide(playerColor, {})
+            if finishSide ~= "FR" and finishSide ~= "RU" then
+                finishSide = (payload.order and payload.order[1]) or "FR"
+            end
+            local ctx = {
+                id = phaseId,
+                finish_side = finishSide,
+                mode = "phase",
+                resolveShooter = function(guid)
+                    local hex = adapter.positions[guid]
+                    if not hex then return nil end
+                    local st = panel:unitState(guid)
+                    return { hex = hex, side = st and st.side or nil }
+                end,
+                resolveTarget = function(hex)
+                    local stack = adapter:stackAt(hex)
+                    if not stack or stack.count == 0 then return nil end
+                    local entry = { guid = stack.guids[1] }
+                    if stack.count > 1 then
+                        entry.stack = stack.guids
+                        entry.stack_order_reviewed = true
+                        entry.stack_evidence = "盘面堆叠自上而下：" .. table.concat(stack.guids, ",")
+                    end
+                    return entry
+                end,
+                adjacent = adjacent,
+            }
+            local converted = api.fireBoard.toPhaseSpec(payload, ctx)
+            if not converted.ok then resetBoard(); return converted end
+            local spec = converted.spec
+            local directions = { "E", "SE", "SW", "W", "NW", "NE" }
+            local function neighborDirection(fromHex, toHex)
+                if not fromHex or not toHex or not adapter.coords then return nil end
+                for _, dir in ipairs(directions) do
+                    if adapter.coords.neighbor(fromHex, dir, adapter.grid) == toHex then return dir end
+                end
+                return nil
+            end
+            -- 朝向/阵型是盘面状态：初始摆盘后还没读过姿态时先读一次（12.4/12.6），
+            -- 否则 unitState 里没有 facing，正面射界永远判不过。
+            local function unitWithPosture(guid)
+                local st = panel:unitState(guid)
+                if type(st) == "table" and (st.facing == nil or st.formation == nil)
+                    and type(panel.readPosture) == "function" then
+                    pcall(panel.readPosture, panel, guid)
+                    st = panel:unitState(guid)
+                end
+                return st
+            end
+            -- 射手：朝向差（front/flank/rear，15.5.1 只许正面）+ 射击弧 {front}；
+            -- 炮兵按自带弹药声明补给来源（现地默认，改弹药车供给不在本入口范围）。
+            for _, shooter in ipairs(spec.shooters) do
+                local st = unitWithPosture(shooter.guid)
+                local hex = adapter.positions[shooter.guid]
+                if not st or not hex then resetBoard(); return { ok = false, reason = "shooter_state_missing", shooter = shooter.guid } end
+                local dir = neighborDirection(hex, shooter.target_hex)
+                local rel = dir and api.move.edgeRelation(st.facing, dir) or nil
+                if rel ~= "front" then
+                    resetBoard()
+                    return { ok = false, reason = "shooter_outside_front_arc", shooter = shooter.guid }
+                end
+                shooter.facing = rel
+                shooter.direction = rel
+                shooter.arc = { "front" }
+                if (st.arm or st.kind) == "artillery" then
+                    shooter.supply = { source = "inherent", context_reviewed = true, evidence = "炮连自带弹药" }
+                end
+            end
+            -- 目标：地形名 + 受击面（目标朝向对着射手来向，正面/侧翼/后方）。
+            for _, target in ipairs(spec.targets) do
+                local st = unitWithPosture(target.guid)
+                if not st then resetBoard(); return { ok = false, reason = "target_state_missing", target = target.guid } end
+                local terrain = map.terrain(st.hex)
+                if type(terrain) ~= "table" or type(terrain.terrain) ~= "string" then
+                    resetBoard(); return { ok = false, reason = "target_terrain_missing", target = target.guid }
+                end
+                target.terrain = terrain.terrain
+                local facingRel = nil
+                for _, shooter in ipairs(spec.shooters) do
+                    if shooter.target_hex == st.hex then
+                        local fromHex = adapter.positions[shooter.guid]
+                        local dir = neighborDirection(st.hex, fromHex)
+                        facingRel = dir and api.move.edgeRelation(st.facing, dir) or nil
+                        break
+                    end
+                end
+                if facingRel == nil then
+                    resetBoard(); return { ok = false, reason = "target_facing_unverified", target = target.guid }
+                end
+                target.facing = facingRel
+                local arm = st.arm or st.kind
+                if target.stack == nil and arm == "artillery" then
+                    target.counter_battery_reviewed = true
+                    target.counter_battery_evidence = "单个架设炮兵（18.6 反击炮表）"
+                end
+            end
+            local begun = api.beginTitleFirePhase(spec)
+            if not (type(begun) == "table" and begun.ok) then
+                resetBoard()
+                return begun
+            end
+            detachFireBoardClicks()
+            api.closeFireBoard()
+            begun.board_closed = true
+            return begun
+        end
+        if cmd == "roll" then
+            local guid = tostring(arg or "")
+            local batch = panel and panel.fireBatch or nil
+            if not batch or batch.stage ~= "open" then return { ok = false, reason = "no_open_fire_phase" } end
+            local declaration = batch.declared and batch.declared[guid] or nil
+            if type(declaration) ~= "table" then return { ok = false, reason = "shot_not_declared" } end
+            local raw = tostring(input or ""):gsub("%s+", "")
+            local tens, ones = nil, nil
+            if raw:match("^%d%d$") then
+                tens, ones = tonumber(raw:sub(1, 1)), tonumber(raw:sub(2, 2))
+            elseif raw:match("^%d%,%d$") then
+                tens, ones = tonumber(raw:sub(1, 1)), tonumber(raw:sub(3, 3))
+            end
+            if not tens or not ones then
+                return { ok = false, reason = "dice_input_invalid", hint = "输入框填双骰结果（如 51 或 5,1）" }
+            end
+            local res = api.fireFlow.attack(api.shooting, panel, playerColor,
+                { id = guid, guid = guid, target_hex = declaration.target_hex, dice = tens * 10 + ones }, api.artillery)
+            if type(res) == "table" then res.dice = tens * 10 + ones end
+            return res
+        end
+        if cmd == "present" then
+            return api.presentFirePhase()
+        end
+        if cmd == "cancel" then
+            return api.cancelFirePhase()
+        end
+        return { ok = false, reason = "unknown_fire_command" }
     end
 
     -- 机会射击／火力战的几何可射击性：射程与射界自动判，LOS 归玩家。

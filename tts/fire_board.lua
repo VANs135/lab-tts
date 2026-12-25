@@ -434,10 +434,8 @@ function runtime:objectPicked(side, guid, hexOf, isFriendly)
     if self.pending and self.pending.side == side and self.pending.shooter ~= guid
             and isFriendly == false then
         local target = type(hexOf) == "function" and hexOf(guid) or hexOf
+        -- designate 成功后会清空 self.pending 并把 lastShooter/lastShooterSide 记好。
         local shot = self:designate(side, self.pending.shooter, target)
-        if shot.ok then
-            self.lastShooter, self.lastShooterSide = self.pending.shooter, side
-        end
         shot.panel = self:render()
         return shot
     end
