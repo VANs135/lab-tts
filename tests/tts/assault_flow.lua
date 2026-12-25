@@ -2500,10 +2500,18 @@ local function run(lost,blocked,as)
         assert(plan.ok,plan.reason)
         if code=="DD2" then assert(#plan.result.progress.vacancy_zones==6) end
         confirm("Blue",plan)
-        advance.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
+        advance.sequence=1
+        if code=="DD2" then
+            local h=LAB.coords.neighbor(route.final_hex,"NW",grid)
+            advance.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+                terrain=function(hex)if hex==h then return {terrain="Forest",sub=""} end return retreatMap.terrain(hex) end}
+            assert(not LAB.presentAssaultMultiAdvance("Blue",advance).ok)
+            advance.map=retreatMap
+        end
+        confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
         assert(ad.positions[winner]==winHex and ad.ruleUnits[winner].state=="disorder")
         assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
-        advance.sequence=2;advance.momentum_die=route and 1 or 4
+        advance.sequence=2;advance.momentum_die=code=="DD2" and 2 or route and 1 or 4
         confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
         if route then
             advance.sequence=3;advance.momentum_die=nil
@@ -2513,7 +2521,9 @@ local function run(lost,blocked,as)
             assert(dir)
             if LAB.move.edgeRelation(ad.ruleUnits[winner].facing,dir)~="front" then advance.momentum_facing={edge=dir} end
             local step=LAB.presentAssaultMultiAdvance("Blue",advance)
-            assert(step.ok,step.reason);confirm("Blue",step)
+            assert(step.ok,step.reason)
+            if code=="DD2" then assert(step.result.progress.complete and step.result.progress.momentum_steps==1 and step.result.progress.momentum_spaces==2) end
+            confirm("Blue",step)
             assert(ad.positions[winner]==nextHex and ad.ruleUnits[live].strength==remaining-1 and ad.positions[live]==route.final_hex)
             if remaining==1 then
                 assert(not LAB.presentAssaultAdvance("Blue",req).ok)
