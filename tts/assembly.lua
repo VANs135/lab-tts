@@ -932,6 +932,10 @@ function M.new(opts)
     self.turnFlow = opts.turnFlow
     self.turnModule = opts.turnModule or opts.command
     self.turnState = opts.turnState
+    -- 抽取杯（通规 5.3.11 / 8.9）：chitFlow 是 tts/chit_flow.lua，只管当前抽到哪张签
+    -- 与这张签期间允许的动作。没有它时一切照旧，签不会被拦。
+    self.chitFlow = opts.chitFlow
+    self.chitState = nil
     -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
     self.posture = opts.posture
 
@@ -1440,6 +1444,21 @@ end
 -- 阶段闸门：把"这个动作现在能不能做"交给 turn_flow 判，判不过返回带原因的
 -- fail，调用方直接把它回给玩家（面板/日志里能看到需要哪个阶段、通规条号）。
 function M:_phaseGate(kind)
+    -- 抽取杯优先：机动节里抽到哪张签，只发生那张签允许的动作（5.3.11 / 8.9）。
+    -- 注意三种结果：本签放行动作时不再退回阶段机——8.9.3 的炮兵签本来就发生在机动节里；
+    -- 抽到 MU 时本签不裁决，照常走阶段机。
+    if type(self.chitFlow) == "table" and type(self.chitState) == "table" and self.chitState.done ~= true then
+        local phase = type(self.turnState) == "table" and self.turnState.phase or nil
+        if phase == nil or phase == "movement" then
+            local checked = self.chitFlow.gate({ chit = self.chitState, phase = phase }, kind)
+            if checked ~= nil then
+                if checked.ok then
+                    return nil
+                end
+                return checked
+            end
+        end
+    end
     if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
         return nil
     end
@@ -1448,6 +1467,18 @@ function M:_phaseGate(kind)
         return nil
     end
     return checked
+end
+
+function M:_chitGate(kind)
+    if type(self.chitFlow) ~= "table" or type(self.chitState) ~= "table" then
+        return nil
+    end
+    local phase = type(self.turnState) == "table" and self.turnState.phase or nil
+    local checked = self.chitFlow.gate({ chit = self.chitState, phase = phase }, kind)
+    if checked ~= nil and not checked.ok then
+        return checked
+    end
+    return nil
 end
 
 function M:phaseInfo()
@@ -1485,10 +1516,24 @@ function M:phaseResult()
     end
     local buttons = {}
     if button then buttons[#buttons + 1] = button end
+    -- 抽取杯（5.3.11 / 8.9）：机动节里把"抽到哪张签、下一步做什么"直接写在阶段条上，
+    -- 并把"该签完成"做成按钮——不点它就一直停在这张签的闸门里。
+    local chitLine = nil
+    if not state.ended and type(self.chitState) == "table" and type(self.chitFlow) == "table" then
+        chitLine = self.chitFlow.describe(self.chitState)
+        if chitLine then
+            -- 抽出物件时推不出颜色（TTS 的容器事件不带玩家），就让玩家点一下先动方。
+            if self.chitState.side == nil then
+                buttons[#buttons + 1] = { value = "chit|side:FR", label = "法军先动" }
+                buttons[#buttons + 1] = { value = "chit|side:RU", label = "俄军先动" }
+            end
+            buttons[#buttons + 1] = { value = "chit|finish", label = "该签完成，抽下一张" }
+        end
+    end
     return {
         kind = "status",
         actionId = "turn",
-        title = notes[1] or "回合流程",
+        title = chitLine or notes[1] or "回合流程",
         text = label,
         notes = {},
         buttons = buttons,
@@ -1543,6 +1588,104 @@ function M:showPhase()
     }
     self.panelVisible = true
     return { ok = true, xml = rendered.xml, result = result, buttons = rendered.buttons }
+end
+
+-- 抽取杯：玩家从「MU判定袋」里把物件拖出来＝抽签（通规 5.3.11 / 8.9）。
+-- TTS 的 onObjectLeaveContainer(container, object) 只给容器与物件，没有玩家颜色；
+-- 物件还在手上时 held_by_color 能读到抽取方，读不到就留空，面板按"未识别先动方"显示，
+-- 由玩家自己按原文处理"抽出该签的一方首先移动"。
+function M:onObjectLeftContainer(container, object)
+    if type(self.chitFlow) ~= "table" or type(container) ~= "table" or type(object) ~= "table" then
+        return nil
+    end
+    local cupName, objectName, holder
+    pcall(function()
+        cupName = container.getName()
+        objectName = object.getName()
+        holder = object.held_by_color
+    end)
+    if not self.chitFlow.isCup(cupName) then
+        return nil
+    end
+    -- 8.9：一张签代表的行动全部做完，才抽下一个。上一个没结算就抽，物理上拦不住，
+    -- 但要说清楚，不能让玩家以为程序认了两张签。
+    local previous = nil
+    if type(self.chitState) == "table" and self.chitState.done ~= true then
+        previous = self.chitFlow.describe(self.chitState)
+    end
+    local sign = self.chitFlow.signOf(objectName)
+    local side = self:resolvePlayerSide(holder, {})
+    local chit = {
+        sign = sign,
+        mu = sign == nil,
+        name = objectName,
+        side = side,
+        player = holder,
+        turn = type(self.turnState) == "table" and self.turnState.turn or nil,
+        phase = type(self.turnState) == "table" and self.turnState.phase or nil,
+    }
+    self.chitState = chit
+    self:_log("chit.draw", {
+        sign = chit.sign, mu = chit.mu, name = chit.name, side = side, player = holder,
+        turn = chit.turn, previous_unfinished = previous,
+    })
+    local text = self.chitFlow.describe(chit) or ("机动节：抽到 " .. tostring(objectName))
+    if previous then
+        text = text .. "（上一张签还没结算，已按新签处理）"
+    end
+    self:_broadcast("抽取杯：" .. text)
+    if type(self.current) ~= "table" then
+        self:showPhase()
+    end
+    return { ok = true, status = "ok", chit = deepcopy(chit), text = text, previous = previous }
+end
+
+-- 玩家点「该签完成」：这张签的行动做完了，回到等待抽下一张（8.9）。
+function M:finishChit(playerColor)
+    if type(self.chitState) ~= "table" then
+        return fail("no_action_chit")
+    end
+    if self.chitState.done then
+        return fail("action_chit_already_finished")
+    end
+    local label = type(self.chitFlow) == "table" and self.chitFlow.describe(self.chitState) or nil
+    self.chitState.done = true
+    self.chitState.finished_by = playerColor
+    self:_log("chit.finish", { sign = self.chitState.sign, mu = self.chitState.mu,
+        turn = self.chitState.turn, player = playerColor })
+    self.chitState = nil
+    self:_broadcast("抽取杯：" .. tostring(label or "该签已结算") .. "——可以抽下一张")
+    local shown = nil
+    if type(self.current) ~= "table" then
+        shown = self:showPhase()
+    end
+    return { ok = true, status = "ok", label = label, panel = shown }
+end
+
+-- 抽签事件不带玩家颜色，抽出来才发现认不出先动方时由玩家点一下（法军/俄军）。
+function M:setChitSide(playerColor, side)
+    if type(self.chitState) ~= "table" then
+        return fail("no_action_chit")
+    end
+    if side ~= "FR" and side ~= "RU" then
+        return fail("unknown_side")
+    end
+    -- 已经能按颜色认人的玩家只许点自己那一方，别把对手的先动权改掉。
+    local byColor = self:resolvePlayerSide(playerColor, {})
+    if byColor ~= nil and byColor ~= side then
+        return fail("not_your_side")
+    end
+    self.chitState.side = side
+    self.chitState.side_by = playerColor
+    self:_log("chit.side", { side = side, sign = self.chitState.sign, mu = self.chitState.mu,
+        turn = self.chitState.turn, player = playerColor })
+    local label = type(self.chitFlow) == "table" and self.chitFlow.describe(self.chitState) or nil
+    self:_broadcast("抽取杯：" .. tostring(label or ("先动方：" .. side)))
+    local shown = nil
+    if type(self.current) ~= "table" then
+        shown = self:showPhase()
+    end
+    return { ok = true, status = "ok", side = side, label = label, panel = shown }
 end
 
 -- 玩家点"推进阶段"：阶段末的固定收尾交给 turn_flow 与各流程，这里只落状态、
@@ -2375,6 +2518,15 @@ function M:onButtonClick(playerColor, value, buttonId)
     if tostring(event.value or "") == "turn|advance" then
         return self:advancePhase(event.player_color)
     end
+    -- 抽取杯的"该签完成"：和回合流程一样是常驻阶段条上的按钮，没有活动动作。
+    if tostring(event.value or "") == "chit|finish" then
+        return self:finishChit(event.player_color)
+    end
+    -- 抽出签但认不出先动方时，玩家在阶段条上补点一方。
+    local chitSide = tostring(event.value or ""):match("^chit|side:(%u%u)$")
+    if chitSide then
+        return self:setChitSide(event.player_color, chitSide)
+    end
     -- 机会射击提示面板没有活动动作，按钮在这里直接转投全局链路。
     local reactionCmd = tostring(event.value or ""):match("|option:reaction|([a-z]+)$")
     if reactionCmd then
@@ -2853,6 +3005,8 @@ function M:snapshot()
         -- 回合流程状态（turn/phase/cp/mu/抽取杯…）必须进档：不然读档后阶段回到
         -- 第 1 回合指挥阶段，闸门会把玩家挡在错误阶段里。
         turn = self.turnState and sanitize(deepcopy(self.turnState)) or nil,
+        -- 抽取杯的当前签也要进档：读档后停在"这张签没做完"，否则闸门会放开一整轮。
+        chit = self.chitState and sanitize(deepcopy(self.chitState)) or nil,
         adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
         panel = self.lastPanel and {
             panelId = self.lastPanel.panelId,
@@ -3050,6 +3204,8 @@ function M:onLoad(saved)
     if type(data.turn) == "table" then
         self.turnState = deepcopy(data.turn)
     end
+    -- 抽取杯的当前签：旧存档没有这一段，保持 nil（= 没有签在结算），不硬塞默认值。
+    self.chitState = type(data.chit) == "table" and deepcopy(data.chit) or nil
 
     local ui = nil
     if self.current and self.showOnLoad then

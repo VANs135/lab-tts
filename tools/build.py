@@ -435,6 +435,7 @@ def _callback_blocks():
         ("onSave", ""),
         ("onObjectPickedUp", "player_color, object"),
         ("onObjectDropped", "player_color, object"),
+        ("onObjectLeaveContainer", "container, object"),
         ("onClick", "player_color, object, pointer"),
     ]
     forward_args = {"onClick": "player_color, object"}
@@ -620,6 +621,7 @@ def build(title):
         "local fireBoard = " + module(ROOT / "tts/fire_board.lua"),
         "local reactionReach = " + module(ROOT / "tts/reaction_reach.lua"),
         "local turnFlow = " + module(ROOT / "tts/turn_flow.lua"),
+        "local chitFlow = " + module(ROOT / "tts/chit_flow.lua"),
         "local posture = " + module(ROOT / "tts/posture.lua"),
         "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
@@ -687,6 +689,7 @@ def build(title):
         "fireBoard = fireBoard",
         "reactionReach = reactionReach",
         "turnFlow = turnFlow",
+        "chitFlow = chitFlow",
         "posture = posture",
         "cavalry = cavalry",
         "cavalryFlow = cavalryFlow",

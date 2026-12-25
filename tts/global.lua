@@ -641,6 +641,20 @@ return function(dice, night, policy, tts, bundle)
             return instance and instance:dispatch(key, ...) or nil
         end
 
+        -- 抽取杯（通规 5.3.11 / 8.9）：玩家从「MU判定袋」拖出物件就是抽签。
+        -- TTS 的签名是 onObjectLeaveContainer(container, object)，没有玩家颜色参数；
+        -- 面板自己从 object.held_by_color 推抽取方，推不出来就按"未识别"显示。
+        if key == "onObjectLeaveContainer" then
+            local container, object = ...
+            local runtime = api.panelRuntime
+            if runtime and type(runtime.onObjectLeftContainer) == "function" then
+                local drawn = runtime:onObjectLeftContainer(container, object)
+                if drawn ~= nil then
+                    return drawn
+                end
+            end
+        end
+
         if key == "onLoad" then
             local saved = ...
             -- 图包带装配配置时，加载即扫盘并起面板（不依赖外部脚本先跑一遍）
@@ -1271,6 +1285,11 @@ return function(dice, night, policy, tts, bundle)
         -- 否则按 bootConfig.turn 建一份；两个都没给就不启用闸门，行为与以前一致。
         if merged.turnFlow == nil then
             merged.turnFlow = api.turnFlow
+        end
+        -- 抽取杯（5.3.11 / 8.9）：只做"抽到哪张签、这张签期间允许什么动作"，
+        -- 与回合流程一起用；缺件时退回纯阶段闸门。
+        if merged.chitFlow == nil then
+            merged.chitFlow = api.chitFlow
         end
         -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
         if merged.posture == nil then
