@@ -699,7 +699,7 @@ local function completedReserveOpportunityRetreat(panel,proposalId,guid,wantRout
     else
         local original=proposal.expected and proposal.expected[rider]
         local target=proposal.expected and proposal.expected[guid]
-        if not advance or not wantRout or proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
+        if not advance or proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
             or not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
             or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
             or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
@@ -800,6 +800,9 @@ function M.completedReserveOpportunityAR(panel,proposalId,guid)
 end
 function M.completedAdvanceOpportunityAR(panel,proposalId,guid)
     return completedReserveOpportunityRetreat(panel,proposalId,guid,true,true)
+end
+function M.completedAdvanceOpportunityAD(panel,proposalId,guid)
+    return completedReserveOpportunityRetreat(panel,proposalId,guid,false,true)
 end
 -- Verify actual surviving DD/DR target displacement and the entire post-melee chain.
 local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,wantRout)
