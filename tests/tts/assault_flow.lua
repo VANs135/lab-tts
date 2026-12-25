@@ -523,6 +523,9 @@ if pursue then x.points=6;x.strength=6;x.base=6 end
 if ((variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail") or variant=="reaction-cavalry-ds" or variant=="reaction-cavalry-dr" or variant=="reaction-cavalry-dd" or variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit") then x.facing={edge="SE",front={"E","SE","SW"},flank={"NE","W"},rear={"NW"}} end
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
+-- Distinct legitimate frontal hexes separated by one side; the other
+-- attack stack must not project an influence zone on the pursuit path.
+if pursue then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}};z.facing="NE" end
 local defenderFireZero=variant=="groups-defzero"
 local blockedPartial=variant=="groups-defzero-first-blocked"
 local partialDefender=(variant=="groups-defzero-first" or blockedPartial) and "first" or variant=="groups-defzero-second" and "second"
@@ -1319,8 +1322,14 @@ defenderLoss("DS",false,true,"reaction-cavalry-bouncefail")
 defenderLoss("DS",false,true,"reaction-cavalry-ds")
 defenderLoss("DS",false,true,"reaction-cavalry-dr")
 defenderLoss("DS",false,true,"reaction-cavalry-dd")
-defenderLoss("DS",false,true,"reaction-cavalry-dr-pursuit")
-defenderLoss("DS",false,true,"reaction-cavalry-dd-pursuit")
+do
+    local oldContact,oldOrigin=reserveContact,reserveOrigin
+    reserveContact=LAB.coords.neighbor(targetHex,"SW",grid)
+    reserveOrigin=LAB.coords.neighbor(reserveContact,"SW",grid)
+    defenderLoss("DS",false,true,"reaction-cavalry-dr-pursuit")
+    defenderLoss("DS",false,true,"reaction-cavalry-dd-pursuit")
+    reserveContact,reserveOrigin=oldContact,oldOrigin
+end
 defenderLoss("DS",false,true,"free")
 defenderLoss("DD2",false,true,"momentum-kill")
 local function interruptedAdvance(variant)
