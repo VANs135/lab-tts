@@ -980,10 +980,10 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    local reserveDD=d.opportunity and d.result.opportunity_straight==2 and code:match("^DD%d+$") and not rout
-    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDD) then
+    local reserveDefender=d.opportunity and d.result.opportunity_straight==2 and (code=="DR" or code:match("^DD%d+$") and not rout)
+    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDefender) then
         local why
-        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDD,false)
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDefender,false)
         if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
@@ -1147,14 +1147,24 @@ local function postContext(api,panel,rider,spec)
     local outcome=spec.id and panel.ruleReceipts[key(spec.id,"outcome")]
     local d=spec.id and charge(panel,spec.id)
     local auto=d and d.opportunity and d.result.opportunity_straight==2 and outcome
-        and outcome.result.code:match("^DD%d+$") and not outcome.result.retreat_eliminated and not outcome.result.rout_guid
+        and not outcome.result.retreat_eliminated and
+        ((outcome.result.code:match("^DD%d+$") and not outcome.result.rout_guid)
+         or (outcome.result.code=="DR" and outcome.result.rout_guid==d.request.target))
     if auto then
         local enemies={}
         for uid,u in pairs(expected) do
             local arm=u.arm or u.kind
             if u.side~=rider.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
                 if type(u.strength)~="number" then return nil,fail("reserve pursuit enemy strength missing",uid) end
-                if u.strength>0 then enemies[#enemies+1]={id=uid,hex=u.hex,kind=arm} end
+                if u.strength>0 then
+                    if outcome.result.code=="DR" and uid==d.request.target then
+                        -- 10.1: only the actual defeated PGD target has no influence.
+                        -- Any other unhandled enemy still blocks this narrow resolver.
+                        if arm~="infantry" or u.state~="pgd" or u.formation~="pgd" or u.multi_hex
+                            or type(u.facing)~="table" or u.facing.all_around~=true or u.remaining_mp~=0
+                            or u.hex~=outcome.result.path.final_hex then return nil,fail("reserve DR actual PGD target changed",uid) end
+                    else enemies[#enemies+1]={id=uid,hex=u.hex,kind=arm} end
+                end
             end
         end
         local why
