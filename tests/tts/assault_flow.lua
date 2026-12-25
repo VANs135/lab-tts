@@ -2622,6 +2622,9 @@ end
 do
 local function run(decision)
     local id="actual-reserve-opportunity-"..decision
+    local recallSuccess=decision:match("%-recalled$")~=nil
+    local recallFailed=decision:match("%-recallfailed$")~=nil
+    if recallSuccess then decision=decision:gsub("%-recalled$","") elseif recallFailed then decision=decision:gsub("%-recallfailed$","") end
     local fatal=decision:match("%-fatal$")~=nil
     if fatal then decision=decision:gsub("%-fatal$","") end
     local objects,req=setupMulti(id,false,nil,(decision=="dd" or decision=="dr") and "reserve-reaction-dd" or decision=="ds" and "reserve-reaction-ds" or "reserve-reaction",fatal and (decision=="dr" and 5 or 3) or nil)
@@ -2707,9 +2710,28 @@ local function run(decision)
             assert(advance.ok and #advance.result.automatic_post_zones==(dr and 3 or 9),advance.reason)
             confirm("Red",advance)
             assert(ad.positions[rider]==reserveOrigin and ad.ruleUnits[rider].state=="disorder")
-            post.attempt_recall=false
-            confirm("Red",LAB.presentCavalryRecall("Red",post))
-            post.attempt_recall=nil
+            post.attempt_recall=recallSuccess or recallFailed
+            if post.attempt_recall then
+                post.recall_die=recallSuccess and 2 or 6;post.nationality="俄罗斯";post.recall_group="俄罗斯";post.guard=false
+                assert(not LAB.presentCavalryRecall("Blue",post).ok)
+            end
+            local rc=LAB.presentCavalryRecall("Red",post)
+            assert(rc.ok and rc.result.recalled==recallSuccess,rc.reason)
+            if post.attempt_recall then
+                assert(rc.result.recall and rc.result.recall.die==post.recall_die and rc.result.recall.success==recallSuccess)
+            end
+            confirm("Red",rc)
+            if post.attempt_recall then
+                assert(onLoad(onSave()).ok and LAB.presentCavalryRecall("Red",post).duplicate)
+                local die=post.recall_die;post.recall_die=die==2 and 6 or 2
+                assert(not LAB.presentCavalryRecall("Red",post).ok);post.recall_die=die
+            end
+            post.attempt_recall=nil;post.recall_die=nil;post.nationality=nil;post.recall_group=nil;post.guard=nil
+            if recallSuccess then
+                assert(LAB.cavalryChargeStatus(battle).stage=="regroup")
+                assert(not LAB.presentCavalryPursuit("Red",post).ok and not LAB.presentAssaultReserveCommit("Blue",req).ok)
+                assert(ad.positions[rider]==reserveOrigin and ad.ruleUnits[uz].strength==originalStrength-losses)
+            else
             local pursuit=LAB.presentCavalryPursuit("Red",post)
             assert(pursuit.ok and #pursuit.result.steps==(dr and 3 or 1)
                 and (dr or fatal and not pursuit.result.contact_elimination or pursuit.result.contact_blocked)
@@ -2723,23 +2745,26 @@ local function run(decision)
                 objects[uz].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",uz))
                 assert(ad.ruleUnits[uz].removed and not ad.positions[uz] and not LAB.presentAssaultReserveCommit("Blue",req).ok)
             end
+            end
             post.path={}
             confirm("Red",LAB.presentCavalryRegroup("Red",post))
             assert(not LAB.presentAssaultReserveCommit("Blue",req).ok)
             confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional DD actual finish"}))
             local proof=(dr and LAB.reactionFlow.completedReserveOpportunityDR or LAB.reactionFlow.completedReserveOpportunityDD)(p,p1.action_id,uz)
-            assert(proof.ok and proof.code==code and (not not proof.defender_removed)==fatal,proof.reason)
+            assert(proof.ok and proof.code==code and (not not proof.defender_removed)==fatal
+                and proof.recalled==recallSuccess and proof.recall_attempted==(recallSuccess or recallFailed),proof.reason)
             assert(onLoad(onSave()).ok)
             local stopped=LAB.presentAssaultReserveCommit("Blue",req)
             assert(stopped.ok and stopped.result.interrupted[1].reason=="opportunity_combat_"..code,stopped.reason)
             confirm("Blue",stopped)
             assert((fatal and ad.ruleUnits[uz].removed and ad.positions[uz]==nil or not fatal and ad.positions[uz]==path[#path] and ad.ruleUnits[uz].remaining_mp==0) and not ad.ruleUnits[uz].in_assault
                 and ad.ruleUnits[rider].readiness=="fatigued" and not ad.ruleUnits[rider].charge_active)
+            if recallSuccess then assert(ad.positions[rider]==reserveOrigin and ad.ruleUnits[uz].strength==originalStrength-losses) end
             assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="reserve_reaction_result_pending")
             confirm("Blue",stopped)
             assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
             confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=id,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
-            print("PASS actual one-step reserve opportunity "..code..", "..(dr and "real PGD rout" or "flinch")..", advance, "..(fatal and "fatal physical pursuit removal" or "real pursuit").." and interrupted commitment")
+            print("PASS actual one-step reserve opportunity "..code..", "..(dr and "real PGD rout" or "flinch")..", advance, "..(fatal and "fatal physical pursuit removal" or recallSuccess and "actual successful recall without pursuit" or recallFailed and "actual failed recall and pursuit" or "real pursuit").." and interrupted commitment")
             return
         end
         if decision=="ad" or decision=="ar" or decision=="bouncepass" or decision=="bouncefail" then
@@ -2878,5 +2903,5 @@ local function run(decision)
     assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
     print("PASS actual reserve opportunity "..decision.." then true commitment, save and undo")
 end
-run("decline");run("failed");run("success");run("ds");run("ad");run("ar");run("bouncepass");run("bouncefail");run("dd");run("dr");run("dd-fatal");run("dr-fatal")
+run("decline");run("failed");run("success");run("ds");run("ad");run("ar");run("bouncepass");run("bouncefail");run("dd");run("dr");run("dd-fatal");run("dr-fatal");run("dd-recalled");run("dr-recalled");run("dd-recallfailed");run("dr-recallfailed")
 end
