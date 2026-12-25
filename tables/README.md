@@ -18,7 +18,7 @@ tables/
 
 ## 状态口径
 
-46 张表的 `status` 均为 `proofread`。其中突击近战矩阵另做独立复核：以规则书正文（第 46–48、87–88、91–92 页）定义与战例 14 处逐格比对、行内（随赔率）与列内（随骰值）单调性校验，取证写入 `review_overrides.json`；同一矩阵在 `db/` 有两份载体（`anxxx.assault_melee.lua` 供引擎内联、`anxxx.assault_melee_matrix.json` 供工具与文档），构建期 `verify_melee_matrix_against_lua` 逐格、逐 Fire-Fight 比对，不一致即中止。数值按原卡逐项核对，空白单元格不填 0，未知不推断；修正以原表卡为准。源图只在本机 `private/tables/raw/`，不随库提交。
+46 张表的 `status` 均为 `proofread`。其中突击近战矩阵另做独立复核：以图包内 ~6~ 页原卡（`ObjectStates[42]`，Mêlée Results Chart）逐格复读 324 格与 36 个 Fire-Fight 格，零差异；再以规则书正文（第 46–48、87–88、91–92 页）定义与战例 14 处逐格比对、行内（随赔率）与列内（随骰值）单调性校验，取证写入 `review_overrides.json`；同一矩阵在 `db/` 有两份载体（`anxxx.assault_melee.lua` 供引擎内联、`anxxx.assault_melee_matrix.json` 供工具与文档），构建期 `verify_melee_matrix_against_lua` 逐格、逐 Fire-Fight 比对，不一致即中止。数值按原卡逐项核对，空白单元格不填 0，未知不推断；修正以原表卡为准。源图只在本机 `private/tables/raw/`，不随库提交。
 
 ## 后续校读与重新生成
 
@@ -31,7 +31,7 @@ tables/
 已入库的 46 张表：
 - 莫斯科瓦辅助表卡 13 张（射击效果、射击防御、移动、方阵结成、堆叠、补给站、指挥半径、骑兵召回、炮兵牵引、接近/抵抗/近战修正、骑兵散兵骚扰）；
 - 30 年规则中文战斗结算表 24 张（射击、士气修正、堆叠违反、火炮、弹药、变阵、榴弹炮偏移、骑兵冲锋/反应/整队、集结方阵、刺塞火炮、移动修正、指挥官伤亡、近战各表等）；
-- 突击近战赔率 × 骰点矩阵 1 张（36×9；待独立复核）。
+- 突击近战赔率 × 骰点矩阵 1 张（36×9；已按图包内 ~6~ 页原卡逐格复核）。
 - 随机事件表 2 张、士气等级轨 2 张、英文原版卡独有细表 4 张。
 
 `anxxx.fire_combat.lua_table.json` 可直接注入 `core/an_xxx/engine/fire.lua` 的 `resolve`。

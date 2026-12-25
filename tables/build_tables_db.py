@@ -827,14 +827,14 @@ TABLES.append(json.loads(r'''{
   "kind": "ratio_dice_matrix",
   "status": "transcribed_needs_proofread",
   "source": {
-    "raw": "raw/MK-146_战斗结算表D.png",
-    "card": "战斗结算表 ~6~（Mêlée Results Chart）；本机与图包内均无该页扫描",
-    "marker": "MK-146",
+    "raw": "raw/_proofread/战斗结算表6_矩阵_图包tile42.jpg",
+    "card": "战斗结算表 ~6~（Mêlée Results Chart）· 图包内 ObjectStates[42]",
+    "marker": "无（~6~ 页未印 MK 编号）",
     "rules": [
       "16.1.1",
       "16.6"
     ],
-    "note": "矩阵格值经规则书战例逐格比对与行/列单调性校验复核，取证见 review_overrides.json；卡面逐格对照仍待原表 ~6~ 页。"
+    "note": "矩阵格值已用图包内 ~6~ 页原卡逐格复读（324 格 + 36 个 Fire-Fight 格），并以规则书战例与行/列单调性双路校验，取证见 review_overrides.json。"
   },
   "columns": [
     "1:3",

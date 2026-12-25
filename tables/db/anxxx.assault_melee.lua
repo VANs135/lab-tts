@@ -89,8 +89,8 @@ local fireFight = {
 }
 local tableData = {
     id = "anxxx-assault-melee",
-    version = "30-year-rules-user-scan-page-6",
-    source = "User-supplied 30-year rules chart image, page 6",
+    version = "30-year-rules-pack-page-6",
+    source = "TTS pack card ~6~ (Melee Results Chart), ObjectStates[42]",
     status = "proofread_against_user_scan",
     columns = columns, rows = {}, fire_fight = fireFight,
     footnotes = {
