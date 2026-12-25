@@ -761,6 +761,13 @@ return function(dice, night, policy, tts, bundle)
                 return runtime.phaseGate(kind)
             end
         end
+        if merged.isSetup == nil then
+            merged.isSetup = function()
+                local runtime = api.panelRuntime
+                local st = runtime and runtime.turnState
+                return type(st) == "table" and st.setup == true
+            end
+        end
         if merged.grid == nil then
             merged.grid = bindings.grid
         end

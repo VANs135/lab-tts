@@ -52,3 +52,29 @@ local overMove = LAB.moveFlow.prepare(LAB.move, step, u("inf", "infantry", "line
 assert(not overMove.ok and overMove.kind == "choice",
     "7+2*6=19 must be a stacking violation: " .. tostring(overMove.reason))
 print("PASS square: 12.9.2 +1 MP, 12.9.3/12.9.4.2 unlimbered artillery, 18.5.2 mixed 18-point cap")
+
+-- 半自动口径：堆叠超限与 11.1.2 自动混乱都不是硬闸门，只把事实交回调用方播报 --------
+local forcedCtx = ctx(u("inf", "infantry", "line", 7), { u("art", "artillery", "unlimbered", 2) })
+forcedCtx.approval = { actionId = step.actionId, step = step.step, from = step.from, to = step.to,
+    player = "FR", reason = "11.1.2 超限后果由玩家在盘面自行放标记",
+    shortfall = overMove.detail and overMove.detail.shortfall }
+local forced = LAB.moveFlow.prepare(LAB.move, step, u("inf", "infantry", "line", 7), forcedCtx)
+assert(forced.ok == true, "over-stack override must land: " .. tostring(forced.reason))
+assert(type(forced.stack_warning) == "table" and forced.stack_warning[1].kind == "over_stack",
+    "over-stack override reports the stacking fact")
+assert(forced.stack_warning[1].rule == "11.1.4",
+    "over-stack warning keeps 11.1.4: " .. tostring(forced.stack_warning[1].rule))
+assert(forced.stack_warning[1].max_points ~= nil and forced.stack_warning[1].points ~= nil,
+    "over-stack warning carries the numbers")
+
+-- good 单位走进已有 disorder 单位的格：11.1.2 自动混乱只报事实，不阻断落子。
+local disordered = u("inf2", "infantry", "line", 3)
+disordered.state = "disorder"
+local autoCtx = ctx(u("inf", "infantry", "line", 3), { disordered })
+local autoPlan = LAB.moveFlow.prepare(LAB.move, step, u("inf", "infantry", "line", 3), autoCtx)
+assert(autoPlan.ok == true, "auto disorder must not block the move: " .. tostring(autoPlan.reason))
+assert(type(autoPlan.stack_warning) == "table" and autoPlan.stack_warning[1].kind == "auto_disorder",
+    "good + disorder in one hex reports 11.1.2")
+assert(autoPlan.stack_warning[1].rule == "11.1.2",
+    "auto-disorder warning keeps 11.1.2: " .. tostring(autoPlan.stack_warning[1].rule))
+print("PASS semi-auto stacking: over-stack override and 11.1.2 report instead of blocking")

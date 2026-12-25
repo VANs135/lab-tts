@@ -61,6 +61,7 @@ function M.prepare(move,step,unit,context)
     local plan=move.planMove(spec)
     if plan.status=="missing" or plan.status=="invalid" then return fail(plan.status,plan.reason,{detail=plan}) end
     local decision={}
+    local stackWarnings={}
     if plan.status=="violation" then
         local canOverride=true
         for _,v in ipairs(plan.violations or {}) do if v.overridable==false then canOverride=false end end
@@ -69,10 +70,18 @@ function M.prepare(move,step,unit,context)
             or type(approval.reason)~="string" or approval.reason=="" or approval.shortfall~=plan.shortfall then
             return fail("choice",plan.reason,{detail=plan, options=canOverride and {"revise","cancel","override"} or {"revise","cancel"}})
         end
-        -- The step currently supports MP overrides only; stacking can affect other
-        -- units and must use its own complete writeback path.
+        -- 半自动口径：MP 超支与终点堆叠都由玩家带理由强制。堆叠不是"能不能落子"的问题，
+        -- 而是超限的后果（11.1.2 自动混乱等标记）由玩家在盘面自行处理；这里只把事实带出去。
         for _,v in ipairs(plan.violations or {}) do
-            if v.kind~="over_mp" then return fail("choice",v.kind,{detail=plan,options={"revise","cancel"}}) end
+            if v.kind~="over_mp" and v.kind~="over_stack" then
+                return fail("choice",v.kind,{detail=plan,options={"revise","cancel"}})
+            end
+            if v.kind=="over_stack" then
+                stackWarnings[#stackWarnings+1]={
+                    kind="over_stack", hex=v.hex, difference=v.difference,
+                    max_points=v.max_points, points=v.points, rule=v.rule,
+                }
+            end
         end
         decision={decision="override",reason=approval.reason}
     end
@@ -88,7 +97,12 @@ function M.prepare(move,step,unit,context)
         end
     end
     if plan.auto_disorder then
-        return fail("missing","stack_state_writeback_required",{detail=plan})
+        -- 11.1.2 的自动混乱是被动产生的状态标记：半自动口径下不再要求上层先回写状态才放行，
+        -- 落子照常提交，标记由玩家自己放到盘面；这里把事实带出去，由调用方记录/播报。
+        stackWarnings[#stackWarnings+1]={
+            kind="auto_disorder",
+            rule=(type(plan.stacking)=="table" and plan.stacking.auto_disorder_rule) or "11.1.2",
+        }
     end
     local settled=move.commitMove(plan,decision)
     if settled.status~="ok" or not settled.applied then return fail("invalid",settled.reason,{detail=settled}) end
@@ -99,6 +113,7 @@ function M.prepare(move,step,unit,context)
         overrides=settled.overrides,override_reason=settled.override_reason,opportunity=opportunity,morale_checks=plan.morale_checks,
         formation_change=(preCost~=nil and preCost>0) and {cost=preCost,from=fc.from,to=fc.to,
             quarter_turn=fc.quarter_turn==true,rule="12.2 / 12.3.7"} or nil,
+        stack_warning=(#stackWarnings>0) and stackWarnings or nil,
         reaction_resolved=needsReaction and true or false}
 end
 return M

@@ -1298,8 +1298,23 @@ function M:_phaseGate(kind)
     return res
 end
 
+function M:_inSetup()
+    -- 初设（7.0 之前）由剧本方自由布设：只判"这一局有没有启用流程、现在是不是初设"，
+    -- 没启用流程（旧档、自由摆盘、单测）一律按非初设处理，行为和以前一致。
+    if type(self.opts.isSetup) ~= "function" then
+        return false
+    end
+    local ok, res = pcall(self.opts.isSetup)
+    return ok and res == true
+end
+
 function M:_beginAutoMove(player, guid, hex)
     if self.opts.autoMove == false then
+        return nil
+    end
+    -- 初设摆盘不走移动：还没有回合与阶段，MP、可达域、临机反应一概不触发，
+    -- 落子交给自由摆放通道（半自动：摆哪儿由玩家按剧本自己决定）。
+    if self:_inSetup() then
         return nil
     end
     -- 通规 7.0「每个行动只有在被允许时才发生」：不在机动阶段就不许拾起移动。
@@ -1540,9 +1555,18 @@ function M:_actionGuids(action)
 end
 
 function M:_freeDrop(player, guid, from, hex, reason)
-    -- 自由摆放是绕过规则通道的入口，所以也要闸：不在机动阶段（且不是初设摆盘）
-    -- 就把算子放回原格再回绝，否则玩家拖一下就能白走一格。
-    local phaseGate = self:_phaseGate("move")
+    -- 自由摆放是绕过规则通道的入口，所以盘上算子被拖走时也要闸：不在机动阶段
+    -- （且不是初设摆盘）就把算子放回原格再回绝，否则玩家拖一下就能白走一格。
+    -- 半自动口径：盘外算子首次上盘（增援进场、初设摆放）没有"从哪一格走到哪一格"，
+    -- 不受阶段闸门约束——进场时机、是否抽到增援签、进哪个格都由玩家自己负责，
+    -- 程序只在落子后登记位置，结算时才按盘面取值。
+    local entering = from == nil
+    local inSetup = self:_inSetup()
+    -- 注意别写 `(a or b) and nil or gate`：Lua 里 `x and nil or y` 恒取 y，闸门会被误唤起。
+    local phaseGate = nil
+    if not entering and not inSetup then
+        phaseGate = self:_phaseGate("move")
+    end
     if phaseGate and from and from ~= hex then
         self:_placeObject(guid, from)
         self.held = nil
@@ -1568,13 +1592,14 @@ function M:_freeDrop(player, guid, from, hex, reason)
     end
     self:rebuildStacks()
     local entry = self:_log("drop.free", {
-        kind = "free",
+        kind = entering and "enter" or "free",
+        entering = entering or nil,
         player = player,
         guid = guid,
         from = from,
         to = hex,
         hex = hex,
-        reason = reason or "free placement",
+        reason = reason or (entering and "enter board" or "free placement"),
         triggeredOpportunity = false,
         combat = false,
     })
@@ -1582,6 +1607,7 @@ function M:_freeDrop(player, guid, from, hex, reason)
         ok = true,
         kind = "free",
         free = true,
+        entering = entering or nil,
         declared = false,
         enteredStateMachine = false,
         guid = guid,
@@ -1733,6 +1759,16 @@ function M:_step(guid, from, to, target)
         end
         action.rulePending=nil
         self.ruleUnits[guid]=deepcopy(checked.after)
+        -- 半自动口径：超堆叠与 11.1.2 自动混乱不阻断落子，只留记录（标记由玩家自己放）。
+        if type(checked.stack_warning)=="table" then
+            for _,w in ipairs(checked.stack_warning) do
+                self:_log("move.stack_warning", {
+                    guid = guid, hex = w.hex or to, kind = w.kind,
+                    difference = w.difference, max_points = w.max_points,
+                    points = w.points, rule = w.rule,
+                })
+            end
+        end
         if checked.formation_change and self.formationPending then
             -- 变阵费已经在首步里扣掉，账清掉，别在下一步再收一次。
             self.formationPending[guid]=nil
@@ -2004,6 +2040,10 @@ function M:onDrop(player, object, world)
         })
     end
     local hex = located.hex
+    -- 初设摆盘：不进动作状态机，直接按自由摆放落格（吸附格心、登记位置）。
+    if self:_inSetup() then
+        return self:_freeDrop(player, guid, from, hex, "setup placement")
+    end
     local action = self:_actionActive()
     if action and action.status == "interrupted" and contains(self:_actionGuids(action), guid) then
         local current = self.positions[guid] or from

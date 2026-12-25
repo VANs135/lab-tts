@@ -1068,3 +1068,56 @@ assert(stateAdapter.ruleUnits[pickGuid].hex == "021.020", "rule unit moved after
 pickRules.prepare = facingRules
 
 print("PASS board posture: pickup re-reads the counter, unreadable posture asks the panel")
+
+-- ⑦ 半自动口径（本轮）：增援进场不看阶段闸门，初设摆盘不进移动结算 ---------------
+-- 盘外算子首次上盘（增援进场、初设摆放）没有"从哪格走到哪格"，阶段闸门不该管它；
+-- 盘上算子被拖走仍要过闸门，否则拖一下就能白走一格。
+-- 单独放进函数：本文件主 chunk 的局部变量已到 200 上限。
+local function semiAutoChecks()
+    local r2 = roster.new(fixtures.units)
+local gateCalls = 0
+local entryAdapter = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, roster = roster, state = r2,
+    runtime = runtime, autoMove = false,
+    positions = {},
+    phaseGate = function()
+        gateCalls = gateCalls + 1
+        return { ok = false, kind = "phase_gate", reason = "phase_gate" }
+    end,
+})
+for _, bind in ipairs(fixtures.binds) do entryAdapter:bind(bind.guid, bind.instance) end
+local entered = entryAdapter:onDrop("FR", "tst-guid-01", worldAt("013.013"))
+assert(entered.ok == true and entered.kind == "free" and entered.entering == true,
+    "off-board counter enters without the phase gate: " .. tostring(entered.reason))
+assert(entryAdapter.positions["tst-guid-01"] == "013.013", "entering registers the hex")
+assert(gateCalls == 0, "entering must not even ask the phase gate")
+
+local reBlocked = entryAdapter:onDrop("FR", "tst-guid-01", worldAt("014.014"))
+assert(reBlocked.ok == false and reBlocked.kind == "phase"
+        and tostring(reBlocked.reason):find("phase_gate", 1, true) ~= nil,
+    "on-board drops still honour the phase gate: kind=" .. tostring(reBlocked.kind)
+    .. " reason=" .. tostring(reBlocked.reason))
+assert(entryAdapter.positions["tst-guid-01"] == "013.013", "a rejected drop keeps the old hex")
+
+-- 初设：isSetup 为真时盘面上怎么摆都按自由摆放处理（不扣 MP、不进状态机、不调规则步）。
+local r3 = roster.new(fixtures.units)
+local setupSteps = 0
+local setupAdapter = adapterModule.new({
+    coords = coords, grid = G, anchors = anchors, roster = roster, state = r3,
+    runtime = runtime,
+    positions = { ["tst-guid-01"] = "010.010" },
+    isSetup = function() return true end,
+    phaseGate = function() return { ok = false, kind = "phase_gate", reason = "phase_gate" } end,
+    onMoveStep = function() setupSteps = setupSteps + 1; return nil end,
+})
+for _, bind in ipairs(fixtures.binds) do setupAdapter:bind(bind.guid, bind.instance) end
+local setupPlaced = setupAdapter:onDrop("FR", "tst-guid-01", worldAt("012.012"))
+assert(setupPlaced.ok == true and setupPlaced.kind == "free" and setupPlaced.free == true,
+    "setup placement is free placement: " .. tostring(setupPlaced.reason))
+assert(setupAdapter.positions["tst-guid-01"] == "012.012", "setup placement registers the hex")
+assert(setupAdapter.action == nil, "setup placement does not open an action")
+assert(setupSteps == 0, "setup placement does not step the rule move")
+
+print("PASS semi-auto board: entering counters skip the phase gate, setup drops stay free")
+end
+semiAutoChecks()
