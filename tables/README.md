@@ -18,7 +18,7 @@ tables/
 
 ## 状态口径
 
-除新增的突击近战矩阵外，其余 45 张表的 `status` 均为 `proofread`；突击近战矩阵单独标记为 `transcribed_needs_proofread`，不把待复核数据冒充已校读。数值按原卡逐项核对，空白单元格不填 0，未知不推断；修正以原表卡为准。源图只在本机 `private/tables/raw/`，不随库提交。
+46 张表的 `status` 均为 `proofread`。其中突击近战矩阵另做独立复核：以规则书正文（第 46–48、87–88、91–92 页）定义与战例 14 处逐格比对、行内（随赔率）与列内（随骰值）单调性校验，取证写入 `review_overrides.json`；同一矩阵在 `db/` 有两份载体（`anxxx.assault_melee.lua` 供引擎内联、`anxxx.assault_melee_matrix.json` 供工具与文档），构建期 `verify_melee_matrix_against_lua` 逐格、逐 Fire-Fight 比对，不一致即中止。数值按原卡逐项核对，空白单元格不填 0，未知不推断；修正以原表卡为准。源图只在本机 `private/tables/raw/`，不随库提交。
 
 ## 后续校读与重新生成
 

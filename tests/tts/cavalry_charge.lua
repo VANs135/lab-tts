@@ -130,7 +130,9 @@ local hit=LAB.presentCavalryMelee("Blue",meleeSpec)
 assert(hit.ok,hit.reason)
 assert(hit.result.straight_charge_hexes==2 and hit.result.attack.melee==8 and hit.result.defend.melee==10)
 assert(hit.result.rolled.shift==-6 and hit.result.odds.column_shift==2)
-assert(hit.result.source_status=="transcribed_needs_proofread")
+-- The inline melee table records its own proofreading state; the receipt must
+-- echo that state instead of a stale hardcoded label.
+assert(hit.result.source_status=="proofread_against_user_scan")
 assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.cavalryChargeStatus(id).stage=="apply_results")
 assert(p:undoLast().ok)

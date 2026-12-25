@@ -461,7 +461,7 @@ local function tableForCavalry(raw)
             if cells[col] then cells[col][dice]={result=cell.kind=="blank" and "blank" or cell.code,kind=cell.kind} end
         end
     end
-    return {id=raw.id,cells=cells,columns=raw.columns}
+    return {id=raw.id,cells=cells,columns=raw.columns,status=raw.status}
 end
 local function meleeValue(api,st,guid,context,other)
     local u=normalized(guid,st)
@@ -511,7 +511,7 @@ function M.presentMelee(api,panel,player,spec)
         leader_modifier=spec.leader_modifier,column=odds.column,table=chart})
     if rolled.status~="ok" then return fail("cavalry melee table unresolved",rolled) end
     local result={status="ok",code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,
-        odds=odds,rolled=rolled,source_status="transcribed_needs_proofread"}
+        odds=odds,rolled=rolled,source_status=chart.status or "transcribed_needs_proofread"}
     local receipt={kind="cavalry_charge_melee",request=request,result=result,expected={[d.request.guid]=rider,[d.request.target]=target}}
     local action=panel.session.newAction({id=id,step="cavalry_charge_melee",side=rider.side,
         options={{id="apply",label="记录骑兵近战结果，等待后续落实"}},

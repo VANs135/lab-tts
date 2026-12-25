@@ -828,13 +828,13 @@ TABLES.append(json.loads(r'''{
   "status": "transcribed_needs_proofread",
   "source": {
     "raw": "raw/MK-146_战斗结算表D.png",
-    "card": "战斗结算表 ~6~",
+    "card": "战斗结算表 ~6~（Mêlée Results Chart）；本机与图包内均无该页扫描",
     "marker": "MK-146",
     "rules": [
       "16.1.1",
       "16.6"
     ],
-    "note": "矩阵逐格转录自用户在本次对话上传的第 4 张表格图片；需独立复核。"
+    "note": "矩阵格值经规则书战例逐格比对与行/列单调性校验复核，取证见 review_overrides.json；卡面逐格对照仍待原表 ~6~ 页。"
   },
   "columns": [
     "1:3",
@@ -1724,6 +1724,45 @@ def build_fire_lua_table():
 
 
 apply_reviews(TABLES, HERE)
+
+
+def verify_melee_matrix_against_lua(tables, directory):
+    """Keep the matrix JSON and the engine's inline melee table in lockstep.
+
+    The TTS build embeds tables/db/anxxx.assault_melee.lua, while tools and
+    docs read the matrix JSON; a silent divergence would ship two different
+    charts, so every cell and every Fire-Fight entry is compared here.
+    """
+    import re
+
+    lua_path = os.path.join(directory, "db", "anxxx.assault_melee.lua")
+    with open(lua_path, encoding="utf-8") as fh:
+        lua = fh.read()
+    lua_rows = {}
+    for match in re.finditer(r"\[(\d{2})\]\s*=\s*\{([^{}]*)\}", lua):
+        lua_rows[match.group(1)] = re.findall(r'"([^"]*)"', match.group(2))
+    lua_fire_fight = {
+        match.group(1): match.group(2)
+        for match in re.finditer(r"\[(\d{2})\]\s*=\s*\"([^\"]+)\",", lua)
+    }
+    matrix = next(t for t in tables if t["id"] == "anxxx.assault_melee_matrix")
+    columns = matrix["columns"]
+    assert len(lua_rows) == len(matrix["rows"]) == 36, "melee matrix rows differ from the inline table"
+    for row in matrix["rows"]:
+        dice = row["dice"]
+        expected = lua_rows.get(dice)
+        assert expected is not None, f"melee matrix row {dice} missing in inline table"
+        actual = [
+            "blank" if code == "-" else code
+            for code in expected
+        ]
+        assert len(actual) == len(columns), f"melee matrix row {dice} width differs"
+        for column, lua_code in zip(columns, actual):
+            assert row["cells"][column] == lua_code, f"melee matrix {dice}/{column} differs from the inline table"
+        assert row["fire_fight"] == lua_fire_fight[dice], f"melee matrix Fire-Fight {dice} differs from the inline table"
+
+
+verify_melee_matrix_against_lua(TABLES, HERE)
 FIRE_LUA = build_fire_lua_table()
 
 # ---------------------------------------------------------------------------
