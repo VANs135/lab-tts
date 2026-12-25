@@ -51,11 +51,37 @@ for _, id in ipairs({ "034.060", "035.061", "035.059", "001.000", "068.120" }) d
     yes(not hit.ambiguous, id .. " 格心不应判为模糊")
 end
 
--- ⑤ 奇数行向左半格，偶数行不动
+-- ⑤ 奇数行向左半格，偶数行不动。这是**旧口径的对照夹具**（offset=-0.5）：M.step
+-- 的列差方向必须跟着 offset 反号，所以两个方向都要各锁一组断言（见 ⑤.1）。
 local x_even = coords.center(1, 0, hex)
 local x_odd = coords.center(1, 1, hex)
 near(x_even, flat.ox + flat.col, 1e-6, "偶数行 001.000 不应偏移")
 near(x_odd, flat.ox + flat.col - flat.col / 2, 1e-6, "奇数行 001.001 应左移半格")
+
+-- ⑤.1 地图／标定口径（= titles/moscowa/bindings/tts.lua 的 grid）：奇数行向**东**
+-- 偏半格，`ox` 是标定件「列 0」的原点 138.1236 − COL = 16.6236，偶数行不做偏移。
+-- 断言直接对着图板标定件量出的 center_px（该文件只存 1 位小数，故容差 0.05）；
+-- 适配网格也必须落在图上量出来的那侧：偶数行的行间邻格在 SE/SW（不是西侧的 SW/NW 对）。
+local mpg = { ox = 16.6236, oy = flat.oy, col = flat.col, row = flat.row, radius = flat.radius,
+    stagger = { parity = "odd", offset = 0.5 } }
+local function cx(id)
+    local c, r = coords.parseHex(id)
+    return coords.center(c, r, mpg)
+end
+near(cx("001.000"), 138.1, 0.05, "地图口径 001.000 格心应等于标定件 center_px")
+near(cx("001.001"), 198.9, 0.05, "地图口径 001.001 格心应等于标定件 center_px")
+near(cx("006.026"), 745.6, 0.05, "地图口径 006.026 格心应等于标定件 center_px")
+near(cx("001.001") - cx("001.000"), flat.col / 2, 1e-6, "奇数行应比偶数行偏东半格")
+for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+    local nb = coords.neighbor("034.060", side, mpg)
+    yes(nb ~= nil, "地图口径偶数行 " .. side .. " 邻格应存在")
+    near(dist(mpg, "034.060", nb), mpg.col, 1e-6, "地图口径 " .. side .. " 邻格距离应等于列宽")
+end
+assert(coords.neighbor("034.060", "SE", mpg) == "034.061" and
+    coords.neighbor("034.060", "SW", mpg) == "033.061",
+    "地图口径偶数行的行间邻格应在东侧（SE/SW）")
+assert(coords.neighbor("019.055", "NE", mpg) == "020.054",
+    "地图口径下 019.055 与 020.054 应相邻（图板量出的过河点 F014；奇数行东北侧）")
 
 -- ⑥ 分段映射：往返一致
 local tf = calib.transform

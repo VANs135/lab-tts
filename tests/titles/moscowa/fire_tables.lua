@@ -19,7 +19,9 @@ assert(defense.rows["infantry|line"].cells["Clear|front"].defense==9)
 assert(defense.rows["infantry|line"].cells["Clear|flank"].defense==6)
 assert(defense.rows["infantry|line"].cells["Village|flank"].defense==9)
 local a,b="synthetic-fr","synthetic-ru"
-local h1,h2="010.010","011.011"
+-- 地图口径下的相邻格对：偶数行 (010.010) 的行间邻格在东侧，即 010.011（旧口径奇数行左偏
+-- 时 010.010 与 011.011 才是相邻；翻正以后那一对隔两步，射程档位就不再是“近距”）。
+local h1,h2="010.010","010.011"
 local function unit(side,hex,group,class)
     return {id=side,arm="infantry",side=side,hex=hex,formation="line",facing="E",state="good",
         points=5,strength=5,base=5,echelon="battalion",morale=33,remaining_mp=4,

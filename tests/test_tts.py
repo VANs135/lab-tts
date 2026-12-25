@@ -112,12 +112,15 @@ class TtsLayerTest(unittest.TestCase):
         path = ROOT / "titles" / "moscowa" / "bindings" / "tts.lua"
         text = path.read_text(encoding="utf-8")
         for needle in (
-            "ox = 138.1236",
+            # 地图／标定口径：ox 是标定件「列 0」的原点 = 138.1236 − COL（见文件内注释）。
+            "ox = 16.6236",
+            "138.1236",
             "oy = 12813.3178",
             "col = 121.5",
             "row = 105.22208655980927",
             "radius = 70.14805770653952",
             "half = 60.75",
+            'stagger = { parity = "odd", offset = 0.5 }',
             "anchors = {}",
         ):
             self.assertIn(needle, text)

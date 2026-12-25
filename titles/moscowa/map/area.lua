@@ -46,6 +46,35 @@ function M.terrain(hex) return terrain_idx[hex] end
 -- 原始记录（含方向性属性）；未标返回 nil
 function M.edge(hex, side) return idx[hex .. "|" .. side] end
 
+-- 水线层（Issue #166 F，水库／阻塞水线）：列名与取值沿用地图编辑器
+-- （补丁 / apply_patch.py）：water_class ""/river/lake，water_kind 0/1/2/3/4/5。
+-- 空/0 ＝**尚未标记**，不是“确认没有”；标过的边才给出 blocked_waterline。
+-- 词表**只增不改**：2026-12-25 追加 5＝blocked_waterline 阻塞水线，它**独立于湖线**
+-- （只写 wk=5、不写 water_class）；水库/湖岸水线仍走 wk=2（lake_shore）。
+local WKIND_NAME = { [0] = "", [1] = "hexside_river", [2] = "lake_shore",
+                     [3] = "dry_streambed", [4] = "ford", [5] = "blocked_waterline" }
+
+local function waterOf(e)
+    local class = e.water_class
+    local kind = tonumber(e.water_kind)
+    local cs = type(class) == "string" and class ~= ""
+    local ks = kind ~= nil and kind ~= 0
+    if not cs and not ks then return { marked = false, reason = "edge_water_unmarked" } end
+    if cs and class ~= "lake" and class ~= "river" then
+        return { marked = false, reason = "edge_water_class_invalid", value = class }
+    end
+    if ks and (kind < 1 or kind > 5) then
+        return { marked = false, reason = "edge_water_kind_invalid", value = kind }
+    end
+    local classBlocked = cs and (class == "lake") or false
+    local kindBlocked = ks and (kind == 2 or kind == 5) or false
+    if cs and ks and classBlocked ~= kindBlocked then
+        return { marked = false, reason = "edge_water_conflict" }
+    end
+    return { marked = true, blocked = cs and classBlocked or kindBlocked,
+             class = class or "", kind = kind or 0, kind_name = WKIND_NAME[kind or 0] or "" }
+end
+
 -- 从 from 跨向 to：坡种、上下坡方向、工事正面、桥渡，以及是否已知
 function M.crossing(from, to)
     local side
@@ -59,7 +88,8 @@ function M.crossing(from, to)
     end
     local slope = e.slope or 0
     local up = e.slope_up_hex
-    return {
+    local water = waterOf(e)
+    local out = {
         known = true, from = from, to = to, side = side,
         slope = slope, steep = (slope == 2), gentle = (slope == 1), flat = (slope == 0),
         uphill = (up == to), downhill = (up == from),
@@ -67,6 +97,16 @@ function M.crossing(from, to)
         bridge = e.bridge or 0, ferry = e.ferry or 0,
         river = e.river or 0, stream = e.stream or 0,
     }
+    -- 未标的水线层不写进结果，只留一个显式的“缺”，调用方不得当成 0。
+    if water.marked then
+        out.blocked_waterline = water.blocked
+        out.water_class = water.class
+        out.water_kind = water.kind
+        out.water_kind_name = water.kind_name
+    else
+        out.water_layer_missing = water.reason
+    end
+    return out
 end
 
 -- 一次进攻：逐名攻方给出穿越结果，并汇总"全体/部分跨陡坡"；未知格边单独列出
