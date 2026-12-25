@@ -965,6 +965,13 @@ function M.new(opts)
     self.vpAutoResult = nil
     -- 计分页的子屏：nil = 总览，\"FR\"/\"RU\" = 该方记损失，\"loc:FR\"/\"loc:RU\" = 该方记地点。
     self.vpScreen = nil
+    -- 军士气等级（通规 20.3）：moralePanel 是 tts/morale_panel.lua，moraleTracks 是图包
+    -- 里法/俄两张士气轨；两样都在才有这一屏。手调值按编队名存，跟存档一起走。
+    self.moralePanel = opts.moralePanel
+    self.moraleTracks = opts.moraleTracks
+    self.moraleManual = {}
+    self.moraleOpen = nil
+    self.moraleAuto = nil
 
     self.units = {}
     self.guidByInstance = {}
@@ -1585,6 +1592,13 @@ function M:phaseResult()
             return scored
         end
     end
+    -- 军士气等级（通规 20.3）：按盘面统计各军已消灭/PGD 的营，查图包士气轨。
+    if self.moraleOpen then
+        local morale = self:moraleResult()
+        if morale ~= nil then
+            return morale
+        end
+    end
     -- 收起：只留标题与「展开」，把屏幕左下角让给地图（会话态，不入存档）。
     if self.panelMin then
         local buttons = { { value = "turn|expand", label = "展开面板" } }
@@ -1657,6 +1671,10 @@ function M:phaseResult()
         -- 计分页：玩家自己记损失与控制地点，程序按 7.0 折算并查剧本胜利条件表。
         if type(self.vpLedger) == "table" and type(self.vp) == "table" then
             buttons[#buttons + 1] = { value = "vp|open", label = "计分（7.0）" }
+        end
+        -- 军士气等级（20.3）：按盘面统计各军被消灭/PGD 的营，查图包士气轨。
+        if self:_moraleReady() then
+            buttons[#buttons + 1] = { value = "mor|open", label = "军士气（20.3）" }
         end
         buttons[#buttons + 1] = { value = "turn|min", label = "收起面板" }
     end
@@ -1981,6 +1999,166 @@ function M:vpCommand(event)
         return { ok = true, status = "ok", cleared = true, panel = self:showPhase() }
     end
     return fail("unknown vp command " .. value)
+end
+
+-- 军士气等级（通规 20.3）-----------------------------------------------------
+--
+-- 20.3：按编队统计「被消灭（伤亡/投降）的营 + PGD 的营」，每军落在轨表四档之一，
+-- 档位给士气检定的修正；老近卫军（Vielle Garde）单独成编队，等级加算到其它法军编队
+-- （20.3.2）。20.3.1：每小时 :40 的重整阶段重算。
+--
+-- 归属与营等值来自 OOB 派生表（rosterState.units 的 corps / beq），盘面统计只认「该单位
+-- 全部可损失实例都打到 0」= 被消灭、规则单位 state = pgd = PGD；玩家还能对某一军手加减。
+
+function M:_moraleReady()
+    return type(self.moralePanel) == "table" and type(self.moraleTracks) == "table"
+end
+
+-- 按盘面重算一次（计数与查表都重来，手调值保留）。
+function M:moraleRecount()
+    if not self:_moraleReady() then
+        return { ok = false, reason = "morale panel not enabled" }
+    end
+    local counts = self.moralePanel.countFromBoard(self.rosterState, self.adapter and self.adapter.ruleUnits or nil)
+    if counts.ok ~= true then
+        return counts
+    end
+    local report = self.moralePanel.report(self.moraleTracks, counts.counts, { manual = self.moraleManual })
+    self.moraleAuto = { counts = counts, report = report }
+    return { ok = report.ok == true, counts = counts, report = report, reason = report.reason }
+end
+
+function M:moraleResult()
+    if not self:_moraleReady() then
+        return nil
+    end
+    local auto = self.moraleAuto
+    if type(auto) ~= "table" then
+        local res = self:moraleRecount()
+        auto = self.moraleAuto
+        if type(auto) ~= "table" then
+            return {
+                kind = "status", actionId = "morale", title = "军士气等级（20.3）",
+                text = "读不到盘面编制：" .. tostring(res and res.reason or "?"),
+                notes = {}, buttons = { { value = "mor|<", label = "返回阶段条" } },
+                side = nil, panel_height = phasePanelHeight({}, {}),
+            }
+        end
+    end
+    local counts, report = auto.counts, auto.report
+    local notes = {}
+    local buttons = {}
+    -- 法军在前（轨表顺序），俄军在后；一行一军：已损营/轨表营、等级、修正。
+    local order = { "FR", "RU" }
+    for _, side in ipairs(order) do
+        local rows = {}
+        for _, row in ipairs(report.rows or {}) do
+            if row.side == side then rows[#rows + 1] = row end
+        end
+        if #rows > 0 then
+            notes[#notes + 1] = self.moralePanel.SIDE_NAMES[side] .. "："
+            for _, row in ipairs(rows) do
+                local bonus = row.old_guard_bonus and row.old_guard_bonus > 0
+                    and string.format("（老近卫 +%d 档）", row.old_guard_bonus) or ""
+                notes[#notes + 1] = string.format("· %s：已损 %d 营（消灭 %d / PGD %d）· 等级 %d · 修正 %+d%s",
+                    row.corps, row.count, row.destroyed, row.pgd, row.level, row.modifier, bonus)
+                buttons[#buttons + 1] = {
+                    value = "mor|minus:" .. row.corps,
+                    label = row.corps .. " 已损 −1",
+                }
+                buttons[#buttons + 1] = {
+                    value = "mor|plus:" .. row.corps,
+                    label = row.corps .. " 已损 +1",
+                }
+                buttons[#buttons + 1] = {
+                    value = "mor|pgd:" .. row.corps,
+                    label = row.corps .. " PGD +1",
+                }
+            end
+        end
+    end
+    for _, miss in ipairs(report.missing or {}) do
+        notes[#notes + 1] = string.format("· %s：%s", tostring(miss.corps or miss.side), tostring(miss.reason))
+    end
+    notes[#notes + 1] = string.format("按盘面统计 %d 个步兵单位（消灭 %d / PGD %d）",
+        counts.units or 0, counts.destroyedUnits or 0, counts.pgdUnits or 0)
+    if (counts.unassigned or 0) > 0 then
+        notes[#notes + 1] = string.format(
+            "另有 %d 个步兵单位归不到士气轨编队（临时编成/整合营），不计入；要算就手调该军已损",
+            counts.unassigned)
+    end
+    notes[#notes + 1] = "20.3 只算步兵营等值：骑兵与炮兵既不计入也不受影响"
+    notes[#notes + 1] = "20.3.1：重整阶段（每小时 :40）重算一次，改过盘面就点「按盘面重算」"
+    buttons[#buttons + 1] = { value = "mor|recount", label = "按盘面重算" }
+    buttons[#buttons + 1] = { value = "mor|clear", label = "手调归零（管理员）" }
+    buttons[#buttons + 1] = { value = "mor|<", label = "返回阶段条" }
+    local text = (report.ok and "等级按图包士气轨查表")
+        or ("有编队查不到档位：" .. tostring(report.reason))
+    return {
+        kind = "status", actionId = "morale", title = "军士气等级（通规 20.3）",
+        text = text, notes = notes, buttons = buttons, side = nil,
+        panel_height = phasePanelHeight(notes, buttons),
+    }
+end
+
+function M:moraleCommand(event)
+    local value = tostring(event.value or "")
+    if not self:_moraleReady() then
+        return fail("morale panel not enabled")
+    end
+    if value == "mor|open" then
+        self.moraleOpen = true
+        -- 打开即按盘面重算一次：玩家的损失本来就在盘面上。
+        self:moraleRecount()
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "mor|<" or value == "mor|close" then
+        self.moraleOpen = nil
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "mor|recount" then
+        local res = self:moraleRecount()
+        if res.ok ~= true then
+            self:_broadcast("军士气：重算没有全部查表成功（" .. tostring(res.reason or "?") .. "）")
+            return fail(tostring(res.reason or "morale_recount_failed"), { panel = self:showPhase() })
+        end
+        self:_broadcast("军士气：已按盘面重算（手调值保留）")
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "mor|clear" then
+        if not self:isHostPlayer(event.player_color) then
+            return fail("only_host_can_clear_morale", { message = "只有管理员（host）能把手调归零" })
+        end
+        self.moraleManual = {}
+        self:moraleRecount()
+        self:_log("morale.clear", { by = event.player_color })
+        self:_broadcast("军士气：手调值已归零")
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    local op, name = value:match("^mor|(%a+):(.+)$")
+    if op then
+        if op == "plus" or op == "minus" then
+            local step = op == "plus" and 1 or -1
+            self.moraleManual[name] = (tonumber(self.moraleManual[name]) or 0) + step
+            local res = self:moraleRecount()
+            self:_log("morale.manual", { corps = name, delta = step, total = self.moraleManual[name] })
+            self:_broadcast(string.format("军士气：%s 已损营手调 %+d（累计 %+d）",
+                name, step, self.moraleManual[name]))
+            return { ok = res.ok == true, status = "ok", manual = self.moraleManual[name],
+                panel = self:showPhase() }
+        end
+        if op == "pgd" then
+            -- PGD 手加：直接记进该军手调值（玩家自己摆的 PGD 贴片程序认不全时用）。
+            self.moraleManual[name] = (tonumber(self.moraleManual[name]) or 0) + 1
+            local res = self:moraleRecount()
+            self:_log("morale.pgd", { corps = name, total = self.moraleManual[name] })
+            self:_broadcast(string.format("军士气：%s 记 1 个 PGD 营（累计手调 %+d）",
+                name, self.moraleManual[name]))
+            return { ok = res.ok == true, status = "ok", manual = self.moraleManual[name],
+                panel = self:showPhase() }
+        end
+    end
+    return fail("unknown morale command " .. value)
 end
 
 function M:_nextPhaseName(phase)
@@ -3065,6 +3243,10 @@ function M:onButtonClick(playerColor, value, buttonId)
     if tostring(event.value or ""):sub(1, 3) == "vp|" then
         return self:vpCommand(event)
     end
+    -- 军士气等级（通规 20.3）：同样整块走 mor| 前缀。
+    if tostring(event.value or ""):sub(1, 4) == "mor|" then
+        return self:moraleCommand(event)
+    end
     -- 常驻阶段条的"推进阶段"按钮：没有活动动作，直接走回合流程。
     if tostring(event.value or "") == "turn|advance" then
         return self:advancePhase(event.player_color)
@@ -3607,6 +3789,9 @@ function M:snapshot()
         -- 计分台账（专规 7.0）：双方损失栏与控制地点都要进档，不然读档要重录。
         vp = self.vp and sanitize(deepcopy(self.vp)) or nil,
         vpTable = self.vpTablePick or nil,
+        -- 军士气等级（20.3）的手调值：按编队名存的少几个营，读档要还原，不然玩家白调。
+        moraleManual = next(self.moraleManual) ~= nil
+            and sanitize(deepcopy(self.moraleManual)) or nil,
         adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
         panel = self.lastPanel and {
             panelId = self.lastPanel.panelId,
@@ -3814,6 +3999,16 @@ function M:onLoad(saved)
     self.vpOpen = nil
     self.vpScreen = nil
     self.vpAutoResult = nil
+    -- 军士气等级（20.3）：手调值进档；盘面统计每次打开时重算，不存快照。
+    self.moraleManual = {}
+    if type(data.moraleManual) == "table" then
+        for corps, value in pairs(data.moraleManual) do
+            local n = tonumber(value)
+            if type(corps) == "string" and n ~= nil then self.moraleManual[corps] = n end
+        end
+    end
+    self.moraleOpen = nil
+    self.moraleAuto = nil
 
     local ui = nil
     if self.current and self.showOnLoad then

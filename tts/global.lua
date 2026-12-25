@@ -1315,6 +1315,14 @@ return function(dice, night, policy, tts, bundle)
         if merged.victory == nil then
             merged.victory = api.title_victory
         end
+        -- 军士气等级（通规 20.3）：moralePanel 只管盘面统计与轨表对接，查表走 core 的
+        -- moraleLevel；两样都在才出现阶段条上的「军士气（20.3）」。
+        if merged.moralePanel == nil then
+            merged.moralePanel = api.moralePanel
+        end
+        if merged.moraleTracks == nil then
+            merged.moraleTracks = api.moraleTracks
+        end
         -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
         if merged.posture == nil then
             merged.posture = api.posture

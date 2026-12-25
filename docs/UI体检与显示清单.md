@@ -44,6 +44,7 @@
 | **空袋** | `681016` 内含 0 件 | 同上，只记录 |
 | **高亮图例** | 可达域、可反应炮的亮色含义只写在发布说明里 | 写进速查卡 |
 | **VP / 胜负台账** | 7.6 结束只把胜方记在状态里，盘面没有 VP 记录物件；`state.ended` 分支要读档带 `ended` 才可达，TTS 层没有 `finishScenario` 入口 | **已做（第三批）**：`tts/vp_ledger.lua`（7.1 七栏权重、7.0 折算）+ `titles/moscowa/rules/victory.lua`（8.2/9.2/10.2/11.2/12.2.2/13.3 六张胜利条件表）+ 阶段条「计分（7.0）」页（记损失 / 记地点 / 选表 / 清零仅 host），台账进存档；只算净差与档位，不改 `ended`、不自动结束（7.6 胜负仍由玩家定）。用例 `tests/tts/vp_ledger.lua` |
+| **军士气等级（20.3）** | 编辑器里每个 `CORPS` 标记是玩家手动翻的，程序原来不读也不显示等级 | **已做（第四批）**：编队归属取自 OOB（`归属派生.csv` 营→师→军 + `编制树.csv` 团下营数，`tools/derive_corps_equiv.py` → `titles/moscowa/units/corps_equiv.csv` → 单位 `corps`/`beq`）+ `tts/morale_panel.lua`（盘面统计消灭/PGD 营等值、调 `core` 的 `morale_level.calculate`）+ 阶段条「军士气（20.3）」页（逐军等级与修正、手加/减、重算、手调归零仅 host），手调值进存档。用例 `tests/tts/morale_panel.lua` |
 
 ## 四、执行顺序
 

@@ -84,6 +84,10 @@ function M.addUnit(r, def)
         side = def.side,
         kind = def.kind,
         name = def.name,
+        -- 通规 20.3：编队归属与营等值随编成带进来（titles/<title>/units/corps_equiv.csv），
+        -- 军士气等级面板就靠这两个字段统计，没有就是这批数据没进来。
+        corps = def.corps,
+        beq = def.beq,
         form = "regiment",
         regiment = nil,
         battalions = {},
