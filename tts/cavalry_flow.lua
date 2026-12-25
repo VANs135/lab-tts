@@ -1969,7 +1969,7 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
     end
     local function physical(rec,g)
         local guid=rec.result.eliminated_guid
-        local loser=rec.result.code=="DS" and g.target or g.rider
+        local loser=(rec.result.code=="DS" or rec.kind=="grand_charge_pursuit") and g.target or g.rider
         if guid~=loser or not snap[guid] or snap[guid].strength~=0 then return nil,"grand multi-contact unexpected removal" end
         local st=panel:unitState(guid)
         local gone=panel.ruleReceipts["eliminate-"..guid]
@@ -2003,20 +2003,25 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
         local melee=panel.ruleReceipts[grandBattleKey(id,"melee",g.target,true)]
         local code=melee.result.code
         local attackerRetreat=code=="AR" or code:match("^AD%d+$")~=nil
-        if code~="AS" and code~="DS" and not attackerRetreat then return status("grand_multi_outcome_pending",g) end
+        local defenderRetreat=code=="DR"
+        if code~="AS" and code~="DS" and not attackerRetreat and not defenderRetreat then return status("grand_multi_outcome_pending",g) end
         local r=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
         if not r then return status("grand_apply_results_pending",g) end
         if not consume(r,"grand_charge_outcome",g) or r.result.code~=code then return fail("grand multi-contact outcome chain changed") end
-        if attackerRetreat then
-            local before,after=r.expected[g.rider],snap[g.rider]
-            local moves=r.position_moves and r.position_moves[g.rider]
+        if attackerRetreat or defenderRetreat then
+            local loser=attackerRetreat and g.rider or g.target
+            local before,after=r.expected[loser],snap[loser]
+            local moves=r.position_moves and r.position_moves[loser]
             local path=r.result.path
-            if r.result.retreat_guid~=g.rider or not before or not after or not moves or not path
+            if r.result.retreat_guid~=loser or not before or not after or not moves or not path
                 or path.path[1]~=before.hex or path.final_hex~=after.hex or moves.from~=before.hex or moves.to~=after.hex
                 or after.strength~=before.strength-path.retreat_loss or after.strength<=0
-                or (r.result.rout_guid==g.rider and (after.state~="pgd" or after.formation~="pgd"))
-                or (not r.result.rout_guid and after.state~="disorder") then return fail("grand multi-contact actual attacker retreat changed") end
+                or (r.result.rout_guid==loser and (after.state~="pgd" or after.formation~="pgd"))
+                or (not r.result.rout_guid and after.state~="disorder")
+                or (defenderRetreat and (r.result.rout_guid~=loser or after.remaining_mp~=0
+                    or type(after.facing)~="table" or after.facing.all_around~=true)) then return fail("grand multi-contact actual retreat changed") end
             done[g.target]=true
+            if defenderRetreat then victories[#victories+1]=g end
         else
             local yes,why=physical(r,g)
             if yes==nil then return fail(why) elseif not yes then return status("grand_surrender_removal_pending",g,r.result.eliminated_guid) end
@@ -2026,14 +2031,33 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
     -- All real outcomes and removals precede winner movement, so another
     -- defeated target cannot supply a false surviving influence source.
     for _,g in ipairs(victories) do
+        local outcome=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
+        local surrender=outcome.result.code=="DS"
         local r=panel.ruleReceipts[grandBattleKey(id,"advance",g.target,true)]
         if not r then return status("grand_advance_pending",g) end
-        if not consume(r,"grand_charge_advance",g) or r.result.pursuit~="target_removed_no_pursuit"
+        if not consume(r,"grand_charge_advance",g) or r.result.pursuit~=(surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending")
             or not r.position_moves or not r.position_moves[g.rider]
             or r.position_moves[g.rider].from~=movement.postExpected[g.rider].hex
             or r.position_moves[g.rider].to~=movement.postExpected[g.target].hex
             or not snap[g.rider] or snap[g.rider].state~="disorder"
-            or snap[g.rider].hex~=movement.postExpected[g.target].hex then return fail("grand multi-contact DS advance changed") end
+            or snap[g.rider].hex~=movement.postExpected[g.target].hex then return fail("grand multi-contact advance changed") end
+        if not surrender then
+            local p=panel.ruleReceipts[grandBattleKey(id,"pursuit",g.target,true)]
+            if not p then return status("grand_pursuit_pending",g) end
+            if not consume(p,"grand_charge_pursuit",g) or p.result.recall~="prohibited_19_16_12"
+                or not p.result.steps or not p.result.rules or p.result.rules.hexes~=#p.result.steps
+                or #p.result.steps>3 or not snap[g.rider] or snap[g.rider].hex~=p.result.hex
+                or not snap[g.target] or snap[g.target].strength~=p.expected[g.target].strength-p.result.losses
+                or snap[g.target].hex~=outcome.result.path.final_hex then return fail("grand multi-contact actual pursuit changed") end
+            local path=outcome.result.path.path
+            for i,step in ipairs(p.result.steps) do
+                if step.from~=path[i] or step.to~=path[i+1] then return fail("grand multi-contact pursuit path changed") end
+            end
+            if p.result.eliminated_guid then
+                local yes,why=physical(p,g)
+                if yes==nil then return fail(why) elseif not yes then return status("grand_pursuit_removal_pending",g,p.result.eliminated_guid) end
+            end
+        end
     end
     local regroup=panel.ruleReceipts[grandKey(id,"regroup")]
     if not regroup then return status("grand_regroup_pending") end
@@ -2868,16 +2892,17 @@ local function grandRetreat(api,panel,player,spec,melee,scope)
     local d=grandLatest(panel,spec.id)
     local sources=attacker and {targetGuid} or d.request.participants
     if scope.multi then
-        if not attacker then return fail("grand multi-contact defender retreat requires separate resolver") end
+        if not attacker and code~="DR" then return fail("grand multi-contact defender retreat requires separate resolver") end
         sources={}
         for _,g in ipairs(status.contact_groups) do
-            local u=expected[g.target]
+            local source=attacker and g.target or g.rider
+            local u=expected[source]
             if u and grandCombatant(u) then
-                if (u.arm or u.kind)~="infantry" or (u.state~="good" and u.state~="disorder") then
-                    return fail("grand multi-contact ordinary enemy retreat context required",g.target)
+                if (u.arm or u.kind)~=(attacker and "infantry" or "cavalry") or (u.state~="good" and u.state~="disorder") then
+                    return fail("grand multi-contact ordinary enemy retreat context required",source)
                 end
-                sources[#sources+1]=g.target
-            elseif g.target==targetGuid or not status.removed_guids[g.target] then return fail("grand multi-contact enemy source missing",g.target) end
+                sources[#sources+1]=source
+            elseif source==(attacker and targetGuid or riderGuid) or not status.removed_guids[source] then return fail("grand multi-contact enemy source missing",source) end
         end
     end
     for _,other in ipairs(sources) do
@@ -3116,7 +3141,7 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local melee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",spec.target,scope.multi)]
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
-    if scope.multi and code~="AS" and code~="DS" and code~="AR" and not code:match("^AD%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
+    if scope.multi and code~="AS" and code~="DS" and code~="AR" and code~="DR" and not code:match("^AD%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
     if code=="blank" then return grandBounceMove(api,panel,player,spec,melee) end
     if code=="AR" or code=="DR" or code:match("^[AD]D%d+$") then return grandRetreat(api,panel,player,spec,melee,scope) end
     if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
@@ -3159,6 +3184,18 @@ end
 -- 19.10/11/19.16.12: DS target actually removed; advance into the empty
 -- hex. No pursuit or recall roll against a removed unit. A live unrelated
 -- enemy requires the separate opportunity resolver; never trust empty zones.
+-- A second actual DR target has no ZOI (10.1), but its existence,
+-- recorded PGD ending and real board position still have to be verified.
+local function grandMultiRoutedTarget(panel,id,status,guid,u)
+    if not status.multi_contact or (u.arm or u.kind)~="infantry" or u.state~="pgd"
+        or u.formation~="pgd" or u.remaining_mp~=0 or type(u.facing)~="table" or u.facing.all_around~=true then return false end
+    for _,g in ipairs(status.contact_groups) do if g.target==guid then
+        local r=panel.ruleReceipts[grandBattleKey(id,"outcome",guid,true)]
+        return r and r.kind=="grand_charge_outcome" and r.result.code=="DR" and r.result.rout_guid==guid
+            and r.result.path and r.result.path.final_hex==u.hex and panel.adapter.positions[guid]==u.hex
+    end end
+    return false
+end
 function M.presentGrandChargeAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
@@ -3188,7 +3225,8 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
         if u.side~=d.result.side and grandCombatant(u) and (surrender or other~=outcome.result.target) then
             -- Only a separately resolved actual winning ordinary defender
             -- can supply this context. Never assume a surviving enemy absent.
-            local survivor
+            local routed=scope.multi and grandMultiRoutedTarget(panel,spec.id,status,other,u)
+            local survivor=routed
             if scope.multi and surrender then
                 for _,g in ipairs(status.contact_groups) do
                     if g.target==other then
@@ -3206,7 +3244,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
                     end
                 end
             end
-            if not survivor or (u.arm or u.kind)~="infantry" or (u.state~="good" and u.state~="disorder") then
+            if not survivor or (u.arm or u.kind)~="infantry" or (not routed and u.state~="good" and u.state~="disorder") then
                 return fail("grand advance unrelated live enemy opportunity requires resolver",other)
             end
             local actual,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
@@ -3242,20 +3280,28 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
         or not list(spec.zones) or spec.charge_zone_clear~=true or spec.attempt_recall~=nil then return fail("actual grand pursuit context required; recall prohibited") end
     local d=grandLatest(panel,spec.id)
     if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand pursuit player") end
-    local id=grandKey(spec.id,"pursuit")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local id=grandBattleKey(spec.id,"pursuit",spec.target,scope.multi)
+    local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
     local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
-    if not status.ok or status.stage~="grand_pursuit_pending" or not outcome or not outcome.result.path then return fail("grand pursuit not pending",status) end
+    local outcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",spec.target,scope.multi)]
+    if not status.ok or status.stage~="grand_pursuit_pending" or not outcome or not outcome.result.path
+        or scope.multi and status.current_target~=spec.target then return fail("grand pursuit not pending",status) end
     local guid,targetGuid=outcome.result.rider,outcome.result.target
     local rider,target=panel:unitState(guid),panel:unitState(targetGuid)
     local path=outcome.result.path.path
     if not eligibleRider(rider,true) or not target or target.removed or path[1]~=rider.hex or path[#path]~=target.hex then return fail("grand actual pursuit path changed") end
     local ctx,problem=postContext(api,panel,rider,spec);if not ctx then return problem end
     if #ctx.zones~=0 then return fail("grand pursuit uses automatically derived target influence") end
+    local survivingSources={}
     for other,u in pairs(ctx.expected) do if other~=targetGuid and u.side~=rider.side and grandCombatant(u) then
-        return fail("grand pursuit unrelated enemy opportunity requires resolver") end end
+        if not scope.multi or not grandMultiRoutedTarget(panel,spec.id,status,other,u) then
+            return fail("grand pursuit unrelated enemy opportunity requires resolver",other)
+        end
+        survivingSources[#survivingSources+1]=other
+    end end
     local actual,why=grandOrdinaryZones(api,panel,targetGuid,target,ctx.map)
     if not actual then return fail(why) end
     ctx.zones=actual
@@ -3296,6 +3342,7 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
     local moves={};if current~=rider.hex then moves[guid]={from=rider.hex,to=current} end
     local result={status="ok",progress=copy(outcome.result.progress),rider=guid,target=targetGuid,
         rules=rule,steps=steps,losses=losses,hex=current,contact_blocked=blocked,
+        surviving_routed_sources=survivingSources,automatic_zones=copy(ctx.zones),
         eliminated_guid=after==0 and targetGuid or nil,recall="prohibited_19_16_12"}
     local receipt={kind="grand_charge_pursuit",request=request,result=result,expected=ctx.expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
