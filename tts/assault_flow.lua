@@ -519,9 +519,9 @@ local function vacancySurvivorsAttackerLoss(melee)
     for _,r in ipairs(melee.result.outcomes) do if r.code~="AS" and r.code~="AR" and not r.code:match("^AD[1-9]%d*$") then return false end end
     return true
 end
--- Independent ordinary DS/DR with no other living enemy combat unit
--- can use normal winner advances: removed and verified PGD targets
--- have no influence zone. Never infer defeat from fire losses.
+-- Independent ordinary defender defeats with no other living enemy
+-- combat unit can use normal winner advances. Surviving DD targets
+-- project actual six-sided disorder influence; routed units do not.
 local function vacancySurvivorsDefenderLoss(panel,id,melee)
     if not melee or melee.kind~="assault_group_melee" or #melee.result.outcomes==0 then return false end
     local gp=panel.ruleReceipts[key(id,"group-plan")]
@@ -537,7 +537,7 @@ local function vacancySurvivorsDefenderLoss(panel,id,melee)
     end
     local seen={}
     for _,r in ipairs(melee.result.outcomes) do
-        if (r.code~="DS" and r.code~="DR") or #r.group.defender~=1 or not defenders[r.group.defender[1].id] or seen[r.group.defender[1].id] then return false end
+        if (r.code~="DS" and r.code~="DR" and not r.code:match("^DD[1-9]%d*$")) or #r.group.defender~=1 or not defenders[r.group.defender[1].id] or seen[r.group.defender[1].id] then return false end
         seen[r.group.defender[1].id]=true
     end
     for guid,u in pairs(ex.postExpected) do
@@ -668,7 +668,7 @@ local function groupedFireVacancy(panel,id)
         if not equal(defend.expected,expected) or not equal(defend.postExpected,expected) then return fail("group fire vacancy attacker loss final board changed") end
     elseif wins then
         local ids,routed={},{};for _,g in ipairs(winning) do ids[#ids+1]=g.id end
-        for uid in pairs(retreat) do routed[uid]=true end
+        for uid,code in pairs(retreat) do if code=="DR" or expected[uid].state=="disorder" then routed[uid]=true end end
         if attack.kind~="assault_group_results" or attack.request.role~="attacker"
             or not equal(attack.expected,expected) or not equal(attack.postExpected,expected)
             or next(attack.result.surrender_guids or {}) or next(attack.result.routed_guids or {})
@@ -696,15 +696,22 @@ local function groupedFireVacancy(panel,id)
                 local rec=defend.result.paths[uid];local path=rec and rec.verified
                 local pos=defend.position_moves and defend.position_moves[uid]
                 local printed=st.printed_movement or st.printed_mp
-                if not defeated or not path or path.status~="ok" or path.removed or path.mode~="rout"
-                    or type(printed)~="number" or path.total_cost~=math.floor(printed*1.5+0.5) or path.remaining_mp~=0
+                if not defeated or not path or path.status~="ok" or path.removed
                     or type(path.path)~="table" or path.path[1]~=st.hex or path.path[#path.path]~=path.final_hex
                     or #path.path~=path.retreated_hexes+1 or not pos or pos.from~=st.hex or pos.to~=path.final_hex
                     or rec.from~=st.hex or rec.to~=path.final_hex or defeated.hex~=path.final_hex
-                    or defeated.strength~=st.strength-path.retreat_loss or defeated.strength<=0
-                    or defeated.state~="pgd" or defeated.formation~="pgd" or defeated.remaining_mp~=0
-                    or type(defeated.facing)~="table" or defeated.facing.all_around~=true or defeated.assault_target~=true then
-                    return fail("group fire vacancy actual defender DR receipt changed",uid)
+                    or defeated.strength~=st.strength-path.retreat_loss or defeated.strength<=0 or defeated.assault_target~=true then
+                    return fail("group fire vacancy actual defender retreat receipt changed",uid)
+                end
+                if routed[uid] then
+                    if path.mode~="rout" or type(printed)~="number" or path.total_cost~=math.floor(printed*1.5+0.5) or path.remaining_mp~=0
+                        or defeated.state~="pgd" or defeated.formation~="pgd" or defeated.remaining_mp~=0
+                        or type(defeated.facing)~="table" or defeated.facing.all_around~=true then
+                        return fail("group fire vacancy actual defender PGD budget changed",uid)
+                    end
+                elseif path.mode~="flinch" or path.retreated_hexes~=tonumber(retreat[uid]:sub(3))
+                    or defeated.state~="disorder" or defeated.formation~=st.formation or not equal(defeated.facing,st.facing) then
+                    return fail("group fire vacancy actual defender flinch changed",uid)
                 end
                 for i=2,#path.path do
                     if not panel.adapter.coords.adjacent(path.path[i-1],path.path[i],panel.adapter.grid) then return fail("group fire vacancy defender DR path changed",uid) end
@@ -758,9 +765,10 @@ local function groupedFireVacancy(panel,id)
     for guid,u in pairs(expected) do
         local arm=u.arm or u.kind
         if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength~=0 then
-            local routed= wins and retreat[guid]=="DR" and u.state=="pgd" and u.formation=="pgd"
+            local routed=wins and retreat[guid] and u.state=="pgd" and u.formation=="pgd"
                 and type(u.facing)=="table" and u.facing.all_around==true and u.remaining_mp==0
-            if not routed and (not partial or not ordinary(u) or u.state~="good") then return fail("group fire vacancy other enemy influence requires resolver",guid) end
+            local disordered=wins and retreat[guid] and retreat[guid]:match("^DD[1-9]%d*$") and ordinary(u) and u.state=="disorder"
+            if not routed and not disordered and (not partial or not ordinary(u) or u.state~="good") then return fail("group fire vacancy other enemy influence requires resolver",guid) end
         end
     end
     local current,sequence,progress
@@ -1918,6 +1926,39 @@ end
 -- 16.9 / 16.9.3.2: fire (not a melee result) vacated the target.
 -- Preserve the attacker's state; confirm each physical entry separately.
 -- Unsupported opportunity/terrain/stack paths fail closed, never issue DS.
+-- Actual DD disorder has all six front sides (12.11.1/10.1).
+-- Scope is the already verified ordinary defender-loss subset only.
+local function vacancyDefenderAdvanceZones(api,panel,id,expected,side,map)
+    local defeat=panel.ruleReceipts[key(id,"group-results-defender")]
+    if not defeat or defeat.kind~="assault_group_results" then return nil,"partial vacancy defender result missing" end
+    local zones={}
+    for guid,u in pairs(expected) do
+        local arm=u.arm or u.kind
+        if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength>0 then
+            if not defeat.result.paths[guid] then return nil,"partial vacancy enemy aftermath unverified" end
+            if defeat.result.routed_guids[guid] then
+                if u.state~="pgd" or u.formation~="pgd" or type(u.facing)~="table" or not u.facing.all_around or u.remaining_mp~=0 then
+                    return nil,"partial vacancy routed enemy changed"
+                end
+            else
+                if not ordinary(u) or u.state~="disorder" then return nil,"partial vacancy disordered enemy changed" end
+                for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                    if h then
+                        local terrain=map.terrain(h);local edge=api.move.edgeInfo(map,u.hex,h)
+                        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                            or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                            return nil,"partial vacancy DD influence edge unverified"
+                        end
+                        zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
+                    end
+                end
+            end
+        end
+    end
+    table.sort(zones,function(a,b) if a.unit.id==b.unit.id then return a.hex<b.hex end return a.unit.id<b.unit.id end)
+    return zones
+end
 local function presentFireVacancyAdvance(api,panel,player,spec,status)
     local d=panel.ruleReceipts[key(spec.id,"declare")]
     local prefix="fire-advance-"
@@ -1943,7 +1984,13 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("fire advance influence source invalid") end
     local progress=copy(status.progress or {entered=false,steps=0,visited={}})
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    if status.partial_fire_vacancy then
+    local defenderMelee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
+    if status.partial_fire_vacancy and vacancySurvivorsDefenderLoss(panel,spec.id,defenderMelee) then
+        local why;zones,why=vacancyDefenderAdvanceZones(api,panel,spec.id,expected,a.side,map)
+        if not zones then return fail(why) end
+        if progress.automatic_zones and not equal(progress.automatic_zones,zones) then return fail("partial vacancy defender influence changed") end
+        progress.automatic_zones=copy(zones)
+    elseif status.partial_fire_vacancy then
         -- 9.0/10.1: for the actual from/to hexes reconstruct the
         -- surviving ordinary good infantry's front geometry. No caller
         -- supplied "clear" assertion can hide a live source.
@@ -3119,7 +3166,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or not status.multi_unit then return fail("multi-advance not pending",status) end
-    local outcome,stackMembers
+    local outcome,stackMembers,partialDefeat
     if spec.group_id then
         if status.stage~="group_advances_pending" or status.current_group~=spec.group_id then return fail("winning group advance order required",status) end
         local plan=panel.ruleReceipts[key(spec.id,"group-plan")]
@@ -3131,9 +3178,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
         if not g or not actual or not defeat then return fail("winning group records missing") end
         local fire,fireError=partialGroupedFire(panel,spec.id)
         if fireError then return fireError end
-        if fire and next(fire.vacant)~=nil and vacancySurvivorsDefenderLoss(panel,spec.id,melee) and #spec.zones~=0 then
-            return fail("partial vacancy DS/DR advance has no remaining enemy combat influence")
-        end
+        partialDefeat=fire and next(fire.vacant)~=nil and vacancySurvivorsDefenderLoss(panel,spec.id,melee)
+        if partialDefeat and #spec.zones~=0 then return fail("partial vacancy defender advance derives actual enemy influence") end
         local guid=g.defender[1]
         local p=defeat.result.paths[guid]
         outcome={result={participants={attacker=copy(g.attacker),defender=copy(g.defender)},path=p and p.verified or nil,code=actual.code}}
@@ -3152,6 +3198,19 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local map=spec.map or api.newTitleMap(spec.edge_review)
     local expected=positionSnapshot(panel);if not expected then return fail("complete multi-advance board required") end
     local staged=multiAdvanceProgress(panel,spec.id,prefix)
+    local actualZones
+    if partialDefeat then
+        local why;actualZones,why=vacancyDefenderAdvanceZones(api,panel,spec.id,expected,a.side,map)
+        if not actualZones then return fail(why) end
+        if staged then
+            local prior={}
+            for _,z in ipairs(staged.progress.vacancy_zones or {}) do
+                local u=panel:unitState(z.unit.id)
+                if u and not u.removed and u.strength>0 then prior[#prior+1]=z end
+            end
+            if not equal(prior,actualZones) then return fail("partial vacancy winning defender influence changed") end
+        end
+    end
     local progress,origins
     local patches,moves,consumed={},{},{}
     local label
@@ -3181,12 +3240,13 @@ function M.presentMultiAdvance(api,panel,player,spec)
         for guid,st in pairs(expected) do
             if st.hex==target then return fail("target hex not empty before collective advance",guid) end
         end
-        progress={entered=0,displaced={},momentum_steps=0,current=target}
+        progress={entered=0,displaced={},momentum_steps=0,current=target,vacancy_zones=copy(actualZones)}
         label="确认共同推进顺序，各攻堆先陷入混乱"
     else
         if spec.sequence~=staged.next_sequence or not equal(spec.order,staged.plan.request.order)
             or not equal(spec.zones,staged.plan.request.zones) then return fail("multi-advance order, zones or sequence changed") end
         progress=staged.progress;origins=staged.plan.result.origins;stackMembers=staged.plan.result.stack_members or stackMembers
+        if partialDefeat then progress.vacancy_zones=copy(actualZones) end
         local effectiveZones,defenders={},{}
         local completedCombat
         if spec.interruption==true then
@@ -3285,7 +3345,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             for _,z in ipairs(refreshed) do effectiveZones[#effectiveZones+1]=z end
         end
         for _,guid in ipairs(participants.defender) do defenders[guid]=true end
-        for _,z in ipairs(spec.zones) do
+        for _,z in ipairs(actualZones or spec.zones) do
             local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
             local src=defenders[source] and panel:unitState(source)
             if not removedSources[source] and not pgdSources[source] and not adSources[source] and not dsSources[source] and not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
