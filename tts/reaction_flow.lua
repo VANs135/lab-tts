@@ -935,10 +935,10 @@ end
 function M.completedReserveOpportunityDR(panel,proposalId,guid)
     return completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,true)
 end
-function M.completedReserveOpportunityBounce(panel,proposalId,guid)
+local function completedOpportunityBounce(panel,proposalId,guid,advance)
     local proposal=panel.ruleReceipts[proposalId]
     local op=proposal and proposal.result and proposal.result.opportunity
-    if not proposal or proposal.kind~="assault_reserve_reaction_proposal" or proposal.used
+    if not proposal or proposal.kind~=(advance and "assault_advance_proposal" or "assault_reserve_reaction_proposal") or proposal.used
         or proposal.guid~=guid or not op or not op.opportunity_reactions or op.opportunity_fire
         or type(op.reaction_proposals)~="table" or #op.reaction_proposals~=1 then return fail("actual single opportunity proposal required") end
     local decisionId=op.reaction_proposals[1].."-decided"
@@ -952,6 +952,17 @@ function M.completedReserveOpportunityBounce(panel,proposalId,guid)
         if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
             or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
             or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("reserve opportunity motion proof missing") end
+    else
+        local original=proposal.expected and proposal.expected[rider]
+        local target=proposal.expected and proposal.expected[guid]
+        if not advance or proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
+            or not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
+            or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
+            or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
+            or decision.postExpected[rider].hex~=original.hex
+            or not panel.adapter.coords.adjacent(original.hex,target.hex,panel.adapter.grid) then
+            return fail("actual adjacent advance opportunity contact proof missing")
+        end
     end
     local source=false
     for _,entry in ipairs(op.reaction_sources or {}) do
@@ -1048,7 +1059,14 @@ function M.completedReserveOpportunityBounce(panel,proposalId,guid)
         end
     end
     for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
-    return {ok=true,bounce=true,code="blank",rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),rider_state=copy(actualRider)}
+    return {ok=true,bounce=true,code="blank",rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),rider_state=copy(actualRider),
+        ids=advance and {proposalId,decisionId,battleKey("finish")} or nil}
+end
+function M.completedReserveOpportunityBounce(panel,proposalId,guid)
+    return completedOpportunityBounce(panel,proposalId,guid,false)
+end
+function M.completedAdvanceOpportunityBounce(panel,proposalId,guid)
+    return completedOpportunityBounce(panel,proposalId,guid,true)
 end
 local REACTION_CANCELS={reaction_charge=true,opportunity_charge=true}
 local function reactionDecisions(panel,op,ids)
