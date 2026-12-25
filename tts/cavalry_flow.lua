@@ -2003,7 +2003,7 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
         local melee=panel.ruleReceipts[grandBattleKey(id,"melee",g.target,true)]
         local code=melee.result.code
         local attackerRetreat=code=="AR" or code:match("^AD%d+$")~=nil
-        local defenderRetreat=code=="DR"
+        local defenderRetreat=code=="DR" or code:match("^DD%d+$")~=nil
         if code~="AS" and code~="DS" and not attackerRetreat and not defenderRetreat then return status("grand_multi_outcome_pending",g) end
         local r=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
         if not r then return status("grand_apply_results_pending",g) end
@@ -2018,8 +2018,12 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
                 or after.strength~=before.strength-path.retreat_loss or after.strength<=0
                 or (r.result.rout_guid==loser and (after.state~="pgd" or after.formation~="pgd"))
                 or (not r.result.rout_guid and after.state~="disorder")
-                or (defenderRetreat and (r.result.rout_guid~=loser or after.remaining_mp~=0
-                    or type(after.facing)~="table" or after.facing.all_around~=true)) then return fail("grand multi-contact actual retreat changed") end
+                or (r.result.rout_guid and r.result.rout_guid~=loser)
+                or ((code=="AR" or code=="DR") and r.result.rout_guid~=loser)
+                or (r.result.rout_guid==loser and (after.remaining_mp~=0
+                    or type(after.facing)~="table" or after.facing.all_around~=true))
+                or (not r.result.rout_guid and path.retreated_hexes~=tonumber(code:match("^[AD]D(%d+)$"))) then
+                return fail("grand multi-contact actual retreat changed") end
             done[g.target]=true
             if defenderRetreat then victories[#victories+1]=g end
         else
@@ -2892,7 +2896,7 @@ local function grandRetreat(api,panel,player,spec,melee,scope)
     local d=grandLatest(panel,spec.id)
     local sources=attacker and {targetGuid} or d.request.participants
     if scope.multi then
-        if not attacker and code~="DR" then return fail("grand multi-contact defender retreat requires separate resolver") end
+        if not attacker and code~="DR" and not code:match("^DD%d+$") then return fail("grand multi-contact defender retreat requires separate resolver") end
         sources={}
         for _,g in ipairs(status.contact_groups) do
             local source=attacker and g.target or g.rider
@@ -3141,7 +3145,7 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local melee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",spec.target,scope.multi)]
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
-    if scope.multi and code~="AS" and code~="DS" and code~="AR" and code~="DR" and not code:match("^AD%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
+    if scope.multi and code~="AS" and code~="DS" and code~="AR" and code~="DR" and not code:match("^[AD]D%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
     if code=="blank" then return grandBounceMove(api,panel,player,spec,melee) end
     if code=="AR" or code=="DR" or code:match("^[AD]D%d+$") then return grandRetreat(api,panel,player,spec,melee,scope) end
     if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
@@ -3184,15 +3188,20 @@ end
 -- 19.10/11/19.16.12: DS target actually removed; advance into the empty
 -- hex. No pursuit or recall roll against a removed unit. A live unrelated
 -- enemy requires the separate opportunity resolver; never trust empty zones.
--- A second actual DR target has no ZOI (10.1), but its existence,
--- recorded PGD ending and real board position still have to be verified.
-local function grandMultiRoutedTarget(panel,id,status,guid,u)
-    if not status.multi_contact or (u.arm or u.kind)~="infantry" or u.state~="pgd"
-        or u.formation~="pgd" or u.remaining_mp~=0 or type(u.facing)~="table" or u.facing.all_around~=true then return false end
+-- A separately retreated defender is still a real source. Its PGD
+-- ending has no ZOI; its actual disorder ending has six verified sides.
+local function grandMultiRetreatedTarget(panel,id,status,guid,u)
+    if not status.multi_contact or (u.arm or u.kind)~="infantry" then return false end
     for _,g in ipairs(status.contact_groups) do if g.target==guid then
         local r=panel.ruleReceipts[grandBattleKey(id,"outcome",guid,true)]
-        return r and r.kind=="grand_charge_outcome" and r.result.code=="DR" and r.result.rout_guid==guid
-            and r.result.path and r.result.path.final_hex==u.hex and panel.adapter.positions[guid]==u.hex
+        if not r or r.kind~="grand_charge_outcome" or r.result.retreat_guid~=guid
+            or not r.result.path or r.result.path.final_hex~=u.hex or panel.adapter.positions[guid]~=u.hex then return false end
+        if r.result.rout_guid==guid then
+            return (r.result.code=="DR" or r.result.code:match("^DD%d+$")) and u.state=="pgd"
+                and u.formation=="pgd" and u.remaining_mp==0 and type(u.facing)=="table" and u.facing.all_around==true
+        end
+        local spaces=tonumber(r.result.code:match("^DD(%d+)$"))
+        return spaces and spaces==r.result.path.retreated_hexes and u.state=="disorder"
     end end
     return false
 end
@@ -3225,8 +3234,8 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
         if u.side~=d.result.side and grandCombatant(u) and (surrender or other~=outcome.result.target) then
             -- Only a separately resolved actual winning ordinary defender
             -- can supply this context. Never assume a surviving enemy absent.
-            local routed=scope.multi and grandMultiRoutedTarget(panel,spec.id,status,other,u)
-            local survivor=routed
+            local retreated=scope.multi and grandMultiRetreatedTarget(panel,spec.id,status,other,u)
+            local survivor=retreated
             if scope.multi and surrender then
                 for _,g in ipairs(status.contact_groups) do
                     if g.target==other then
@@ -3244,7 +3253,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
                     end
                 end
             end
-            if not survivor or (u.arm or u.kind)~="infantry" or (not routed and u.state~="good" and u.state~="disorder") then
+            if not survivor or (u.arm or u.kind)~="infantry" or (not retreated and u.state~="good" and u.state~="disorder") then
                 return fail("grand advance unrelated live enemy opportunity requires resolver",other)
             end
             local actual,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
@@ -3256,7 +3265,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     if not surrender then
         local actual,why=grandOrdinaryZones(api,panel,outcome.result.target,target,ctx.map)
         if not actual then return fail(why) end
-        ctx.zones=actual
+        for _,z in ipairs(actual) do ctx.zones[#ctx.zones+1]=z end
     end
     local rule=api.cavalry.advance({unit=normalized(guid,rider),empty_hexes={{hex=dest}}})
     if rule.status~="ok" or not rule.must_advance or rule.hexes~=1 then return fail("grand advance rule unresolved",rule) end
@@ -3297,14 +3306,17 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
     if #ctx.zones~=0 then return fail("grand pursuit uses automatically derived target influence") end
     local survivingSources={}
     for other,u in pairs(ctx.expected) do if other~=targetGuid and u.side~=rider.side and grandCombatant(u) then
-        if not scope.multi or not grandMultiRoutedTarget(panel,spec.id,status,other,u) then
+        if not scope.multi or not grandMultiRetreatedTarget(panel,spec.id,status,other,u) then
             return fail("grand pursuit unrelated enemy opportunity requires resolver",other)
         end
+        local zones,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
+        if not zones then return fail(reason,other) end
         survivingSources[#survivingSources+1]=other
+        for _,z in ipairs(zones) do ctx.zones[#ctx.zones+1]=z end
     end end
     local actual,why=grandOrdinaryZones(api,panel,targetGuid,target,ctx.map)
     if not actual then return fail(why) end
-    ctx.zones=actual
+    for _,z in ipairs(actual) do ctx.zones[#ctx.zones+1]=z end
     local retreatKind=outcome.result.rout_guid==targetGuid and "pgd" or "dd"
     local max=math.min(3,#path-1)
     local rule,steps,current,blocked=nil,{},rider.hex,false
