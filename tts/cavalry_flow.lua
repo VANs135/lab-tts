@@ -3186,15 +3186,23 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     local survivingSources={}
     for other,u in pairs(expected) do
         if u.side~=d.result.side and grandCombatant(u) and (surrender or other~=outcome.result.target) then
-            -- Only a real, separately resolved AS defender can supply this
-            -- narrow mixed-outcome advance context. Never assume an enemy absent.
+            -- Only a separately resolved actual winning ordinary defender
+            -- can supply this context. Never assume a surviving enemy absent.
             local survivor
             if scope.multi and surrender then
                 for _,g in ipairs(status.contact_groups) do
                     if g.target==other then
                         local resolved=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",other,true)]
                         if resolved and resolved.result.code=="AS" and resolved.result.eliminated_guid==g.rider
-                            and status.removed_guids[g.rider] then survivor=true end
+                            and status.removed_guids[g.rider] then survivor=true
+                        elseif resolved and (resolved.result.code=="AR" or resolved.result.code:match("^AD%d+$"))
+                            and resolved.result.retreat_guid==g.rider and not status.removed_guids[g.rider] then
+                            local defeated=expected[g.rider]
+                            -- grandMultiStatus already consumed the precise retreat
+                            -- receipt and full-board chain; verify its real ending.
+                            if defeated and resolved.postExpected and equal(defeated,resolved.postExpected[g.rider])
+                                and resolved.result.path and defeated.hex==resolved.result.path.final_hex then survivor=true end
+                        end
                     end
                 end
             end
