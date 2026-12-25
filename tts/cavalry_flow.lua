@@ -981,9 +981,10 @@ function M.presentOutcome(api,panel,player,spec)
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
     local reserveDefender=d.opportunity and d.result.opportunity_straight==2 and (code=="DR" or code:match("^DD%d+$") and not rout)
-    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDefender) then
+    local advanceAR=d.opportunity and d.result.opportunity_straight==1 and code=="AR"
+    if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDefender) or advanceAR then
         local why
-        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDefender,false)
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDefender,advanceAR)
         if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
