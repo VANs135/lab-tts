@@ -2993,6 +2993,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 local proof=api.reactionFlow.completedOpportunityAS(panel,id.."-proposal",record.guid)
                 if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,id.."-proposal",record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,id.."-proposal",record.guid) end
                 if not proof.ok then return proof end
                 completedCombat=proof
             end
@@ -3009,8 +3010,10 @@ function M.presentMultiAdvance(api,panel,player,spec)
         end
         local dsProofs=copy(progress.cavalry_ds_interruptions or {})
         local arProofs=copy(progress.cavalry_ar_interruptions or {})
+        local adProofs=copy(progress.cavalry_ad_interruptions or {})
         if completedCombat and completedCombat.ds then dsProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat and completedCombat.ar then arProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
+        elseif completedCombat and completedCombat.ad then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat then removedSources[completedCombat.rider]=true end
         local pgdSources={}
         for _,proof in pairs(arProofs) do
@@ -3022,6 +3025,34 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 or type(rider.facing)~="table" or rider.facing.all_around~=true then return fail("AR rider aftermath changed") end
             -- 10.1: this actual living PGD counter projects no influence.
             pgdSources[proof.rider]=true
+        end
+        local adSources={}
+        for _,proof in pairs(adProofs) do
+            local rider=panel:unitState(proof.rider)
+            local finish=panel.ruleReceipts[proof.finish_id]
+            if not rider or rider.removed or not equal(rider,proof.rider_state) or not finish or finish.kind~="cavalry_charge_finish"
+                or not equal(finish.postExpected[proof.rider],rider) or panel.adapter.positions[proof.rider]~=rider.hex
+                or rider.state~="disorder" or rider.formation~="line" or rider.readiness~="fatigued"
+                or rider.charge_active or rider.charge_contact then return fail("AD rider aftermath changed") end
+            local refreshed={}
+            -- 9.0/10.1: living disordered cavalry covers all six sides;
+            -- still not eligible to make another opportunity charge.
+            for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+                local hex=panel.adapter.coords.neighbor(rider.hex,dir,panel.adapter.grid)
+                if hex then
+                    local terrain=map.exists(hex) and map.terrain(hex)
+                    local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
+                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                        or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                        return fail("AD rider influence requires verified clear flat sides")
+                    end
+                    refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
+                end
+            end
+            if proof.revised_zones and not equal(proof.revised_zones,refreshed) then return fail("AD rider influence changed after confirmation") end
+            proof.revised_zones=copy(refreshed)
+            adSources[proof.rider]=true
+            for _,z in ipairs(refreshed) do effectiveZones[#effectiveZones+1]=z end
         end
         local dsSources={}
         for _,proof in pairs(dsProofs) do
@@ -3050,7 +3081,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
         for _,z in ipairs(spec.zones) do
             local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
             local src=defenders[source] and panel:unitState(source)
-            if not removedSources[source] and not pgdSources[source] and not dsSources[source] and not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
+            if not removedSources[source] and not pgdSources[source] and not adSources[source] and not dsSources[source] and not (src and src.removed) then effectiveZones[#effectiveZones+1]=z end
         end
         local zones=zonesFor(panel,a,effectiveZones);if not zones then return fail("invalid multi-advance influence sources") end
         local function influence(hex)
@@ -3134,7 +3165,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local proposal=id.."-proposal"
             local record=panel.ruleReceipts[proposal]
             local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
-            local reactionZones={};for _,z in ipairs(zones) do if not dsSources[z.unit.id] then reactionZones[#reactionZones+1]=z end end
+            local reactionZones={};for _,z in ipairs(zones) do if not dsSources[z.unit.id] and not adSources[z.unit.id] then reactionZones[#reactionZones+1]=z end end
             local op=api.opportunity.check({action="leave",from=from,to=to,zones=reactionZones,mover=mover})
             if op.status~="ok" then return fail("multi-advance opportunity unresolved",op) end
             if facingPatch and (op.opportunity_fire or op.opportunity_reactions) then return fail("momentum turn with opportunity requires separate facing resolver",op) end
@@ -3224,6 +3255,9 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     if completedCombat.ar then
                         progress.cavalry_ar_interruptions=progress.cavalry_ar_interruptions or {}
                         progress.cavalry_ar_interruptions[guid]=copy(completedCombat)
+                    elseif completedCombat.ad then
+                        progress.cavalry_ad_interruptions=progress.cavalry_ad_interruptions or {}
+                        progress.cavalry_ad_interruptions[guid]=copy(completedCombat)
                     else
                         progress.cavalry_interruptions=progress.cavalry_interruptions or {}
                         progress.cavalry_interruptions[guid]=copy(completedCombat)
