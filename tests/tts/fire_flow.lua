@@ -159,3 +159,35 @@ do
     assert(not multiShooter.ok,"多格单位暂不接受为射手")
     print("PASS 12.6.5.1 multi-cell target with aimed hex; shooter side unchanged")
 end
+
+-- 多格受击路径的持久化与撤销：aimed_hex 让 targetByHex 用瞄准格而非单位所在格做键，
+-- 存档往返与 undo 都必须把它带回来，否则读档后这一发打不出去或账对不上。
+-- 注意：受击方 b 是多格单位，读档后它仍是多格，所以这一发只由单格的 a 单向射击。
+do
+    local h3="010.011"
+    ad,panel=install()
+    panel.units[b].cells={h2,h3}
+    local multiSpec={id="batch-multi-persist",finish_side="FR",shooters={
+        {guid=a,target_hex=h3,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
+    },targets={{guid=b,terrain="open",facing="front",aimed_hex=h3}},inject=spec.inject}
+    local begunMulti=LAB.beginFirePhase(multiSpec)
+    assert(begunMulti.ok,tostring(begunMulti.reason))
+    local savedMulti=onSave()
+    assert(type(savedMulti)=="string")
+    dofile("dist/moscowa/Global.lua")
+    ad,panel=install()
+    assert(onLoad(savedMulti).ok)
+    assert(panel.fireBatch.stage=="open","读档后批次仍停在 open")
+    assert(panel:unitState(b).cells and #panel:unitState(b).cells==2,"读档后两格仍在")
+    local shotFr=LAB.resolveFireAttack("Blue",{id="shot-mp-fr",guid=a,target_hex=h3,dice=46,distance=1})
+    assert(shotFr.ok,"读档后按瞄准格仍能结算："..tostring(shotFr.reason))
+    assert(shotFr.result.firepower==10)
+    assert(LAB.presentFirePhase().ok)
+    local clickMulti="fire-batch-multi-persist|option:apply"
+    assert(labPanelClick("Blue",clickMulti,"labBtn1").writeback.ok)
+    -- 单向射击：只有受击方掉 1 点，射手不扣兵力
+    assert(ad.ruleUnits[a].points==5 and ad.ruleUnits[b].points==4)
+    assert(panel:undoLast().ok)
+    assert(ad.ruleUnits[a].points==5 and ad.ruleUnits[b].points==5,"undo 把两格目标与射手都还原")
+    print("PASS multi-cell target survives save/load and undo")
+end
