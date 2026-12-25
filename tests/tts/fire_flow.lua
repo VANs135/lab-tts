@@ -150,14 +150,57 @@ do
     },targets={{guid=b,terrain="open",facing="front",aimed_hex="099.099"}},inject=spec.inject})
     assert(not badAim.ok and badAim.reason=="target_infantry_state_missing_or_duplicate",
         "瞄准格不属于该单位必须拒："..tostring(badAim.reason))
-    -- 射手侧口径不变：12.6.5.1 的部分兵力射手目前仍只接单格
+    -- 12.6.5 / 12.6.5.1：多格横队作射手。不给 firing_hex＝整单位一起打同一目标（两格点数相加），
+    -- 给 firing_hex＝只用那一格的兵力打，同一个 guid 因此可以有两份声明（键 guid@格）。
     ad,panel=install()
-    panel.units[a].cells={h1,"012.013"}
-    local multiShooter=LAB.beginFirePhase({id="batch-multi-shooter",finish_side="FR",shooters={
+    local cell2="012.013"
+    panel.units[a].cells={h1,cell2}
+    local asShooter=LAB.beginFirePhase({id="batch-multi-shooter",finish_side="FR",shooters={
         {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2}}
     },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
-    assert(not multiShooter.ok,"多格单位暂不接受为射手")
-    print("PASS 12.6.5.1 multi-cell target with aimed hex; shooter side unchanged")
+    assert(asShooter.ok,tostring(asShooter.reason))
+    local declA=panel.fireBatch.declared[a]
+    assert(declA and declA.hex==h1 and declA.target_hex==h2,"多格射手缺省以单位所在格开火，整单位一起打同一目标")
+    -- 分格射击：同一单位两次声明，各用一格、各打一个目标
+    ad,panel=install()
+    panel.units[a].cells={h1,cell2}
+    local splitShooter=LAB.beginFirePhase({id="batch-multi-split",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2},
+            firing_hex=h1,shoot_cells=1},
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2},
+            firing_hex=cell2,shoot_cells=1}
+    },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
+    assert(not splitShooter.ok and splitShooter.reason=="multi_cell_same_target_requires_combined_shot",
+        "同一目标两格分射要走合射，不能被当成两次攻击："..tostring(splitShooter.reason))
+    -- 分格分目标：两格各打一个不同目标，两份声明各自成立
+    ad,panel=install()
+    panel.units[a].cells={h1,cell2}
+    local otherB="tst-fire-ru2"
+    panel.units[otherB]={id="u-b2",arm="infantry",side="RU",hex="011.012",formation="line",facing="NW",
+        state="good",points=5,strength=5,base=5,echelon="battalion",morale=20,remaining_mp=4,first_fire_used=false,
+        in_assault=false,assault_target=false}
+    panel.adapter.ruleUnits[otherB]=panel.units[otherB]
+    panel.adapter.positions[otherB]="011.012"
+    local splitTargets=LAB.beginFirePhase({id="batch-multi-split-targets",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2},
+            firing_hex=h1,shoot_cells=1},
+        {guid=a,target_hex="011.012",fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2},
+            firing_hex=cell2,shoot_cells=1}
+    },targets={{guid=b,terrain="open",facing="front"},{guid=otherB,terrain="open",facing="front"}},inject=spec.inject})
+    assert(splitTargets.ok,tostring(splitTargets.reason))
+    assert(panel.fireBatch.declared[a.."@"..cell2] and panel.fireBatch.declared[a.."@"..cell2].hex==cell2,
+        "第二格声明按 guid@格 单独成键")
+    assert(panel.fireBatch.declared[a].hex==h1,"guid 键保留第一条声明以兼容旧取值")
+    -- firing_hex 不在该单位 cells 里：不替玩家猜，直接拒
+    ad,panel=install()
+    panel.units[a].cells={h1,cell2}
+    local badHex=LAB.beginFirePhase({id="batch-bad-firing-hex",finish_side="FR",shooters={
+        {guid=a,target_hex=h2,fire_row="line",facing="front",direction="front",arc={"front"},ranges={short=2},
+            firing_hex="099.099"}
+    },targets={{guid=b,terrain="open",facing="front"}},inject=spec.inject})
+    assert(not badHex.ok and badHex.reason=="shooter_data_missing_or_duplicate",
+        "射击格不属于该单位必须拒："..tostring(badHex.reason))
+    print("PASS 12.6.5.1 multi-cell target with aimed hex; multi-cell shooter split fields")
 end
 
 -- 多格受击路径的持久化与撤销：aimed_hex 让 targetByHex 用瞄准格而非单位所在格做键，

@@ -72,6 +72,34 @@ local function aimedHex(st, t)
     for _, h in ipairs(st.cells or {}) do if h == aim then return aim, true end end
     return nil, false
 end
+-- 12.6.5 / 12.6.5.1：多格横队的步兵单位可以射击，用的是各格那部分兵力。
+-- 只放横队：道路纵队 12.8.4 严禁射击（roadColumn 另判），方阵本来就是单格。
+local function multiCellShooter(st)
+    return type(st)=="table" and (st.arm or st.kind)=="infantry" and st.formation=="line"
+        and type(st.cells)=="table" and #st.cells>1
+        and nonempty(st.hex) and nonempty(st.side)
+        and type(st.strength)=="number" and st.strength>0
+        and (st.points==nil or st.points==st.strength)
+end
+-- 本次射击用哪一格：多格横队可给 d.firing_hex；不给就是整单位一起打同一目标（两格合射）。
+-- 第三个返回值表示"这一发用的是非主格"，用来把声明键分开。
+local function firingHex(st, d)
+    local hex = type(d)=="table" and d.firing_hex or nil
+    if type(hex) ~= "string" or hex == "" then return st.hex, true, false end
+    for _, h in ipairs(st.cells or {}) do
+        if h == hex then return hex, true, hex ~= st.hex end
+    end
+    return nil, false, false
+end
+-- 一次射击的声明：分格射击时按 guid@格 取，其余按 guid。
+local function shotDeclared(batch, shot)
+    local hex = shot and shot.firing_hex
+    if type(hex)=="string" and hex~="" then
+        local hit = batch.declared[shot.guid.."@"..hex]
+        if hit then return hit end
+    end
+    return batch.declared[shot.guid]
+end
 -- 12.8.4：道路纵队的单位不能射击、不能突击或冲锋。这条只管射手；同一单位作为
 -- 受击方完全合法（后半句「射击防御同纵队」），所以不能塞进 validUnit/validGun，
 -- 那两个判据也用于受击方与战后幸存单位的复核。
@@ -188,7 +216,7 @@ function M.begin(shooting,panel,spec)
     if batch and batch.stage=="applied" and outstanding(batch) then return fail("fire_followups_pending") end
     local recipe={phase_id=spec.id,shooters={},targets={},opts=spec.opts,inject={}}
     for _,key in ipairs({"fire_table","fire_value","fire_defense","density"}) do recipe.inject[key]=spec.inject[key] end
-    local expected,declared,targetByHex,seenShootHex,bindingGroups={},{},{},{},{}
+    local expected,declared,targetByHex,seenShootHex,bindingGroups,shooterTargets={},{},{},{},{},{}
     local trajectoryTargets,normalTargets,hasTrajectory={},{},false
     for _,t in ipairs(spec.targets) do
         if type(t)~="table" or not nonempty(t.guid) then return fail("target_guid_missing") end
@@ -233,10 +261,14 @@ function M.begin(shooting,panel,spec)
         if gun and type(d.artillery)~="table" then return fail("artillery_declaration_invalid",d.guid) end
         local group=d.stack or {d.guid}
         if roadColumn(st) then return fail("road_column_cannot_fire_12_8_4",d.guid) end
-        if (gun and not validGun(st) or not gun and not validUnit(st)) or type(group)~="table" or not includes(group,d.guid)
+        local shootHex,shootOk,otherCell=firingHex(st,d)
+        local multiCell=multiCellShooter(st)
+        local declarationKey=otherCell and (d.guid.."@"..shootHex) or d.guid
+        if (gun and not validGun(st) or not gun and not validUnit(st) and not multiCell) or not shootOk
+            or type(group)~="table" or not includes(group,d.guid) or (multiCell and d.stack) or (multiCell and d.volley)
             or not groupBound(panel,group,st.hex) or not nonempty(d.fire_row) or not nonempty(d.facing)
             or not nonempty(d.direction) or type(d.arc)~="table" or type(d.ranges)~="table"
-            or not targetByHex[d.target_hex] or declared[d.guid] then return fail("shooter_data_missing_or_duplicate",d.guid) end
+            or not targetByHex[d.target_hex] or declared[declarationKey] then return fail("shooter_data_missing_or_duplicate",d.guid) end
         if d.volley and (gun or d.stack or d.ricochet or type(d.volley)~="table" or #d.volley<2 or not includes(d.volley,d.guid)
             or d.volley_reviewed~=true or not nonempty(d.volley_evidence)) then return fail("reviewed_adjacent_infantry_volley_required") end
         if d.stack and (#group<2 or d.stack_order_reviewed~=true or not nonempty(d.stack_evidence) or d.ricochet) then
@@ -248,7 +280,12 @@ function M.begin(shooting,panel,spec)
             or not includes(d.coordinated,d.guid) or d.stack or d.volley or d.ricochet) then
             return fail("cross_hex_artillery_declaration_invalid",d.guid)
         end
-        if seenShootHex[st.hex] and (not d.stack or not equal(seenShootHex[st.hex],group)) then return fail("shooter_stack_conflict",d.guid) end
+        -- 12.6.5.1：多格横队对同一个目标只能有一条声明（两格点数相加＝合射），
+        -- 分格各写一条会对同一目标结算两次，必须拒。
+        local shotKey=d.guid..">"..d.target_hex
+        if shooterTargets[shotKey] then return fail("multi_cell_same_target_requires_combined_shot",d.guid) end
+        shooterTargets[shotKey]=true
+        if seenShootHex[shootHex] and (not d.stack or not equal(seenShootHex[shootHex],group)) then return fail("shooter_stack_conflict",d.guid) end
         if spec.opts and spec.opts.optional and spec.opts.optional.first_fire==true and type(st.first_fire_used)~="boolean" then
             return fail("first_fire_history_missing",d.guid)
         end
@@ -257,13 +294,16 @@ function M.begin(shooting,panel,spec)
         if targetByHex[d.target_hex].counter_battery and (not gun or d.stack or d.ricochet) then
             return fail("ordinary_single_gun_counter_battery_required")
         end
-        seenShootHex[st.hex]=copy(group)
+        seenShootHex[shootHex]=copy(group)
         expected[d.guid]=st
         if d.stack then bindingGroups[d.guid]=copy(group) end
-        declared[d.guid]={hex=st.hex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),
+        declared[declarationKey]={hex=shootHex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),
             printed_fire=d.printed_fire,caliber=d.caliber or st.caliber,
             group=d.stack and copy(group) or nil,volley=d.volley and copy(d.volley) or nil,volley_evidence=d.volley_evidence,
-            coordinated=d.coordinated and copy(d.coordinated) or nil}
+            coordinated=d.coordinated and copy(d.coordinated) or nil,
+            firing_hex=otherCell and shootHex or nil,shoot_cells=d.shoot_cells}
+        -- 兼容：declared[guid] 永远指向该射手的第一条声明（其余 16 处按键取值的地方不用改）。
+        if not declared[d.guid] then declared[d.guid]=declared[declarationKey] end
         if gun then
             local source=panel:unitState(d.artillery.source_guid)
             local supplyGroup=d.artillery.source_guid==d.guid and group or {d.artillery.source_guid}
@@ -317,11 +357,12 @@ function M.begin(shooting,panel,spec)
             end
             normalTargets[d.target_hex]=firingGroup
         end
-        recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=st.hex,kind=gun and "artillery" or "infantry",
+        recipe.shooters[#recipe.shooters+1]={id=d.guid,side=st.side,hex=shootHex,kind=gun and "artillery" or "infantry",
             artillery_state=gun and st.artillery_state or nil,has_ammo=gun and true or nil,
             formation=st.formation,facing=d.facing,arc=copy(d.arc),direction=d.direction,
             strength=st.strength,state=st.state,fire_row=d.fire_row,first_fire_used=st.first_fire_used,
-            firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault}
+            firing_points=d.firing_points,printed_fire=d.printed_fire,in_assault=st.in_assault,
+            cells=multiCell and #st.cells or nil,shoot_cells=d.shoot_cells}
     end
     for guid,d in pairs(declared) do
         if d.volley then
@@ -428,7 +469,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     local batch=current(panel)
     if not batch or batch.stage~="open" then return fail("no_open_fire_phase") end
     if not shot or not nonempty(shot.id) then return fail("shot_id_required") end
-    local d=batch.declared[shot.guid]
+    local d=shotDeclared(batch,shot)
     if not d or d.target_hex~=shot.target_hex then return fail("shot_not_declared_in_snapshot") end
     if d.ricochet then return fail("use_ricochet_attack_for_trajectory") end
     if d.group and shot.guid~=d.group[1] then return fail("artillery_stack_shot_requires_top_guid") end

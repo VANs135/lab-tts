@@ -160,7 +160,7 @@ function M.density(doc,maxTarget)
     end
     return {ok=true,id=doc.id,version=doc.status,cells=cells}
 end
-function M.fireValue(doc,valueDoc,unit)
+function M.fireValue(doc,valueDoc,unit,opts)
     if not proof(doc) or not proof(valueDoc) then return fail("proofread_fire_value_missing")end
     if type(unit)~="table" or (unit.arm or unit.kind)~="infantry" or unit.state~="good"
         or (unit.formation~="line" and unit.formation~="column")
@@ -173,12 +173,21 @@ function M.fireValue(doc,valueDoc,unit)
         local cap=caprow and type(caprow.value)=="string" and tonumber(caprow.value:match("^至多(%d+)点"))
         local multiplier=type(raw)=="string" and tonumber(raw:match("^x(%d+)$"))
         if not cap or not multiplier then return fail("fire_class_or_line_cap_missing")end
-        local cells=type(unit.cells)=="number" and unit.cells>=2 and unit.cells or 1
         -- 12.6.5.1：多格横队只能以各格那部分兵力射击（7 点两格 → 每格 3.5 点），
-        -- 每格仍受 12.6.5 的 4 点上限约束；对同一目标两格合射时把 firing_points 相加。
+        -- 每格仍受 12.6.5 的 4 点上限约束。unit.cells 在 TTS 单位状态里是格号数组，
+        -- 调用方也可能直接给格数，两种都收。
+        local cells=type(unit.cells)=="number" and unit.cells
+            or (type(unit.cells)=="table" and #unit.cells) or 1
+        if cells<1 then cells=1 end
+        -- shoot_cells：本次射击实际用几格。缺省＝整单位一起打同一目标（两格合射，
+        -- 点数相加）；分打两个目标时调用方按格传 1。
+        local shoot=type(opts)=="table" and tonumber(opts.shoot_cells) or nil
+        if shoot==nil then shoot=cells end
+        if shoot<1 or shoot>cells then return fail("line_shoot_cells_invalid") end
         local perCell=unit.strength/cells
         return {ok=true,row={mode="multiplier",multiplier=multiplier},
-            firing_points=math.min(cap,perCell),per_cell=perCell,cells=cells,total_points=unit.strength}
+            firing_points=math.min(cap,perCell)*shoot,per_cell=perCell,cells=cells,shoot_cells=shoot,
+            total_points=unit.strength}
     end
     if raw~="印刷值"or type(unit.printed_fire)~="number"or unit.printed_fire<=0 then return fail("printed_fire_or_class_missing")end
     return {ok=true,row={mode="printed"},firing_points=unit.strength,
@@ -275,7 +284,9 @@ function M.recipe(api,panel,spec)
     for _,d in ipairs(spec.shooters)do
         local st=panel:unitState(d.guid)
         if not st or st.in_assault~=false or st.assault_target~=false then return fail("title_shooter_assault_status_missing",d.guid)end
-        local v=M.fireValue(api.table("moscowa.fire_effect"),api.table("anxxx.fire_value"),st)
+        -- 12.6.5.1：多格横队分格射击时由调用方给 shoot_cells=1；合射同一目标时缺省用整单位。
+        local v=M.fireValue(api.table("moscowa.fire_effect"),api.table("anxxx.fire_value"),st,
+            {shoot_cells=d.shoot_cells})
         if not v.ok then return v end
         local rec=copy(d)
         rec.fire_row=d.guid; rec.firing_points=v.firing_points;rec.printed_fire=v.printed_fire

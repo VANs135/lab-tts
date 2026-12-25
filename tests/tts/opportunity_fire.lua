@@ -46,6 +46,26 @@ local ft=LAB.title_fire_tables
 local combat=ft.combat(LAB.table("anxxx.fire_combat"))
 local defense=ft.defense(LAB.table("moscowa.fire_defense")).rows["infantry|column"].cells["Clear|front"].defense
 local fireValue=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),ad.ruleUnits[enemy])
+-- 12.6.5 / 12.6.5.1：多格横队以各格那部分兵力射击。TTS 单位状态里 cells 是格号数组，
+-- 之前只认数字，导致两格 5 点横队被当单格算成 4 点（整单位封顶 4），合射时点数丢失。
+do
+    local u=ad.ruleUnits[enemy]
+    assert(fireValue.ok and fireValue.cells==1 and fireValue.firing_points==4,"单格仍按 12.6.5 封顶 4 点")
+    local function withCells(n)
+        local copy={}
+        for k,v in pairs(u) do copy[k]=v end
+        copy.cells={}
+        for i=1,n do copy.cells[i]=string.format("01%d.010",i) end
+        return copy
+    end
+    local two=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),withCells(2))
+    assert(two.ok and two.cells==2 and two.per_cell==u.strength/2,"两格分摊："..tostring(two.reason))
+    assert(two.firing_points==math.min(4,u.strength/2)*2,"两格合射点数相加（5 点 → 5）")
+    local split=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),withCells(2),{shoot_cells=1})
+    assert(split.ok and split.shoot_cells==1 and split.firing_points==math.min(4,u.strength/2),"单格分射只算那一格")
+    assert(not ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),withCells(2),{shoot_cells=3}).ok,
+        "shoot_cells 超过实际格数要拒")
+end
 local power=fireValue.row.multiplier*fireValue.firing_points/2
 local diceLoss,diceZero
 for i=1,6 do for j=1,6 do
