@@ -283,6 +283,44 @@ local function zoneCovering(zones, hex)
 end
 
 -- 9.3 朝向与格边关系。
+-- 9.0 几何推导：盘面姿态读出的朝向只给前方格边（posture 的 edges），
+-- 侧翼/后方按格边环距推出——纵队类（正面朝 1 边）3 前 2 侧 1 后；
+-- 横队类（正面朝 2 相邻边）2 前 2 侧 2 后。显式 front/flank/rear 列表优先。
+local SIDE_INDEX = { E = 0, SE = 1, SW = 2, W = 3, NW = 4, NE = 5 }
+local function cyclicDist(a, b)
+    local d = math.abs(a - b) % 6
+    if d > 3 then d = 6 - d end
+    return d
+end
+local function relationFromEdges(edges, side)
+    local si = SIDE_INDEX[side]
+    if si == nil then return nil end
+    local idx = {}
+    for _, e in ipairs(edges) do
+        local i = SIDE_INDEX[e]
+        if i == nil then return nil end
+        idx[#idx + 1] = i
+    end
+    local n = #idx
+    if n == 2 and cyclicDist(idx[1], idx[2]) ~= 1 then
+        return nil -- 两条前方边必须相邻（朝格角）；不相邻不猜
+    end
+    if n ~= 1 and n ~= 2 then return nil end
+    local minDist = 99
+    for _, i in ipairs(idx) do
+        local d = cyclicDist(i, si)
+        if d < minDist then minDist = d end
+    end
+    if n == 1 then
+        if minDist <= 1 then return "front" end
+        if minDist == 2 then return "flank" end
+        return "rear"
+    end
+    if minDist == 0 then return "front" end
+    if minDist == 1 then return "flank" end
+    return "rear"
+end
+
 function M.edgeRelation(facing, side)
     if facing == nil then return nil end
     if facing == "all_around" then return "front" end
@@ -310,6 +348,10 @@ function M.edgeRelation(facing, side)
     if hit(facing.rear) or hit(facing.rear_edges) or hit(facing.back) then return "rear" end
     if type(facing.relation) == "table" and facing.relation[side] then
         return facing.relation[side]
+    end
+    if type(facing.edges) == "table" then
+        local rel = relationFromEdges(facing.edges, side)
+        if rel then return rel end
     end
     return nil
 end

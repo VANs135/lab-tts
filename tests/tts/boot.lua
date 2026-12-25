@@ -105,4 +105,54 @@ eq(state.byGuid.g1, "u1/regiment", "g1 应绑到 u1 的 regiment 实例")
 eq(state.byGuid.g3, nil, "对不上的 guid 不得凭空绑定")
 eq(state.units.u1.side, "FR", "单位定义应带进 rosterState")
 
+-- 读档回归（实机缺陷）：TTS 重新加载时面板/适配器都是空的，onLoad 必须在装配前
+-- 把待读档状态挂上，装配末尾才会消费并还原；装配后再挂就没人消费，兵力/阶段全回默认。
+do
+    local rt = {
+        listObjects = function() return list end,
+        position = function(guid) return objects[guid] and objects[guid].position end,
+        getObject = function(guid) return objects[guid] end,
+        place = function() return true end,
+        broadcast = function() end,
+        setXml = function() return { ok = true } end,
+        show = function() return { ok = true } end,
+        hide = function() return { ok = true } end,
+        applyUnit = function() return { ok = true } end,
+        addMarker = function() return { ok = true } end,
+        removeMarker = function() return { ok = true } end,
+    }
+    local rs = { byGuid = { g1 = "inst1" }, instances = { inst1 = { id = "inst1", unitId = "u1" } },
+        units = { u1 = { id = "u1", side = "FR" } } }
+    -- 先造一份"兵力改过、阶段推进过"的存档
+    LAB.bootConfig = nil
+    LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false,
+        rosterState = rs, runtime = rt })
+    local pr = LAB.installPanel({ runtime = rt, sideColors = { FR = "Blue", RU = "Red" },
+        units = { g1 = { strength = 6, side = "FR", guid = "g1", hex = "034.060" } } })
+    local act = LAB.session.newAction({ id = "boot-restore", step = "writeback", side = "FR",
+        options = { { id = "accept", label = "确认" } },
+        effects = { units = { { guid = "g1", strength = 3 } } } })
+    yes(pr:present(act).ok, "造存档：present 应成功")
+    yes(pr:onButtonClick("Blue", "boot-restore|option:accept", "labBtn1").ok, "造存档：确认应成功")
+    pr.turnState = { phase = "movement", turn = 2 }
+    local saved = pr:onSave()
+    yes(type(saved) == "string" and saved:find("movement", 1, true), "存档应含推进过的阶段")
+    -- 模拟 TTS 重新加载：清空面板/适配器，带 bootConfig
+    LAB.panelRuntime = nil
+    LAB.adapterInstance = nil
+    LAB.bootConfig = {
+        adapter = { runtime = rt, validateObjects = false, rosterState = rs },
+        unitDefs = { { id = "u1", side = "FR", kind = "步兵", strength = 6 } },
+        panelOpts = { sideColors = { FR = "Blue", RU = "Red" } },
+    }
+    LAB.onGlobalEvent("onLoad", saved)
+    yes(LAB.panelRuntime ~= nil, "onLoad 应装配出面板")
+    eq(LAB.pendingPanelLoad, nil, "pending 必须在装配时被消费，不能残留")
+    yes(LAB.panelRuntime.bootLoad and LAB.panelRuntime.bootLoad.restored,
+        "装配时应已还原存档（bootLoad.restored）")
+    eq(LAB.panelRuntime.units.g1.strength, 3, "读档后兵力应还原为 3，不是默认 6")
+    eq(LAB.panelRuntime.turnState.phase, "movement", "读档后阶段应还原，不是回指挥阶段")
+    LAB.bootConfig = nil
+end
+
 print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力失败、配置即装配、roster 构造")

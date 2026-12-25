@@ -1121,3 +1121,84 @@ assert(setupSteps == 0, "setup placement does not step the rule move")
 print("PASS semi-auto board: entering counters skip the phase gate, setup drops stay free")
 end
 semiAutoChecks()
+
+-- ⑫ 实机回归：整堆拾起不清可达域、无 reach 回原格仍取消、落子重复回调去重 ---------
+-- 实机 TTS 2.0：粘滞提示牌压在堆叠上，一次拎起整堆（多个拾起事件连发）；
+-- 同一次落子会连发 onObjectDropped 与 onObjectDrop 两个回调。
+do
+    objects[pickGuid]._world = worldAt("020.020")
+    local stackAdapter = pickAdapterFor(nil)
+    local mateGuid = "pick-guid-02"
+    local tileGuid = "pick-tile-01"
+    objects[mateGuid] = makeObject(mateGuid, worldAt("020.020"))
+    objects[tileGuid] = makeObject(tileGuid, worldAt("020.020"))
+    stackAdapter.positions[mateGuid] = "020.020"
+    stackAdapter.positions[tileGuid] = "020.020"
+    stackAdapter.ruleUnits[mateGuid] = { id = "pick-u2", guid = mateGuid, side = "FR",
+        arm = "infantry", kind = "infantry", points = 4, hex = "020.020",
+        remaining_mp = 2, formation = "line" }
+
+    local p1 = stackAdapter:onPickUp("FR", objects[pickGuid])
+    assert(p1.declared and stackAdapter.reach and stackAdapter.reach.guid == pickGuid,
+        "first counter of the stack declares")
+    local p2 = stackAdapter:onPickUp("FR", objects[mateGuid])
+    assert(p2.ok, "second counter pickup accepted")
+    assert(stackAdapter.reach and stackAdapter.reach.guid == pickGuid,
+        "same-batch pickup must not clear the first counter's reach")
+    local p3 = stackAdapter:onPickUp("FR", objects[tileGuid])
+    assert(p3.ok and stackAdapter.reach and stackAdapter.reach.guid == pickGuid,
+        "non-unit tile pickup keeps the reach")
+    objects[pickGuid]._world = worldAt("020.020")
+    local back = stackAdapter:onDrop("FR", objects[pickGuid])
+    assert(back.ok and back.kind == "move_cancelled", "origin drop cancels after a stack grab")
+    assert(stackAdapter.action == nil, "no lingering action after stack grab origin drop")
+end
+
+do
+    -- reach 因故丢失（旧版整堆拾起会清掉）时，一步未走放回起点格仍要撤掉声明，
+    -- 否则残留 declared 挡住后面所有拾起自动声明。
+    objects[pickGuid]._world = worldAt("020.020")
+    local a = pickAdapterFor(nil)
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "declared before reach loss")
+    a:_clearReach()
+    objects[pickGuid]._world = worldAt("020.020")
+    local back = a:onDrop("FR", objects[pickGuid])
+    assert(back.ok and back.kind == "move_cancelled",
+        "origin drop without reach still cancels: " .. tostring(back.kind))
+    assert(a.action == nil, "no lingering declared action")
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "next pickup declares again")
+end
+
+do
+    -- 重复落子回调（TTS 2.0 实机：别名 onObjectDrop 松手瞬间先到，正名 onObjectDropped
+    -- 数秒后物件物理停稳才到）：域外拒收后物件已弹回原格，停稳正名不得再自由摆放挪到被拒格。
+    objects[pickGuid]._world = worldAt("020.020")
+    local a = pickAdapterFor(nil)
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "declared for dedupe")
+    objects[pickGuid]._world = worldAt("030.030")
+    local first = a:dispatch("onObjectDrop", "FR", objects[pickGuid])
+    assert(not first.ok and tostring(first.reason):find("outside reachable domain"),
+        "release drop rejected")
+    assert(a.positions[pickGuid] == "020.020", "rejected counter snapped back")
+    local dup = a:dispatch("onObjectDropped", "FR", objects[pickGuid])
+    assert(not dup.ok and dup.reason == first.reason, "settled canonical returns the first result")
+    assert(a.positions[pickGuid] == "020.020",
+        "settled canonical must not free-place the rejected counter to the rejected hex")
+    -- 新的物理落子（别名先到）正常结算，不被上一轮记录吞掉。
+    objects[pickGuid]._world = worldAt("020.020")
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "redeclare after rejection")
+    objects[pickGuid]._world = worldAt("021.020")
+    local fresh = a:dispatch("onObjectDrop", "FR", objects[pickGuid])
+    assert(fresh.ok and fresh.kind == "move" and fresh.to == "021.020",
+        "a fresh physical drop processes normally")
+    -- 只有正名到达（无近期别名）也正常结算。
+    objects[pickGuid]._world = worldAt("020.020")
+    local b = pickAdapterFor(nil)
+    assert(b:onPickUp("FR", objects[pickGuid]).declared, "declared for canonical-only")
+    objects[pickGuid]._world = worldAt("021.020")
+    local canonOnly = b:dispatch("onObjectDropped", "FR", objects[pickGuid])
+    assert(canonOnly.ok and canonOnly.kind == "move" and canonOnly.to == "021.020",
+        "canonical without a recent alias processes")
+end
+
+print("PASS live regressions: stack grab keeps reach, origin drop cancels without reach, duplicate drop callbacks deduped")

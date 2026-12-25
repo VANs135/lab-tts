@@ -657,31 +657,33 @@ return function(dice, night, policy, tts, bundle)
 
         if key == "onLoad" then
             local saved = ...
+            -- 待读档状态必须在装配前挂上：createAdapter / createPanelRuntime 在各自
+            -- 末尾消费 pendingLoad / pendingPanelLoad。装配后再挂就没人消费了——
+            -- 那会让读档后阶段回到指挥阶段、兵力与 MP 全回默认（位置因重扫盘面还在）。
+            if saved ~= nil and saved ~= "" then
+                if not api.adapterInstance then api.pendingLoad = saved end
+                if not api.panelRuntime then api.pendingPanelLoad = saved end
+            end
             -- 图包带装配配置时，加载即扫盘并起面板（不依赖外部脚本先跑一遍）
             local booted = api.autoBootIfConfigured()
             if booted then
                 api.lastBoot = booted
             end
+            -- 装配可能新建了面板/适配器：重取引用，顶部捕获的旧引用可能已失效。
+            local instance = api.adapterInstance
+            local panel = api.panelRuntime
             -- 上一次会话可能没来得及清可达高亮：那些绿块是辅助物件，会跟着存档
             -- 一起被读回来（旧档里就有）。这里按名字扫一遍删掉，免得盘上一片绿。
-            local ad = api.adapterInstance
-            local hl = ad and ad.opts and ad.opts.highlighter
+            local hl = instance and instance.opts and instance.opts.highlighter
             if type(hl) == "table" and type(hl.purge) == "function" then
                 local okPurge, purged = pcall(hl.purge)
                 if okPurge then api.purgedHighlights = purged end
             end
-            if saved ~= nil and saved ~= "" then
-                if not instance then
-                    api.pendingLoad = saved
-                end
-                if not panel then
-                    api.pendingPanelLoad = saved
-                end
-            end
             local handlerResult = type(handler) == "function" and handler(...) or nil
             local panelResult = nil
             if panel and saved ~= nil and saved ~= "" then
-                panelResult = panel:onLoad(saved)
+                -- 装配时已消费 pendingPanelLoad 的话直接用其结果，避免重复 onLoad。
+                panelResult = panel.bootLoad or panel:onLoad(saved)
                 if panelResult and (panelResult.restored or panelResult.adapterOnly) then
                     if handlerResult ~= nil then
                         return handlerResult
@@ -712,7 +714,9 @@ return function(dice, night, policy, tts, bundle)
         end
 
         if instance then
-            local dispatched = instance:dispatch(key, ...)
+            -- 传原始回调名（不是归一化后的 key）：TTS 2.0 对同一次落子连发
+            -- onObjectDropped 与 onObjectDrop，适配器靠名字区分做重复去重。
+            local dispatched = instance:dispatch(name, ...)
             if result == nil then
                 result = dispatched
             end

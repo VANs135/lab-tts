@@ -441,7 +441,9 @@ local function defaultRuntime(opts)
             return false
         end
         local players = _G.Player
-        if type(players) ~= "table" then
+        -- 实机 TTS 的 Player 是 userdata（LuaGlobalPlayer）不是 table，不能按类型挡；
+        -- 直接 pcall 索引试座位，取不到就按"不是管理员"。
+        if players == nil then
             return false
         end
         local okSeat, seat = pcall(function() return players[tostring(playerColor)] end)
@@ -1263,7 +1265,7 @@ function M:readPosture(guid, opts)
         return fail("counter rotation unavailable: " .. tostring(guid))
     end
     if type(point) ~= "table" or point.x == nil then
-        -- _object 对 userdata 不取位置，这里自己读一次（找同格标记要用）。
+        -- 兜底：_object 已兼容 userdata 取位置，这里再读一次防旧运行时缺位（找同格标记要用）。
         local okPos, pos = pcall(function() return obj.getPosition() end)
         if okPos and type(pos) == "table" then
             point = { x = tonumber(pos.x) or 0, z = tonumber(pos.z) or 0 }

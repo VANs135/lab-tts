@@ -101,7 +101,8 @@ local function objectOf(panel, guid)
         return nil
     end
     local ok, obj = pcall(runtime.getObject, guid)
-    if ok and type(obj) == "table" then
+    -- 实机物件是 userdata 不是 table，只判拿没拿到；方法存在性由调用方 pcall 兜底。
+    if ok and obj ~= nil then
         return obj
     end
     return nil

@@ -320,7 +320,9 @@ local function defaultRuntime()
             return false
         end
         local players = _G.Player
-        if type(players) ~= "table" then
+        -- 实机 TTS 的 Player 是 userdata（LuaGlobalPlayer）不是 table，不能按类型挡；
+        -- 直接 pcall 索引试座位，取不到就按"不是管理员"。
+        if players == nil then
             return false
         end
         local okSeat, seat = pcall(function() return players[tostring(playerColor)] end)
@@ -836,27 +838,44 @@ function M:_object(object, explicitWorld)
             local ok, got = pcall(self.runtime.getObject, object)
             obj = ok and got or nil
         end
-    elseif type(object) == "table" then
-        if type(object.getGUID) == "function" then
-            local ok, got = pcall(object.getGUID, object)
-            if ok then guid = got end
+    elseif object ~= nil then
+        -- table 与 userdata 都走这里：实机 TTS 的物件是 userdata（LuaGameObjectScript），
+        -- 对未知字段索引会直接抛错，所以取 guid 的每一步都要 pcall 兜底。
+        local okGuid, got = pcall(function()
+            if type(object.getGUID) == "function" then
+                return object:getGUID()
+            end
+            return object.guid or object.GUID or object.id
+        end)
+        if okGuid and type(got) == "string" then
+            guid = got
         end
-        guid = guid or object.guid or object.GUID or object.id
     end
     if type(guid) ~= "string" or guid == "" then
         return nil, nil, nil
     end
     local world = explicitWorld
-    if not world and type(obj) == "table" then
-        if type(obj.getPosition) == "function" then
-            local ok, got = pcall(obj.getPosition, obj)
-            if ok then world = got end
-        elseif obj.position then
-            world = obj.position
-        elseif obj.world then
-            world = obj.world
-        elseif obj.x ~= nil then
-            world = obj
+    if not world and obj ~= nil then
+        -- 位置同样兼容 userdata：先试 getPosition（TTS 返回 x/y/z 表），
+        -- 再退 position/world 字段，最后试物件本身是不是坐标点。
+        local okPos, got = pcall(function()
+            if type(obj.getPosition) == "function" then
+                return obj:getPosition()
+            end
+            return nil
+        end)
+        if okPos and got ~= nil then
+            world = got
+        else
+            local okField, field = pcall(function() return obj.position or obj.world end)
+            if okField and field ~= nil then
+                world = field
+            else
+                local okX, hasX = pcall(function() return obj.x ~= nil end)
+                if okX and hasX then
+                    world = obj
+                end
+            end
         end
     end
     return guid, obj, worldXY(world)
@@ -1031,8 +1050,10 @@ function M:onPickUp(player, object, world)
     if self.spanPending then
         self.spanPending[guid] = nil
     end
-    -- 换了一枚算子就撤掉上一枚的可达高亮。
-    if self.reach and self.reach.guid ~= guid then
+    -- 换了一枚算子就撤掉上一枚的可达高亮。但整堆拿起（粘滞提示牌压在堆叠上、
+    -- TTS 一次拎起一串）会连发多个拾起事件：手里已经有东西时属于同一批，
+    -- 不清上一枚的可达域，否则声明还在、高亮却没了，落回原格也撤不掉声明。
+    if self.reach and self.reach.guid ~= guid and self.held == nil then
         self:_clearReach()
     end
     local hex = self.positions[guid]
@@ -1889,6 +1910,20 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
     end
     if hex == from then
         self.held = nil
+        -- 一步都没走过就放回起点格＝放弃这次移动（与可达域通道同口径）：撤掉声明，
+        -- 免得残留的 declared 挡住后面所有拾起自动声明（可达域被整堆拾起清掉时走这里）。
+        if (action.step or 0) == 0 and hex == action.from then
+            self:_placeObject(guid, hex)
+            self:syncPosition(guid, hex)
+            self:_clearReach()
+            self:cancelAction("returned to origin")
+            self.action = nil
+            self:rebuildStacks()
+            return {
+                ok = true, kind = "move_cancelled", guid = guid,
+                from = from, to = hex, hex = hex, cancelled = true,
+            }
+        end
         return {
             ok = true,
             kind = "move",
@@ -1974,7 +2009,30 @@ end
 
 -- 落子事件：先换算到格号。没有已宣告行动时按自由摆放只同步位置、不触发机会射击、
 -- 不进入战斗；有已宣告行动时，邻格落子进入移动状态机，跨格落子给预览路线待确认。
+-- TTS 2.0 对同一次落子连发两个回调（实机埋点证实）：onObjectDrop（别名）在松手瞬间先到，
+-- onObjectDropped（正名）约数秒后物件物理停稳才到。以松手点（玩家意图）结算一次，
+-- 停稳回调对同物件的近期别名记录只回放结果不重算——否则重复事件会把"拒收弹回"的
+-- 算子又自由摆放回去。窗口要盖住停稳延迟（实测约 5s）。新的物理落子总是别名先到，不受影响。
 function M:onDrop(player, object, world)
+    local evName = self._dropEventName
+    self._dropEventName = nil
+    local guid, _obj, point = self:_object(object, world)
+    if guid and point then
+        local now = os.clock()
+        local last = self._dropDedupe
+        if evName == "onObjectDropped" and last and last.guid == guid and now - last.t < 8.0 then
+            return last.result
+        end
+        local result = self:_onDropImpl(player, object, world)
+        if evName == "onObjectDrop" then
+            self._dropDedupe = { guid = guid, t = now, result = result }
+        end
+        return result
+    end
+    return self:_onDropImpl(player, object, world)
+end
+
+function M:_onDropImpl(player, object, world)
     local guid, _obj, point = self:_object(object, world)
     if not guid then
         return fail("object guid required")
@@ -2700,6 +2758,10 @@ function M:dispatch(name, ...)
     local method = M.EVENTS[name]
     if not method or type(self[method]) ~= "function" then
         return fail("unknown event " .. tostring(name))
+    end
+    -- 落子去重要知道这次是哪个回调名进来的（TTS 2.0 正名/别名连发）。
+    if method == "onDrop" then
+        self._dropEventName = name
     end
     return self[method](self, ...)
 end
