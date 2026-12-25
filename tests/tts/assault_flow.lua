@@ -2624,7 +2624,7 @@ local function run(decision)
     local id="actual-reserve-opportunity-"..decision
     local fatal=decision:match("%-fatal$")~=nil
     if fatal then decision=decision:gsub("%-fatal$","") end
-    local objects,req=setupMulti(id,false,nil,(decision=="dd" or decision=="dr") and "reserve-reaction-dd" or decision=="ds" and "reserve-reaction-ds" or "reserve-reaction",fatal and (decision=="dr" and 5 or 4) or nil)
+    local objects,req=setupMulti(id,false,nil,(decision=="dd" or decision=="dr") and "reserve-reaction-dd" or decision=="ds" and "reserve-reaction-ds" or "reserve-reaction",fatal and (decision=="dr" and 5 or 3) or nil)
     local rider="reserve-opportunity-rider"
     local old=ad.positions[rider]
     local middle=LAB.coords.neighbor(old,"E",grid)
@@ -2711,12 +2711,12 @@ local function run(decision)
             confirm("Red",LAB.presentCavalryRecall("Red",post))
             post.attempt_recall=nil
             local pursuit=LAB.presentCavalryPursuit("Red",post)
-            assert(pursuit.ok and #pursuit.result.steps==(dr and 3 or fatal and 2 or 1)
-                and (dr or fatal and pursuit.result.contact_elimination or pursuit.result.contact_blocked)
+            assert(pursuit.ok and #pursuit.result.steps==(dr and 3 or 1)
+                and (dr or fatal and not pursuit.result.contact_elimination or pursuit.result.contact_blocked)
                 and pursuit.result.losses==(fatal and originalStrength-losses or dr and 4 or 2)
                 and (fatal and pursuit.result.eliminated_guid==uz or not fatal and not pursuit.result.eliminated_guid),pursuit.reason)
             confirm("Red",pursuit)
-            assert(ad.positions[rider]==path[dr and 4 or fatal and 3 or 2] and ad.ruleUnits[uz].strength==originalStrength-losses-pursuit.result.losses)
+            assert(ad.positions[rider]==path[dr and 4 or 2] and ad.ruleUnits[uz].strength==originalStrength-losses-pursuit.result.losses)
             if fatal then
                 post.path={};assert(not LAB.presentCavalryRegroup("Red",post).ok)
                 assert(not LAB.presentElimination("Blue",uz).ok)
