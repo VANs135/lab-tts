@@ -2398,7 +2398,7 @@ local function run(lost,blocked,as)
     local code=type(as)=="string" and as or as and "AS" or "blank"
     local suffix=lost..(blocked and "-blocked" or "")
     local id="actual-partial-defender-fire-vacancy-"..suffix..("-"..code)
-    local objects=setupMulti(id,(code=="DS" or code=="DR") and (lost=="second" and "strong-ds" or "strong") or as~=nil and as~=false,nil,"groups-defzero-"..suffix)
+    local objects=setupMulti(id,(code=="DS" or code=="DR" or code=="DD2") and (lost=="second" and "strong-ds" or "strong") or as~=nil and as~=false,nil,"groups-defzero-"..suffix)
     local w="multi-defender-reserve";local secondTarget=ad.positions[w]
     confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
         groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
@@ -2448,7 +2448,7 @@ local function run(lost,blocked,as)
     local melee=LAB.presentAssaultMultiMelee("Blue",mr)
     assert(melee.ok and #melee.result.outcomes==1 and melee.result.outcomes[1].code==code,melee.reason);confirm("Blue",melee)
     local surrendered=lost=="first" and uz or ux
-    if code=="DS" or code=="DR" then
+    if code=="DS" or code=="DR" or code=="DD2" then
         local winner=surrendered
         local winHex=ad.positions[live]
         local results={id=id,role="attacker",context_reviewed=true,evidence="fictional actual remaining defender loss",harassment_clear=true,choices={},zones={},map=retreatMap}
@@ -2477,13 +2477,16 @@ local function run(lost,blocked,as)
                 results.choices[live][#results.choices[live]+1]=chosen
                 ds=LAB.presentAssaultGroupResults("Red",results)
             end
-            assert(ds.ok and ds.result.routed_guids[live] and ds.result.winning_groups[1]==active,ds.reason)
+            assert(ds.ok and ds.result.winning_groups[1]==active,ds.reason)
             route=ds.result.paths[live].verified
-            assert(route.mode=="rout" and route.total_cost==6 and route.remaining_mp==0 and #ds.result.paths[live].zones==6)
+            assert(#ds.result.paths[live].zones==6)
+            local rout=code=="DR"
+            if rout then assert(ds.result.routed_guids[live] and route.mode=="rout" and route.total_cost==6 and route.remaining_mp==0)
+            else assert(not ds.result.routed_guids[live] and route.mode=="flinch" and route.retreated_hexes==2) end
             remaining=strength-route.retreat_loss
             confirm("Red",ds)
-            assert(ad.positions[live]==route.final_hex and ad.ruleUnits[live].strength==remaining and ad.ruleUnits[live].state=="pgd"
-                and ad.ruleUnits[live].formation=="pgd" and ad.ruleUnits[live].remaining_mp==0)
+            assert(ad.positions[live]==route.final_hex and ad.ruleUnits[live].strength==remaining and ad.ruleUnits[live].state==(rout and "pgd" or "disorder"))
+            if rout then assert(ad.ruleUnits[live].formation=="pgd" and ad.ruleUnits[live].remaining_mp==0) end
         end
         local win=LAB.assaultStatus(id)
         assert(win.ok and win.stage=="group_advances_pending" and win.current_group==active,win.reason)
@@ -2493,11 +2496,14 @@ local function run(lost,blocked,as)
         assert(not LAB.presentAssaultMultiAdvance("Red",advance).ok)
         advance.zones={{unit={id=live},side="RU",arm="infantry",hex=winHex}}
         assert(not LAB.presentAssaultMultiAdvance("Blue",advance).ok);advance.zones={}
-        confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
+        local plan=LAB.presentAssaultMultiAdvance("Blue",advance)
+        assert(plan.ok,plan.reason)
+        if code=="DD2" then assert(#plan.result.progress.vacancy_zones==6) end
+        confirm("Blue",plan)
         advance.sequence=1;confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
         assert(ad.positions[winner]==winHex and ad.ruleUnits[winner].state=="disorder")
         assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
-        advance.sequence=2;advance.momentum_die=code=="DR" and 1 or 4
+        advance.sequence=2;advance.momentum_die=route and 1 or 4
         confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",advance))
         if route then
             advance.sequence=3;advance.momentum_die=nil
@@ -2514,7 +2520,7 @@ local function run(lost,blocked,as)
                 objects[live].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",live))
             end
         end
-        assert(onLoad(onSave()).ok and (route and (ad.ruleUnits[live].state=="pgd" or ad.ruleUnits[live].removed) or ad.ruleUnits[live].removed))
+        assert(onLoad(onSave()).ok and (route and (ad.ruleUnits[live].state==(code=="DR" and "pgd" or "disorder") or ad.ruleUnits[live].removed) or ad.ruleUnits[live].removed))
         assert(ad.positions[mover]~=target and ad.ruleUnits[mover].state=="good")
     elseif code~="blank" then
         assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
@@ -2582,7 +2588,7 @@ local function run(lost,blocked,as)
 end
 run("first");run("second");run("first",true);run("first",false,true);run("second",false,true)
 run("first",false,"AD2");run("second",false,"AD2");run("first",false,"AR");run("second",false,"AR")
-run("first",false,"DS");run("second",false,"DS");run("first",false,"DR");run("second",false,"DR")
+run("first",false,"DS");run("second",false,"DS");run("first",false,"DR");run("second",false,"DR");run("first",false,"DD2");run("second",false,"DD2")
 end
 
 -- 16.8.3 / 19.18: a genuine eligible reserve starts two frontal hexes
