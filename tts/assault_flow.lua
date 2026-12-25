@@ -205,6 +205,7 @@ local function verifiedPendingInterruption(panel,id,guid,st,api)
         if proposal.kind=="assault_advance_proposal" and proposal.used~=true and proposal.request and proposal.request.id==id
             and proposal.request.sequence~=nil and proposal.guid==guid then
             if st.removed and api.reactionFlow.completedOpportunityDS(panel,proposalId,guid).ok then return true end
+            if st.state=="pgd" and api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,proposalId,guid).ok then return true end
             for _,rec in pairs(panel.ruleReceipts) do
                 if rec.special_proposal_id==proposalId and rec.used~=true and rec.postExpected
                     and ((st.strength==0 and rec.kind=="opportunity_shot") or (st.state=="pgd" and rec.kind=="opportunity_casualty_morale"))
@@ -2995,6 +2996,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityBounce(panel,id.."-proposal",record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,id.."-proposal",record.guid) end
                 if not proof.ok then return proof end
                 completedCombat=proof
             end
@@ -3014,7 +3016,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
         local adProofs=copy(progress.cavalry_ad_interruptions or {})
         if completedCombat and completedCombat.ds then dsProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat and (completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd") then arProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
-        elseif completedCombat and (completedCombat.ad or completedCombat.bounce and completedCombat.rider_state.state=="disorder") then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
+        elseif completedCombat and (completedCombat.ad or completedCombat.defender_pgd or completedCombat.bounce and completedCombat.rider_state.state=="disorder") then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat then removedSources[completedCombat.rider]=true end
         local pgdSources={}
         for _,proof in pairs(arProofs) do
@@ -3241,7 +3243,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 -- 19.18.3: this was a successful real opportunity charge,
                 -- even though its cavalry lost. The original step is canceled,
                 -- never converted into a decline. Other stacks continue.
-                if record.result.advance_kind~="entry" or spec.group_id~=nil or (not completedCombat.ds and (not ordinary(st) or st.state~="disorder" or st.hex~=record.result.from))
+                if record.result.advance_kind~="entry" or spec.group_id~=nil or (not completedCombat.ds and not completedCombat.defender_pgd and (not ordinary(st) or st.state~="disorder" or st.hex~=record.result.from))
+                    or (completedCombat.defender_pgd and (not equal(st,completedCombat.mover_state) or st.state~="pgd" or st.hex==record.result.from))
                     or progress.entered>=#spec.order or spec.order[progress.entered+1]~=guid then
                     return fail("opportunity combat aftermath outside ordinary initial entry")
                 end
@@ -3252,11 +3255,11 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     progress.cavalry_ds_interruptions=progress.cavalry_ds_interruptions or {}
                     progress.cavalry_ds_interruptions[guid]=copy(completedCombat)
                 else
-                    progress.interrupted[guid]="cavalry_stopped"
+                    progress.interrupted[guid]=completedCombat.defender_pgd and "pgd" or "cavalry_stopped"
                     if completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd" then
                         progress.cavalry_ar_interruptions=progress.cavalry_ar_interruptions or {}
                         progress.cavalry_ar_interruptions[guid]=copy(completedCombat)
-                    elseif completedCombat.ad or completedCombat.bounce and completedCombat.rider_state.state=="disorder" then
+                    elseif completedCombat.ad or completedCombat.defender_pgd or completedCombat.bounce and completedCombat.rider_state.state=="disorder" then
                         progress.cavalry_ad_interruptions=progress.cavalry_ad_interruptions or {}
                         progress.cavalry_ad_interruptions[guid]=copy(completedCombat)
                     else
