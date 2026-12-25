@@ -2395,9 +2395,10 @@ end
 -- front geometry must be respected; the vacant group is not a fake DS.
 do
 local function run(lost,blocked,as)
+    local code=type(as)=="string" and as or as and "AS" or "blank"
     local suffix=lost..(blocked and "-blocked" or "")
-    local id="actual-partial-defender-fire-vacancy-"..suffix..(as and "-as" or "")
-    local objects=setupMulti(id,as==true,nil,"groups-defzero-"..suffix)
+    local id="actual-partial-defender-fire-vacancy-"..suffix..("-"..code)
+    local objects=setupMulti(id,as~=nil and as~=false,nil,"groups-defzero-"..suffix)
     local w="multi-defender-reserve";local secondTarget=ad.positions[w]
     confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
         groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
@@ -2438,27 +2439,53 @@ local function run(lost,blocked,as)
     for a=1,6 do for b=1,6 do
         local d=a*10+b
         local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=d,dice_modifier=ex.result.exchange.group_modifiers[active],defense_shifts=0})
-        if cell.code==(as and "AS" or "blank") then die=d end
+        if cell.code==code then die=d end
     end end
     assert(die,"surviving group actual result missing")
     local rolls={[active]={dice=die,commander_dice_modifier=0},[lost]={dice=die,commander_dice_modifier=0}}
     local mr={id=id,context_reviewed=true,evidence="fictional remaining real melee",rolls=rolls}
     assert(not LAB.presentAssaultMultiMelee("Blue",mr).ok);rolls[lost]=nil
     local melee=LAB.presentAssaultMultiMelee("Blue",mr)
-    assert(melee.ok and #melee.result.outcomes==1 and melee.result.outcomes[1].code==(as and "AS" or "blank"),melee.reason);confirm("Blue",melee)
+    assert(melee.ok and #melee.result.outcomes==1 and melee.result.outcomes[1].code==code,melee.reason);confirm("Blue",melee)
     local surrendered=lost=="first" and uz or ux
-    if as then
+    if code~="blank" then
         assert(not LAB.presentAssaultAdvance("Blue",req).ok and not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
-        local results={id=id,role="attacker",context_reviewed=true,evidence="fictional actual remaining AS",harassment_clear=true,choices={[surrendered]={}},zones={},map=retreatMap}
+        local results={id=id,role="attacker",context_reviewed=true,evidence="fictional actual remaining attacker loss",harassment_clear=true,choices={[surrendered]={}},zones={},map=retreatMap}
         assert(not LAB.presentAssaultGroupResults("Red",results).ok)
-        local rr=LAB.presentAssaultGroupResults("Blue",results);assert(rr.ok and rr.result.surrender_guids[surrendered],rr.reason);confirm("Blue",rr)
-        assert(ad.ruleUnits[surrendered].strength==0 and not ad.ruleUnits[surrendered].removed)
-        assert(LAB.assaultStatus(id).stage=="surrender_removal" and not LAB.presentAssaultAdvance("Blue",req).ok)
-        objects[surrendered].position={x=-100000,y=1,z=-100000};confirm("Blue",LAB.presentElimination("Blue",surrendered))
+        local rr=LAB.presentAssaultGroupResults("Blue",results)
+        if code=="AS" then
+            assert(rr.ok and rr.result.surrender_guids[surrendered],rr.reason);confirm("Blue",rr)
+            assert(ad.ruleUnits[surrendered].strength==0 and not ad.ruleUnits[surrendered].removed)
+            assert(LAB.assaultStatus(id).stage=="surrender_removal" and not LAB.presentAssaultAdvance("Blue",req).ok)
+            objects[surrendered].position={x=-100000,y=1,z=-100000};confirm("Blue",LAB.presentElimination("Blue",surrendered))
+            assert(ad.ruleUnits[surrendered].removed)
+        else
+            local origin=ad.positions[surrendered];local strength=ad.ruleUnits[surrendered].strength
+            results.zones={{unit={id=live},side="RU",arm="infantry",hex=origin}}
+            assert(not LAB.presentAssaultGroupResults("Blue",results).ok);results.zones={}
+            for _=1,12 do
+                if rr.ok then break end
+                assert(rr.detail and rr.detail.options and #rr.detail.options>0,rr.reason)
+                local path=rr.detail.path;local chosen
+                for _,option in ipairs(rr.detail.options) do if option.next_hex~=ad.positions[mover] then chosen=option.next_hex;break end end
+                assert(chosen,"actual vacant retreat option")
+                results.choices[surrendered]={};for i=2,#path do results.choices[surrendered][#results.choices[surrendered]+1]=path[i] end
+                results.choices[surrendered][#results.choices[surrendered]+1]=chosen
+                rr=LAB.presentAssaultGroupResults("Blue",results)
+            end
+            assert(rr.ok and rr.result.paths[surrendered],rr.reason)
+            local route=rr.result.paths[surrendered].verified
+            assert(#rr.result.paths[surrendered].zones==(lost=="first" and 3 or 2) and route.retreat_loss>=1)
+            if code=="AR" then assert(route.mode=="rout" and route.total_cost==6 and route.remaining_mp==0)
+            else assert(route.mode=="flinch" and route.retreated_hexes==tonumber(code:sub(3))) end
+            confirm("Blue",rr)
+            assert(ad.positions[surrendered]==route.final_hex and ad.ruleUnits[surrendered].strength==strength-route.retreat_loss
+                and ad.ruleUnits[surrendered].state==(code=="AR" and "pgd" or "disorder") and ad.ruleUnits[surrendered].in_assault)
+        end
         assert(LAB.assaultStatus(id).stage=="group_defender_results" and not LAB.presentAssaultAdvance("Blue",req).ok)
         results.role="defender";results.choices={}
         confirm("Red",LAB.presentAssaultGroupResults("Red",results))
-        assert(ad.ruleUnits[surrendered].removed and ad.ruleUnits[live].strength>0)
+        assert(ad.ruleUnits[live].strength>0)
         assert(onLoad(onSave()).ok)
     else confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=id,context_reviewed=true,evidence="fictional true blank"})) end
     status=LAB.assaultStatus(id);assert(status.ok and status.stage=="post_advance" and status.current_group==lost,status.reason)
@@ -2483,9 +2510,10 @@ local function run(lost,blocked,as)
     local done=LAB.presentAssaultCleanup("Blue",{id=id});confirm("Blue",done)
     assert(LAB.assaultStatus(id).stage=="complete" and ad.ruleUnits[gone].removed and not ad.ruleUnits[live].assault_target
         and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
-    print("PASS partial grouped defender fire vacancy "..lost..", actual remaining "..(as and "AS removal" or "blank").." and real advance")
+    print("PASS partial grouped defender fire vacancy "..lost..", actual remaining "..code.." and real advance")
 end
 run("first");run("second");run("first",true);run("first",false,true);run("second",false,true)
+run("first",false,"AD2");run("second",false,"AD2");run("first",false,"AR");run("second",false,"AR")
 end
 
 -- 16.8.3 / 19.18: a genuine eligible reserve starts two frontal hexes
