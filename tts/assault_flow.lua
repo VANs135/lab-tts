@@ -514,9 +514,9 @@ end
 -- Require actual removals, then lock and finish each group's advance in
 -- original group order. Don't use invented DS or alter surviving order.
 local function groupedFirePrefix(gid)return "group-fire-advance-"..#gid..":"..gid.."-" end
-local function vacancySurvivorsAS(melee)
+local function vacancySurvivorsAttackerLoss(melee)
     if not melee or melee.kind~="assault_group_melee" or #melee.result.outcomes==0 then return false end
-    for _,r in ipairs(melee.result.outcomes) do if r.code~="AS" then return false end end
+    for _,r in ipairs(melee.result.outcomes) do if r.code~="AS" and r.code~="AR" and not r.code:match("^AD[1-9]%d*$") then return false end end
     return true
 end
 local function groupedFireVacancy(panel,id)
@@ -542,23 +542,25 @@ local function groupedFireVacancy(panel,id)
     local outcome=panel.ruleReceipts[roundKey(id,"outcome",2)]
     local attack=panel.ruleReceipts[key(id,"group-results-attacker")]
     local defend=panel.ruleReceipts[key(id,"group-results-defender")]
-    local as=partial and vacancySurvivorsAS(melee)
-    if partial and not outcome and not (as and attack and defend) then return nil end
-    if (attack or defend) and not (as and attack and defend and not outcome) then
+    local losses=partial and vacancySurvivorsAttackerLoss(melee)
+    if partial and not outcome and not (losses and attack and defend) then return nil end
+    if (attack or defend) and not (losses and attack and defend and not outcome) then
         return fail("group fire vacancy nonblank survivor result requires resolver")
     end
-    local surrender={}
+    local surrender,retreat={},{}
     if partial then
         if not melee or melee.kind~="assault_group_melee"
-            or (not as and (not melee.result.all_blank or not outcome or outcome.kind~="assault_group_blank")) then
+            or (not losses and (not melee.result.all_blank or not outcome or outcome.kind~="assault_group_blank")) then
             return fail("group fire vacancy remaining melee not confirmed")
         end
         for _,r in ipairs(melee.result.outcomes) do
             local g=liveGroups[r.group.id]
-            if r.code~=(as and "AS" or "blank") or not g
+            if (not losses and r.code~="blank") or not g
                 or #r.group.attacker~=1 or #r.group.defender~=1 or r.group.attacker[1].id~=g.attacker[1]
                 or r.group.defender[1].id~=g.defender[1] then return fail("group fire vacancy surviving melee identity changed") end
-            if as then surrender[g.attacker[1]]=true end
+            if losses then
+                if r.code=="AS" then surrender[g.attacker[1]]=true else retreat[g.attacker[1]]=r.code end
+            end
             liveGroups[r.group.id]=nil
         end
         if next(liveGroups) then return fail("group fire vacancy surviving melee missing") end
@@ -582,16 +584,17 @@ local function groupedFireVacancy(panel,id)
     if partial and (#pending>0 or not equal(melee.expected,expected) or not equal(melee.postExpected,expected)) then
         return fail("group fire vacancy surviving melee receipt board changed")
     end
-    if as then
+    if losses then
+        local routed={};for uid,code in pairs(retreat) do if code=="AR" or expected[uid].state=="disorder" then routed[uid]=true end end
         if attack.kind~="assault_group_results" or attack.request.role~="attacker" or not equal(attack.expected,expected)
-            or not equal(attack.result.surrender_guids,surrender) or next(attack.result.routed_guids or {}) or next(attack.result.paths or {})
+            or not equal(attack.result.surrender_guids,surrender) or not equal(attack.result.routed_guids,routed)
             or #attack.result.winning_groups~=0 or not attack.result.applied or attack.result.applied.status~="ok"
             or defend.kind~="assault_group_results" or defend.request.role~="defender" or next(defend.result.surrender_guids or {})
             or next(defend.result.routed_guids or {}) or next(defend.result.paths or {}) or #defend.result.winning_groups~=0 then
-            return fail("group fire vacancy actual AS result receipts changed")
+            return fail("group fire vacancy attacker loss result receipts changed")
         end
         local post=attack.postExpected
-        if type(post)~="table" then return fail("group fire vacancy AS snapshot missing") end
+        if type(post)~="table" then return fail("group fire vacancy attacker loss snapshot missing") end
         for uid,st in pairs(expected) do
             if surrender[uid] then
                 local defeated=post[uid];local now=panel:unitState(uid)
@@ -601,11 +604,36 @@ local function groupedFireVacancy(panel,id)
                     or not equal(removal.expected[uid],defeated) or not equal(removal.postExpected[uid],now) then
                     return fail("group fire vacancy actual surviving attacker AS removal missing",uid)
                 end
-            elseif not equal(post[uid],st) then return fail("group fire vacancy AS other unit changed",uid) end
+            elseif retreat[uid] then
+                local moved=post[uid]
+                local rec=attack.result.paths[uid]
+                local path=rec and rec.verified
+                local pos=attack.position_moves and attack.position_moves[uid]
+                local code=retreat[uid]
+                if not moved or not path or path.status~="ok" or path.removed or type(path.path)~="table"
+                    or path.path[1]~=st.hex or path.path[#path.path]~=path.final_hex or #path.path~=path.retreated_hexes+1
+                    or not pos or pos.from~=st.hex or pos.to~=path.final_hex or rec.from~=st.hex or rec.to~=path.final_hex
+                    or moved.hex~=path.final_hex or moved.strength~=st.strength-path.retreat_loss or moved.strength<=0
+                    or moved.in_assault~=true or moved.state~=(routed[uid] and "pgd" or "disorder") then
+                    return fail("group fire vacancy actual retreat receipt changed",uid)
+                end
+                for i=2,#path.path do
+                    if not panel.adapter.coords.adjacent(path.path[i-1],path.path[i],panel.adapter.grid) then return fail("group fire vacancy actual retreat path changed",uid) end
+                end
+                if routed[uid] then
+                    local printed=st.printed_movement or st.printed_mp
+                    if path.mode~="rout" or type(printed)~="number" or path.total_cost~=math.floor(printed*1.5+0.5)
+                        or path.remaining_mp~=0 or moved.formation~="pgd" or moved.remaining_mp~=0
+                        or type(moved.facing)~="table" or moved.facing.all_around~=true then return fail("group fire vacancy actual PGD budget changed",uid) end
+                elseif path.mode~="flinch" or path.retreated_hexes~=tonumber(code:sub(3)) or moved.formation~=st.formation
+                    or not equal(moved.facing,st.facing) then return fail("group fire vacancy actual flinch path changed",uid) end
+                expected[uid]=copy(moved)
+            elseif not equal(post[uid],st) then return fail("group fire vacancy other unit changed",uid) end
         end
-        for uid in pairs(post) do if not expected[uid] then return fail("group fire vacancy AS unexpected unit",uid) end end
+        for uid in pairs(attack.result.paths or {}) do if not retreat[uid] then return fail("group fire vacancy unexpected retreat path",uid) end end
+        for uid in pairs(post) do if not expected[uid] then return fail("group fire vacancy attacker loss unexpected unit",uid) end end
         for uid in pairs(surrender) do expected[uid]=nil end
-        if not equal(defend.expected,expected) or not equal(defend.postExpected,expected) then return fail("group fire vacancy AS final board changed") end
+        if not equal(defend.expected,expected) or not equal(defend.postExpected,expected) then return fail("group fire vacancy attacker loss final board changed") end
     elseif partial and (not equal(outcome.expected,expected) or not equal(outcome.postExpected,expected)) then
         return fail("group fire vacancy blank receipt board changed")
     end
@@ -877,7 +905,7 @@ function M.status(api,panel,id)
                 fire_excluded_groups=copy(fire.excluded)}
         end
         local stage=not checkD and "resistance" or not checkA and "approach" or not exchange and "fire_exchange" or not melee and "melee"
-            or fire and next(fire.vacant) and not melee.result.all_blank and not vacancySurvivorsAS(melee) and "group_fire_nonblank_pending"
+            or fire and next(fire.vacant) and not melee.result.all_blank and not vacancySurvivorsAttackerLoss(melee) and "group_fire_nonblank_pending"
             or outcome and "cleanup" or melee.result.all_blank and "apply_results" or #pending>0 and "surrender_removal"
             or not attack and "round2_group_results_pending" or not defend and "group_defender_results"
             or currentGroup and "group_advances_pending" or "cleanup"
@@ -2616,6 +2644,44 @@ end
 -- results as a batch; only after actual removals may defender retreat
 -- paths be computed against the now-current board. Distinct hex stacks
 -- each take their own ZOI loss, never one pooled group loss.
+-- Actual ordinary good infantry influence for isolated fire-vacancy
+-- attacker retreat. Unsupported enemy types/terrain remain unresolved.
+local function vacancyRetreatZones(api,panel,expected,side,map)
+    local zones={}
+    local dirs={"E","SE","SW","W","NW","NE"}
+    for guid,u in pairs(expected) do
+        if u.side~=side and ((u.arm or u.kind)=="infantry" or (u.arm or u.kind)=="cavalry" or (u.arm or u.kind)=="artillery") and u.strength>0 then
+            if not ordinary(u) or u.state~="good" then return nil,"partial vacancy special enemy influence pending" end
+            local fronts={}
+            if u.formation=="column" then
+                local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
+                for i,dir in ipairs(dirs) do if dir==center then fronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true} end end
+            elseif u.formation=="line" then
+                local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+                if list(front) and #front==2 then
+                    for i,dir in ipairs(dirs) do
+                        local second=dirs[i%6+1]
+                        if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then fronts={[dir]=true,[second]=true} end
+                    end
+                end
+            end
+            if not next(fronts) then return nil,"partial vacancy enemy true facing missing" end
+            for _,dir in ipairs(dirs) do
+                if type(u.facing)=="table" and u.facing.front and (api.move.edgeRelation(u.facing,dir)=="front")~=(fronts[dir]==true) then return nil,"partial vacancy conflicting enemy facing" end
+                if fronts[dir] then
+                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                    if h then
+                        local terrain=map.terrain(h);local edge=api.move.edgeInfo(map,u.hex,h)
+                        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                            or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then return nil,"partial vacancy retreat influence edge unverified" end
+                        zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
+                    end
+                end
+            end
+        end
+    end
+    return zones
+end
 function M.presentGroupResults(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or (spec.role~="attacker" and spec.role~="defender")
         or spec.context_reviewed~=true or not token(spec.evidence) or spec.harassment_clear~=true
@@ -2634,6 +2700,10 @@ function M.presentGroupResults(api,panel,player,spec)
     local melee=panel.ruleReceipts[roundKey(spec.id,"melee",2)]
     local expected=positionSnapshot(panel);if not expected then return fail("group result board missing") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
+    local fire,fireError=partialGroupedFire(panel,spec.id)
+    if fireError then return fireError end
+    local auto=spec.role=="attacker" and fire and next(fire.vacant)~=nil and vacancySurvivorsAttackerLoss(melee)
+    if auto and #spec.zones~=0 then return fail("partial vacancy retreat derives actual enemy influence") end
     local enemies={}
     for guid,st in pairs(expected) do
         local arm=st.arm or st.kind
@@ -2690,6 +2760,10 @@ function M.presentGroupResults(api,panel,player,spec)
                         end
                     end
                     local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("group retreat influence wrong",guid) end
+                    if auto then
+                        local why;zones,why=vacancyRetreatZones(api,panel,expected,side,map)
+                        if not zones then return fail(why,guid) end
+                    end
                     local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
                     local spaces=tonumber(code:sub(3))
                     local p=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=st.hex,mode=route and "rout" or "flinch",
