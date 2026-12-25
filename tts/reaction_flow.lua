@@ -864,6 +864,21 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
         or not regroup or regroup.kind~="cavalry_charge_regroup" or regroup.result.declined~=true or type(regroup.result.automatic_post_zones)~="table"
         or not finish or finish.kind~="cavalry_charge_finish" or finish.used or not finish.result.readiness_already_recorded
         or finish.result.opportunity_source~=decisionId then return fail("actual reserve defender retreat retreat, advance, pursuit or recall and finish required") end
+    -- A recalled rider must have a real, locked 19.8/19.11.3 table roll,
+    -- not merely a claimed skipped pursuit. The recall action moves nobody.
+    local roll=recall.result.recall
+    if not recall.request or type(recall.request.attempt_recall)~="boolean"
+        or type(recall.result.recalled)~="boolean" or next(recall.position_moves or {})
+        or not equal(recall.expected,recall.postExpected) then return fail("actual recall receipt changed") end
+    if recall.request.attempt_recall then
+        local die=recall.request.recall_die
+        if not roll or roll.status~="ok" or type(die)~="number" or die%1~=0 or die<1 or die>6
+            or roll.die~=die or roll.success~=recall.result.recalled or recall.result.blocked
+            or (roll.success and roll.may_end_charge~=true)
+            or (not roll.success and roll.must_pursue~=true) then return fail("actual pursuit recall table roll changed") end
+    elseif roll or recall.result.recalled or recall.request.recall_die~=nil then
+        return fail("actual recall decision changed")
+    end
     local fatal=pursuit and pursuit.result.eliminated_guid==guid
     local removal=fatal and panel.ruleReceipts["eliminate-"..guid]
     if fatal and (not removal or removal.kind~="elimination" or removal.guid~=guid
@@ -962,6 +977,7 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
     return {ok=true,dd=distance~=nil,dr=code=="DR",code=code,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),
         rider_state=copy(actualRider),mover_state=copy(actualMover),defender_pgd=shared and rout or nil,
         defender_removed=fatal and true or nil,removal_id=fatal and "eliminate-"..guid or nil,
+        recalled=recall.result.recalled,recall_attempted=recall.request.attempt_recall,
         ids=shared and {proposalId,decisionId,battleKey("finish")} or nil}
 end
 function M.completedReserveOpportunityDD(panel,proposalId,guid)
