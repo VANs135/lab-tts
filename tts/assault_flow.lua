@@ -3063,18 +3063,21 @@ function M.presentMultiAdvance(api,panel,player,spec)
             if not equal(rider,proof.rider_state) or panel.adapter.positions[proof.rider]~=rider.hex
                 or rider.formation~="line" or rider.state~="disorder" then return fail("DS rider aftermath changed") end
             dsSources[proof.rider]=true
-            local dirs={"E","SE","SW","W","NW","NE"}
-            local front={}
-            for _,dir in ipairs(dirs) do if api.move.edgeRelation(rider.facing,dir)=="front" then front[#front+1]=dir end end
-            if #front~=2 or api.formation.checkFacing({formation="line",facing=rider.facing}).status~="ok" then return fail("DS rider verified two front edges required") end
+            if api.formation.checkFacing({formation="line",facing=rider.facing}).status~="ok" then return fail("DS rider facing unverified") end
             local refreshed={}
-            for _,dir in ipairs(front) do
+            -- 12.11.1 / 10.1: a victorious but disordered rider has all
+            -- six fronts, not just the original two line-facing sides.
+            for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
                 local hex=panel.adapter.coords.neighbor(rider.hex,dir,panel.adapter.grid)
-                local terrain=hex and map.exists(hex) and map.terrain(hex)
-                local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
-                if type(terrain)~="table" or terrain.terrain~="Clear" or not edge or edge.slope~=0
-                    or edge.river~=0 or edge.stream~=0 then return fail("DS rider influence requires verified clear flat front") end
-                refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
+                if hex then
+                    local terrain=map.exists(hex) and map.terrain(hex)
+                    local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
+                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                        or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                        return fail("DS rider influence requires verified clear flat sides")
+                    end
+                    refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
+                end
             end
             if proof.revised_zones and not equal(proof.revised_zones,refreshed) then return fail("DS rider influence changed after confirmation") end
             proof.revised_zones=copy(refreshed)
