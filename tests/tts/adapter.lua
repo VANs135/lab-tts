@@ -1213,3 +1213,99 @@ do
 end
 
 print("PASS live regressions: stack grab keeps reach, origin drop cancels without reach, duplicate drop callbacks deduped")
+
+-- ⑬ 换手收尾：一步被规则拦下（声明还挂着）或走到一半时去拾另一枚算子，
+--    上一枚的移动收尾，新的照常声明移动并画可达域；不再退化成无高亮的自由落格。----
+do
+    local otherGuid = "pick-guid-03"
+    local a = pickAdapterFor(nil)
+    objects[otherGuid] = makeObject(otherGuid, worldAt("024.020"))
+    a.positions[otherGuid] = "024.020"
+    a.ruleUnits[otherGuid] = { id = "pick-u3", guid = otherGuid, side = "FR",
+        arm = "infantry", kind = "infantry", points = 4, hex = "024.020",
+        remaining_mp = 2, formation = "line" }
+    local basePrepare = a.opts.ruleMove
+    a.opts.ruleMove = { prepare = function(mv, request, unit, context)
+        if unit and unit.guid == pickGuid then
+            return { ok = false, reason = "only_front_edge_allowed" }
+        end
+        return basePrepare.prepare(mv, request, unit, context)
+    end }
+    local broadcasts = {}
+    a.panel = {
+        _broadcast = function(_panel, text) broadcasts[#broadcasts + 1] = text end,
+    }
+    objects[pickGuid]._world = worldAt("020.020")
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "A declared before the bounced step")
+    objects[pickGuid]._world = worldAt("021.020")
+    local bounced = a:onDrop("FR", objects[pickGuid])
+    assert(not bounced.ok and bounced.reason == "only_front_edge_allowed", "rule rejects the step")
+    assert(a.positions[pickGuid] == "020.020", "A bounces back to its own hex")
+    assert(a.action and a.action.status == "declared", "rejected step keeps the declaration")
+    assert(#broadcasts == 1 and tostring(broadcasts[1]):find("正面格边", 1, true) ~= nil,
+        "the bounced step tells the player why in plain words")
+    -- 换手去拿另一枚算子。
+    objects[otherGuid]._world = worldAt("024.020")
+    local pickB = a:onPickUp("FR", objects[otherGuid])
+    assert(pickB.declared == true, "B declares its own move after A's bounce")
+    assert(a.reach and a.reach.guid == otherGuid, "reach belongs to B")
+    assert(a.action and a.action.id == pickB.autoMove.actionId, "the only active action is B's")
+    assert(a.ruleUnits[pickGuid].remaining_mp == 2, "abandoned declaration spends no MP")
+    assert(pickHigh.last and pickHigh.last.guid == otherGuid, "B's domain is drawn")
+end
+
+do
+    -- 声明还在、高亮中途丢了：同一枚再拾起要把可达域补画回来（不静默变成无高亮）。
+    local a = pickAdapterFor(nil)
+    objects[pickGuid]._world = worldAt("020.020")
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "declared before reach loss")
+    a:_clearReach()
+    assert(a.reach == nil, "reach is gone")
+    local again = a:onPickUp("FR", objects[pickGuid])
+    assert(again.declared and again.autoMove and again.autoMove.resumed == true, "same counter resumes")
+    assert(a.reach and a.reach.guid == pickGuid, "reach is rebuilt on resume")
+    assert(a:reachStatus().budget == 2, "rebuilt reach keeps the budget")
+end
+
+do
+    -- 走过一格（moving，还有剩余 MP）后去走另一枚：上一枚按移动结束收尾，新的照常声明。
+    local otherGuid = "pick-guid-04"
+    local a = pickAdapterFor(nil)
+    objects[otherGuid] = makeObject(otherGuid, worldAt("024.020"))
+    a.positions[otherGuid] = "024.020"
+    a.ruleUnits[otherGuid] = { id = "pick-u4", guid = otherGuid, side = "FR",
+        arm = "infantry", kind = "infantry", points = 4, hex = "024.020",
+        remaining_mp = 2, formation = "line" }
+    objects[pickGuid]._world = worldAt("020.020")
+    assert(a:onPickUp("FR", objects[pickGuid]).declared, "declared for a real step")
+    objects[pickGuid]._world = worldAt("021.020")
+    local st = a:onDrop("FR", objects[pickGuid])
+    assert(st.ok and st.kind == "move" and a.action and a.action.status == "moving",
+        "a real step leaves the move in progress")
+    objects[otherGuid]._world = worldAt("024.020")
+    local pickB = a:onPickUp("FR", objects[otherGuid])
+    assert(pickB.declared == true, "B declares after A's move is closed")
+    assert(a.reach and a.reach.guid == otherGuid, "reach belongs to B")
+    assert(a.action and a.action.id == pickB.autoMove.actionId, "A's move was closed, B's is active")
+end
+
+print("PASS switch-close: bounced/in-progress move closes on the next pickup, resumed counter redraws its reach")
+
+-- ⑭ 阵型标记扫描缓存：只有非算子物件（标记、签）被动过才作废；拾起/放下算子不作废。
+do
+    local invalidated = 0
+    local a = pickAdapterFor(nil)
+    a.panel = { invalidatePostureMarkers = function() invalidated = invalidated + 1 end }
+    local tileGuid = "pick-tile-cache"
+    objects[tileGuid] = makeObject(tileGuid, worldAt("020.020"))
+    assert(a:onPickUp("FR", objects[tileGuid]).ok, "tile pickup accepted")
+    assert(invalidated == 1, "non-unit pickup invalidates the posture marker cache")
+    objects[pickGuid]._world = worldAt("020.020")
+    assert(a:onPickUp("FR", objects[pickGuid]).ok, "unit pickup accepted")
+    assert(invalidated == 1, "unit pickup keeps the posture marker cache")
+    objects[tileGuid]._world = worldAt("020.020")
+    assert(a:onDrop("FR", objects[tileGuid]).ok, "tile drop accepted")
+    assert(invalidated == 2, "non-unit drop invalidates the posture marker cache")
+end
+
+print("PASS posture marker cache invalidation: only non-counter moves invalidate")

@@ -49,6 +49,19 @@ end
 -- 旧图包/旧存档带来的 rosterState 快照可能缺这些字段（当时 DEFS 没写名与归属）；
 -- 读档时把当前构建的静态字段补进缺项，动态字段（兵力/损失/位置）仍以存档为准。
 local ROSTER_STATIC_FIELDS = { "name", "kind", "side", "corps", "beq" }
+-- 单步被规则拦下时盘面只是无声弹回原格，玩家会当成"拖不动"。按结算理由给一句人话。
+local MOVE_REJECT_TEXT = {
+    only_front_edge_allowed = "该格不在正面格边内（13.1.6 / 9.3）；要换方向先把算子原地转向，再拖过来",
+    line_cannot_enter_from_rear = "横队不能经背面格边进入相邻格（9.3）",
+    facing_relation_missing = "读不出朝向对应的格边（朝向/阵型缺）——先把算子摆正再拖",
+    facing_ambiguous = "朝向不明确——先把算子摆正到格边或格角再拖",
+    enter_enemy_combat_hex = "不能进入敌方战斗单位所在格（13.1.4）",
+    terrain_forbidden = "该地形禁止进入（13.1.7.1）",
+    infantry_cannot_zone_to_zone = "步兵不能从影响区直接走进另一个影响区（10.2）",
+    cavalry_cannot_cavalry_zone_to_zone = "骑兵不能从敌方骑兵影响区直接进另一个（10.2）",
+    artillery_cannot_zone_to_zone = "炮兵不能从影响区直接走进另一个影响区（10.2）",
+    road_disconnected = "没有沿道路/小径格边行进（12.8.3 / 13.1.7.2）",
+}
 local function carryRosterStatic(state, freshUnits)
     local units = type(state) == "table" and state.units or nil
     if type(units) ~= "table" or type(freshUnits) ~= "table" then return 0 end
@@ -1069,14 +1082,25 @@ function M:onPickUp(player, object, world)
         return fail("object guid required")
     end
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
+    -- 非算子物件（阵型标记、签、卡片）被拎起来了：面板的阵型标记扫描缓存作废。
+    if not (self.ruleUnits and self.ruleUnits[guid]) then
+        self:_invalidatePostureMarkers()
+    end
     if self.spanPending then
         self.spanPending[guid] = nil
     end
     -- 换了一枚算子就撤掉上一枚的可达高亮。但整堆拿起（粘滞提示牌压在堆叠上、
     -- TTS 一次拎起一串）会连发多个拾起事件：手里已经有东西时属于同一批，
     -- 不清上一枚的可达域，否则声明还在、高亮却没了，落回原格也撤不掉声明。
-    if self.reach and self.reach.guid ~= guid and self.held == nil then
+    local sameBatch = self.held ~= nil
+    if self.reach and self.reach.guid ~= guid and not sameBatch then
         self:_clearReach()
+    end
+    -- 换手＝上一枚算子的移动就此收尾（面板没有单独的"结束移动"入口，玩家去拾下一枚
+    -- 就是这一步结束）。不收尾的话残留的 declared/moving 会挡住后面每一枚算子的
+    -- 自动声明与可达域：实机里一步被规则拦下后，其余算子拾起全无高亮、落子走自由摆放。
+    if not sameBatch then
+        self:_closeMoveForSwitch(guid)
     end
     local hex = self.positions[guid]
     if hex then
@@ -1390,6 +1414,11 @@ function M:_beginAutoMove(player, guid, hex)
     local active = self:_actionActive()
     if active then
         if contains(self:_actionGuids(active), guid) then
+            -- 同一枚接着走：声明还在而高亮中途丢了（例如整堆拾起时被清掉），
+            -- 按当前剩余 MP 把可达域补画回来；机会反应待结算时不动盘面提示。
+            if active.status ~= "interrupted" and (self.reach == nil or self.reach.guid ~= guid) then
+                self:_refreshReach(guid)
+            end
             return { ok = true, actionId = active.id, resumed = true, reach = self.reach }
         end
         return nil
@@ -1595,6 +1624,43 @@ function M:_actionGuids(action)
         return { action.guid }
     end
     return {}
+end
+
+-- 盘面上的非算子物件被动过：让面板把阵型标记（方阵/道路纵队）的扫描缓存作废。
+function M:_invalidatePostureMarkers()
+    if self.panel and type(self.panel.invalidatePostureMarkers) == "function" then
+        pcall(self.panel.invalidatePostureMarkers, self.panel)
+    end
+end
+
+-- 拾起另一枚算子时把上一枚还在走的移动收尾（面板没有单独的"结束移动"入口）：
+--   只声明、一步未走 → 算放弃：撤销声明（不耗 MP），记 move.cancel；
+--   已经走过格（moving）→ 按移动结束处理，剩余 MP 作废，记 move.finish。
+-- 机会反应/士气待结算（interrupted）不收尾：那边要等面板结算，不能被换手绕过。
+function M:_closeMoveForSwitch(nextGuid)
+    -- 只认规则算子换手：拎起一张签/一个标记不算"去走下一枚"。
+    if not (self.ruleUnits and self.ruleUnits[nextGuid]) then return nil end
+    local active = self:_actionActive()
+    if not active or active.status == "interrupted" then return nil end
+    if contains(self:_actionGuids(active), nextGuid) then return nil end
+    local firstGuid = active.guids and active.guids[1] or active.guid
+    local hex = firstGuid and self.positions[firstGuid] or nil
+    self.preview = nil
+    self.mode = "free"
+    if active.status == "declared" and (active.step or 0) == 0 then
+        active.status = "cancelled"
+        self:_log("move.cancel", {
+            actionId = active.id, player = active.player, reason = "switched to another counter",
+        })
+    else
+        active.status = "done"
+        self:_log("move.finish", {
+            actionId = active.id, player = active.player, status = "done", hex = hex,
+        })
+    end
+    self.action = nil
+    self:_clearReach()
+    return active.id
 end
 
 function M:_freeDrop(player, guid, from, hex, reason)
@@ -1993,6 +2059,13 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
             out.hex = from
             return out
         end
+        -- 规则拦下这一步时算子无声弹回原格，玩家会当成"拖不动"：用一句人话说明原因。
+        -- 机会反应/士气待结算（reaction_or_morale_pending）已经弹了反应窗口，不重复播报。
+        if step.reason ~= "reaction_or_morale_pending"
+            and self.panel and type(self.panel._broadcast) == "function" then
+            pcall(self.panel._broadcast, self.panel,
+                "移动未执行：" .. (MOVE_REJECT_TEXT[step.reason] or tostring(step.reason or "规则不允许")))
+        end
         return step
     end
     -- 逐格移动会消耗 MP：走完就撤掉高亮，没走完按新的剩余 MP 重算一次。
@@ -2061,6 +2134,10 @@ function M:_onDropImpl(player, object, world)
     end
     if not point then
         return fail("world position required")
+    end
+    -- 非算子物件（阵型标记等）落到了盘面上：面板的阵型标记扫描缓存作废，下次读姿态重扫。
+    if not (self.ruleUnits and self.ruleUnits[guid]) then
+        self:_invalidatePostureMarkers()
     end
     local held = self.held and self.held.guid == guid and self.held or nil
     local from = (held and held.hex) or self.positions[guid]
@@ -2720,8 +2797,8 @@ function M:onLoad(data)
     self.action = deepcopy(snap.action)
     self.preview = deepcopy(snap.preview)
     self.held = nil
-    -- 可达高亮是 spawn 出来的辅助块，读档后桌面上的那一批已经不在了：
-    -- 留着的 reach 会让下一枚棋子以为上次的预算还在（高亮也不显示），清掉重来。
+    -- 可达域不随存档保存（高亮是矢量线，不进存档也不生成物件）：读档后不沿用旧
+    -- 的 reach，由下一次拾起按盘面重新声明与重画。
     self.reach = nil
     self.mode = snap.mode or ((self:_actionActive() and "move") or "free")
     self.log = deepcopy(snap.log or {})

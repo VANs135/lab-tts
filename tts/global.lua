@@ -1296,6 +1296,17 @@ return function(dice, night, policy, tts, bundle)
         else
             scan.panel = api.panelRuntime ~= nil and "existing" or "skipped"
         end
+        -- 地图索引（packed → cells/bySide/index）在 TTS 的 MoonSharp 下首次构建很慢，
+        -- 放在加载装配时一次性做完并记时；之后拾起算子走 reachable 就直接命中，
+        -- 不会在拖动瞬间卡整桌。纯预热，失败不影响装配结果（调用处仍会懒建/报错）。
+        if api.title_map and api.packedMap then
+            local t0 = os.clock()
+            local ok, res = pcall(api.ensureTitleMap, "raw")
+            scan.mapMs = math.floor((os.clock() - t0) * 1000 + 0.5)
+            if not ok then
+                scan.mapError = tostring(res)
+            end
+        end
         return scan
     end
 

@@ -325,8 +325,10 @@ function M.edgeRelation(facing, side)
     if facing == nil then return nil end
     if facing == "all_around" then return "front" end
     if type(facing) == "string" then
-        if facing == side then return "front" end
-        return nil
+        -- 朝一条格边时盘面只给出格边名（纵队/将领/炮兵/行军队列的读数）：
+        -- 与 { edges = { facing } } 同一口径，照 9.0 的格边环距推正面/侧翼/后方。
+        if SIDE_INDEX[facing] == nil then return nil end
+        return relationFromEdges({ facing }, side)
     end
     if type(facing) ~= "table" then return nil end
     if facing.all_around == true then return "front" end
@@ -354,6 +356,52 @@ function M.edgeRelation(facing, side)
         if rel then return rel end
     end
     return nil
+end
+
+-- 朝向给出的单条正面格边（朝格角的横队/散兵给不出，返回 nil）。
+local function singleFrontEdge(facing)
+    if type(facing) == "string" then
+        return SIDE_INDEX[facing] ~= nil and facing or nil
+    end
+    if type(facing) ~= "table" then return nil end
+    local edge = facing.edge or facing.front_edge
+    if type(edge) == "string" and SIDE_INDEX[edge] ~= nil then return edge end
+    if type(facing.edges) == "table" and #facing.edges == 1 and SIDE_INDEX[facing.edges[1]] ~= nil then
+        return facing.edges[1]
+    end
+    return nil
+end
+
+-- 13.1.6「只能经由正面格边自愿移动」的正面范围按阵型各自的朝向几何定
+-- （通规 9.0 / 12.4.1 / 12.7.1 / 12.8.1 / 18.1）：
+--   纵队、将领（朝 1 边）：3 正 2 侧 1 后 —— edgeRelation 的通用推导；
+--   通用阵型 12.7.1：5 条正面格边、只有正后 1 条背面格边；
+--   行军队列 12.8.1：只有紧邻正面的 1 条正面格边，正后 1 条背面，其余 4 条侧翼；
+--   挂车炮兵 18.1：全向朝向（六条正面格边），任何方向都算正面；
+--   放列炮兵 18.1：3 条正面、3 条背面，没有侧翼。
+-- 这几个阵型都朝一条格边；给不出单边朝向（例如横队格角）时沿用通用推导不猜。
+local function formationRelation(formationName, facing, side)
+    if formationName == "limbered" then
+        return "front"
+    end
+    local rel = M.edgeRelation(facing, side)
+    if rel == nil then return nil end
+    local front = singleFrontEdge(facing)
+    if front == nil then return rel end
+    if formationName == "march_column" then
+        if side == front then return "front" end
+        if rel == "rear" then return "rear" end
+        return "flank"
+    end
+    if formationName == "general" then
+        if rel == "rear" then return "rear" end
+        return "front"
+    end
+    if formationName == "unlimbered" then
+        if rel == "front" then return "front" end
+        return "rear"
+    end
+    return rel
 end
 
 -- 单步费用与规则检查（纯函数）：spec = { unit, map, from, to, chart, zones?, momentum?, ... }
@@ -402,7 +450,7 @@ function M.stepCost(spec)
             relation = "front"
         else
             if not nonEmpty(side) then return missing("edge_side_missing", { from = from, to = to }) end
-            relation = M.edgeRelation(spec.facing or unit.facing, side)
+            relation = formationRelation(formationName, spec.facing or unit.facing, side)
             if relation == nil then
                 return missing("facing_relation_missing", { side = side, facing = spec.facing or unit.facing })
             end
@@ -1574,7 +1622,11 @@ function M.planMove(spec)
 
     for idx, nxt in ipairs(steps) do
         if stopped then break end
-        local stepSpec = deepcopy(spec)
+        -- 只换本步的定位字段：map（打包地图带两万多条边的 edgeIndex）、zones、
+        -- enemy_combat_hexes 都是只读大表，整份 deepcopy(spec) 在 TTS 的 MoonSharp
+        -- 下一回要好几秒（落子卡死），这里浅拷贝即可——stepCost 不改写这些表。
+        local stepSpec = {}
+        for k, v in pairs(spec) do stepSpec[k] = v end
         stepSpec.unit = unit
         stepSpec.from = cur
         stepSpec.to = nxt

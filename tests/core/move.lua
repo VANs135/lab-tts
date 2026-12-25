@@ -198,6 +198,36 @@ eq(step(flat, inf({ facing = { edges = { "W" } } }), a, b).reason, "only_front_e
 eq(step(flat, inf({ formation = "line", facing = { edges = { "SE", "SW" } } }), a, b).status, "ok")
 eq(step(flat, inf({ formation = "line", facing = { edges = { "W", "NW" } } }), a, b).reason,
     "line_cannot_enter_from_rear")
+-- 盘面读出的朝向是单条格边名（纵队/将领/炮兵/行军队列）：与 { edges = { facing } } 同口径，
+-- 不能只认正前方那一条边，其余方向判成"缺朝向"（实机：朝 W 的炮兵除正前方全都走不了）。
+eq(move.edgeRelation("E", "E"), "front")
+eq(move.edgeRelation("E", "SE"), "front")
+eq(move.edgeRelation("E", "NE"), "front")
+eq(move.edgeRelation("E", "SW"), "flank")
+eq(move.edgeRelation("E", "NW"), "flank")
+eq(move.edgeRelation("E", "W"), "rear")
+eq(move.edgeRelation("north", "E"), nil, "非格边名不猜")
+eq(step(flat, inf({ facing = "SE" }), a, b).status, "ok", "纵队朝 SE：E 是正面格边（3 正面）")
+eq(step(flat, inf({ facing = "NE" }), a, b).status, "ok")
+eq(step(flat, inf({ facing = "SW" }), a, b).reason, "only_front_edge_allowed")
+eq(step(flat, inf({ facing = "W" }), a, b).reason, "only_front_edge_allowed")
+-- 18.1：挂车炮兵全向朝向（六条正面格边），朝 W 也能往 E 走。
+eq(step(flat, inf({ arm = "artillery", formation = "limbered", facing = "W", points = 2 }), a, b).status,
+    "ok", "挂车炮兵全向")
+-- 18.1：放列炮兵 3 正面 3 背面、没有侧翼；朝 SW 时 E 是背面。
+eq(step(flat, inf({ arm = "artillery", formation = "unlimbered", facing = "SE", points = 2 }), a, b).status, "ok")
+local unlimRear = step(flat, inf({ arm = "artillery", formation = "unlimbered", facing = "SW", points = 2 }), a, b)
+eq(unlimRear.status, "violation"); eq(unlimRear.reason, "only_front_edge_allowed")
+eq(unlimRear.relation, "rear", "放列炮兵没有侧翼：侧向也算背面")
+-- 12.8.1：行军队列只有紧邻正面 1 条正面格边，其余 4 条侧翼。
+eq(step(flat, inf({ formation = "march_column", facing = "E" }), a, b).status, "ok")
+local mcDiag = step(flat, inf({ formation = "march_column", facing = "E" }), a, "105.102")
+eq(mcDiag.status, "violation"); eq(mcDiag.reason, "only_front_edge_allowed")
+eq(mcDiag.relation, "flank", "行军队列斜前是侧翼格")
+-- 12.7.1：通用阵型 5 条正面格边、只有正后 1 条背面格边。
+eq(step(flat, inf({ formation = "general", facing = "SW" }), a, b).status, "ok", "通用阵型斜前仍算正面")
+local goRear = step(flat, inf({ formation = "general", facing = "W" }), a, b)
+eq(goRear.status, "violation"); eq(goRear.relation, "rear")
 local t = move.turn({ unit = inf(), new_facing = "W" })
 eq(t.status, "ok"); eq(t.cost, 0); eq(t.opportunity_reaction, false); eq(t.new_facing, "W")
 eq(move.turn({ unit = inf(), backward = true, new_facing = "W" }).rule, "9.2.2")

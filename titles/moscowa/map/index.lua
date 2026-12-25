@@ -162,6 +162,8 @@ local function waterState(e)
             class=class or "", kind=kind or 0, kind_name=WKIND_NAME[kind or 0] or ""}
 end
 
+local installMethods
+
 function M.new(hexRows, edgeRows, review)
     assert(type(hexRows)=="table" and type(edgeRows)=="table", "map CSV rows required")
     review = review or {}
@@ -202,6 +204,12 @@ function M.new(hexRows, edgeRows, review)
         put(r.hex_a,r.side_a,e)
         map.edgeCount=map.edgeCount+1
     end
+    return installMethods(map, cells, bySide, index, review)
+end
+-- 地图查询接口（exists/terrain/hexes/edge/neighbour/crossing/rawCrossing）。
+-- M.new（CSV 路径）与 fromNormalizedPacked（构建期归一化的打包路径）共用同一份
+-- 定义，保证两条路径的查询语义逐条一致。
+installMethods = function(map, cells, bySide, index, review)
     function map.exists(h) return cells[h]~=nil and cells[h].on_map=="1" end
     function map.terrain(h)
         if not map.exists(h) or cells[h].terrain=="" then return nil end
@@ -318,9 +326,114 @@ function M.fromBundle(api,review)
 end
 -- 盘面用的地图索引：build.py 把两张 CSV 预先摊成定长串，运行时按下标直取。
 -- TTS 是纯解释器，逐字符解析 1.4MB CSV 会把主线程锁死一分钟以上，所以实机
--- 不能走 fromBundle。这里只做解码，字段语义与 M.new 完全一致，最后仍交给
--- M.new 建索引，保证 exists/terrain/crossing 与 CSV 路径逐条相同。
+-- 不能走 fromBundle。
+-- 构建期归一化过的打包表（tools/build.py 在 bindings 有 grid.stagger 时写
+-- normalized=1）：对面格已按格网重算，共享边只在字典序小的一侧出现一条（flag 1），
+-- 出界侧是边界边（flag 0），不存在的格是 flag 9，坡度/正面朝向的 1/2 码已经指好。
+-- 这里直接建最终索引，不再解码成行表、也不再跑 normalize()/M.new 的拷贝。
+-- 动因：TTS 的 MoonSharp 逐字符 sub/tonumber 解 2.4 万条边 + normalize 要十几秒，
+-- 拾起算子时首次懒建地图索引会把整桌卡住；这条路径只做一次 string.byte 批量取数。
+function M.fromNormalizedPacked(p, review)
+    local colMin, rowMin = p.colMin, p.rowMin
+    local cols, rows = p.cols, p.rows
+    local cellLen, edgeLen = p.cellLen, p.edgeLen
+    local sidesP = p.sides
+    local terrains = p.terrains or {}
+    assert(type(cols) == "number" and type(rows) == "number"
+        and type(cellLen) == "number" and type(edgeLen) == "number"
+        and type(sidesP) == "table" and #sidesP == #sides, "packed map header invalid")
+    local cellCount = cols * rows
+    local cellStr, edgeStr = p.cells, p.edges
+    assert(type(cellStr) == "string" and type(edgeStr) == "string", "packed map required")
+    assert(#cellStr == cellCount * cellLen, "packed cell string width mismatch")
+    assert(#edgeStr == cellCount * #sides * edgeLen, "packed edge string width mismatch")
+    for i = 1, #sides do
+        assert(sidesP[i] == sides[i], "packed side order mismatch")
+    end
+    review = review or {}
+    local colText, rowText = {}, {}
+    for i = 0, cols - 1 do colText[i] = string.format("%03d", colMin + i) end
+    for i = 0, rows - 1 do rowText[i] = string.format("%03d", rowMin + i) end
+    local nSides = #sides
+    local stride = edgeLen * nSides
+    local cells, bySide, index = {}, {}, {}
+    local map = {sides = sides, edgeIndex = index, hexCount = 0, edgeCount = 0}
+    for ci = 0, cols - 1 do
+        local ctext = colText[ci]
+        for ri = 0, rows - 1 do
+            local at = ci * rows + ri
+            local off = at * cellLen
+            local flag = cellStr:byte(off + 1)
+            assert(flag == 48 or flag == 49, "packed cell flag invalid")
+            if flag == 49 then
+                local ti = (cellStr:byte(off + 2) - 48) * 10 + (cellStr:byte(off + 3) - 48)
+                assert(terrains[ti + 1], "packed terrain index invalid")
+                local h = ctext .. "." .. rowText[ri]
+                cells[h] = {
+                    hex = h, col = colMin + ci, row = rowMin + ri,
+                    terrain = terrains[ti + 1], sub = "", settlement = "",
+                    settlement_name = "", terrain_zh = "", on_map = "1",
+                }
+                map.hexCount = map.hexCount + 1
+            end
+        end
+    end
+    for ci = 0, cols - 1 do
+        local ctext = colText[ci]
+        for ri = 0, rows - 1 do
+            local base = (ci * rows + ri) * stride
+            local here
+            for si = 1, nSides do
+                local off = base + (si - 1) * edgeLen
+                local flag, c1, c2, r1, r2, r3, l1, l2, l3, l4, l5, l6, l7, l8,
+                    up, fr, bd, wk, wc = edgeStr:byte(off + 1, off + 18)
+                assert(flag == 48 or flag == 49 or flag == 57, "packed edge flag invalid")
+                if flag ~= 57 then
+                    if here == nil then here = ctext .. "." .. rowText[ri] end
+                    local paired = flag == 49
+                    local other, sideB = "", ""
+                    if paired then
+                        local bcol = (c1 - 48) * 10 + (c2 - 48)
+                        local brow = (r1 - 48) * 100 + (r2 - 48) * 10 + (r3 - 48)
+                        other = colText[bcol - colMin] .. "." .. rowText[brow - rowMin]
+                        sideB = opposite[sides[si]]
+                    end
+                    local upc, frc = up - 48, fr - 48
+                    local e = {
+                        hex_a = here, side_a = sides[si],
+                        hex_b = other, side_b = sideB,
+                        road = l1 - 48, path = l2 - 48, rail = l3 - 48,
+                        bridge = l4 - 48, ferry = l5 - 48, river = l6 - 48,
+                        stream = l7 - 48, slope = l8 - 48,
+                        slope_up_hex = upc == 1 and here or (upc == 2 and other or ""),
+                        front_hex = frc == 1 and here or (frc == 2 and other or ""),
+                        border = paired and "0" or "1",
+                        water_kind = wk - 48,
+                        water_class = wc == 49 and "river" or (wc == 50 and "lake" or nil),
+                    }
+                    if paired then
+                        local id = here .. "|" .. other -- 归一化后 here 恒为字典序小的一侧
+                        e.id = id
+                        assert(not index[id], "duplicate shared edge")
+                        index[id] = e
+                        bySide[other .. "|" .. sideB] = e
+                    end
+                    local key = here .. "|" .. sides[si]
+                    assert(not bySide[key], "duplicate hex side: " .. key)
+                    bySide[key] = e
+                    map.edgeCount = map.edgeCount + 1
+                end
+            end
+        end
+    end
+    return installMethods(map, cells, bySide, index, review)
+end
+-- 旧格式打包表（没有构建期归一化）：解码成行表后仍走 normalize()+M.new。
+-- 字段语义与 M.new 完全一致，两条打包路径与 CSV 路径逐条相同。
 function M.fromPacked(p, review, grid)
+    if type(p) == "table" and p.normalized == 1 then
+        return M.fromNormalizedPacked(p, review)
+    end
     local packedFields = {"road","path","rail","bridge","ferry","river","stream","slope"}
     assert(type(p) == "table" and type(p.cells) == "string" and type(p.edges) == "string",
         "packed map required")

@@ -138,6 +138,73 @@ function M.compute(opts)
     local stats = { open = 0, specialTerrain = 0, water = 0, edgeUnknown = 0,
         slopeMissing = 0, columnMissing = 0, formationChange = 0, terrainNotPermitted = 0 }
 
+    -- 移动表查询是线性扫全表（movement.cell → row() 逐行比 + 解析文本），一次可达域
+    -- 要算几百条边；地形代价、斜坡加价、阵型变阵费与每格附加只跟兵种/阵型/地形有关，
+    -- 算一次记住（实机拾起链路 134ms 的大头就在这里）。
+    local valueCache = {}
+    local function terrainValue(terrainName)
+        local key = tostring(terrainName)
+        local hit = valueCache[key]
+        if hit ~= nil then
+            if hit == false then return nil end
+            return hit
+        end
+        local v = movement.movementValue(doc, terrainName, arm)
+        valueCache[key] = v == nil and false or v
+        return v
+    end
+
+    local slopeCache = {}
+    local function slopeAdd(edge)
+        local slope = edge.slope or 0
+        if slope <= 0 then
+            return 0
+        end
+        local key = tostring(slope) .. (edge.uphill and "|U" or "|D")
+        local hit = slopeCache[key]
+        if hit ~= nil then
+            if hit == false then return nil end
+            return hit
+        end
+        local v = slopeExtra(movement, doc, arm, edge)
+        slopeCache[key] = v == nil and false or v
+        return v
+    end
+
+    local changeCost = nil
+    local function armChangeCost()
+        if changeCost == nil then
+            if type(movement.formationChangeCost) ~= "function" then
+                changeCost = false
+            else
+                local v = movement.formationChangeCost(opts.api, arm)
+                changeCost = type(v) == "number" and v or false
+            end
+        end
+        if changeCost == false then return nil end
+        return changeCost
+    end
+
+    -- 12.6.4/12.6.4.1/12.9.2：横队步兵每进一格 +1、多格横队骑兵每进另一个格子 +1、
+    -- 老近卫军横队、方阵步兵同样 +1。与 move.stepCost 共用 formation.movementSurcharge，
+    -- 保证「可达域画多大」与「真走一步扣多少」永远同一口径。只跟兵种/阵型/格数有关，
+    -- 整次计算算一次；查不出来时逐边照旧显式不放行（不按 0 处理）。
+    local surcharge, surchargeSkip = 0, nil
+    do
+        local sc = formation.movementSurcharge({
+            arm = arm, formation = unit.formation,
+            cells = unit.cells or unit.cell_count or 1,
+            old_guard = unit.old_guard == true,
+        })
+        if sc.status == "invalid" then
+            surchargeSkip = "terrainNotPermitted"
+        elseif sc.status ~= "ok" then
+            surchargeSkip = "columnMissing"
+        else
+            surcharge = sc.surcharge_per_hex or 0
+        end
+    end
+
     -- 一步的代价；nil 加统计项表示这一步不进可达域。
     -- 与 title 层 stepCost 同一口径：溪与干河床（4.6）对移动无影响，
 -- 河流（含其上的桥）与渡口的专门条文未接入前一律不进可达域，宁可少画。
@@ -170,7 +237,7 @@ function M.compute(opts)
                 baseTerrain = byRoad and "road" or "path"
             end
         end
-        local base = movement.movementValue(doc, baseTerrain, arm)
+        local base = terrainValue(baseTerrain)
         -- 移动表写 NP 是规则明确禁止进入（如 4.10 骑兵与炮兵不得进入特殊建筑）。
         if base == "NP" or base == "OT" then
             return nil, "terrainNotPermitted"
@@ -184,11 +251,11 @@ function M.compute(opts)
         if type(cells) == "number" and cells >= 2 then
             local prevTerrain = terrainOf(map, hex, cache)
             if prevTerrain and not FORMED_REQUIRED[prevTerrain] then
-                local prev = movement.movementValue(doc, prevTerrain, arm)
+                local prev = terrainValue(prevTerrain)
                 if type(prev) == "number" and prev > base then base = prev end
             end
         end
-        local extra = slopeExtra(movement, doc, arm, edge)
+        local extra = slopeAdd(edge)
         if extra == nil then
             return nil, "slopeMissing"
         end
@@ -197,29 +264,14 @@ function M.compute(opts)
             if type(movement.formationChangeCost) ~= "function" then
                 return nil, "formationChange"
             end
-            change = movement.formationChangeCost(opts.api, arm)
+            change = armChangeCost()
             if type(change) ~= "number" then
                 return nil, "formationChange"
             end
         end
-        -- 12.6.4/12.6.4.1/12.9.2：横队步兵每进一格 +1、多格横队骑兵每进另一个格子 +1、
-        -- 老近卫军横队、方阵步兵同样 +1。与 move.stepCost 共用 formation.movementSurcharge，
-        -- 保证「可达域画多大」与「真走一步扣多少」永远同一口径。
-        local surcharge = 0
-        if type(formation.movementSurcharge) ~= "function" then
-            return nil, "columnMissing"
+        if surchargeSkip then
+            return nil, surchargeSkip
         end
-        local sc = formation.movementSurcharge({
-            arm = arm, formation = unit.formation,
-            cells = unit.cells or unit.cell_count or 1,
-            old_guard = unit.old_guard == true,
-        })
-        if sc.status == "invalid" then
-            return nil, "terrainNotPermitted"
-        elseif sc.status ~= "ok" then
-            return nil, "columnMissing"
-        end
-        surcharge = sc.surcharge_per_hex or 0
         return base + extra + change + surcharge
     end
 

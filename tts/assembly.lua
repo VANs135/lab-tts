@@ -1233,9 +1233,16 @@ end
 --
 -- 标记归属：一格半径约 1.21 世界单位，标记压在算子上时水平距离≈0，取 1.0 作上限。
 local POSTURE_MARKER_RADIUS = 1.0
--- 全盘有近两千个物件，逐个 getName() 是跨 Lua/C# 调用；拾起与落格都会读一次姿态，
--- 所以把「哪些物件是姿态标记」缓存半秒，玩家刚放上去的标记最多晚半秒生效。
-local POSTURE_MARKER_TTL = 0.5
+-- 全盘有近两千个物件，逐个 getName() 是跨 Lua/C# 调用（实测一次 124ms，拾起算子时
+-- 整段链路卡一下就在这里）。缓存改为"事件作废"：玩家动过非算子物件（把方阵/道路纵队
+-- 标记拖上拖下、从袋里抽出来）或读档时作废，下次读姿态重扫一次；否则一直有效。
+-- 没走事件的改动（TTS 自带撤销等）靠 TTL 兜底：60 秒后到期重扫。
+local POSTURE_MARKER_TTL = 60.0
+
+-- 阵型标记扫描缓存作废（非算子物件被动过时由适配器/抽签回调调用）。
+function M:invalidatePostureMarkers()
+    self._postureMarkerCache = nil
+end
 
 -- 物件给人看/给规则认的名字：图包里中文名都在 Nickname，getName() 只给类型名
 -- （"Custom_Tile" / "Bag" / "Infinite_Bag"），拿 getName() 认名永远认不出来。
@@ -2437,6 +2444,8 @@ end
 -- 物件还在手上时 held_by_color 能读到抽取方，读不到就留空，面板按"未识别先动方"显示，
 -- 由玩家自己按原文处理"抽出该签的一方首先移动"。
 function M:onObjectLeftContainer(container, object)
+    -- 有东西离开容器（抽签、从袋里拿标记）：盘面上的物件集合变了，姿态标记扫描缓存作废。
+    self._postureMarkerCache = nil
     -- TTS 传进来的 container / object 是 userdata，不能用 type(...)=="table" 判，
     -- 否则实机上一个都不放行（与下面 _cupHasSigns 的口径一致）。只挡空值。
     if type(self.chitFlow) ~= "table" or container == nil or object == nil then
@@ -4065,11 +4074,11 @@ function M:encodeSave()
 end
 
 function M:onSave()
-    -- 可达高亮是 spawn 出来的辅助块，TTS 会把桌面物件一起存进档：
-    -- 存档前先清掉，读档后再拾起会重画（adapter:onLoad 也会清 reach）。
-    if self.adapter and type(self.adapter._clearReach) == "function" then
-        pcall(self.adapter._clearReach, self.adapter)
-    end
+    -- 这里**不能**清可达域（adapter._clearReach）：那是早先高亮用 spawn 色块时留下的
+    -- 做法（怕绿块跟着存档进档）。现在高亮走 Global.setVectorLines 矢量线，不进存档、
+    -- 不生成物件；而 TTS 自动存档会随时触发 onSave，一清就把玩家正在拖的那枚算子的
+    -- 可达域与高亮抹掉（声明的行动还在，盘面却没有移动力范围）。读档清理由
+    -- onLoad 的 highlighter.purge() 与 adapter:onLoad 负责。
     local ok, res = pcall(self.encodeSave, self)
     if not ok then
         return nil
@@ -4096,6 +4105,8 @@ function M:_decodeSave(saved)
 end
 
 function M:onLoad(saved)
+    -- 读档换的是另一张盘面：姿态标记扫描缓存不能沿用。
+    self._postureMarkerCache = nil
     local data = self:_decodeSave(saved)
     if data == nil then
         return { ok = true, restored = false, reason = "no saved state" }

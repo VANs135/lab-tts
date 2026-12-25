@@ -278,15 +278,37 @@ def _find_pack_file(files, suffix):
     return files[hits[0]] if hits else None
 
 
-def _pack_hex_map(files):
+MAP_OPPOSITE = {"E": "W", "W": "E", "SE": "NW", "NW": "SE", "SW": "NE", "NE": "SW"}
+MAP_STEP = {"E": (1, 0), "SE": (1, 1), "SW": (0, 1), "W": (-1, 0), "NW": (-1, -1), "NE": (0, -1)}
+
+
+def _grid_stagger(bindings_path):
+    """读出 bindings/tts.lua 里的 grid.stagger（格网错位）；没有就返回 None。"""
+    try:
+        text = Path(bindings_path).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    m = re.search(
+        r'stagger\s*=\s*\{\s*parity\s*=\s*"([A-Za-z]+)"\s*,\s*offset\s*=\s*(-?[0-9.]+)\s*\}',
+        text)
+    if not m:
+        return None
+    return {"parity": m.group(1), "offset": float(m.group(2))}
+
+
+def _pack_hex_map(files, stagger=None):
     """Pack the map CSVs into fixed-width records.
 
     TTS runs a plain Lua interpreter: parsing the 1.4 MB map CSV character by
     character blocks the table thread for over a minute. The board only needs
     "does this hex exist / what terrain / what is across this side", so the same
     rows are laid out once here as fixed-width strings and the runtime slices
-    them by index. Every field is written, so fromPacked() can feed the very
-    same map.new() the CSV path uses.
+    them by index.
+
+    stagger 给出格网错位时，边记录在构建期就按 map/index.lua 的 normalize()
+    同一口径归一化（对面格按格网重算、出界侧记边界边、共享边只在字典序小的
+    一侧写一条），并标 normalized=1：实机（TTS 的 MoonSharp）跑 normalize()
+    要好几秒，拾起算子会被这步卡住，放到构建期做完运行时就不必再算。
     """
     hex_text = _find_pack_file(files, "map/hexes.csv")
     edge_text = _find_pack_file(files, "map/edges.csv")
@@ -333,7 +355,7 @@ def _pack_hex_map(files):
     # blocked_waterline（CSV 路径已正确），所以必须随边记录一起带。
     edge_len = 20
     water_class_code = {"": 0, "river": 1, "lake": 2}
-    # 9 in the flag slot marks "this grid cell does not exist".
+    # 9 in the flag slot marks "this grid cell does not exist" (or a side with no edge row).
     absent = "9" + "0" * (edge_len - 1)
     edges = [absent] * (cols * rows * len(MAP_SIDES))
     side_index = {name: i for i, name in enumerate(MAP_SIDES)}
@@ -343,53 +365,106 @@ def _pack_hex_map(files):
             raise ValueError("unknown hex side: " + str(side))
         return ((ci * rows + ri) * len(MAP_SIDES)) + side_index[side]
 
-    def dirs(row, here, other):
-        up = row["slope_up_hex"]
-        front = row["front_hex"]
-        slope_up = 1 if up == here else (2 if up == other else 0)
-        front_side = 1 if front == here else (2 if front == other else 0)
-        return slope_up, front_side
+    def step_of(side, row):
+        """与 map/index.lua 的 stepOf() 同式：按 stagger 求这一步的列/行差。"""
+        dc, dr = MAP_STEP[side]
+        if not stagger or not stagger.get("offset") or dr == 0:
+            return dc, dr
+        sign = -1 if stagger["offset"] < 0 else 1
+        odd = (row % 2) == 1
+        parity = stagger.get("parity") or "odd"
+        shifted = odd if parity == "odd" else not odd
+        if shifted == (sign > 0):
+            if dr < 0:
+                dc += 1
+        else:
+            if dr > 0:
+                dc -= 1
+        return dc, dr
 
-    def record(flag, ncol, nrow, row, slope_up, front_side):
-        layers = "".join(str(int(row[k])) for k in MAP_EDGE_FIELDS)
-        wk = int(row.get("water_kind") or 0)
-        wc = row.get("water_class") or ""
+    def remap_dir(row0, h, other, field):
+        """同 normalize.makeEdge 的方向字段重映射：返回最终指向的格号（"" 表示无）。"""
+        v = (row0.get(field) or "") if row0 else ""
+        if v == "":
+            return ""
+        if v == h or (row0 is not None and v == row0.get("hex_a")):
+            return v
+        if row0 is not None and v == row0.get("hex_b"):
+            return other or ""
+        return ""
+
+    def record(flag, ncol, nrow, row0, h, other, border):
+        layers = "".join(str(int(row0[k])) for k in MAP_EDGE_FIELDS)
+        wk = int(row0.get("water_kind") or 0)
+        wc = row0.get("water_class") or ""
         if wk < 0 or wk > 5:
-            raise ValueError("water_kind out of range: " + row["hex_a"] + " " + str(wk))
+            raise ValueError("water_kind out of range: " + row0["hex_a"] + " " + str(wk))
         if wc not in water_class_code:
-            raise ValueError("water_class invalid: " + row["hex_a"] + " " + wc)
+            raise ValueError("water_class invalid: " + row0["hex_a"] + " " + wc)
+        up = remap_dir(row0, h, other, "slope_up_hex")
+        front = remap_dir(row0, h, other, "front_hex")
+        up_code = 1 if up == h else (2 if up and up == other else 0)
+        front_code = 1 if front == h else (2 if front and front == other else 0)
         text = "%d%02d%03d%s%d%d%d%d%d0" % (
-            flag, ncol, nrow, layers, slope_up, front_side, int(row["border"]),
-            wk, water_class_code[wc])
+            flag, ncol, nrow, layers, up_code, front_code, border, wk,
+            water_class_code[wc])
         if len(text) != edge_len:
             raise ValueError("packed edge width drifted: " + text)
         return text
 
-    for row in edge_rows:
-        ac, ar = pos(row["hex_a"])
-        aci, ari = ac - col_min, ar - row_min
-        if (aci, ari) not in known:
-            raise ValueError("edge hex_a not in hexes: " + row["hex_a"])
-        hex_b = row.get("hex_b") or ""
-        if not hex_b:
-            if int(row["border"]) != 1:
-                raise ValueError("unpaired non-border edge: " + row["hex_a"])
-            up, front = dirs(row, row["hex_a"], None)
-            edges[slot(aci, ari, row["side_a"])] = record(0, 0, 0, row, up, front)
-            continue
-        bc, br = pos(hex_b)
-        bci, bri = bc - col_min, br - row_min
-        if (bci, bri) not in known:
-            raise ValueError("edge hex_b not in hexes: " + hex_b)
-        # The CSV row's own hex_a/hex_b order is kept: the runtime emits the pair
-        # from the flag-1 side only, and every shared edge appears exactly once
-        # in edges.csv, so hex_a always names that side and no duplicate arises.
-        up_a, front_a = dirs(row, row["hex_a"], hex_b)
-        up_b, front_b = dirs(row, hex_b, row["hex_a"])
-        edges[slot(aci, ari, row["side_a"])] = record(1, bc, br, row, up_a, front_a)
-        edges[slot(bci, bri, row["side_b"])] = record(2, ac, ar, row, up_b, front_b)
+    if stagger is not None and stagger.get("offset"):
+        # 归一化打包：逐格逐侧按下标算对面格，和 map/index.lua 的 normalize() 同口径。
+        src = {}
+        for row in edge_rows:
+            src[(row["hex_a"], row["side_a"])] = row
+        on_map = {(int(r["col"]), int(r["row"])) for r in hex_rows if r.get("on_map", "1") == "1"}
+        order = sorted(on_map, key=lambda cr: "%03d.%03d" % cr)
+        for col, row in order:
+            h = "%03d.%03d" % (col, row)
+            for side in MAP_SIDES:
+                dc, dr = step_of(side, row)
+                bc, br = col + dc, row + dr
+                if (bc, br) not in on_map:
+                    row0 = src.get((h, side))
+                    if row0 is None:
+                        continue
+                    edges[slot(col - col_min, row - row_min, side)] = record(
+                        0, 0, 0, row0, h, None, 1)
+                    continue
+                b = "%03d.%03d" % (bc, br)
+                if not (h < b):
+                    continue  # 共享边只在字典序小的一侧生成
+                own = src.get((h, side))
+                if own is not None:
+                    row0, other = own, b
+                else:
+                    row0, other = src.get((b, MAP_OPPOSITE[side])), h
+                if row0 is None:
+                    continue
+                edges[slot(col - col_min, row - row_min, side)] = record(
+                    1, bc, br, row0, h, other, 0)
+    else:
+        # 没有格网错位：照 CSV 原样打包（运行时 fromPacked 仍走旧解码路径）。
+        for row in edge_rows:
+            ac, ar = pos(row["hex_a"])
+            aci, ari = ac - col_min, ar - row_min
+            if (aci, ari) not in known:
+                raise ValueError("edge hex_a not in hexes: " + row["hex_a"])
+            hex_b = row.get("hex_b") or ""
+            if not hex_b:
+                if int(row["border"]) != 1:
+                    raise ValueError("unpaired non-border edge: " + row["hex_a"])
+                edges[slot(aci, ari, row["side_a"])] = record(
+                    0, 0, 0, row, row["hex_a"], None, 1)
+                continue
+            bc, br = pos(hex_b)
+            bci, bri = bc - col_min, br - row_min
+            if (bci, bri) not in known:
+                raise ValueError("edge hex_b not in hexes: " + hex_b)
+            edges[slot(aci, ari, row["side_a"])] = record(
+                1, bc, br, row, row["hex_a"], hex_b, 0)
 
-    return {
+    packed = {
         "colMin": col_min,
         "rowMin": row_min,
         "cols": cols,
@@ -401,6 +476,9 @@ def _pack_hex_map(files):
         "cells": "".join(cells),
         "edges": "".join(edges),
     }
+    if stagger is not None and stagger.get("offset"):
+        packed["normalized"] = 1
+    return packed
 
 
 def collect_modules(spec, package):
@@ -562,6 +640,8 @@ def build(title):
     core = ROOT / "core" / "an_xxx"
     title_bindings = package / "bindings" / "tts.lua"
     bindings_expr = module(title_bindings) if title_bindings.exists() else "{}"
+    # 格网错位（grid.stagger）在构建期就把边记录归一化掉，运行时不必再跑 normalize()。
+    map_stagger = _grid_stagger(title_bindings) if title_bindings.exists() else None
     # 图板像素 <-> 世界坐标的标定（分段映射）随 bindings 一起内联；
     # 有它就不必依赖 private/ 的锚点，锚点只作可选覆盖。
     title_calibration = package / "bindings" / "calibration.lua"
@@ -656,12 +736,14 @@ def build(title):
         lines.append("    [%s] = %s," % (_lua_string(rel), _lua_literal(documents[rel])))
     lines.append("}")
     lines.append("local packedMap = {")
-    packed = _pack_hex_map(files)
+    packed = _pack_hex_map(files, map_stagger)
     if packed:
         lines.append("    colMin = %d, rowMin = %d, cols = %d, rows = %d,"
                      % (packed["colMin"], packed["rowMin"], packed["cols"], packed["rows"]))
         lines.append("    cellLen = %d, edgeLen = %d,"
                      % (packed["cellLen"], packed["edgeLen"]))
+        if packed.get("normalized"):
+            lines.append("    normalized = 1,")
         lines.append("    terrains = %s," % _lua_literal(packed["terrains"]))
         lines.append("    sides = %s," % _lua_literal(packed["sides"]))
         lines.append("    cells = %s," % _lua_long_string(packed["cells"]))

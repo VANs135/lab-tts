@@ -806,4 +806,33 @@ do
     assertTruthy(a.adapter.ruleUnits["g-fr-inf"] ~= nil, "adapter ruleUnits refilled")
 end
 
+-- 17. 存档不得清可达域：TTS 自动存档会随时触发 onSave。早先高亮用 spawn 色块时
+--     在 onSave 里调 adapter._clearReach 防绿块进档；现在高亮是矢量线，不清。
+--     这一清会把玩家正在拖的算子的可达域与移动力范围抹掉（声明的行动却还挂着）。
+do
+    local cleared = 0
+    local adapter = {
+        ruleUnits = {},
+        positions = { ["g-fr-inf"] = "h1" },
+        rosterState = { units = {}, instances = {}, byGuid = {} },
+        reach = { guid = "g-fr-inf", from = "h1", list = { { hex = "h2" } } },
+    }
+    function adapter:snapshot()
+        return { version = 1, positions = self.positions, ruleUnits = self.ruleUnits, roster = self.rosterState }
+    end
+    function adapter:onLoad(data) return { ok = true } end
+    function adapter._clearReach(self)
+        cleared = cleared + 1
+    end
+    local opts = baseOpts(newRuntime())
+    opts.adapterInstance = adapter
+    opts.units = { ["g-fr-inf"] = { strength = 12, hex = "h1" } }
+    local a = assembly.new(opts)
+    local saved = a:onSave()
+    assertTruthy(type(saved) == "string" and #saved > 0, "onSave still encodes a payload")
+    assertEq(cleared, 0, "onSave must not clear the reachable domain")
+    assertTruthy(adapter.reach ~= nil and adapter.reach.guid == "g-fr-inf",
+        "reach survives an autosave")
+end
+
 print("PASS: Issue #30 TTS panel assembly -- real UI.setXml/show, side colors and authorization, unit/marker/ammo writeback, failure retry, save/load, undo with preserved roll")
