@@ -877,11 +877,13 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
     local path=outcome.result.path
     local targetMove=outcome.position_moves and outcome.position_moves[guid]
     local step=advance.result.step
+    local riderMove=advance.position_moves and advance.position_moves[rider]
     if not path or path.status~="ok" or path.mode~=(rout and "rout" or "flinch") or path.removed
         or type(path.retreated_hexes)~="number" or path.retreated_hexes<=0 or (not rout and path.retreated_hexes~=distance)
         or type(path.path)~="table" or #path.path~=path.retreated_hexes+1 or path.path[1]~=proposal.result.from or path.path[#path.path]~=path.final_hex
         or not targetMove or targetMove.from~=proposal.result.from or targetMove.to~=path.final_hex
-        or not step or step.from~=start or step.to~=proposal.result.from or #(advance.consumed_receipts or {})~=0
+        or not step or step.from~=start or step.to~=proposal.result.from or not riderMove
+        or riderMove.from~=start or riderMove.to~=step.to or #(advance.consumed_receipts or {})~=0
         or type(path.retreat_loss)~="number" or outcome.postExpected[guid].strength~=outcome.expected[guid].strength-path.retreat_loss
         or outcome.postExpected[guid].hex~=path.final_hex or outcome.postExpected[guid].state~=(rout and "pgd" or "disorder") then return fail("reserve defender actual retreat or advance changed") end
     if rout then
@@ -918,7 +920,9 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
             if s.from~=finalRider or s.to~=path.path[i+1] then return fail("reserve defender retreat pursuit path changed") end
             finalRider=s.to
         end
-        if pursuit.result.hex~=finalRider then return fail("reserve defender retreat pursuit final hex changed") end
+        local actualMove=pursuit.position_moves and pursuit.position_moves[rider]
+        if pursuit.result.hex~=finalRider or (#pursuit.result.steps>0 and (not actualMove or actualMove.from~=step.to or actualMove.to~=finalRider))
+            or (#pursuit.result.steps==0 and actualMove) then return fail("reserve defender retreat pursuit final hex changed") end
         losses=pursuit.result.losses
     end
     local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
@@ -938,7 +942,7 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
         end
     end
     for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
-    return {ok=true,dd=not rout,dr=rout,code=code,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),
+    return {ok=true,dd=distance~=nil,dr=code=="DR",code=code,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),
         rider_state=copy(actualRider),mover_state=copy(actualMover),defender_pgd=shared and rout or nil,
         ids=shared and {proposalId,decisionId,battleKey("finish")} or nil}
 end
