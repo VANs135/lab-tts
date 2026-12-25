@@ -210,6 +210,10 @@ moreAsm.runtime.getObject = function(guid)
     return nil
 end
 moreAsm:onObjectLeftContainer(bagMore, piece("火炮", "Blue"))
+-- 阶段条要写清袋里还剩几张签：玩家据此判断还要抽几次（查不到容器就不写）。
+moreAsm:showPhase()
+local moreXml = moreAsm.runtime.lastXml() or ""
+assertTruthy(moreXml:find("袋里还剩 1 张签", 1, true) ~= nil, "阶段条显示剩余签数")
 local stayed = moreAsm:finishChit("Blue")
 assertEq(stayed.advanced, nil, "袋里还有签不推进")
 assertEq(moreState.phase, "movement", "仍停在机动节")

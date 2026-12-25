@@ -122,4 +122,75 @@ assertEq(legacyLoaded.ok, true, "legacy save loads")
 assertEq(legacyAsm.turnState, nil, "legacy save keeps turn disabled")
 assertEq(legacyAsm:_phaseGate("move"), nil, "legacy save does not gate")
 
+-- ⑧ 阶段条的 notes 要全部显示：最后一回合也要能看到时间（原来只取第一条塞进标题）。
+local lastState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+assertTruthy(lastState, "last-turn state")
+lastState.setup = false
+lastState.phase = "movement"
+lastState.last_turn = lastState.turn
+-- 时间字段来自剧本配置（没有配置就不显示，见 phaseResult 里的 info.hour 判空），这里给一份。
+lastState.hour = 14
+lastState.minute = 20
+local lastAsm, lastRt = newAssembly({ turnFlow = turnFlow, turnModule = command, turnState = lastState })
+lastAsm:showPhase()
+local lastXml = lastRt.lastXml()
+assertTruthy(lastXml:find("已到最后一回合", 1, true) ~= nil, "notes 显示最后一回合")
+assertTruthy(lastXml:find("时间 ", 1, true) ~= nil, "notes 同时显示时间")
+
+-- ⑨ 收起 / 展开：面板变小、按钮换成「展开面板」，展开后回到完整阶段条。
+local minId, expandId
+for id, code in pairs(lastAsm.buttonData) do
+    if code == "turn|min" then minId = id end
+end
+assertTruthy(minId ~= nil, "阶段条给「收起面板」按钮")
+local minRes = lastAsm:onButtonClick("FR", "收起面板", minId)
+assertEq(minRes.ok, true, "收起成功")
+assertEq(lastAsm.panelMin, true, "记下收起状态")
+assertTruthy(lastRt.lastXml():find("展开面板", 1, true) ~= nil, "收起后给「展开面板」")
+for id, code in pairs(lastAsm.buttonData) do
+    if code == "turn|expand" then expandId = id end
+end
+assertTruthy(expandId ~= nil, "找得到展开按钮")
+lastAsm:onButtonClick("FR", "展开面板", expandId)
+assertEq(lastAsm.panelMin, nil, "展开后恢复")
+assertTruthy(lastRt.lastXml():find("已到最后一回合", 1, true) ~= nil, "展开后回到完整阶段条")
+
+-- ⑩ 撤销：没有历史时给出原因并播报，面板仍停在阶段条（不能把面板整块吞掉）。
+local undoId
+for id, code in pairs(lastAsm.buttonData) do
+    if code == "turn|undo" then undoId = id end
+end
+assertTruthy(undoId ~= nil, "阶段条给「撤销上一步」按钮")
+local undoRes = lastAsm:onButtonClick("FR", "撤销上一步", undoId)
+assertEq(undoRes.ok, false, "没有可撤销动作时拒绝")
+assertTruthy(lastRt.logs[#lastRt.logs]:find("撤销失败", 1, true) ~= nil, "撤销失败播报到聊天")
+assertTruthy(lastAsm.panelVisible, "撤销失败后面板仍在")
+
+-- ⑪ 长正文不再被裁：面板高度按字数增长（原来正文固定 40 高，规则条号看不到）。
+local longBody = "移动力越界：超支 2 MP（剩余 3，拟花 5）· 规则 12.4.1 与 12.6.3 同时适用，请核对地形代价后再移动"
+local longRender = panel.render({ kind = "status", title = "回合流程", text = longBody, buttons = {} })
+local shortRender = panel.render({ kind = "status", title = "回合流程", text = "短句", buttons = {} })
+local longHeight = tonumber(longRender.xml:match('<Panel.-height="(%d+)"'))
+local shortHeight = tonumber(shortRender.xml:match('<Panel.-height="(%d+)"'))
+assertTruthy(longHeight ~= nil and shortHeight ~= nil, "面板高度可读")
+assertTruthy(longHeight > shortHeight, "长正文的面板比短正文高")
+
+-- ⑫ 点「知道了」要把阶段条放回来：否则「推进到下一阶段」按钮再也回不来。
+local ackState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+ackState.setup = false
+ackState.phase = "movement"
+local ackAsm, ackRt = newAssembly({ turnFlow = turnFlow, turnModule = command, turnState = ackState })
+local ackAction = session.newAction({ id = "uiAck", step = "settle", side = "FR",
+    options = { { id = "ok", label = "好" } } })
+ackAction.decision = { option = "ok", rev = 1 }
+ackAsm.current = { kind = "action", action = ackAction }
+ackAsm.result = session.result(ackAction)
+ackAsm.panelVisible = true
+ackAsm.buttonData = { labBtn1 = "uiAck|ack:ack" }
+local ackClick = ackAsm:onButtonClick("FR", "知道了", "labBtn1")
+assertEq(ackClick.ok, true, "知道了可点")
+assertEq(ackAsm.current, nil, "动作状态让位")
+assertTruthy(ackAsm.panelVisible, "阶段条回来了")
+assertTruthy(ackRt.lastXml():find("推进到", 1, true) ~= nil, "面板上重新出现推进按钮")
+
 print("  turn_panel: ok")

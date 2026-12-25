@@ -31,6 +31,18 @@ end
 
 -- Text 必须给固定高度：VerticalLayout 里不给高度的 Text 会占满布局，
 -- 把下面的按钮压成几像素高的细条（实机上表现为"按钮文字看不见"）。
+-- 但高度写死又会在长句上截断（例如"移动力越界：超支 2 MP（剩余 3，拟花 5）· 规则 12.4.1"
+-- 这类 30+ 字），所以按字节数估行数再算高度：440 宽、字号 16 时一行约 20 个汉字（60 字节）。
+local BYTES_PER_LINE = 60
+
+local function wrappedLines(text)
+    local total = 0
+    for line in (tostring(text or "") .. "\n"):gmatch("(.-)\n") do
+        total = total + math.max(1, math.ceil(#line / BYTES_PER_LINE))
+    end
+    return math.max(1, total)
+end
+
 local function textLine(id, body, color, height)
     local colorValue = color
     if colorValue == nil or colorValue == "" then
@@ -119,19 +131,39 @@ function M.render(result, opts)
         error("unknown result kind " .. tostring(result.kind))
     end
 
+    -- 高度自己算一遍：长正文/长 notes/按钮变多都能装下；调用方给了更大的 panel_height 就取大的。
+    local titleHeight = math.max(52, 22 + 20 * wrappedLines(title))
+    local bodyHeight = math.max(40, 20 + 20 * wrappedLines(body))
+    local notesHeight = 0
+    for _, note in ipairs(result.notes or {}) do
+        notesHeight = notesHeight + math.max(24, 20 + 20 * wrappedLines(note))
+    end
+    local reactionRows = 0
+    if opts.reaction ~= nil then
+        reactionRows = 1 + #((opts.reaction or {}).buttons or {})
+    end
+    local inputHeight = 0
+    if result.kind == "missing" or (result.kind == "choice" and result.violation) then
+        inputHeight = 40
+    end
+    local computedHeight = 20 + titleHeight + bodyHeight + notesHeight + inputHeight
+        + (#buttons + reactionRows) * 48
+    local panelHeight = math.max(tonumber(result.panel_height) or 0, computedHeight)
+
     local xml = {
         string.format('<Panel id="%s" active="true" rectAlignment="LowerLeft" width="440" height="%d" color="%s">',
-            escape(panelId), tonumber(result.panel_height) or 360, escape(background)),
+            escape(panelId), panelHeight, escape(background)),
         '<VerticalLayout childForceExpandWidth="true" childControlHeight="true" spacing="8" padding="10">',
-        textLine("labTitle", title, accent, 52),
-        textLine("labBody", body, nil, 40),
+        textLine("labTitle", title, accent, titleHeight),
+        textLine("labBody", body, nil, bodyHeight),
     }
     if result.kind == "missing" or (result.kind == "choice" and result.violation) then
         xml[#xml + 1] = '<InputField id="labInput" width="380" height="32" fontSize="14" />'
     end
     -- 附加说明行（如本轮由哪位炮兵将领协调、加成为多少），不改变按钮与作答语义。
     for index, note in ipairs(result.notes or {}) do
-        xml[#xml + 1] = textLine("labNote" .. tostring(index), note)
+        xml[#xml + 1] = textLine("labNote" .. tostring(index), note, nil,
+            math.max(24, 20 + 20 * wrappedLines(note)))
     end
     -- 机会射击窗口的操作条：点亮盘面上的炮、点炮即指定、确认或取消。
     local buttonData = {}

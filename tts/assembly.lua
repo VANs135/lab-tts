@@ -1530,6 +1530,16 @@ function M:phaseInfo()
     return self.turnFlow.info(self.turnModule, self.turnState)
 end
 
+-- 阶段条的高度：标题 52 + 正文 44 + 每条 note 26 + 每个按钮 50 + 内边距。
+-- 写死一个数会在按钮变多时把最后一行挤出面板（实机表现为"按钮看不见"）。
+local function phasePanelHeight(notes, buttons)
+    local height = 52 + 44 + (#notes) * 26 + (#buttons) * 50 + 20
+    if height < 200 then
+        height = 200
+    end
+    return height
+end
+
 -- 阶段条的正文与按钮：初设→"开始第 1 回合"，其余→"推进到下一阶段"。
 function M:phaseResult()
     if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
@@ -1537,6 +1547,15 @@ function M:phaseResult()
     end
     local state = self.turnState
     local label = self.turnFlow.label(state) or ""
+    -- 收起：只留标题与「展开」，把屏幕左下角让给地图（会话态，不入存档）。
+    if self.panelMin then
+        local buttons = { { value = "turn|expand", label = "展开面板" } }
+        return {
+            kind = "status", actionId = "turn", title = "回合流程（已收起）",
+            text = label, notes = {}, buttons = buttons, side = nil,
+            panel_height = phasePanelHeight({}, buttons),
+        }
+    end
     -- 管理员点「设定阶段…」后，阶段条原地换成一排阶段按钮（不另造面板）。
     if self.phasePick and not state.ended then
         local picks = {}
@@ -1548,15 +1567,9 @@ function M:phaseResult()
         end
         picks[#picks + 1] = { value = "turn|pick:off", label = "返回" }
         return {
-            kind = "status",
-            actionId = "turn",
-            title = "管理员设定阶段",
-            text = label,
-            notes = {},
-            buttons = picks,
-            -- 六个阶段加"返回"共七个按钮，常驻条 360 高装不下。
-            panel_height = 480,
-            side = nil,
+            kind = "status", actionId = "turn", title = "管理员设定阶段",
+            text = label, notes = {}, buttons = picks, side = nil,
+            panel_height = phasePanelHeight({}, picks),
         }
     end
     local notes = {}
@@ -1592,20 +1605,28 @@ function M:phaseResult()
                 buttons[#buttons + 1] = { value = "chit|side:RU", label = "俄军先动" }
             end
             buttons[#buttons + 1] = { value = "chit|finish", label = "该签完成，抽下一张" }
+            -- 袋里还剩几张签：查不到容器就什么都不写，绝不猜。
+            local left = self:_cupSignCount(self.chitState.cup_guid)
+            if left ~= nil then
+                notes[#notes + 1] = string.format("袋里还剩 %d 张签", left)
+            end
         end
     end
     -- 阶段对不上（初设没收尾、上一阶段漏结算）时由管理员自己纠正（7.0）。
     if not state.ended then
+        buttons[#buttons + 1] = { value = "turn|undo", label = "撤销上一步" }
         buttons[#buttons + 1] = { value = "turn|pick:on", label = "设定阶段…" }
+        buttons[#buttons + 1] = { value = "turn|min", label = "收起面板" }
     end
     return {
-        kind = "status",
-        actionId = "turn",
-        title = chitLine or notes[1] or "回合流程",
+        kind = "status", actionId = "turn",
+        -- 当前签写在标题上最醒目；没有签就是常驻的"回合流程"。
+        title = chitLine or "回合流程",
         text = label,
-        notes = {},
+        notes = notes,
         buttons = buttons,
         side = nil,
+        panel_height = phasePanelHeight(notes, buttons),
     }
 end
 
@@ -1767,8 +1788,8 @@ function M:isHostPlayer(playerColor)
     return false
 end
 
--- 抽取杯里还剩不剩行动签。返回 true/false；查不到容器就返回 nil（不猜，绝不因为查不到就自动推进）。
-function M:_cupHasSigns(cupGuid)
+-- 抽取杯里还剩几张行动签。查不到容器（旧档、手摆盘面）返回 nil——不猜，绝不因为查不到就自动推进。
+function M:_cupSignCount(cupGuid)
     if type(cupGuid) ~= "string" or type(self.chitFlow) ~= "table" then
         return nil
     end
@@ -1786,12 +1807,22 @@ function M:_cupHasSigns(cupGuid)
     if not okList or type(list) ~= "table" then
         return nil
     end
+    local count = 0
     for _, obj in ipairs(list) do
         if self.chitFlow.signOf(objectName(obj)) then
-            return true
+            count = count + 1
         end
     end
-    return false
+    return count
+end
+
+-- 抽取杯里还剩不剩行动签。返回 true/false；查不到容器就返回 nil。
+function M:_cupHasSigns(cupGuid)
+    local count = self:_cupSignCount(cupGuid)
+    if count == nil then
+        return nil
+    end
+    return count > 0
 end
 
 -- 管理员手动设定阶段（7.0）：只对阶段指针，不结算阶段末。
@@ -2700,6 +2731,26 @@ function M:onButtonClick(playerColor, value, buttonId)
         self.phasePick = nil
         return { ok = true, status = "ok", picking = false, panel = self:showPhase() }
     end
+    -- 收起 / 展开常驻阶段条：面板固定屏幕左下角，会挡地图，给玩家一个让位开关（会话态，不入存档）。
+    if tostring(event.value or "") == "turn|min" then
+        self.panelMin = true
+        return { ok = true, status = "ok", minimized = true, panel = self:showPhase() }
+    end
+    if tostring(event.value or "") == "turn|expand" then
+        self.panelMin = nil
+        return { ok = true, status = "ok", minimized = false, panel = self:showPhase() }
+    end
+    -- 撤销上一步：结算写错了要能退回来，否则只能读档。失败原因播报到聊天，面板停在阶段条。
+    if tostring(event.value or "") == "turn|undo" then
+        local undone = self:undoLast()
+        if undone and undone.ok then
+            self:_broadcast("已撤销上一步")
+            return { ok = true, status = "ok", undone = true, panel = self:showPhase() }
+        end
+        local reason = undone and tostring(undone.reason or "undo failed") or "undo failed"
+        self:_broadcast("撤销失败：" .. reason)
+        return fail(reason, { panel = self:showPhase() })
+    end
     local setPhaseCmd = tostring(event.value or ""):match("^turn|set:([a-z_]+)$")
     if setPhaseCmd then
         return self:setPhase(event.player_color, setPhaseCmd)
@@ -2860,6 +2911,11 @@ function M:onButtonClick(playerColor, value, buttonId)
     if rawValue:find("|ack:", 1, true) then
         self:hidePanel()
         res.result = res.result or self:_computeResult()
+        -- 点「知道了」＝这件事结算完了：把动作状态让给阶段条。
+        -- 不清 current 的话 showPhase 会一直 noop，「推进到下一阶段」按钮就再也回不来。
+        self.current = nil
+        self.result = nil
+        res.phasePanel = self:showPhase()
         return res
     end
     if kind == "action" and rawValue:find("|supply:", 1, true) then
@@ -3127,7 +3183,9 @@ function M:undoLast()
     if self.current then
         self:renderCurrent()
     else
+        -- 撤销完没有活动动作：收起动作面板后要把阶段条放回来，否则面板整块消失。
         self:hidePanel()
+        self:showPhase()
     end
     return {
         ok = true,
