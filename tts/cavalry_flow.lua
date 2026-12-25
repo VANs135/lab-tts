@@ -1477,7 +1477,12 @@ function M.presentPursuit(api,panel,player,spec)
     ctx.expected=board(panel);if not ctx.expected then return fail("complete charge board snapshot required") end
     local eliminated=targetAfter==0
     local targetPatch={guid=d.request.target,strength=targetAfter}
-    if eliminated then targetPatch.charge_targeted=false end
+    if eliminated then
+        targetPatch.charge_targeted=false
+        -- An actual zero-strength opportunity target can be a currently
+        -- assaulting counter. Retire its active assault flag with the loss.
+        if target.in_assault==true then targetPatch.in_assault=false end
+    end
     local result={status="ok",rules=rule,steps=steps,losses=losses,hex=current,eliminated_guid=eliminated and d.request.target or nil,contact_elimination=contactElimination,contact_blocked=contactBlocked,automatic_post_zones=ctx.automatic_post_zones,
         stop_reason=contactBlocked and "13.1.4 occupied live enemy; 19.11.3 permitted pursuit limit" or nil}
     local receipt={kind="cavalry_charge_pursuit",request=request,result=result,expected=ctx.expected,

@@ -513,13 +513,13 @@ local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
 local reactionKillPower=24
-local function setupMulti(ma,weak,more,variant)
+local function setupMulti(ma,weak,more,variant,fatal)
 local reserveBattleDD=variant=="reserve-reaction-dd"
 local reserveBattleDS=variant=="reserve-reaction-ds" or reserveBattleDD
 if reserveBattleDS then variant="reserve-reaction" end
 local pursue=variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit"
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
-if pursue then x.points=6;x.strength=6;x.base=6 end
+if pursue then x.points=fatal and 5 or 6;x.strength=x.points;x.base=x.points end
 if ((variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail") or variant=="reaction-cavalry-ds" or variant=="reaction-cavalry-dr" or variant=="reaction-cavalry-dd" or variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit") then x.facing={edge="SE",front={"E","SE","SW"},flank={"NE","W"},rear={"NW"}} end
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
 local z=unit(uz,"FR",reserveOrigin);z.facing="E"
@@ -873,7 +873,9 @@ print("PASS multi-round AR/AS both independent PGD paths or both actual surrende
 -- when the target retreats; shared advance remains a strict pending gate.
 local function defenderLoss(code,three,advance,variant)
     local id="multi-defender-"..code..(three and "-three" or "")..(advance and "-advance" or "")..(variant and "-"..variant or "")
-    local objects,group=setupMulti(id,"strong",three and "three" or nil,variant)
+    local fatal=variant and variant:match("%-fatal$")~=nil
+    if fatal then variant=variant:gsub("%-fatal$","") end
+    local objects,group=setupMulti(id,"strong",three and "three" or nil,variant,fatal)
     local extra="multi-extra-reserve"
     local die
     for t=1,6 do for o=1,6 do
@@ -1028,22 +1030,32 @@ local function defenderLoss(code,three,advance,variant)
                         if pursue then
                             assert(not LAB.presentCavalryPursuit("Blue",post).ok)
                             local chased=LAB.presentCavalryPursuit("Red",post)
-                            assert(chased.ok and #chased.result.steps==3 and chased.result.losses==4 and not chased.result.eliminated_guid,chased.reason)
+                            assert(chased.ok and #chased.result.steps==3 and chased.result.losses==4 and (fatal and chased.result.eliminated_guid==guid or not fatal and not chased.result.eliminated_guid),chased.reason)
                             finalRider=result.result.path.path[4]
                             assert(chased.result.hex==finalRider)
                             confirm("Red",chased)
                             assert(ad.positions[cavalry]==finalRider and ad.positions[guid]==final and ad.ruleUnits[guid].strength==before-loss-4)
                             assert(not LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional premature finish"}).ok)
+                            if fatal then
+                                assert(ad.ruleUnits[guid].strength==0 and not ad.ruleUnits[guid].in_assault and not ad.ruleUnits[guid].removed)
+                                post.path={};assert(not LAB.presentCavalryRegroup("Red",post).ok);post.path=nil
+                                assert(not LAB.presentElimination("Blue",guid).ok)
+                                objects[guid].position={x=-100000,z=-100000,y=1}
+                                confirm("Blue",LAB.presentElimination("Blue",guid))
+                                assert(not ad.positions[guid] and ad.ruleUnits[guid].removed)
+                                req.interruption=true;assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok);req.interruption=nil
+                            end
                         else assert(not LAB.presentCavalryPursuit("Red",post).ok) end
                         post.path={};confirm("Red",LAB.presentCavalryRegroup("Red",post))
                         confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional actual finish"}))
                         local proof=LAB.reactionFlow.completedAdvanceOpportunityDefenderPGD(p,proposed.action_id,guid)
-                        assert(proof.ok and proof.code==winCode and proof.defender_pgd,proof.reason)
+                        assert(proof.ok and proof.code==winCode and proof.defender_pgd and (not not proof.defender_removed)==fatal,proof.reason)
                         assert(onLoad(onSave()).ok)
                         req.interruption=true
                         local stopped=LAB.presentAssaultMultiAdvance("Blue",req);assert(stopped.ok,stopped.reason);confirm("Blue",stopped)
-                        assert(stopped.result.progress.interrupted[guid]=="pgd" and ad.positions[guid]==final
-                            and ad.ruleUnits[guid].state=="pgd" and #stopped.result.progress.cavalry_ad_interruptions[guid].revised_zones==6)
+                        assert(stopped.result.progress.interrupted[guid]==(fatal and "eliminated" or "pgd")
+                            and (fatal and ad.positions[guid]==nil and ad.ruleUnits[guid].removed or not fatal and ad.positions[guid]==final and ad.ruleUnits[guid].state=="pgd")
+                            and #stopped.result.progress.cavalry_ad_interruptions[guid].revised_zones==6)
                         for _,z in ipairs(stopped.result.progress.cavalry_ad_interruptions[guid].revised_zones) do assert(LAB.coords.adjacent(finalRider,z.hex,grid)) end
                         assert(onLoad(onSave()).ok and LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
                         req.interruption=nil;req.sequence=req.sequence+1
@@ -1056,9 +1068,9 @@ local function defenderLoss(code,three,advance,variant)
                         confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
                         assert(LAB.assaultStatus(id).stage=="cleanup")
                         confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
-                        assert(ad.ruleUnits[guid].state=="pgd" and ad.positions[guid]==final and not ad.ruleUnits[guid].in_assault
-                            and not ad.ruleUnits[order[2]].in_assault and ad.ruleUnits[cavalry].readiness=="fatigued")
-                        print("PASS actual adjacent opportunity "..winCode.." defender PGD, "..(pursue and "real three-hex pursuit and refreshed influence" or "successful recall").." and remaining stack advances")
+                        assert((fatal and ad.ruleUnits[guid].removed and ad.positions[guid]==nil or not fatal and ad.ruleUnits[guid].state=="pgd" and ad.positions[guid]==final)
+                            and not ad.ruleUnits[guid].in_assault and not ad.ruleUnits[order[2]].in_assault and ad.ruleUnits[cavalry].readiness=="fatigued")
+                        print("PASS actual adjacent opportunity "..winCode.." defender PGD, "..(fatal and "fatal real pursuit and removal" or pursue and "real three-hex pursuit and refreshed influence" or "successful recall").." and remaining stack advances")
                         return
                     end
                     if variant=="reaction-cavalry-ds" then
@@ -1328,6 +1340,8 @@ do
     reserveOrigin=LAB.coords.neighbor(reserveContact,"SW",grid)
     defenderLoss("DS",false,true,"reaction-cavalry-dr-pursuit")
     defenderLoss("DS",false,true,"reaction-cavalry-dd-pursuit")
+    defenderLoss("DS",false,true,"reaction-cavalry-dr-pursuit-fatal")
+    defenderLoss("DS",false,true,"reaction-cavalry-dd-pursuit-fatal")
     reserveContact,reserveOrigin=oldContact,oldOrigin
 end
 defenderLoss("DS",false,true,"free")
