@@ -548,7 +548,7 @@ elseif variant=="legal" then
     x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
 end
 if variant=="reaction-kill" then x.points=2;x.strength=2;x.base=2 end
-if weak=="strong" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=16
+if weak=="strong" or weak=="strong-ds" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=weak=="strong-ds" and 8 or 16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
 if weak and more=="three" then x.printed_fire=1;z.printed_fire=1 end
 if variant=="momentum-kill" or variant=="defender-join" then y.points=2;y.strength=2;y.base=2;x.printed_fire=4;z.printed_fire=4 end
@@ -2398,7 +2398,7 @@ local function run(lost,blocked,as)
     local code=type(as)=="string" and as or as and "AS" or "blank"
     local suffix=lost..(blocked and "-blocked" or "")
     local id="actual-partial-defender-fire-vacancy-"..suffix..("-"..code)
-    local objects=setupMulti(id,code=="DS" and "strong" or as~=nil and as~=false,nil,"groups-defzero-"..suffix)
+    local objects=setupMulti(id,code=="DS" and (lost=="second" and "strong-ds" or "strong") or as~=nil and as~=false,nil,"groups-defzero-"..suffix)
     local w="multi-defender-reserve";local secondTarget=ad.positions[w]
     confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional independent contacts",
         groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}}}}))
