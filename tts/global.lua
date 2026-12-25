@@ -505,33 +505,45 @@ return function(dice, night, policy, tts, bundle)
         })
     end
 
-    -- 可达域高亮：在宿主上按格心生成小色块点阵，拾起时铺、放下/取消时收。
-    -- 宿主没有生成能力（纯规则测试）就静默跳过——规则判定不依赖它。
+    -- 可达域高亮：用矢量线（Global.setVectorLines）在格心画小方框，拾起时铺、放下/取消时收。
+    -- 为什么不用 spawnObject 铺色块：每拾起一次要同步生成上百个带物理的 BlockRectangle，
+    -- 放下再逐个 destruct，Unity 反复加载/卸载上千资源（实测每次约 120ms），盘面一拾起就卡。
+    -- 矢量线由渲染器批量画，不生成物件、不进存档、不碰物理，几百格也是一次调用，无卡顿。
+    -- 宿主没有矢量线能力（纯规则测试）就静默跳过——规则判定不依赖它。
     function api.makeHighlighter(opts)
         opts = opts or {}
-        local limit = opts.limit or 160
-        local size = opts.size or 0.16
-        -- 高亮块是辅助物件。TTS 会把桌面上的物件一起存进存档，所以：
-        -- ① 生成时统一命名，读档后能按名字把上一次留下的清掉；
-        -- ② onSave 前由 assembly 主动 clear，别让上百个绿块撑大存档。
-        local markName = opts.name or "labReachHighlight"
-        local live = {}
+        local limit = opts.limit or 800
+        local size = opts.size or 0.22
+        local thickness = opts.thickness or 0.06
+        local color = opts.color or { r = 0.25, g = 0.95, b = 0.35 }
+        local liveCount = 0
         local highlighter = {}
-        local function clearAll()
-            for i = #live, 1, -1 do
-                local obj = live[i]
-                live[i] = nil
-                if obj and type(obj.destruct) == "function" then
-                    pcall(obj.destruct)
-                end
+        -- 矢量线入口：测试可注入 opts.setVectorLines；实机走 Global.setVectorLines
+        -- （Global 是 userdata，不能按 table 判，直接取方法）。
+        local function resolveSetLines()
+            if type(opts.setVectorLines) == "function" then return opts.setVectorLines end
+            local g = _G.Global
+            if g ~= nil then
+                local ok, fn = pcall(function() return g.setVectorLines end)
+                if ok and type(fn) == "function" then return fn end
             end
+            if type(_G.setVectorLines) == "function" then return _G.setVectorLines end
+            return nil
+        end
+        local function applyLines(lines)
+            local fn = resolveSetLines()
+            if type(fn) ~= "function" then return false end
+            return pcall(fn, lines)
         end
         function highlighter.clear()
-            clearAll()
+            applyLines({})
+            liveCount = 0
         end
-        -- 读档/重开时扫一遍桌面，把上次没清干净的高亮块删掉（live 表本身不进存档）。
+        -- 读档/重开：矢量线本身不进存档，清掉当前绘制即可；旧档若残留早年生成的
+        -- labReachHighlight 色块物件，按名字扫一遍删掉（只在读档时做一次，不影响拾起）。
         function highlighter.purge()
-            clearAll()
+            highlighter.clear()
+            local markName = opts.name or "labReachHighlight"
             local all = type(_G.getObjects) == "function" and _G.getObjects() or nil
             if type(all) ~= "table" then return 0 end
             local removed = 0
@@ -544,40 +556,36 @@ return function(dice, night, policy, tts, bundle)
             return removed
         end
         function highlighter.show(reach, adapter)
-            clearAll()
+            highlighter.clear()
             if type(reach) ~= "table" or type(reach.list) ~= "table" then return 0 end
             if adapter == nil or type(adapter.worldOfHex) ~= "function" then return 0 end
-            local spawn = opts.spawn or _G.spawnObject
-            if type(spawn) ~= "function" then return 0 end
+            if type(resolveSetLines()) ~= "function" then return 0 end
+            local lines = {}
             local drawn = 0
+            local s = size
             for _, item in ipairs(reach.list) do
                 if drawn >= limit then break end
                 local pos = adapter:worldOfHex(item.hex)
                 if type(pos) == "table" then
-                    local ok, obj = pcall(spawn, {
-                        -- 可生成物件名里没有 "Block"，只有 BlockRectangle/BlockSquare/
-                        -- BlockTriangle；写错会每次抛空引用，上百次就把 TTS 拖死。
-                        type = "BlockRectangle",
-                        position = { x = pos.x, y = (pos.y or 1.5) + 0.06, z = pos.z },
-                        scale = { x = size, y = 0.02, z = size },
-                        color = { r = 0.25, g = 0.95, b = 0.35 },
-                    })
-                    if ok and obj then
-                        -- 锁住并断掉交互，免得玩家误拖、也免得物理求解互相推挤。
-                        pcall(function()
-                            obj.lock()
-                            obj.interactable = false
-                            obj.setName(markName)
-                        end)
-                        live[#live + 1] = obj
-                        drawn = drawn + 1
-                    end
+                    local x, z = pos.x, pos.z
+                    local y = (pos.y or 1.5) + 0.08
+                    -- 格心一个小方框（4 段矢量线）标出可达格。
+                    local p1 = { x = x - s, y = y, z = z - s }
+                    local p2 = { x = x + s, y = y, z = z - s }
+                    local p3 = { x = x + s, y = y, z = z + s }
+                    local p4 = { x = x - s, y = y, z = z + s }
+                    lines[#lines + 1] = { points = { p1, p2 }, color = color, thickness = thickness }
+                    lines[#lines + 1] = { points = { p2, p3 }, color = color, thickness = thickness }
+                    lines[#lines + 1] = { points = { p3, p4 }, color = color, thickness = thickness }
+                    lines[#lines + 1] = { points = { p4, p1 }, color = color, thickness = thickness }
+                    drawn = drawn + 1
                 end
             end
+            if applyLines(lines) then liveCount = drawn else liveCount = 0 end
             return drawn
         end
         function highlighter.count()
-            return #live
+            return liveCount
         end
         return highlighter
     end

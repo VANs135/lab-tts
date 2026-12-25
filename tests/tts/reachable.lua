@@ -99,28 +99,24 @@ assert(map.rawCrossing(a, "999.999") == nil)
 
 print("PASS reachable domain: terrain, slope, river block, bridge, budget, missing table")
 
--- 高亮：宿主能生成就在格心铺点，收的时候全部销毁；没有生成能力时静默跳过。
+-- 高亮：用矢量线在格心画方框（不生成物件，避免拾起卡顿），收的时候清空；没有能力时静默跳过。
 dofile("dist/moscowa/Global.lua")
-local spawned, destroyed = {}, 0
+local lineCalls = {}
 local fakeAdapter = { worldOfHex = function() return { x = 1, y = 1.5, z = 2 } end }
 local high = LAB.makeHighlighter({
-    spawn = function(spec)
-        local obj = { spec = spec }
-        function obj.destruct() destroyed = destroyed + 1 end
-        spawned[#spawned + 1] = obj
-        return obj
-    end,
+    setVectorLines = function(lines) lineCalls[#lineCalls + 1] = lines end,
 })
 high.show({ list = { { hex = "001.001", mp = 1 }, { hex = "002.001", mp = 2 } } }, fakeAdapter)
-assert(#spawned == 2 and high.count() == 2, "two highlight blocks spawned")
-assert(spawned[1].spec.type == "BlockRectangle" and spawned[1].spec.position.y > 1.5,
-    "highlight uses a real spawnable block name, sitting above the board")
+assert(high.count() == 2, "two reachable hexes marked")
+assert(#lineCalls >= 1 and #lineCalls[#lineCalls] == 8,
+    "four vector segments per hex, no physics objects spawned")
+assert(lineCalls[#lineCalls][1].points[1].y > 1.5, "highlight sits above the board")
 high.clear()
-assert(high.count() == 0 and destroyed == 2, "clear destroys every block")
+assert(high.count() == 0 and #lineCalls[#lineCalls] == 0, "clear empties the vector lines")
 
-local bare = LAB.makeHighlighter({ spawn = false })
+local bare = LAB.makeHighlighter({ setVectorLines = false })
 assert(bare.show({ list = { { hex = "001.001", mp = 1 } } }, fakeAdapter) == 0,
-    "no spawn capability is not an error")
+    "no vector-line capability is not an error")
 assert(bare.show({ list = {} }, nil) == 0, "missing adapter is not an error")
 
-print("PASS reachable highlight: spawn per hex, destroy on clear, degrade without host")
+print("PASS reachable highlight: vector lines per hex, empty on clear, degrade without host")
