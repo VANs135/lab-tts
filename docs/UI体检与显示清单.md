@@ -4,7 +4,7 @@
 > 行号基线：`5ff882b`。图包侧不改朋友的 `pack-base.json`，增强都在 `inject_pack.py` 里做。
 > 一句话结论：面板缺一条「做完动作 → 回到阶段条」的闭环（P1），外加撤销/收起/长文案三处可用性缺口；图包缺「怎么玩」的说明卡，7 份 PDF 全无标题。
 >
-> **落地状态（本文件写完后同一批做完）**：第二节 P1 + P2×2 + P3×3 全部修完（`tts/assembly.lua`、`tts/panel.lua`），补 5 条用例（`tests/tts/turn_panel.lua` ⑧–⑫、「袋里还剩 N 张签」断言），全量 `runlua` 两处 `LUA_RUN_OK`；第三节「操作速查卡」与「PDF 标题」已在 `inject_pack.py` 落地（7 本 PDF 有标题、桌面新增 1 张速查卡），图包自检 23/23。第二批补做「当前行动方」（见第 32 行说明），用例 ⑭；`inject_pack.py` 的 `panelOpts` 配上 `sideColors = { FR = "Blue", RU = "Red" }`。只剩「VP 台账」未做。
+> **落地状态（本文件写完后同一批做完）**：第二节 P1 + P2×2 + P3×3 全部修完（`tts/assembly.lua`、`tts/panel.lua`），补 5 条用例（`tests/tts/turn_panel.lua` ⑧–⑫、「袋里还剩 N 张签」断言），全量 `runlua` 两处 `LUA_RUN_OK`；第三节「操作速查卡」与「PDF 标题」已在 `inject_pack.py` 落地（7 本 PDF 有标题、桌面新增 1 张速查卡），图包自检 23/23。第二批补做「当前行动方」（见第 32 行说明），用例 ⑭；`inject_pack.py` 的 `panelOpts` 配上 `sideColors = { FR = "Blue", RU = "Red" }`。第三批补做「VP / 胜负台账」（见第 46 行说明）：`tts/vp_ledger.lua` + `titles/moscowa/rules/victory.lua` + 面板计分页，用例 `tests/tts/vp_ledger.lua`，速查卡补「计分」一条。至此本清单内项目全部落地。
 
 ---
 
@@ -43,7 +43,7 @@
 | **两张空说明卡** | 「阵营标记」`c1e7a8`、「综合标记`70c1a4` 正文为空 | 记录，交图包作者决定填或删（不擅自删朋友物件） |
 | **空袋** | `681016` 内含 0 件 | 同上，只记录 |
 | **高亮图例** | 可达域、可反应炮的亮色含义只写在发布说明里 | 写进速查卡 |
-| **VP / 胜负台账** | 7.6 结束只把胜方记在状态里，盘面没有 VP 记录物件；`state.ended` 分支要读档带 `ended` 才可达，TTS 层没有 `finishScenario` 入口 | 速查卡写清「程序不判胜负、不自动结束，胜负由玩家按 7.6 自己定」；VP 台账登记为后续 |
+| **VP / 胜负台账** | 7.6 结束只把胜方记在状态里，盘面没有 VP 记录物件；`state.ended` 分支要读档带 `ended` 才可达，TTS 层没有 `finishScenario` 入口 | **已做（第三批）**：`tts/vp_ledger.lua`（7.1 七栏权重、7.0 折算）+ `titles/moscowa/rules/victory.lua`（8.2/9.2/10.2/11.2/12.2.2/13.3 六张胜利条件表）+ 阶段条「计分（7.0）」页（记损失 / 记地点 / 选表 / 清零仅 host），台账进存档；只算净差与档位，不改 `ended`、不自动结束（7.6 胜负仍由玩家定）。用例 `tests/tts/vp_ledger.lua` |
 
 ## 四、执行顺序
 

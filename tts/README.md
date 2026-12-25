@@ -10,6 +10,8 @@
 |---|---|
 | `session.lua` | 动作会话：行动编号／作答方／待恢复步骤、choice／missing／done 结果、重复点击与读档幂等、违规覆盖、不约束门槛 |
 | `panel.lua` | 把 `session` 的结果渲染为 TTS XML 面板；分发模拟回调（option／supply／ack） |
+| `chit_flow.lua` | 抽取杯（5.3.11／8.9）：当前抽到哪张签／哪方先动、这张签期间放行哪些动作 |
+| `vp_ledger.lua` | 胜利点数台账（专规 7.0–7.2）：7.1 七栏权重折算、敌方损失加权 ÷10 ＋ 控制地点、净差（法军 − 俄军）；只算不判胜负 |
 | `coords.lua` | 至少三个不共线锚点的图板仿射变换；TTS 世界坐标 → 图板局部（图面像素）→ 格号；路线与跨缝邻格 |
 | `adapter.lua` | 真实 TTS 事件适配：选子、落子、逐格移动状态机、GUID↔实例绑定／重绑、公开日志、onSave／onLoad |
 | `assembly.lua` | 真实面板装配（Issue #30）：`UI.setXml/UI.show`、作答方分色与发牌者校验、算子兵力/阵型/朝向/翻面/弹药与标记增删回写、写回失败重试、onSave／onLoad、最近一次完整行动撤销 |

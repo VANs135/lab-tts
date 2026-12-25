@@ -143,7 +143,9 @@ function M.render(result, opts)
         reactionRows = 1 + #((opts.reaction or {}).buttons or {})
     end
     local inputHeight = 0
-    if result.kind == "missing" or (result.kind == "choice" and result.violation) then
+    -- 计分页这类常驻页也要输入框：由调用方用 result.input = true 显式要，不靠 kind 猜。
+    if result.input == true or result.kind == "missing"
+        or (result.kind == "choice" and result.violation) then
         inputHeight = 40
     end
     -- 按钮 40 高、上下 padding 各 10，VerticalLayout 的 spacing 是 8：元素之间的间距单独算，
@@ -161,7 +163,7 @@ function M.render(result, opts)
         textLine("labTitle", title, accent, titleHeight),
         textLine("labBody", body, nil, bodyHeight),
     }
-    if result.kind == "missing" or (result.kind == "choice" and result.violation) then
+    if inputHeight > 0 then
         xml[#xml + 1] = '<InputField id="labInput" width="380" height="32" fontSize="14" />'
     end
     -- 附加说明行（如本轮由哪位炮兵将领协调、加成为多少），不改变按钮与作答语义。

@@ -956,6 +956,14 @@ function M.new(opts)
     self.chitState = nil
     -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
     self.posture = opts.posture
+    -- 胜利点数台账（专规 7.0–7.2）：vpLedger 是 tts/vp_ledger.lua，victory 是
+    -- titles/moscowa/rules/victory.lua 的剧本胜利条件表。两样都在才有计分页；
+    -- 缺任何一样就整个不出现（不给半截功能）。
+    self.vpLedger = opts.vpLedger
+    self.victory = opts.victory
+    self.vp = type(opts.vpLedger) == "table" and opts.vpLedger.new() or nil
+    -- 计分页的子屏：nil = 总览，\"FR\"/\"RU\" = 该方记损失，\"loc:FR\"/\"loc:RU\" = 该方记地点。
+    self.vpScreen = nil
 
     self.units = {}
     self.guidByInstance = {}
@@ -1569,6 +1577,13 @@ function M:phaseResult()
     if sideName then
         text = string.format("%s · 当前行动：%s", label, sideName)
     end
+    -- 计分页（专规 7.0–7.2）：玩家自己记，程序只按规则算加权点数与净差。
+    if self.vpOpen then
+        local scored = self:vpResult()
+        if scored ~= nil then
+            return scored
+        end
+    end
     -- 收起：只留标题与「展开」，把屏幕左下角让给地图（会话态，不入存档）。
     if self.panelMin then
         local buttons = { { value = "turn|expand", label = "展开面板" } }
@@ -1638,6 +1653,10 @@ function M:phaseResult()
     if not state.ended then
         buttons[#buttons + 1] = { value = "turn|undo", label = "撤销上一步" }
         buttons[#buttons + 1] = { value = "turn|pick:on", label = "设定阶段…" }
+        -- 计分页：玩家自己记损失与控制地点，程序按 7.0 折算并查剧本胜利条件表。
+        if type(self.vpLedger) == "table" and type(self.vp) == "table" then
+            buttons[#buttons + 1] = { value = "vp|open", label = "计分（7.0）" }
+        end
         buttons[#buttons + 1] = { value = "turn|min", label = "收起面板" }
     end
     return {
@@ -1650,6 +1669,248 @@ function M:phaseResult()
         side = activeSide,
         panel_height = phasePanelHeight(notes, buttons),
     }
+end
+
+-- 胜利点数台账（专规 7.0–7.2）-----------------------------------------------
+--
+-- 7.0：胜利点数 = 敌方单位加权损失点数 / 10 + 控制地点所得胜利点数；
+-- 净差取「法军 − 俄军」，再查剧本自己的胜利条件表（8.2 / 9.2 / 10.2 / 11.2 / 12.2.2 / 13.3）。
+-- 谁损失了什么、哪些地点在手里归玩家自己录（7.1.1–7.1.4 的四个特殊栏是点名部队，
+-- 盘面单位名推不出来）；程序只做折算、汇总和查表，不判胜负、不结束剧本。
+
+-- 用哪张胜利条件表：玩家手选优先，其次按 turnState 的剧本 id 自动认。
+function M:vpTableKey()
+    if type(self.vpTablePick) == "string" then
+        return self.vpTablePick
+    end
+    local turnState = self.turnState
+    local id = type(turnState) == "table" and type(turnState.scenario) == "table"
+        and turnState.scenario.id or nil
+    if type(id) == "string" and type(self.victory) == "table"
+        and type(self.victory.SCENARIO_TABLE) == "table"
+        and self.victory.SCENARIO_TABLE[id] then
+        return id
+    end
+    return nil
+end
+
+function M:vpResult()
+    local ledger = self.vpLedger
+    local state = self.vp
+    if type(ledger) ~= "table" or type(state) ~= "table" then
+        return nil
+    end
+    local net, fr, ru = ledger.net(state)
+    local screen = self.vpScreen
+
+    -- 子屏：某方记损失（7.1 的七个栏）
+    if screen == "FR" or screen == "RU" then
+        local notes = {}
+        for _, category in ipairs(ledger.CATEGORIES) do
+            local half = state[screen].half[category.key] or 0
+            notes[#notes + 1] = string.format("%s：权重 %s · 已记 %s 点（%s）",
+                category.label, tostring(category.weight), tostring(half / 2), category.rule)
+        end
+        for _, category in ipairs(ledger.CATEGORIES) do
+            local text = ledger.CATEGORY_NOTES[category.key]
+            if text and #notes < 12 then
+                notes[#notes + 1] = text
+            end
+        end
+        local buttons = {}
+        for _, category in ipairs(ledger.CATEGORIES) do
+            buttons[#buttons + 1] = {
+                value = string.format("vp|loss:%s:%s", screen, category.key),
+                label = category.label .. " ＋",
+            }
+        end
+        buttons[#buttons + 1] = { value = "vp|back", label = "返回计分总览" }
+        return {
+            kind = "status", actionId = "vp",
+            title = ledger.sideName(screen) .. "损失（专规 7.1）",
+            text = "输入框填这一栏损失的兵力点数，再点栏名；程序按 7.1 权重折算",
+            notes = notes, buttons = buttons, side = screen, input = true,
+            panel_height = phasePanelHeight(notes, buttons),
+        }
+    end
+
+    -- 子屏：某方记控制地点（7.2 只给"控制地点得 VP"，点数由玩家按剧本/地图报）
+    local locSide = type(screen) == "string" and screen:match("^loc:(%a+)$") or nil
+    if locSide then
+        local notes = {
+            string.format("%s当前控制地点合计：%s 点", ledger.sideName(locSide),
+                tostring(state[locSide].loc or 0)),
+            "7.2：只有最后一个进入该格的单位所属势力才视为控制；多格地点要控制所有格子",
+        }
+        local buttons = {
+            { value = "vp|locadd:" .. locSide, label = "记入地点点数" },
+            { value = "vp|locreset:" .. locSide, label = "这一方地点归零" },
+            { value = "vp|back", label = "返回计分总览" },
+        }
+        return {
+            kind = "status", actionId = "vp",
+            title = ledger.sideName(locSide) .. "控制地点（专规 7.2）",
+            text = "输入框填该地点的胜利点数，再点「记入地点点数」",
+            notes = notes, buttons = buttons, side = locSide, input = true,
+            panel_height = phasePanelHeight(notes, buttons),
+        }
+    end
+
+    -- 子屏：选胜利条件表（剧本 id → 8.2/9.2/… 那张表）
+    if screen == "table" then
+        local notes = {}
+        local current = self:vpTableKey()
+        notes[#notes + 1] = current and ("当前：按 " .. tostring(current) .. " 查表")
+            or "还没选表：净差只算不查档"
+        local buttons = {}
+        local ids = {}
+        for id in pairs(self.victory.SCENARIO_TABLE or {}) do ids[#ids + 1] = id end
+        table.sort(ids)
+        for _, id in ipairs(ids) do
+            local entry = self.victory.table(self.victory.SCENARIO_TABLE[id]) or {}
+            buttons[#buttons + 1] = {
+                value = "vp|tableset:" .. id,
+                label = tostring(entry.label or id) .. "（" .. tostring(entry.rule or "?") .. "）",
+            }
+        end
+        buttons[#buttons + 1] = { value = "vp|back", label = "返回计分总览" }
+        return {
+            kind = "status", actionId = "vp", title = "选择胜利条件表（7.0 末段）",
+            text = "净差按所选的剧本表查档", notes = notes, buttons = buttons, side = nil,
+            panel_height = phasePanelHeight(notes, buttons),
+        }
+    end
+
+    -- 总览：双方 VP、净差、分项、档位
+    local notes = {}
+    for _, side in ipairs(ledger.SIDES) do
+        for _, line in ipairs(ledger.lines(state, side)) do
+            notes[#notes + 1] = line
+        end
+    end
+    local key = self:vpTableKey()
+    local grade = key and type(self.victory) == "table" and self.victory.grade(key, net) or nil
+    if grade then
+        notes[#notes + 1] = string.format("按 %s（%s）：%s", grade.table_label, grade.rule, grade.label)
+        if grade.overlap then
+            notes[#notes + 1] = "原文此处数值同时落在：" .. table.concat(grade.overlap, "、")
+                .. "（照抄未改，由玩家按 7.6 定）"
+        end
+    else
+        notes[#notes + 1] = "未指定剧本：只算净差，不查档（点「选择胜利条件表」）"
+    end
+    local buttons = {
+        { value = "vp|loss:FR", label = "法军记损失" },
+        { value = "vp|loss:RU", label = "俄军记损失" },
+        { value = "vp|loc:FR", label = "法军地点＋" },
+        { value = "vp|loc:RU", label = "俄军地点＋" },
+        { value = "vp|table", label = "选择胜利条件表" },
+        { value = "vp|clear", label = "清零（管理员）" },
+        { value = "vp|close", label = "返回阶段条" },
+    }
+    return {
+        kind = "status", actionId = "vp", title = "胜利点数（专规 7.0）",
+        text = string.format("法军 %s / 俄军 %s · 净差 %s（正为法军领先）",
+            tostring(ledger.round1(fr)), tostring(ledger.round1(ru)), tostring(ledger.round1(net))),
+        notes = notes, buttons = buttons, side = nil,
+        panel_height = phasePanelHeight(notes, buttons),
+    }
+end
+
+-- 计分页的按钮：全部走 vp| 前缀，没有活动动作，直接重画阶段条上的这一屏。
+function M:vpCommand(event)
+    local value = tostring(event.value or "")
+    local ledger = self.vpLedger
+    if type(ledger) ~= "table" or type(self.vp) ~= "table" then
+        return fail("vp ledger not enabled")
+    end
+    if value == "vp|open" then
+        self.vpOpen = true
+        self.vpScreen = nil
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "vp|close" then
+        self.vpOpen = nil
+        self.vpScreen = nil
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "vp|back" then
+        self.vpScreen = nil
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "vp|table" then
+        self.vpScreen = "table"
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    local pick = value:match("^vp|tableset:(.+)$")
+    if pick then
+        if type(self.victory) ~= "table" or type(self.victory.SCENARIO_TABLE) ~= "table"
+            or self.victory.SCENARIO_TABLE[pick] == nil then
+            return fail("unknown victory table " .. tostring(pick))
+        end
+        self.vpTablePick = pick
+        self.vpScreen = nil
+        return { ok = true, status = "ok", table = pick, panel = self:showPhase() }
+    end
+    local lossScreen = value:match("^vp|loss:(%a+)$")
+    if lossScreen then
+        self.vpScreen = lossScreen
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    local lossAdd = value:match("^vp|loss:(%a+):(%a+)$")
+    if lossAdd then
+        local side, category = value:match("^vp|loss:(%a+):(%a+)$")
+        local raw = self:_readInput("labInput")
+        local result = ledger.addLoss(self.vp, side, category, raw)
+        if not result.ok then
+            self:_broadcast("计分：" .. tostring(result.reason) .. "（输入框填正数，单位是兵力点数）")
+            return fail(result.reason, { panel = self:showPhase() })
+        end
+        self:_log("vp.loss", { side = side, category = category, points = tonumber(raw),
+            half = result.half, weighted = result.weighted })
+        self:_broadcast(string.format("计分：%s %s 损失 %s 点（加权合计 %s）",
+            ledger.sideName(side), tostring(category), tostring(raw), tostring(result.weighted)))
+        return { ok = true, status = "ok", half = result.half, panel = self:showPhase() }
+    end
+    local locScreen = value:match("^vp|loc:(%a+)$")
+    if locScreen then
+        self.vpScreen = "loc:" .. locScreen
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    local locAdd = value:match("^vp|locadd:(%a+)$")
+    if locAdd then
+        local side = locAdd
+        local raw = self:_readInput("labInput")
+        local result = ledger.addLocation(self.vp, side, raw)
+        if not result.ok then
+            self:_broadcast("计分：地点点数要填数字")
+            return fail(result.reason, { panel = self:showPhase() })
+        end
+        self:_log("vp.loc", { side = side, points = tonumber(raw), loc = result.loc })
+        self:_broadcast(string.format("计分：%s 控制地点合计 %s 点",
+            ledger.sideName(side), tostring(result.loc)))
+        return { ok = true, status = "ok", loc = result.loc, panel = self:showPhase() }
+    end
+    local locReset = value:match("^vp|locreset:(%a+)$")
+    if locReset then
+        if type(self.vp[locReset]) ~= "table" then
+            return fail("unknown side " .. tostring(locReset))
+        end
+        self.vp[locReset].loc = 0
+        self:_log("vp.loc_reset", { side = locReset })
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "vp|clear" then
+        -- 清零是破坏性操作：只给管理员，避免有人把双方记的分都抹掉。
+        if not self:isHostPlayer(event.player_color) then
+            return fail("only_host_can_clear_vp", { message = "只有管理员（host）能清零计分" })
+        end
+        self.vp = ledger.new()
+        self:_log("vp.clear", { by = event.player_color })
+        self:_broadcast("计分：台账已清零")
+        return { ok = true, status = "ok", cleared = true, panel = self:showPhase() }
+    end
+    return fail("unknown vp command " .. value)
 end
 
 function M:_nextPhaseName(phase)
@@ -2730,6 +2991,10 @@ function M:onButtonClick(playerColor, value, buttonId)
         local data = self.buttonData[event.button_id]
         if data then event.value = data end
     end
+    -- 计分页（专规 7.0–7.2）：整块走 vp| 前缀，和回合流程一样是常驻页，没有活动动作。
+    if tostring(event.value or ""):sub(1, 3) == "vp|" then
+        return self:vpCommand(event)
+    end
     -- 常驻阶段条的"推进阶段"按钮：没有活动动作，直接走回合流程。
     if tostring(event.value or "") == "turn|advance" then
         return self:advancePhase(event.player_color)
@@ -3269,6 +3534,9 @@ function M:snapshot()
         turn = self.turnState and sanitize(deepcopy(self.turnState)) or nil,
         -- 抽取杯的当前签也要进档：读档后停在"这张签没做完"，否则闸门会放开一整轮。
         chit = self.chitState and sanitize(deepcopy(self.chitState)) or nil,
+        -- 计分台账（专规 7.0）：双方损失栏与控制地点都要进档，不然读档要重录。
+        vp = self.vp and sanitize(deepcopy(self.vp)) or nil,
+        vpTable = self.vpTablePick or nil,
         adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
         panel = self.lastPanel and {
             panelId = self.lastPanel.panelId,
@@ -3468,6 +3736,13 @@ function M:onLoad(saved)
     end
     -- 抽取杯的当前签：旧存档没有这一段，保持 nil（= 没有签在结算），不硬塞默认值。
     self.chitState = type(data.chit) == "table" and deepcopy(data.chit) or nil
+    -- 计分台账：旧存档没有这一段就从空台账起算（不猜已有的分）。
+    if type(self.vpLedger) == "table" then
+        self.vp = self.vpLedger.normalize(data.vp)
+    end
+    self.vpTablePick = type(data.vpTable) == "string" and data.vpTable or nil
+    self.vpOpen = nil
+    self.vpScreen = nil
 
     local ui = nil
     if self.current and self.showOnLoad then

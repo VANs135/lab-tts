@@ -1307,6 +1307,14 @@ return function(dice, night, policy, tts, bundle)
         if merged.chitFlow == nil then
             merged.chitFlow = api.chitFlow
         end
+        -- 胜利点数台账（专规 7.0–7.2）：vpLedger 是通用折算模块，victory 是作品层的
+        -- 剧本胜利条件表（titles/*/rules/victory.lua，经 manifest 的 title_victory 打包）。
+        if merged.vpLedger == nil then
+            merged.vpLedger = api.vpLedger
+        end
+        if merged.victory == nil then
+            merged.victory = api.title_victory
+        end
         -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
         if merged.posture == nil then
             merged.posture = api.posture

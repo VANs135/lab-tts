@@ -622,6 +622,7 @@ def build(title):
         "local reactionReach = " + module(ROOT / "tts/reaction_reach.lua"),
         "local turnFlow = " + module(ROOT / "tts/turn_flow.lua"),
         "local chitFlow = " + module(ROOT / "tts/chit_flow.lua"),
+        "local vpLedger = " + module(ROOT / "tts/vp_ledger.lua"),
         "local posture = " + module(ROOT / "tts/posture.lua"),
         "local assembly = " + module(ROOT / "tts/assembly.lua"),
     ]
@@ -690,6 +691,7 @@ def build(title):
         "reactionReach = reactionReach",
         "turnFlow = turnFlow",
         "chitFlow = chitFlow",
+        "vpLedger = vpLedger",
         "posture = posture",
         "cavalry = cavalry",
         "cavalryFlow = cavalryFlow",
