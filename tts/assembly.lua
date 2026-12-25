@@ -971,6 +971,8 @@ function M.new(opts)
     self.moraleTracks = opts.moraleTracks
     self.moraleManual = {}
     self.moraleOpen = nil
+    -- 军士气屏的子屏：nil/"overview" = 汇总，"FR"/"RU" = 该方选军，"FR:I Corps" = 单军手调。
+    self.moraleScreen = nil
     self.moraleAuto = nil
 
     self.units = {}
@@ -2028,6 +2030,124 @@ function M:moraleRecount()
     return { ok = report.ok == true, counts = counts, report = report, reason = report.reason }
 end
 
+-- 某一方的各行（顺序照轨表：法军 I…VIII、青年/老近卫；俄军 II…VIII、民兵）。
+function M:_moraleRows(side)
+    local rows = {}
+    local auto = self.moraleAuto
+    local report = type(auto) == "table" and auto.report or nil
+    for _, row in ipairs(type(report) == "table" and report.rows or {}) do
+        if row.side == side then rows[#rows + 1] = row end
+    end
+    return rows
+end
+
+-- 汇总屏的一行：短到不换行（440 宽约 26 字），明细留给单军屏。
+function M:_moraleLine(row)
+    local bonus = (row.old_guard_bonus or 0) > 0
+        and string.format("（近卫 +%d）", row.old_guard_bonus) or ""
+    return string.format("· %s 损 %d · %d 档 · 修正 %+d%s",
+        row.corps, row.count, row.level, row.modifier, bonus)
+end
+
+function M:_moraleTitle(text, notes, buttons)
+    return {
+        kind = "status", actionId = "morale", title = "军士气等级（通规 20.3）",
+        text = text, notes = notes, buttons = buttons, side = nil,
+        panel_height = phasePanelHeight(notes, buttons),
+    }
+end
+
+-- 屏 1：汇总。15 个军只列数字，手调进下一屏 —— 一屏堆 48 个按钮会把标题和法军那几行
+-- 顶到屏幕外（面板高度按行数算，TTS 不滚动）。
+function M:_moraleOverview(counts, report)
+    local notes = {}
+    for _, side in ipairs({ "FR", "RU" }) do
+        local rows = self:_moraleRows(side)
+        if #rows > 0 then
+            notes[#notes + 1] = self.moralePanel.SIDE_NAMES[side] .. "："
+            for _, row in ipairs(rows) do notes[#notes + 1] = self:_moraleLine(row) end
+        end
+    end
+    for _, miss in ipairs(report.missing or {}) do
+        notes[#notes + 1] = string.format("· %s：查不到档位（%s）",
+            tostring(miss.corps or self.moralePanel.SIDE_NAMES[miss.side] or miss.side),
+            tostring(miss.reason))
+    end
+    local text = string.format("按盘面统计 %d 个步兵单位（消灭 %d / PGD %d）",
+        counts.units or 0, counts.destroyedUnits or 0, counts.pgdUnits or 0)
+    if not report.ok then
+        text = "有编队查不到档位：" .. tostring(report.reason)
+    end
+    local unmatched = report.unmatched or {}
+    if (unmatched.units or 0) > 0 then
+        text = text .. string.format("；另有 %d 个没有编队归属，未计入（临时编成/整合营，要算就手调）",
+            unmatched.units)
+    end
+    local buttons = {
+        { value = "mor|pick:FR", label = "法军手调" },
+        { value = "mor|pick:RU", label = "俄军手调" },
+        { value = "mor|recount", label = "按盘面重算" },
+        { value = "mor|<", label = "返回阶段条" },
+    }
+    return self:_moraleTitle(text, notes, buttons)
+end
+
+-- 屏 2：一方各军，点军名进手调（≤8 个编队 + 切对方 + 返回）。
+function M:_moralePick(side, report)
+    local name = self.moralePanel.SIDE_NAMES[side] or side
+    local rows = self:_moraleRows(side)
+    local notes = {}
+    for _, row in ipairs(rows) do notes[#notes + 1] = self:_moraleLine(row) end
+    local buttons = {}
+    for _, row in ipairs(rows) do
+        buttons[#buttons + 1] = { value = "mor|corps:" .. side .. ":" .. row.corps, label = row.corps }
+    end
+    local other = side == "FR" and "RU" or "FR"
+    buttons[#buttons + 1] = { value = "mor|pick:" .. other,
+        label = "切到" .. (self.moralePanel.SIDE_NAMES[other] or other) }
+    buttons[#buttons + 1] = { value = "mor|overview", label = "返回汇总" }
+    local text = string.format("%s：点军名进入手调（已损 ±1 / PGD +1）", name)
+    if #rows == 0 then
+        text = string.format("%s：图包士气轨里没有这个阵营的行", name)
+    elseif type(report) == "table" and not report.ok then
+        text = text .. "；有编队查不到档位：" .. tostring(report.reason)
+    end
+    return self:_moraleTitle(text, notes, buttons)
+end
+
+-- 屏 3：单军明细与手调。盘面 / 手调分开显示，PGD 手加不再混进「消灭」。
+function M:_moraleSingle(side, corps, report)
+    local row = nil
+    for _, item in ipairs(self:_moraleRows(side)) do
+        if item.corps == corps then row = item end
+    end
+    if row == nil then
+        -- 编队名对不上（旧屏或拼错）：退回该方列表，不报假数。
+        self.moraleScreen = side
+        return self:_moralePick(side, report)
+    end
+    local text = string.format(
+        "%s：轨表 %d 营；盘面消灭 %d · PGD %d；手调 已损 %+d · PGD %+d → 合计 %d 营 → %d 档，修正 %+d",
+        row.corps, row.track_battalions, row.board_destroyed, row.board_pgd,
+        row.manual_destroyed, row.manual_pgd, row.count, row.level, row.modifier)
+    local notes = {}
+    if (row.old_guard_bonus or 0) > 0 then
+        notes[#notes + 1] = string.format("20.3.2：老近卫等级 +%d 已加算进来", row.old_guard_bonus)
+    end
+    notes[#notes + 1] = "20.3.1：重整阶段（每小时 :40）点「按盘面重算」刷新盘面统计"
+    notes[#notes + 1] = "20.3 只算步兵营等值；骑兵与炮兵既不计入也不受影响"
+    local key = side .. ":" .. corps
+    local buttons = {
+        { value = "mor|plus:" .. key, label = "已损 +1" },
+        { value = "mor|minus:" .. key, label = "已损 −1" },
+        { value = "mor|pgd:" .. key, label = "PGD +1" },
+        { value = "mor|clearcorps:" .. key, label = "本军手调归零（管理员）" },
+        { value = "mor|recount", label = "按盘面重算" },
+        { value = "mor|pick:" .. side, label = "返回" },
+    }
+    return self:_moraleTitle(text, notes, buttons)
+end
+
 function M:moraleResult()
     if not self:_moraleReady() then
         return nil
@@ -2037,68 +2157,21 @@ function M:moraleResult()
         local res = self:moraleRecount()
         auto = self.moraleAuto
         if type(auto) ~= "table" then
-            return {
-                kind = "status", actionId = "morale", title = "军士气等级（20.3）",
-                text = "读不到盘面编制：" .. tostring(res and res.reason or "?"),
-                notes = {}, buttons = { { value = "mor|<", label = "返回阶段条" } },
-                side = nil, panel_height = phasePanelHeight({}, {}),
-            }
+            return self:_moraleTitle(
+                "读不到盘面编制：" .. tostring(res and res.reason or "?"), {},
+                { { value = "mor|<", label = "返回阶段条" } })
         end
     end
     local counts, report = auto.counts, auto.report
-    local notes = {}
-    local buttons = {}
-    -- 法军在前（轨表顺序），俄军在后；一行一军：已损营/轨表营、等级、修正。
-    local order = { "FR", "RU" }
-    for _, side in ipairs(order) do
-        local rows = {}
-        for _, row in ipairs(report.rows or {}) do
-            if row.side == side then rows[#rows + 1] = row end
-        end
-        if #rows > 0 then
-            notes[#notes + 1] = self.moralePanel.SIDE_NAMES[side] .. "："
-            for _, row in ipairs(rows) do
-                local bonus = row.old_guard_bonus and row.old_guard_bonus > 0
-                    and string.format("（老近卫 +%d 档）", row.old_guard_bonus) or ""
-                notes[#notes + 1] = string.format("· %s：已损 %d 营（消灭 %d / PGD %d）· 等级 %d · 修正 %+d%s",
-                    row.corps, row.count, row.destroyed, row.pgd, row.level, row.modifier, bonus)
-                buttons[#buttons + 1] = {
-                    value = "mor|minus:" .. row.corps,
-                    label = row.corps .. " 已损 −1",
-                }
-                buttons[#buttons + 1] = {
-                    value = "mor|plus:" .. row.corps,
-                    label = row.corps .. " 已损 +1",
-                }
-                buttons[#buttons + 1] = {
-                    value = "mor|pgd:" .. row.corps,
-                    label = row.corps .. " PGD +1",
-                }
-            end
-        end
+    local screen = self.moraleScreen
+    if screen == nil or screen == "overview" then
+        return self:_moraleOverview(counts, report)
     end
-    for _, miss in ipairs(report.missing or {}) do
-        notes[#notes + 1] = string.format("· %s：%s", tostring(miss.corps or miss.side), tostring(miss.reason))
+    local side, corps = tostring(screen):match("^(%a+):(.+)$")
+    if side and corps then
+        return self:_moraleSingle(side, corps, report)
     end
-    notes[#notes + 1] = string.format("按盘面统计 %d 个步兵单位（消灭 %d / PGD %d）",
-        counts.units or 0, counts.destroyedUnits or 0, counts.pgdUnits or 0)
-    if (counts.unassigned or 0) > 0 then
-        notes[#notes + 1] = string.format(
-            "另有 %d 个步兵单位归不到士气轨编队（临时编成/整合营），不计入；要算就手调该军已损",
-            counts.unassigned)
-    end
-    notes[#notes + 1] = "20.3 只算步兵营等值：骑兵与炮兵既不计入也不受影响"
-    notes[#notes + 1] = "20.3.1：重整阶段（每小时 :40）重算一次，改过盘面就点「按盘面重算」"
-    buttons[#buttons + 1] = { value = "mor|recount", label = "按盘面重算" }
-    buttons[#buttons + 1] = { value = "mor|clear", label = "手调归零（管理员）" }
-    buttons[#buttons + 1] = { value = "mor|<", label = "返回阶段条" }
-    local text = (report.ok and "等级按图包士气轨查表")
-        or ("有编队查不到档位：" .. tostring(report.reason))
-    return {
-        kind = "status", actionId = "morale", title = "军士气等级（通规 20.3）",
-        text = text, notes = notes, buttons = buttons, side = nil,
-        panel_height = phasePanelHeight(notes, buttons),
-    }
+    return self:_moralePick(tostring(screen), report)
 end
 
 function M:moraleCommand(event)
@@ -2108,12 +2181,32 @@ function M:moraleCommand(event)
     end
     if value == "mor|open" then
         self.moraleOpen = true
+        self.moraleScreen = "overview"
         -- 打开即按盘面重算一次：玩家的损失本来就在盘面上。
         self:moraleRecount()
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
+    -- 返回上一层：单军 → 该方列表 → 汇总 → 阶段条。
     if value == "mor|<" or value == "mor|close" then
-        self.moraleOpen = nil
+        local screen = self.moraleScreen
+        local side = type(screen) == "string" and screen:match("^(%a+):") or nil
+        if side then
+            self.moraleScreen = side
+        elseif screen == "FR" or screen == "RU" then
+            self.moraleScreen = "overview"
+        else
+            self.moraleOpen = nil
+            self.moraleScreen = nil
+        end
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    if value == "mor|overview" then
+        self.moraleScreen = "overview"
+        return { ok = true, status = "ok", panel = self:showPhase() }
+    end
+    local pickSide = value:match("^mor|pick:(%a+)$")
+    if pickSide then
+        self.moraleScreen = pickSide
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
     if value == "mor|recount" then
@@ -2135,27 +2228,40 @@ function M:moraleCommand(event)
         self:_broadcast("军士气：手调值已归零")
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
-    local op, name = value:match("^mor|(%a+):(.+)$")
+    -- 单军：mor|<op>:<side>:<corps>（编队名带空格，所以 side 与 corps 分开解）。
+    local op, side, corps = value:match("^mor|(%a+):(%a+):(.+)$")
     if op then
-        if op == "plus" or op == "minus" then
-            local step = op == "plus" and 1 or -1
-            self.moraleManual[name] = (tonumber(self.moraleManual[name]) or 0) + step
-            local res = self:moraleRecount()
-            self:_log("morale.manual", { corps = name, delta = step, total = self.moraleManual[name] })
-            self:_broadcast(string.format("军士气：%s 已损营手调 %+d（累计 %+d）",
-                name, step, self.moraleManual[name]))
-            return { ok = res.ok == true, status = "ok", manual = self.moraleManual[name],
-                panel = self:showPhase() }
+        if op == "corps" then
+            self.moraleScreen = side .. ":" .. corps
+            return { ok = true, status = "ok", panel = self:showPhase() }
         end
-        if op == "pgd" then
-            -- PGD 手加：直接记进该军手调值（玩家自己摆的 PGD 贴片程序认不全时用）。
-            self.moraleManual[name] = (tonumber(self.moraleManual[name]) or 0) + 1
+        if op == "clearcorps" then
+            if not self:isHostPlayer(event.player_color) then
+                return fail("only_host_can_clear_morale", { message = "只有管理员（host）能把手调归零" })
+            end
+            self.moraleManual[self.moralePanel.manualKey(side, corps)] = nil
+            self:moraleRecount()
+            self:_log("morale.clear", { side = side, corps = corps, by = event.player_color })
+            self:_broadcast(string.format("军士气：%s 手调值已归零", corps))
+            return { ok = true, status = "ok", panel = self:showPhase() }
+        end
+        if op == "plus" or op == "minus" or op == "pgd" then
+            local key = self.moralePanel.manualKey(side, corps)
+            local cell = self.moraleManual[key]
+            if type(cell) ~= "table" then cell = { destroyed = 0, pgd = 0 } end
+            if op == "pgd" then
+                -- PGD 手加：记在 PGD 一格，不动「消灭」；玩家自己摆的 PGD 贴片程序认不全时用。
+                cell = { destroyed = cell.destroyed or 0, pgd = (cell.pgd or 0) + 1 }
+            else
+                local step = op == "plus" and 1 or -1
+                cell = { destroyed = (cell.destroyed or 0) + step, pgd = cell.pgd or 0 }
+            end
+            self.moraleManual[key] = cell
             local res = self:moraleRecount()
-            self:_log("morale.pgd", { corps = name, total = self.moraleManual[name] })
-            self:_broadcast(string.format("军士气：%s 记 1 个 PGD 营（累计手调 %+d）",
-                name, self.moraleManual[name]))
-            return { ok = res.ok == true, status = "ok", manual = self.moraleManual[name],
-                panel = self:showPhase() }
+            self:_log("morale.manual", { key = key, destroyed = cell.destroyed, pgd = cell.pgd })
+            self:_broadcast(string.format("军士气：%s %s 手调 已损 %+d / PGD %+d",
+                corps, self.moralePanel.SIDE_NAMES[side] or side, cell.destroyed, cell.pgd))
+            return { ok = res.ok == true, status = "ok", manual = cell, panel = self:showPhase() }
         end
     end
     return fail("unknown morale command " .. value)
@@ -3999,15 +4105,25 @@ function M:onLoad(saved)
     self.vpOpen = nil
     self.vpScreen = nil
     self.vpAutoResult = nil
-    -- 军士气等级（20.3）：手调值进档；盘面统计每次打开时重算，不存快照。
+    -- 军士气等级（20.3）：手调值进档（键 "FR:I Corps"，法俄同名编队不会串）；盘面统计每次打开重算。
     self.moraleManual = {}
     if type(data.moraleManual) == "table" then
-        for corps, value in pairs(data.moraleManual) do
-            local n = tonumber(value)
-            if type(corps) == "string" and n ~= nil then self.moraleManual[corps] = n end
+        for key, value in pairs(data.moraleManual) do
+            if type(key) == "string" and key:find(":", 1, true) then
+                if type(value) == "table" then
+                    local destroyed, pgd = tonumber(value.destroyed), tonumber(value.pgd)
+                    if destroyed ~= nil or pgd ~= nil then
+                        self.moraleManual[key] = { destroyed = destroyed or 0, pgd = pgd or 0 }
+                    end
+                else
+                    local n = tonumber(value)
+                    if n ~= nil then self.moraleManual[key] = { destroyed = n, pgd = 0 } end
+                end
+            end
         end
     end
     self.moraleOpen = nil
+    self.moraleScreen = nil
     self.moraleAuto = nil
 
     local ui = nil
