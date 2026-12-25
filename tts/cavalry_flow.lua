@@ -809,7 +809,15 @@ function M.presentBounceMorale(api,panel,player,spec)
     local moved=panel.ruleReceipts[key(spec.id,"bounce-move")]
     if not status.ok or status.stage~="bounce_morale" or not moved then return fail("bounce morale not pending") end
     if d.opportunity and (d.result.opportunity_straight==2 or d.result.opportunity_straight==1) then
-        if #spec.modifiers~=0 or moved.result.path.retreat_loss~=0 or rider.strength~=rider.base then
+        local before=moved.expected[d.request.guid]
+        local loss=moved.result.path.retreat_loss
+        local adjacent=d.result.opportunity_straight==1
+        -- 10.5: actual departure from enemy influence costs strength. 17.3.3/4:
+        -- the unmodified check is supported only below both half-loss thresholds.
+        if #spec.modifiers~=0 or not before or type(loss)~="number" or loss<0
+            or (adjacent and (before.strength~=before.base or rider.strength~=before.strength-loss
+                or rider.strength*2<=rider.base or loss*2>=before.strength))
+            or (not adjacent and (loss~=0 or rider.strength~=rider.base)) then
             return fail("reserve bounce morale other modifiers pending")
         end
         for _,u in pairs(board(panel) or {}) do

@@ -1020,7 +1020,11 @@ local function completedOpportunityBounce(panel,proposalId,guid,advance)
         return path
     end
     local first=actualPath(moved,decision.postExpected[rider].hex,"bounce")
-    if not first or first.retreat_loss~=0 or moved.result.budget~=budget or first.total_cost~=budget or first.remaining_mp~=0
+    local before=moved.expected[rider]
+    local after=moved.postExpected[rider]
+    if not first or (not advance and first.retreat_loss~=0) or (advance and (before.strength~=before.base
+            or after.strength*2<=before.base or first.retreat_loss*2>=before.strength))
+        or moved.result.budget~=budget or first.total_cost~=budget or first.remaining_mp~=0
         or morale.result.rounded_bounce_mp~=budget then return fail("reserve bounce actual expenditure changed") end
     local last=first
     if rout then
