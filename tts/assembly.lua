@@ -1490,6 +1490,11 @@ function M:_phaseGate(kind)
             local checked = self.chitFlow.gate({ chit = self.chitState, phase = phase }, kind)
             if checked ~= nil then
                 if checked.ok then
+                    -- 8.9 的签只决定"这张签允许做什么"；剧本结束（7.6）是另一道闸门，
+                    -- 不能被签放行绕过（抽到签没结算就结束剧本的状态是可达的）。
+                    if type(self.turnState) == "table" and self.turnState.ended == true then
+                        return fail("scenario_ended", { message = "剧本已结束（7.6），不再接受盘面操作" })
+                    end
                     return nil
                 end
                 return checked
@@ -1658,7 +1663,9 @@ end
 -- 物件还在手上时 held_by_color 能读到抽取方，读不到就留空，面板按"未识别先动方"显示，
 -- 由玩家自己按原文处理"抽出该签的一方首先移动"。
 function M:onObjectLeftContainer(container, object)
-    if type(self.chitFlow) ~= "table" or type(container) ~= "table" or type(object) ~= "table" then
+    -- TTS 传进来的 container / object 是 userdata，不能用 type(...)=="table" 判，
+    -- 否则实机上一个都不放行（与下面 _cupHasSigns 的口径一致）。只挡空值。
+    if type(self.chitFlow) ~= "table" or container == nil or object == nil then
         return nil
     end
     local cupName, pieceName, holder
@@ -1725,13 +1732,17 @@ function M:finishChit(playerColor)
     -- 查不到容器（旧档、手摆盘面）就只提示、不推进，绝不猜。
     local remaining = self:_cupHasSigns(cupGuid)
     if remaining == false and type(self.turnState) == "table" and type(self.current) ~= "table" then
-        self:_broadcast("抽取杯：" .. tostring(label or "该签已结算") .. "——行动签已抽完，进入下一阶段")
         local advanced = self:advancePhase(playerColor)
         if advanced and advanced.ok then
+            self:_broadcast("抽取杯：" .. tostring(label or "该签已结算") .. "——行动签已抽完，进入下一阶段")
             return { ok = true, status = "ok", label = label, advanced = true,
                 phase = advanced.phase, panel = advanced.panel }
         end
-        -- 推进被拒（例如剧本已结束）：把拒因带回去，面板仍刷新到抽签状态。
+        -- 推进被拒（例如剧本已结束）：先把拒因说清楚再刷新面板，
+        -- 不能先播"进入下一阶段"、再静默停在原阶段。
+        local refused = advanced and advanced.reason or "未知原因"
+        self:_broadcast("抽取杯：" .. tostring(label or "该签已结算")
+            .. "——行动签已抽完，但阶段推进被拒（" .. tostring(refused) .. "），阶段未变")
         local shown = self:showPhase()
         return { ok = true, status = "ok", label = label, advanced = false,
             advance_reason = advanced and advanced.reason or nil, panel = shown }

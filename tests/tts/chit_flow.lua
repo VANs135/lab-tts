@@ -271,4 +271,76 @@ assertEq(hostState.phase, "fire", "点阶段按钮落到火力战")
 assertEq(hostAsm.phasePick, nil, "设完退出设定屏")
 assertEq(hostAsm:setPhase("Black", "nonesuch").ok, false, "未知阶段拒绝")
 
+-- ⑨ 实机口径：TTS 交给 onObjectLeaveContainer 的 container/object 是 userdata，不是 table。
+-- 这里用"给函数挂 __index"的代理模拟非 table 物件——守卫若写 type(x)=="table"，
+-- 这段就会整段失效（正是图包里抽签抽不出来的那类缺陷）。
+local proxyFields = setmetatable({}, { __mode = "k" })
+local function userdataProxy(fields)
+    local fn = function() end
+    proxyFields[fn] = fields
+    return fn
+end
+debug.setmetatable(function() end, { __index = function(target, key)
+    local fields = proxyFields[target]
+    return fields and fields[key] or nil
+end })
+
+local proxyState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+proxyState.setup = false
+proxyState.phase = "movement"
+local proxyAsm = newAssembly({ turnState = proxyState })
+local proxyCup = userdataProxy({
+    guid = "d5e1d0",
+    getName = function() return "Bag" end,
+    getNickname = function() return "MU判定袋" end,
+})
+local proxyPiece = userdataProxy({ getName = function() return "火炮" end, held_by_color = "Blue" })
+local proxyDrawn = proxyAsm:onObjectLeftContainer(proxyCup, proxyPiece)
+assertTruthy(proxyDrawn and proxyDrawn.ok, "非 table 物件（实机 userdata）也能触发抽签")
+assertEq(proxyDrawn.chit.sign, "artillery", "代理物件认出炮兵签")
+assertEq(proxyDrawn.chit.side, "FR", "代理物件按 held_by_color 认出抽出方")
+assertEq(proxyAsm.chitState.cup_guid, "d5e1d0", "代理物件取到容器 guid")
+proxyAsm.chitState = nil
+assertEq(proxyAsm:onObjectLeftContainer(proxyCup, nil), nil, "缺物件时不动状态")
+assertEq(proxyAsm:onObjectLeftContainer(nil, proxyPiece), nil, "缺容器时不动状态")
+
+-- ⑩ 签放行不等于绕过剧本结束（7.6）：抽到签没结算就结束剧本是可达状态，
+-- 结束之后盘面操作仍要被拦住，不能因为"签允许移动"就放行。
+local endedState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+endedState.setup = false
+endedState.phase = "movement"
+local endedAsm = newAssembly({ turnState = endedState })
+endedAsm:onObjectLeftContainer(cup, piece("领袖", "Blue"))
+assertEq(endedAsm:_phaseGate("move"), nil, "领袖签期间移动放行")
+endedState.ended = true
+assertEq((endedAsm:_phaseGate("move") or {}).reason, "scenario_ended", "剧本结束后签也不再放行动作")
+endedState.ended = nil
+
+-- ⑪ 抽完签但阶段推进被拒：播报必须说"阶段未变"，不能先报进入下一阶段再静默停在原阶段。
+local refuseState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+refuseState.setup = false
+refuseState.phase = "movement"
+local refuseAsm, refuseRt = newAssembly({ turnState = refuseState })
+local refuseBag = {
+    guid = "d5e1d0",
+    getName = function() return "MU判定袋" end,
+    getObjects = function() return { piece("1", "Blue") } end,
+}
+refuseAsm.runtime.getObject = function(guid)
+    if guid == "d5e1d0" then return refuseBag end
+    return nil
+end
+refuseAsm:onObjectLeftContainer(refuseBag, piece("火炮", "Blue"))
+refuseState.ended = true
+local refused = refuseAsm:finishChit("Blue")
+assertEq(refused.ok, true, "签仍能结算")
+assertEq(refused.advanced, false, "结束状态下不推进")
+assertEq(refuseState.phase, "movement", "阶段未变")
+local lastLog = refuseRt.logs[#refuseRt.logs] or ""
+assertTruthy(lastLog:find("阶段未变", 1, true) ~= nil, "播报里写清阶段未变")
+assertTruthy(lastLog:find("进入下一阶段", 1, true) == nil, "播报不谎报进入下一阶段")
+
+-- 函数元表是所有 function 共享的，测试结束必须撤掉，免得污染同进程里的其它测试。
+debug.setmetatable(function() end, nil)
+
 print("  chit_flow: ok")
