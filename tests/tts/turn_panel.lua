@@ -193,4 +193,22 @@ assertEq(ackAsm.current, nil, "动作状态让位")
 assertTruthy(ackAsm.panelVisible, "阶段条回来了")
 assertTruthy(ackRt.lastXml():find("推进到", 1, true) ~= nil, "面板上重新出现推进按钮")
 
+-- ⑬ 阶段条高度要把 VerticalLayout 的 8px 间距算进去：按钮一多不能把最后一行挤到 padding 下沿。
+local function panelHeightOf(xml)
+    return tonumber(tostring(xml):match('<Panel.-height="(%d+)"'))
+end
+local manyNotes = {}
+for index = 1, 2 do manyNotes[index] = "note " .. tostring(index) end
+local sixButtons = {}
+for index = 1, 6 do sixButtons[index] = { value = "turn|advance", label = "按钮" .. tostring(index) } end
+local sixRender = panel.render({ kind = "status", title = "回合流程", text = "机动节",
+    notes = { "袋里还剩 1 张签" }, buttons = sixButtons })
+assertTruthy(panelHeightOf(sixRender.xml) >= 440, "6 按钮 1 note 的面板高度 >= 440")
+local fiveRender = panel.render({ kind = "status", title = "回合流程", text = "机动节",
+    notes = manyNotes, buttons = {
+        sixButtons[1], sixButtons[2], sixButtons[3], sixButtons[4], sixButtons[5] } })
+assertTruthy(panelHeightOf(fiveRender.xml) >= 424, "5 按钮 2 notes 的面板高度 >= 424")
+assertTruthy(panelHeightOf(fiveRender.xml) > panelHeightOf(sixRender.xml) - 40,
+    "note 变多时高度跟着涨")
+
 print("  turn_panel: ok")

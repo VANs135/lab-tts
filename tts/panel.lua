@@ -146,8 +146,12 @@ function M.render(result, opts)
     if result.kind == "missing" or (result.kind == "choice" and result.violation) then
         inputHeight = 40
     end
+    -- 按钮 40 高、上下 padding 各 10，VerticalLayout 的 spacing 是 8：元素之间的间距单独算，
+    -- 不能摊进按钮高度里（摊进去就等于每条少算 8，按钮一多最后一行就贴到 padding 下沿）。
+    local elementCount = 2 + #(result.notes or {}) + #buttons + reactionRows
+        + (inputHeight > 0 and 1 or 0)
     local computedHeight = 20 + titleHeight + bodyHeight + notesHeight + inputHeight
-        + (#buttons + reactionRows) * 48
+        + (#buttons + reactionRows) * 40 + 8 * math.max(0, elementCount - 1)
     local panelHeight = math.max(tonumber(result.panel_height) or 0, computedHeight)
 
     local xml = {

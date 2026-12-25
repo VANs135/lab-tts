@@ -1530,10 +1530,14 @@ function M:phaseInfo()
     return self.turnFlow.info(self.turnModule, self.turnState)
 end
 
--- 阶段条的高度：标题 52 + 正文 44 + 每条 note 26 + 每个按钮 50 + 内边距。
--- 写死一个数会在按钮变多时把最后一行挤出面板（实机表现为"按钮看不见"）。
+-- 阶段条的高度：标题 52 + 正文 40 + 每条 note 24 + 每个按钮 40，再加元素间距 8 与上下 padding 20。
+-- 写死一个数会在按钮变多时把最后一行挤出面板（实机表现为"按钮看不见"）；
+-- 少算 VerticalLayout 的 spacing 会让最后一个按钮贴到 padding 下沿，所以这里按元素个数逐个算。
 local function phasePanelHeight(notes, buttons)
-    local height = 52 + 44 + (#notes) * 26 + (#buttons) * 50 + 20
+    local noteCount, buttonCount = #notes, #buttons
+    local height = 52 + 40 + noteCount * 24 + buttonCount * 40
+        + 8 * (2 + noteCount + buttonCount - 1)
+        + 20
     if height < 200 then
         height = 200
     end
