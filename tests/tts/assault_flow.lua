@@ -1062,7 +1062,7 @@ local function defenderLoss(code,three,advance,variant)
                         end
                         local outcome=resolve(bounce and LAB.presentCavalryBounceMove or LAB.presentCavalryOutcome)
                         if bounce then
-                            assert(outcome.ok and #outcome.result.automatic_retreat_zones==12 and outcome.result.budget==5 and outcome.result.path.total_cost==5 and outcome.result.path.retreat_loss==0,outcome.reason)
+                            assert(outcome.ok and #outcome.result.automatic_retreat_zones==12 and outcome.result.budget==5 and outcome.result.path.total_cost==5 and outcome.result.path.retreat_loss==0, outcome.reason or ("bounce zones="..tostring(#outcome.result.automatic_retreat_zones).." budget="..tostring(outcome.result.budget).." cost="..tostring(outcome.result.path.total_cost).." losses="..tostring(outcome.result.path.retreat_loss)))
                             confirm("Red",outcome)
                             assert(LAB.cavalryChargeStatus(battle).stage=="bounce_morale")
                             local checked=LAB.presentCavalryBounceMorale("Red",{id=battle,context_reviewed=true,evidence="fictional actual adjacent bounce morale",dice=ar and 11 or 66,modifiers={}})
