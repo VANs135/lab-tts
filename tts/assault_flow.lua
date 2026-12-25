@@ -2994,6 +2994,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,id.."-proposal",record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityBounce(panel,id.."-proposal",record.guid) end
                 if not proof.ok then return proof end
                 completedCombat=proof
             end
@@ -3012,8 +3013,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
         local arProofs=copy(progress.cavalry_ar_interruptions or {})
         local adProofs=copy(progress.cavalry_ad_interruptions or {})
         if completedCombat and completedCombat.ds then dsProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
-        elseif completedCombat and completedCombat.ar then arProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
-        elseif completedCombat and completedCombat.ad then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
+        elseif completedCombat and (completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd") then arProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
+        elseif completedCombat and (completedCombat.ad or completedCombat.bounce and completedCombat.rider_state.state=="disorder") then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat then removedSources[completedCombat.rider]=true end
         local pgdSources={}
         for _,proof in pairs(arProofs) do
@@ -3252,10 +3253,10 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     progress.cavalry_ds_interruptions[guid]=copy(completedCombat)
                 else
                     progress.interrupted[guid]="cavalry_stopped"
-                    if completedCombat.ar then
+                    if completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd" then
                         progress.cavalry_ar_interruptions=progress.cavalry_ar_interruptions or {}
                         progress.cavalry_ar_interruptions[guid]=copy(completedCombat)
-                    elseif completedCombat.ad then
+                    elseif completedCombat.ad or completedCombat.bounce and completedCombat.rider_state.state=="disorder" then
                         progress.cavalry_ad_interruptions=progress.cavalry_ad_interruptions or {}
                         progress.cavalry_ad_interruptions[guid]=copy(completedCombat)
                     else
