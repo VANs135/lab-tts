@@ -87,28 +87,92 @@ function M.attack(defender, attackers)
     }
 end
 
--- 剧本覆盖：基础库不动，按剧本与日期得到生效值（专规 8.1.2/4.8.1 同类做法）
-function M.scenario(id) return dofile("titles/moscowa/scenarios/" .. id .. ".lua") end
+-- 剧本覆盖：基础库不动，只按剧本取生效值（专规 8.1.2/4.8.1 同类做法）。
+-- 数据侧只认 core 的 map_overrides（{ edge, kind, value, from, to }，where edge = 共享格边 id），
+-- 样区旧写法 overrides（{ hex_a, side_a, from_date, set }）在这里折算成同一条记录，
+-- 两种写法走同一段匹配逻辑，不各算一套。
 
-local function same_edge(o, hex, side)
-    if o.hex_a == hex and o.side_a == side then return true end
-    local partner = M.neighbour(o.hex_a, o.side_a)
-    return (partner == hex and OPP[o.side_a] == side)
+-- 共享格边 id 与 map/index.lua 的 M.edgeId 同算法：两格格号字典序小者在前，用 "|" 连。
+local function edgeIdOf(e)
+    if type(e) ~= "table" then return nil end
+    local a, b = e.hex_a, e.hex_b
+    if type(a) ~= "string" or a == "" then return nil end
+    if type(b) ~= "string" or b == "" then
+        -- 样区旧写法只给 hex_a + side_a，对面格按格网推。
+        b = (type(e.side_a) == "string") and M.neighbour(a, e.side_a) or nil
+        if type(b) ~= "string" or b == "" then return nil end
+    end
+    if b < a then a, b = b, a end
+    return a .. "|" .. b
 end
 
-function M.effective(hex, side, scenario_id, date)
+-- core 用剧本 id 引用，样区按文件名 dofile；这里做 id → 文件名对应，新剧本落地时补一行。
+local SCENARIO_FILES = {
+    ["moscowa-schevardino"] = "schevardino",
+    ["moscowa-borodino"] = "borodino",
+}
+
+-- name 可以是剧本 id、文件名，或已装载的配置 table（测试与调用方传内存配置用）。
+function M.scenario(name)
+    if type(name) == "table" then return name end
+    if type(name) ~= "string" or name == "" or name:find("[^%w_%-]") then return nil end
+    local file = SCENARIO_FILES[name] or name
+    local ok, mod = pcall(dofile, "titles/moscowa/scenarios/" .. file .. ".lua")
+    if not ok or type(mod) ~= "table" then return nil end
+    return mod
+end
+
+-- 覆盖记录规整为 { edge, kind, value, from, to, from_date }，两种写法都出同一种记录。
+function M.overridesOf(sc)
+    local out = {}
+    if type(sc) ~= "table" then return out end
+    if type(sc.map_overrides) == "table" then
+        for _, o in ipairs(sc.map_overrides) do
+            if type(o) == "table" and type(o.edge) == "string" then
+                out[#out + 1] = { edge = o.edge, kind = o.kind, value = o.value,
+                                  from = o["from"], to = o.to }
+            end
+        end
+    end
+    if type(sc.overrides) == "table" then
+        for _, o in ipairs(sc.overrides) do
+            local eid = edgeIdOf(o)
+            if eid then
+                for k, v in pairs(o.set or {}) do
+                    out[#out + 1] = { edge = eid, kind = k, value = v, from_date = o.from_date }
+                end
+            end
+        end
+    end
+    return out
+end
+
+-- when 传数字按回合窗口（core 语义），传日期字符串按 from_date（样区旧语义）。
+function M.effective(hex, side, scenario_id, when_)
     local e = M.edge(hex, side)
     if not e then return nil end
     local out = {}
     for k, v in pairs(e) do out[k] = v end
-    out.scenario = scenario_id or "base"
-    if scenario_id then
+    out.scenario = (type(scenario_id) == "table" and scenario_id.id) or scenario_id or "base"
+    if scenario_id ~= nil then
         local sc = M.scenario(scenario_id)
-        for _, o in ipairs(sc.overrides or {}) do
-            local in_time = (not o.from_date) or (date and date >= o.from_date)
-            if in_time and same_edge(o, hex, side) then
-                for k, v in pairs(o.set or {}) do out[k] = v end
-                out.overridden_by = sc.id
+        local eid = edgeIdOf(e)
+        local round = type(when_) == "number" and when_ or nil
+        local date = type(when_) == "string" and when_ or nil
+        for _, o in ipairs(M.overridesOf(sc)) do
+            if eid ~= nil and o.edge == eid then
+                local in_time = true
+                if round ~= nil then
+                    if o.from ~= nil and round < o.from then in_time = false end
+                    if o.to ~= nil and round > o.to then in_time = false end
+                end
+                if o.from_date ~= nil then
+                    if date == nil or date < o.from_date then in_time = false end
+                end
+                if in_time then
+                    out[o.kind] = o.value
+                    out.overridden_by = (sc and sc.id) or out.scenario
+                end
             end
         end
     end

@@ -48,4 +48,50 @@ eq(Area.effective("902.102", "E", "sample_scenario", "1812-09-08").bridge, 0,
 eq(Area.effective("902.102", "E", "sample_scenario", "1812-09-06").bridge, 1,
    "生效日期之前桥仍可用")
 
+-- ⑥ 剧本覆盖只有一套口径：core 的 map_overrides，样区旧写法折算成同一记录
+local sample = dofile("titles/moscowa/scenarios/sample_scenario.lua")
+local ov = Area.overridesOf(sample)
+eq(#ov, 1, "样区旧写法应折算出 1 条覆盖")
+eq(ov[1].edge, "902.102|903.102", "折算出共享格边 id（两格字典序小者在前）")
+eq(ov[1].kind, "bridge", "折出的覆盖字段名")
+eq(ov[1].value, 0, "折出的覆盖取值")
+eq(ov[1].from_date, "1812-09-07", "旧写法的生效日期保留")
+
+-- core 口径直接生效：回合窗口内改值，窗口外回基础值
+local coreScenario = {
+    id = "tst-core-window",
+    map_overrides = {
+        { edge = "902.102|903.102", kind = "bridge", value = 0, ["from"] = 5, to = 10 },
+    },
+}
+eq(#Area.overridesOf(coreScenario), 1, "core 口径应规整出 1 条覆盖")
+eq(Area.effective("902.102", "E", coreScenario, 4).bridge, 1, "回合窗口之前应为基础值")
+eq(Area.effective("902.102", "E", coreScenario, 7).bridge, 0, "回合窗口内应生效")
+eq(Area.effective("902.102", "E", coreScenario, 11).bridge, 1, "回合窗口之后应回基础值")
+eq(Area.effective("902.102", "E", coreScenario, 7).overridden_by, "tst-core-window",
+   "生效的格边应记录覆盖来源")
+
+-- 真实剧本按 id 能读到（id → 文件名），没写 map_overrides 时不覆盖也不报错
+local real = Area.scenario("moscowa-schevardino")
+yes(real ~= nil, "真实剧本应能按 id 读到")
+eq(real and real.id, "moscowa-schevardino", "读到的应是舍瓦尔季诺")
+eq(#Area.overridesOf(real), 0, "8.1.2 格边未定位，不应凭空产出覆盖")
+eq(Area.effective("902.102", "E", "moscowa-schevardino", 3).bridge, 1,
+   "无覆盖时取基础值，不报错")
+
+-- 第 9 章同样按 id 能读到，且它的空 map_overrides 表示「条文无地图差异」
+local real9 = Area.scenario("moscowa-borodino")
+yes(real9 ~= nil, "莫斯科河会战应能按 id 读到")
+eq(real9 and real9.id, "moscowa-borodino", "读到的应是莫斯科河会战")
+eq(#Area.overridesOf(real9), 0, "第 9 章条文没有地图差异，空表不产出覆盖")
+eq(Area.effective("902.102", "E", "moscowa-borodino", 20).bridge, 1,
+   "第 9 章整局不覆盖格边，任何回合都取基础值")
+
+-- 未知名与路径注入都不得读文件
+eq(Area.scenario("no_such_scenario_here"), nil, "未知名应返回 nil")
+eq(Area.scenario("../secrets"), nil, "带路径的 name 应被拒绝")
+eq(Area.scenario(""), nil, "空名应返回 nil")
+eq(Area.effective("902.102", "E", "no_such_scenario_here", 1).bridge, 1,
+   "读不到剧本时取基础值")
+
 print("OK: moscowa map sample -- 方向性格边、全体/部分跨陡坡、未知格边不当平地、桥渡与剧本覆盖")
