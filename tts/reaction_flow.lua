@@ -860,7 +860,7 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
         or not advance or advance.kind~="cavalry_charge_advance" or type(advance.result.automatic_post_zones)~="table"
         or not recall or recall.kind~="cavalry_charge_recall" or type(recall.result.automatic_post_zones)~="table"
         or (recall.result.recalled and pursuit) or (not recall.result.recalled and (not pursuit or pursuit.kind~="cavalry_charge_pursuit"
-            or type(pursuit.result.automatic_post_zones)~="table" or pursuit.result.eliminated_guid and (not shared or pursuit.result.eliminated_guid~=guid)))
+            or type(pursuit.result.automatic_post_zones)~="table" or pursuit.result.eliminated_guid and pursuit.result.eliminated_guid~=guid))
         or not regroup or regroup.kind~="cavalry_charge_regroup" or regroup.result.declined~=true or type(regroup.result.automatic_post_zones)~="table"
         or not finish or finish.kind~="cavalry_charge_finish" or finish.used or not finish.result.readiness_already_recorded
         or finish.result.opportunity_source~=decisionId then return fail("actual reserve defender retreat retreat, advance, pursuit or recall and finish required") end

@@ -592,7 +592,7 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
     multiObjects[src]={position=world(h)}
 end
 if variant=="reserve-reaction" then
-    if reserveBattleDD then z.points=6;z.strength=6;z.base=6 end
+    if reserveBattleDD then z.points=type(fatal)=="number" and fatal or 6;z.strength=z.points;z.base=z.points end
     z.facing={edge="E",front={"NE","E","SE"},flank={"NW","SW"},rear={"W"}}
     local guid="reserve-opportunity-rider"
     local h=LAB.coords.neighbor(LAB.coords.neighbor(reserveOrigin,"W",grid),"W",grid)
@@ -2622,7 +2622,9 @@ end
 do
 local function run(decision)
     local id="actual-reserve-opportunity-"..decision
-    local objects,req=setupMulti(id,false,nil,(decision=="dd" or decision=="dr") and "reserve-reaction-dd" or decision=="ds" and "reserve-reaction-ds" or "reserve-reaction")
+    local fatal=decision:match("%-fatal$")~=nil
+    if fatal then decision=decision:gsub("%-fatal$","") end
+    local objects,req=setupMulti(id,false,nil,(decision=="dd" or decision=="dr") and "reserve-reaction-dd" or decision=="ds" and "reserve-reaction-ds" or "reserve-reaction",fatal and (decision=="dr" and 5 or 4) or nil)
     local rider="reserve-opportunity-rider"
     local old=ad.positions[rider]
     local middle=LAB.coords.neighbor(old,"E",grid)
@@ -2689,9 +2691,10 @@ local function run(decision)
             assert(outcome.ok and outcome.result.path.retreated_hexes==(dr and 6 or 2) and #outcome.result.automatic_retreat_zones==4,outcome.reason)
             local path=outcome.result.path.path
             local losses=outcome.result.path.retreat_loss
+            local originalStrength=ad.ruleUnits[uz].strength
             if dr then assert(outcome.result.path.allowance.allowance==6 and outcome.result.path.total_cost==6 and outcome.result.path.remaining_mp==0) end
             confirm("Blue",outcome)
-            assert(ad.positions[uz]==path[#path] and ad.ruleUnits[uz].state==(dr and "pgd" or "disorder") and ad.ruleUnits[uz].strength==6-losses)
+            assert(ad.positions[uz]==path[#path] and ad.ruleUnits[uz].state==(dr and "pgd" or "disorder") and ad.ruleUnits[uz].strength==originalStrength-losses)
             if dr then assert(ad.ruleUnits[uz].formation=="pgd" and ad.ruleUnits[uz].facing.all_around and ad.ruleUnits[uz].remaining_mp==0) end
             assert(not LAB.presentAssaultReserveCommit("Blue",req).ok)
             local post={id=battle,context_reviewed=true,evidence="fictional real DD continuation",zones={},charge_zone_clear=true,map=retreatMap}
@@ -2708,26 +2711,35 @@ local function run(decision)
             confirm("Red",LAB.presentCavalryRecall("Red",post))
             post.attempt_recall=nil
             local pursuit=LAB.presentCavalryPursuit("Red",post)
-            assert(pursuit.ok and #pursuit.result.steps==(dr and 3 or 1) and (dr or pursuit.result.contact_blocked) and pursuit.result.losses==(dr and 4 or 2),pursuit.reason)
+            assert(pursuit.ok and #pursuit.result.steps==(dr and 3 or fatal and 2 or 1)
+                and (dr or fatal and pursuit.result.contact_elimination or pursuit.result.contact_blocked)
+                and pursuit.result.losses==(fatal and originalStrength-losses or dr and 4 or 2)
+                and (fatal and pursuit.result.eliminated_guid==uz or not fatal and not pursuit.result.eliminated_guid),pursuit.reason)
             confirm("Red",pursuit)
-            assert(ad.positions[rider]==path[dr and 4 or 2] and ad.ruleUnits[uz].strength==6-losses-(dr and 4 or 2))
+            assert(ad.positions[rider]==path[dr and 4 or fatal and 3 or 2] and ad.ruleUnits[uz].strength==originalStrength-losses-pursuit.result.losses)
+            if fatal then
+                post.path={};assert(not LAB.presentCavalryRegroup("Red",post).ok)
+                assert(not LAB.presentElimination("Blue",uz).ok)
+                objects[uz].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",uz))
+                assert(ad.ruleUnits[uz].removed and not ad.positions[uz] and not LAB.presentAssaultReserveCommit("Blue",req).ok)
+            end
             post.path={}
             confirm("Red",LAB.presentCavalryRegroup("Red",post))
             assert(not LAB.presentAssaultReserveCommit("Blue",req).ok)
             confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional DD actual finish"}))
             local proof=(dr and LAB.reactionFlow.completedReserveOpportunityDR or LAB.reactionFlow.completedReserveOpportunityDD)(p,p1.action_id,uz)
-            assert(proof.ok and proof.code==code,proof.reason)
+            assert(proof.ok and proof.code==code and (not not proof.defender_removed)==fatal,proof.reason)
             assert(onLoad(onSave()).ok)
             local stopped=LAB.presentAssaultReserveCommit("Blue",req)
             assert(stopped.ok and stopped.result.interrupted[1].reason=="opportunity_combat_"..code,stopped.reason)
             confirm("Blue",stopped)
-            assert(ad.positions[uz]==path[#path] and ad.ruleUnits[uz].remaining_mp==0 and not ad.ruleUnits[uz].in_assault
+            assert((fatal and ad.ruleUnits[uz].removed and ad.positions[uz]==nil or not fatal and ad.positions[uz]==path[#path] and ad.ruleUnits[uz].remaining_mp==0) and not ad.ruleUnits[uz].in_assault
                 and ad.ruleUnits[rider].readiness=="fatigued" and not ad.ruleUnits[rider].charge_active)
             assert(p:undoLast().ok and LAB.assaultStatus(id).stage=="reserve_reaction_result_pending")
             confirm("Blue",stopped)
             assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
             confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=id,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"}))
-            print("PASS actual one-step reserve opportunity "..code..", "..(dr and "real PGD rout" or "flinch")..", advance, real pursuit and interrupted commitment")
+            print("PASS actual one-step reserve opportunity "..code..", "..(dr and "real PGD rout" or "flinch")..", advance, "..(fatal and "fatal physical pursuit removal" or "real pursuit").." and interrupted commitment")
             return
         end
         if decision=="ad" or decision=="ar" or decision=="bouncepass" or decision=="bouncefail" then
@@ -2866,5 +2878,5 @@ local function run(decision)
     assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
     print("PASS actual reserve opportunity "..decision.." then true commitment, save and undo")
 end
-run("decline");run("failed");run("success");run("ds");run("ad");run("ar");run("bouncepass");run("bouncefail");run("dd");run("dr")
+run("decline");run("failed");run("success");run("ds");run("ad");run("ar");run("bouncepass");run("bouncefail");run("dd");run("dr");run("dd-fatal");run("dr-fatal")
 end

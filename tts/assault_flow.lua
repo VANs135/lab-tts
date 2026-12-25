@@ -1498,8 +1498,8 @@ function M.presentReserveCommit(api,panel,player,spec)
             -- or a fake decline. This commitment's own ID is final.
             local expected=positionSnapshot(panel)
             if not expected then return fail("reserve interruption board missing") end
-            if proof.ds then
-                if not st.removed or st.strength~=0 or panel.adapter.positions[spec.guid]~=nil then return fail("reserve DS physical removal changed") end
+            if proof.ds or proof.defender_removed then
+                if not st.removed or st.strength~=0 or panel.adapter.positions[spec.guid]~=nil or not equal(st,proof.mover_state) then return fail("reserve opportunity physical removal changed") end
             elseif (not proof.dr and not ordinary(st)) or (proof.dr and (st.removed or (st.arm or st.kind)~="infantry"
                     or st.state~="pgd" or st.formation~="pgd" or st.remaining_mp~=0 or st.multi_hex or st.points~=st.strength
                     or st.strength<=0 or type(st.facing)~="table" or st.facing.all_around~=true or not equal(st,proof.mover_state)))
@@ -1512,7 +1512,7 @@ function M.presentReserveCommit(api,panel,player,spec)
                 expected=expected,position_snapshot=copy(panel.adapter.positions)}
             local action=panel.session.newAction({id=id,step="assault_reserve_commit",side=side,
                 options={{id="apply",label="实际机会冲锋结束，原预备投入中断"}},
-                rule_commit=receipt,effects={units=proof.ds and {} or {{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
+                rule_commit=receipt,effects={units=(proof.ds or proof.defender_removed) and {} or {{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
             local shown=panel:present(action);if not shown.ok then return shown end
             return {ok=true,action_id=id,result=copy(result),panel=shown}
         end
