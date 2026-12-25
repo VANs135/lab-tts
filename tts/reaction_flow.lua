@@ -860,10 +860,15 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
         or not advance or advance.kind~="cavalry_charge_advance" or type(advance.result.automatic_post_zones)~="table"
         or not recall or recall.kind~="cavalry_charge_recall" or type(recall.result.automatic_post_zones)~="table"
         or (recall.result.recalled and pursuit) or (not recall.result.recalled and (not pursuit or pursuit.kind~="cavalry_charge_pursuit"
-            or type(pursuit.result.automatic_post_zones)~="table" or pursuit.result.eliminated_guid))
+            or type(pursuit.result.automatic_post_zones)~="table" or pursuit.result.eliminated_guid and pursuit.result.eliminated_guid~=guid))
         or not regroup or regroup.kind~="cavalry_charge_regroup" or regroup.result.declined~=true or type(regroup.result.automatic_post_zones)~="table"
         or not finish or finish.kind~="cavalry_charge_finish" or finish.used or not finish.result.readiness_already_recorded
         or finish.result.opportunity_source~=decisionId then return fail("actual reserve defender retreat retreat, advance, pursuit or recall and finish required") end
+    local fatal=pursuit and pursuit.result.eliminated_guid==guid
+    local removal=fatal and panel.ruleReceipts["eliminate-"..guid]
+    if fatal and (not removal or removal.kind~="elimination" or removal.guid~=guid
+        or not equal(removal.expected[guid],pursuit.postExpected[guid]) or regroup.expected[guid]~=nil
+        or finish.expected[guid]~=nil or panel.adapter.positions[guid]~=nil) then return fail("actual pursuit physical removal required") end
     local chain={{decision,resist},{resist,fire},{fire,melee},{melee,outcome},{outcome,advance},{advance,recall}}
     if pursuit then chain[#chain+1]={recall,pursuit};chain[#chain+1]={pursuit,regroup}
     else chain[#chain+1]={recall,regroup} end
@@ -871,7 +876,8 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
     for _,pair in ipairs(chain) do
         if not pair[1].postExpected or not pair[2].expected then return fail("reserve defender retreat snapshot missing") end
         for _,uid in ipairs({rider,guid}) do
-            if not equal(pair[1].postExpected[uid],pair[2].expected[uid]) then return fail("reserve defender retreat snapshot chain broken",uid) end
+            if not (fatal and uid==guid and pair[1]==pursuit and pair[2]==regroup)
+                and not equal(pair[1].postExpected[uid],pair[2].expected[uid]) then return fail("reserve defender retreat snapshot chain broken",uid) end
         end
     end
     local path=outcome.result.path
@@ -926,12 +932,23 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
         losses=pursuit.result.losses
     end
     local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
-    if not actualMover or actualMover.removed or actualMover.state~=(rout and "pgd" or "disorder")
+    if fatal then
+        local zero=pursuit.postExpected[guid]
+        if not actualMover or not actualMover.removed or not zero or zero.strength~=0 or zero.points~=0
+            or actualMover.strength~=0 or actualMover.points~=0 or actualMover.in_assault~=false or actualMover.charge_targeted
+            or actualMover.assault_target or zero.hex~=path.final_hex or actualMover.hex~=path.final_hex
+            or outcome.postExpected[guid].strength~=losses or not equal(removal.postExpected[guid],actualMover)
+            or not equal(removal.expected[guid],zero) or panel.adapter.positions[guid]~=nil then
+            return fail("actual pursuit defender elimination changed")
+        end
+    elseif not actualMover or actualMover.removed or actualMover.state~=(rout and "pgd" or "disorder")
         or (rout and (actualMover.formation~="pgd" or actualMover.remaining_mp~=0 or type(actualMover.facing)~="table" or actualMover.facing.all_around~=true))
         or actualMover.charge_targeted or (shared and actualMover.in_assault~=true or not shared and actualMover.in_assault) or actualMover.assault_target
         or actualMover.strength<=0 or actualMover.strength~=outcome.postExpected[guid].strength-losses
-        or actualMover.hex~=path.final_hex or panel.adapter.positions[guid]~=actualMover.hex or not equal(finish.postExpected[guid],actualMover)
-        or not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.readiness~="fatigued"
+        or actualMover.hex~=path.final_hex or panel.adapter.positions[guid]~=actualMover.hex or not equal(finish.postExpected[guid],actualMover) then
+        return fail("reserve defender retreat final position or state changed")
+    end
+    if not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.readiness~="fatigued"
         or not actualRider.charge_flipped or actualRider.charge_active or actualRider.charge_contact
         or actualRider.hex~=finalRider or panel.adapter.positions[rider]~=finalRider or not equal(finish.postExpected[rider],actualRider) then
         return fail("reserve defender retreat final position or state changed")
@@ -944,6 +961,7 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
     for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
     return {ok=true,dd=distance~=nil,dr=code=="DR",code=code,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),
         rider_state=copy(actualRider),mover_state=copy(actualMover),defender_pgd=shared and rout or nil,
+        defender_removed=fatal and true or nil,removal_id=fatal and "eliminate-"..guid or nil,
         ids=shared and {proposalId,decisionId,battleKey("finish")} or nil}
 end
 function M.completedReserveOpportunityDD(panel,proposalId,guid)

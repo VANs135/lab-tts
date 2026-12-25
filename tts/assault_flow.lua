@@ -893,7 +893,9 @@ function M.status(api,panel,id)
                         if st.removed then
                             local removal=panel.ruleReceipts["eliminate-"..guid]
                             local ds=progress.cavalry_ds_interruptions and progress.cavalry_ds_interruptions[guid]
-                            if not removal or removal.kind~="elimination" or (ds and not equal(ds.mover_state,st) or not ds and not equal(removal.expected[guid],interrupted.receipt.postExpected[guid]))
+                            local chase=progress.cavalry_ad_interruptions and progress.cavalry_ad_interruptions[guid]
+                            local proof=ds or chase and chase.defender_removed and chase
+                            if not removal or removal.kind~="elimination" or (proof and not equal(proof.mover_state,st) or not proof and not equal(removal.expected[guid],interrupted.receipt.postExpected[guid]))
                                 or not equal(removal.postExpected[guid],st) then return fail("interrupted physical removal not verified",guid) end
                             expected[guid]=nil
                         else pendingRemoval[#pendingRemoval+1]=guid end
@@ -917,7 +919,11 @@ function M.status(api,panel,id)
             for _,guid in ipairs(participants.attacker) do
                 local st=panel:unitState(guid)
                 local interrupted=progress.interrupted and progress.interrupted[guid]
-                if not interrupted and pending and pending.guid==guid and st and st.removed and api.reactionFlow.completedOpportunityDS(panel,nextId,guid).ok then interrupted="eliminated" end
+                if not interrupted and pending and pending.guid==guid and st and st.removed then
+                    local proof=api.reactionFlow.completedOpportunityDS(panel,nextId,guid)
+                    if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,nextId,guid) end
+                    if proof.ok and (proof.ds or proof.defender_removed) then interrupted="eliminated" end
+                end
                 if not st or st.side~=a.side or (interrupted=="eliminated" and (st.strength~=0 or st.in_assault~=false))
                     or (interrupted~="eliminated" and st.in_assault~=true) then return fail("multi-advance attacker changed",guid) end
             end
@@ -1492,8 +1498,8 @@ function M.presentReserveCommit(api,panel,player,spec)
             -- or a fake decline. This commitment's own ID is final.
             local expected=positionSnapshot(panel)
             if not expected then return fail("reserve interruption board missing") end
-            if proof.ds then
-                if not st.removed or st.strength~=0 or panel.adapter.positions[spec.guid]~=nil then return fail("reserve DS physical removal changed") end
+            if proof.ds or proof.defender_removed then
+                if not st.removed or st.strength~=0 or panel.adapter.positions[spec.guid]~=nil or not equal(st,proof.mover_state) then return fail("reserve opportunity physical removal changed") end
             elseif (not proof.dr and not ordinary(st)) or (proof.dr and (st.removed or (st.arm or st.kind)~="infantry"
                     or st.state~="pgd" or st.formation~="pgd" or st.remaining_mp~=0 or st.multi_hex or st.points~=st.strength
                     or st.strength<=0 or type(st.facing)~="table" or st.facing.all_around~=true or not equal(st,proof.mover_state)))
@@ -1506,7 +1512,7 @@ function M.presentReserveCommit(api,panel,player,spec)
                 expected=expected,position_snapshot=copy(panel.adapter.positions)}
             local action=panel.session.newAction({id=id,step="assault_reserve_commit",side=side,
                 options={{id="apply",label="实际机会冲锋结束，原预备投入中断"}},
-                rule_commit=receipt,effects={units=proof.ds and {} or {{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
+                rule_commit=receipt,effects={units=(proof.ds or proof.defender_removed) and {} or {{guid=spec.guid,remaining_mp=0}},log="预备队机会冲锋中断 "..spec.guid}})
             local shown=panel:present(action);if not shown.ok then return shown end
             return {ok=true,action_id=id,result=copy(result),panel=shown}
         end
@@ -3291,7 +3297,13 @@ function M.presentMultiAdvance(api,panel,player,spec)
             pgdSources[proof.rider]=true
         end
         local adSources={}
-        for _,proof in pairs(adProofs) do
+        for moverGuid,proof in pairs(adProofs) do
+            if proof.defender_removed then
+                local dead=panel:unitState(moverGuid);local gone=panel.ruleReceipts[proof.removal_id]
+                if not dead or not dead.removed or dead.strength~=0 or not equal(dead,proof.mover_state)
+                    or not gone or gone.kind~="elimination" or not equal(gone.postExpected[moverGuid],dead)
+                    or panel.adapter.positions[moverGuid]~=nil then return fail("pursuit target removal changed") end
+            end
             local rider=panel:unitState(proof.rider)
             local finish=panel.ruleReceipts[proof.finish_id]
             if not rider or rider.removed or not equal(rider,proof.rider_state) or not finish or finish.kind~="cavalry_charge_finish"
@@ -3502,13 +3514,14 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local record=panel.ruleReceipts[proposalId]
             if not record or record.kind~="assault_advance_proposal" or record.used or not record.result then return fail("confirmed interruption proposal required") end
             local guid=record.guid;local st=expected[guid]
-            if (not st and not (completedCombat and completedCombat.ds)) or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end
+            if (not st and not (completedCombat and (completedCombat.ds or completedCombat.defender_removed))) or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end
             if completedCombat then
                 -- 19.18.3: this was a successful real opportunity charge,
                 -- even though its cavalry lost. The original step is canceled,
                 -- never converted into a decline. Other stacks continue.
                 if record.result.advance_kind~="entry" or spec.group_id~=nil or (not completedCombat.ds and not completedCombat.defender_pgd and (not ordinary(st) or st.state~="disorder" or st.hex~=record.result.from))
-                    or (completedCombat.defender_pgd and (not equal(st,completedCombat.mover_state) or st.state~="pgd" or st.hex==record.result.from))
+                    or (completedCombat.defender_pgd and not completedCombat.defender_removed and (not equal(st,completedCombat.mover_state) or st.state~="pgd" or st.hex==record.result.from))
+                    or (completedCombat.defender_removed and (st~=nil or not completedCombat.mover_state.removed))
                     or progress.entered>=#spec.order or spec.order[progress.entered+1]~=guid then
                     return fail("opportunity combat aftermath outside ordinary initial entry")
                 end
@@ -3519,7 +3532,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     progress.cavalry_ds_interruptions=progress.cavalry_ds_interruptions or {}
                     progress.cavalry_ds_interruptions[guid]=copy(completedCombat)
                 else
-                    progress.interrupted[guid]=completedCombat.defender_pgd and "pgd" or "cavalry_stopped"
+                    progress.interrupted[guid]=completedCombat.defender_removed and "eliminated" or completedCombat.defender_pgd and "pgd" or "cavalry_stopped"
                     if completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd" then
                         progress.cavalry_ar_interruptions=progress.cavalry_ar_interruptions or {}
                         progress.cavalry_ar_interruptions[guid]=copy(completedCombat)
@@ -3530,7 +3543,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                         progress.cavalry_interruptions=progress.cavalry_interruptions or {}
                         progress.cavalry_interruptions[guid]=copy(completedCombat)
                     end
-                    patches[#patches+1]={guid=guid,remaining_mp=0}
+                    if not completedCombat.defender_removed then patches[#patches+1]={guid=guid,remaining_mp=0} end
                 end
                 consumed=copy(completedCombat.ids)
                 progress.entered=progress.entered+1
