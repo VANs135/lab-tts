@@ -444,7 +444,8 @@ PATCH_HEX_ENTRY_FIELDS = frozenset((
     "full_bridge", "full_bridge_kind", "road_end", "water_body",
 ))
 # hexes.csv 里有列、补丁可以移动的格字段：只有主地形 `terrain`。
-# 「水库格」＝地形码 `Reservoir/Mill`（水库/水坝/磨坊，图例第 7 项，专规 4.41 不可进入），
+# 「水库格」＝地形码 `Reservoir/Mill`（水库/水坝/磨坊，图例第 7 项，专规 4.7 不可进入；
+# 2026-12-25 核规则书原文：禁入是 4.7，4.18 只管跳弹终止，旧引 4.41 不存在），
 # 走的就是这一列；它不是新造码，编辑器只是把这个已有码做成了画笔。
 PATCH_HEX_MOVABLE_COLUMNS = ("terrain",)
 # 补丁带到、但 hexes.csv 里没有列的格字段：编辑器按 terrain 派生的伴随字段

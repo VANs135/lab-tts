@@ -49,7 +49,7 @@
 | `path` | 1 具名小径；与 `road` 独立，同一格边允许并存 |
 | `rail` | 1 铁路 |
 | `bridge` | 1 桥。本作**只有一种桥**；跨溪者同时 `stream=1`（专规 4.6/4.8） |
-| `ferry` | 1 该格边有渡口连线，明细见 `ferries.csv` |
+| `ferry` | 渡口连线标记。当前表内本列全 0：5 条渡口连线登记在 `ferries.csv`（格对、类型、MP、经由格），未投影回本列 |
 | `river` | 1 格边河流（专规 4.3–4.8.3）。水库／阻塞水线不通行，见 `water_class`／`water_kind` |
 | `stream` | 1 溪／干河床（专规 4.6：对移动无影响） |
 | `slope` | 1 斜坡 / 2 陡坡（专规 4.9–4.9.2，沿格边） |
@@ -70,7 +70,7 @@
 | `water_class` | 契约列 `w`，导出名 `WATER_CLASS` | 空＝未标 / `river` 格边河 / `lake` 水库／湖岸水线（编辑器里 `block`、`sea`、`canal` 都归到 `w=2`，导出时一律写 `lake`） |
 | `water_kind` | 判据列 `wk`，导出名 `WKIND_NAME` | 0＝未标 / 1 `hexside_river` / 2 `lake_shore` / 3 `dry_streambed` / 4 `ford` / 5 `blocked_waterline` |
 
-**阻塞水线有独立的码**：编辑器「水」页的「阻塞水线」画笔写 `water_kind=5`（`blocked_waterline`），**独立于湖线**——它只写判据列，`water_class` 一般留空。之所以不挤进 `water_kind=2`：`w=2` 的导出名是 `lake`，把阻塞水线也写成 `lake` 会让"岸线"与"阻塞水线"在同一条格边上互相矛盾（`map.crossing` 报 `edge_water_conflict`）。水库／湖岸水线仍走 `water_kind=2`（`lake_shore`）＋ `water_class=lake`。`hexes.csv` 的地形码 `Reservoir/Mill`（水库／水坝／磨坊，专规 4.41 不可进入）是**格**地形（`terrain` 列），与本层是两件事；编辑器已把这个已有码做成"水库格"画笔，落地走 `terrain` 列。
+**阻塞水线有独立的码**：编辑器「水」页的「阻塞水线」画笔写 `water_kind=5`（`blocked_waterline`），**独立于湖线**——它只写判据列，`water_class` 一般留空。之所以不挤进 `water_kind=2`：`w=2` 的导出名是 `lake`，把阻塞水线也写成 `lake` 会让"岸线"与"阻塞水线"在同一条格边上互相矛盾（`map.crossing` 报 `edge_water_conflict`）。水库／湖岸水线仍走 `water_kind=2`（`lake_shore`）＋ `water_class=lake`。`hexes.csv` 的地形码 `Reservoir/Mill`（水库／水坝／磨坊，专规 **4.7** 不可进入——2026-12-25 核规则书原文：禁入依据是 4.7「任何单位不能进入水库格」，4.18 只管跳弹终止；收口评论引的 4.41 不存在，本作专规地形章到 4.18 为止）是**格**地形（`terrain` 列），与本层是两件事；编辑器已把这个已有码做成"水库格"画笔，落地走 `terrain` 列。
 
 两列的"尚未标记"就是编辑器自己的零值（`water_class` 空、`water_kind` `0`）：**0 不是"确认没有"**。本轮只加了可标注的空位：全表 24881 行里只有编辑器已判的 **17 条阻塞水线**（`water_kind=5`，`water_class` 一律留空）有值，其余 24864 行一格未标；没有按邻居推断、没有按对称猜、没有批量置零、没有批量标"已核"。待标注清单按已有水线判据（`river`／`stream`）分组列在 `未标格边登记.md` 第六节，供照单勾选。
 
@@ -127,4 +127,4 @@
 
 `LAB.newTitleMap(review)` 从包内 CSV 建立索引（共享边 ID 为字典序排列的两个格号、以 `|` 相连），并按 `titleBindings.grid` 的 `stagger` 走 `M.normalize` 重建对面格。`map.edge` 供查看原始标注，`map.crossing` 只在独立复核记录明确提供 `evidence` 时返回已知跨边；未核则返回 `known=false`。**水库／阻塞水线层**（Issue #166 F）另有一条来源：`edges.csv` 的 `water_class`／`water_kind` 已标时结果带上 `blocked_waterline`，未标时显式报 `edge_water_unmarked`；该层未标而复核记录也没给 `blocked_waterline` 时，一样返回 `known=false`。不可批量把所有边标为已核，也不可把未标的水线当成"没有"。剧本装配可通过 `LAB.newScenarioAssembly({map=map,...})` 注入索引。
 
-`LAB.titleMoveContext(step, unit, opts)` 读取已校读移动、堆叠表；`opts` 需包含上述地图、当前格内已有单位、当前影响区与敌战斗单位格等真实上下文。已接入的移动面：步兵／骑兵／炮兵的单格普通移动，明确方向坡，通用阵型地形（森林、沼泽按专规 4.11／4.15，特殊建筑即教堂与水车按专规 4.10，通用口径 12.7），方阵叠加炮兵（12.9.3 注／12.9.4.2）与方阵每格 +1 MP（12.9.2）。移动表写 `NP` 的地形按规则明确禁止进入处理（如骑兵与炮兵不得进入特殊建筑），与“这一格没填”区分开。**仍未接入**：跨越水线（含桥梁／渡口的通行判定）、土垒与大多面堡（正面判定依赖尚未核完的 `front_hex`，见 #166）、多格阵型推进、骑兵与步炮的混堆上限（堆叠表无此列，显式 `title_cavalry_mixed_stack_required`）。数值查询可通过 `LAB.title_movement.movementValue` 保留 1/2、3/4 的准确分数。适配器的 `moveContext` 回调可调用该接口；不能把合成数据用于正式游戏。
+`LAB.titleMoveContext(step, unit, opts)` 读取已校读移动、堆叠表；`opts` 需包含上述地图、当前格内已有单位、当前影响区与敌战斗单位格等真实上下文。已接入的移动面：步兵／骑兵／炮兵的单格普通移动，明确方向坡，通用阵型地形（森林、沼泽按专规 4.11／4.15，特殊建筑即教堂与水车按专规 4.10，通用口径 12.7），水库格禁入（专规 4.7：`Reservoir/Mill` 5 格任何单位不能进入，明文禁止按无效处理而非待核；两格横队另一格压水库格同样禁止），方阵叠加炮兵（12.9.3 注／12.9.4.2）与方阵每格 +1 MP（12.9.2）。移动表写 `NP` 的地形按规则明确禁止进入处理（如骑兵与炮兵不得进入特殊建筑），与“这一格没填”区分开。**仍未接入**：跨越水线（含桥梁／渡口的通行判定）、土垒与大多面堡（正面判定依赖尚未核完的 `front_hex`，见 #166）、多格阵型推进、骑兵与步炮的混堆上限（堆叠表无此列，显式 `title_cavalry_mixed_stack_required`）。数值查询可通过 `LAB.title_movement.movementValue` 保留 1/2、3/4 的准确分数。适配器的 `moveContext` 回调可调用该接口；不能把合成数据用于正式游戏。
