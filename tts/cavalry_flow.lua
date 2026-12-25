@@ -2050,13 +2050,20 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
             if not p then return status("grand_pursuit_pending",g) end
             if not consume(p,"grand_charge_pursuit",g) or p.result.recall~="prohibited_19_16_12"
                 or not p.result.steps or not p.result.rules or p.result.rules.hexes~=#p.result.steps
+                or type(p.result.losses)~="number" or p.result.rules.losses~=p.result.losses or p.result.losses<0
                 or #p.result.steps>3 or not snap[g.rider] or snap[g.rider].hex~=p.result.hex
                 or not snap[g.target] or snap[g.target].strength~=p.expected[g.target].strength-p.result.losses
-                or snap[g.target].hex~=outcome.result.path.final_hex then return fail("grand multi-contact actual pursuit changed") end
+                or snap[g.target].hex~=outcome.result.path.final_hex
+                or (snap[g.target].strength==0)~=(p.result.eliminated_guid==g.target)
+                or p.result.eliminated_guid and p.result.eliminated_guid~=g.target then return fail("grand multi-contact actual pursuit changed") end
             local path=outcome.result.path.path
             for i,step in ipairs(p.result.steps) do
                 if step.from~=path[i] or step.to~=path[i+1] then return fail("grand multi-contact pursuit path changed") end
             end
+            local pm=p.position_moves and p.position_moves[g.rider]
+            if p.result.hex~=path[#p.result.steps+1]
+                or (#p.result.steps>0 and (not pm or pm.from~=path[1] or pm.to~=p.result.hex))
+                or (#p.result.steps==0 and pm) then return fail("grand multi-contact pursuit displacement changed") end
             if p.result.eliminated_guid then
                 local yes,why=physical(p,g)
                 if yes==nil then return fail(why) elseif not yes then return status("grand_pursuit_removal_pending",g,p.result.eliminated_guid) end
