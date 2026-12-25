@@ -8,8 +8,8 @@
 -- 口径（T21，见 titles/moscowa/map/README.md）：
 --   * `stops_ricochet = true`  → 4.18 明文列出的终止跳弹地形；
 --   * `stops_ricochet = false` → 不在 4.18 清单内，条文明文只列这些，故**不**终止；
---   * `stop_policy = "undetermined"` → 无法判定（该地形是否即 4.18 的「水库格」在本作地图导出
---     里未标，见 map/README.md「水库／阻塞水线不通行，本作暂未标」），消费方必须报缺，不得当 0；
+--   * `stop_policy = "undetermined"` → 无法判定（`Water` 格是否即 4.18 的「水库格」在本作地图
+--     导出里未区分；水库格已另码 `Reservoir/Mill`，见下），消费方必须报缺，不得当 0；
 --   * `fire_defense_column = nil` 且 `column_policy = "undetermined"` → 表卡未给该地形的列，
 --     不得推断（表卡自带说明「空白单元格 = 表上未列该组合，不得推断为任何数值」）。
 --
@@ -65,7 +65,23 @@ return {
             column_policy = "undetermined",
             stop_policy = "undetermined",
             rules = "4.18",
-            note = "本作 map/README.md：水库／阻塞水线暂未标；是否为 4.18 的「水库格」无法判定，报缺。",
+            note = "本作 map/hexes.csv 的 Water（莫斯科河沿线 64 格）未区分是否含 4.18 的水库格；"
+                .. "水库格已另码 Reservoir/Mill（5 格，#166 维护者指定），其余 Water 格报缺。",
+        },
+        -- 专规 4.7（规则书 p8，2026-12-25 核原文）：「任何单位不能进入水库格。水坝也不可以
+        -- 视做跨过溪流、沃伊纳溪和科洛恰河的桥梁。ZOI 不能进入或跨过水库格。」
+        -- 4.18（p10）：水库格终止跳弹——跳弹可以跳入该格但不能继续跳弹。
+        -- 地图导出把 5 个水库格码为 Reservoir/Mill（006.026/007.079/021.064/025.074/033.101，
+        -- #166 收口评论指定为水库格）；代码字面含「水车」，但水车属 4.10 特殊建筑、
+        -- 本作导出只有 Church 码，这 5 格按维护者指定取水库口径。
+        ["Reservoir/Mill"] = {
+            impassable = true,
+            zoi_blocked = true,
+            stops_ricochet = true,
+            column_policy = "undetermined",
+            rules = "4.7/4.18",
+            note = "4.7 任何单位不能进入、ZOI 不能进入或跨过；4.18 终止跳弹（可跳入不能继续）。"
+                .. "格内不可能有单位，火力防御列表卡未给水库格列，报缺不推断。",
         },
     },
     -- 格边语义（4.18.1）：上行斜坡边终止跳弹；下行斜坡边（陡坡／常规斜坡都算）给一格阴影。

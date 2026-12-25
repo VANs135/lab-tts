@@ -139,6 +139,10 @@ function M.stepCost(api,map,unit,from,to,opts)
     local fromCell=map.terrain(from)
     if type(toCell)~="table" then return nil,"title_move_map_or_unit_missing" end
     local terrain=toCell.terrain
+    -- 专规 4.7：任何单位不能进入水库格（水坝不视作桥，ZOI 也不能进入或跨过）。
+    -- 5 个水库格在地图导出里码为 Reservoir/Mill（#166 维护者指定）；这是明文禁止，
+    -- 不是「表里没填」，按无效处理而不是待核。
+    if terrain=="Reservoir/Mill" then return nil,"title_terrain_not_permitted" end
     local inGO=type(fromCell)=="table" and generalOrder[fromCell.terrain]==true
     local outGO=generalOrder[terrain]==true
     if not open[terrain] and not outGO then return nil,"title_special_terrain_rules_required" end
@@ -197,6 +201,8 @@ function M.stepCost(api,map,unit,from,to,opts)
             if hx ~= to then
                 local otherCell = map.terrain(hx)
                 if type(otherCell) ~= "table" then return nil, "title_move_map_or_unit_missing" end
+                -- 4.7：两格横队的另一格压在水库格上同样禁止（任何单位不能进入）。
+                if otherCell.terrain == "Reservoir/Mill" then return nil, "title_terrain_not_permitted" end
                 local otherBase = M.movementValue(movement, otherCell.terrain, arm)
                 if otherBase == "NP" or otherBase == "OT" then return nil, "title_terrain_not_permitted" end
                 if type(otherBase) ~= "number" then return nil, "title_movement_cell_missing" end

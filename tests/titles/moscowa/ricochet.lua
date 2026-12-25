@@ -109,9 +109,19 @@ eq(direction_unmarked.status, "missing", "坡种已标但上下坡方向未标 �
 eq(direction_unmarked.undetermined[1].reason, "slope_edge_direction_unmarked")
 
 local reservoir = ricochet.trajectory({ hexes = { "804.001", "804.002" }, from = "800.001" })
-eq(reservoir.status, "missing", "4.18「水库格」在本作未标 → 终止策略未定，报缺")
+eq(reservoir.status, "missing", "Water 码未区分是否水库格 → 终止策略未定，报缺")
 eq(reservoir.undetermined[1].reason, "ricochet_stop_policy_undetermined")
 eq(reservoir.trajectory[2].terrain, "Water", "仍报出地形代码，便于回核")
+
+-- 水库格已另码 Reservoir/Mill（#166 维护者指定 5 格）：4.18 明文终止跳弹，
+-- 可跳入该格但不能继续跳弹——与森林等同口径，不再是未定。
+local reservoir_coded = ricochet.trajectory({ hexes = { "803.001", "804.003" }, from = "800.001" })
+eq(reservoir_coded.status, "ok", "水库格已映射 → 给出结论")
+eq(reservoir_coded.trajectory[2].terrain, "Reservoir/Mill")
+eq(reservoir_coded.trajectory[2].stops_ricochet, true, "4.18 水库格终止跳弹")
+eq(reservoir_coded.trajectory[2].stop_reasons[1], "terrain", "纯地形终止")
+eq(reservoir_coded.trajectory[2].stop_rules, "4.7/4.18", "条号登记（4.7 禁入 + 4.18 终止）")
+eq(reservoir_coded.stops_at, 2, "终止在水库格")
 
 -- 首格缺起点格：不评估该格的进入边，但地形判定照出，并如实标出未评估
 local no_start = ricochet.trajectory({ hexes = { "801.002" } })

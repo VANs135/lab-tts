@@ -104,4 +104,26 @@ ctx = m.context(LAB, { from = "901.000", to = "905.000" }, unit("infantry", "901
 assert(ctx.ok ~= false, tostring(ctx.reason))
 assert(ctx.stacking.chart.terrains.Church.max_points == 6,
     "church stacking column: " .. tostring(ctx.stacking.chart.terrains.Church.max_points))
-print("PASS general order terrain: 4.16/12.7 entry and exit costs, formed-only gate, artillery road rule, stacking column")
+-- 专规 4.7：任何单位不能进入水库格（Reservoir/Mill，#166 维护者指定的 5 格）。
+-- 明文禁止按无效处理（hardReject），不是待核；两格横队的另一格压水库格同样禁止。
+cells["906.000"] = { hex = "906.000", terrain = "Reservoir/Mill" }
+link("901.000", "906.000")
+link("903.000", "906.000")
+link("901.000", "903.000")
+for _, arm in ipairs({ "infantry", "cavalry", "artillery", "leader" }) do
+    local c, r = m.stepCost(LAB, map, unit(arm, "901.000", arm == "cavalry" and "line" or "column"),
+        "901.000", "906.000", {})
+    assert(c == nil and r == "title_terrain_not_permitted",
+        "reservoir entry must be forbidden for " .. arm .. ": " .. tostring(r))
+end
+local ctxR = m.context(LAB, { from = "901.000", to = "906.000" }, unit("infantry", "901.000"),
+    { map = map, zones = {}, enemy_combat_hexes = {}, existing_units = {} })
+assert(ctxR.ok == false and ctxR.kind == "invalid" and ctxR.reason == "title_terrain_not_permitted",
+    "reservoir context must be invalid, not missing: " .. tostring(ctxR.kind) .. "/" .. tostring(ctxR.reason))
+-- 两格横队平移：落点平地、另一格压水库 → 同样禁止。
+local lineUnit = unit("infantry", "901.000", "line")
+lineUnit.cells = 2
+cost, why = m.stepCost(LAB, map, lineUnit, "901.000", "903.000", { cells_after = { "903.000", "906.000" } })
+assert(cost == nil and why == "title_terrain_not_permitted",
+    "two-hex line astride reservoir must be forbidden: " .. tostring(why))
+print("PASS general order terrain: 4.16/12.7 entry and exit costs, formed-only gate, artillery road rule, stacking column, 4.7 reservoir forbidden")
