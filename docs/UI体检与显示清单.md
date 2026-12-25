@@ -4,7 +4,7 @@
 > 行号基线：`5ff882b`。图包侧不改朋友的 `pack-base.json`，增强都在 `inject_pack.py` 里做。
 > 一句话结论：面板缺一条「做完动作 → 回到阶段条」的闭环（P1），外加撤销/收起/长文案三处可用性缺口；图包缺「怎么玩」的说明卡，7 份 PDF 全无标题。
 >
-> **落地状态（本文件写完后同一批做完）**：第二节 P1 + P2×2 + P3×3 全部修完（`tts/assembly.lua`、`tts/panel.lua`），补 5 条用例（`tests/tts/turn_panel.lua` ⑧–⑫、「袋里还剩 N 张签」断言），全量 `runlua` 两处 `LUA_RUN_OK`；第三节「操作速查卡」与「PDF 标题」已在 `inject_pack.py` 落地（7 本 PDF 有标题、桌面新增 1 张速查卡），图包自检 23/23。只剩「当前行动方」（P3，功能缺口）与「VP 台账」未做，登记在第四节之后。
+> **落地状态（本文件写完后同一批做完）**：第二节 P1 + P2×2 + P3×3 全部修完（`tts/assembly.lua`、`tts/panel.lua`），补 5 条用例（`tests/tts/turn_panel.lua` ⑧–⑫、「袋里还剩 N 张签」断言），全量 `runlua` 两处 `LUA_RUN_OK`；第三节「操作速查卡」与「PDF 标题」已在 `inject_pack.py` 落地（7 本 PDF 有标题、桌面新增 1 张速查卡），图包自检 23/23。第二批补做「当前行动方」（见第 32 行说明），用例 ⑭；`inject_pack.py` 的 `panelOpts` 配上 `sideColors = { FR = "Blue", RU = "Red" }`。只剩「VP 台账」未做。
 
 ---
 
@@ -29,7 +29,7 @@
 | **P3** | 阶段条的 notes 被丢：`phaseResult` 算了「时间 hh:mm」「已到最后一回合」「剧本已结束＋胜方」，return 时 `notes = {}`，只有 `notes[1]` 塞进标题 | `assembly.lua:1562-1580` → `1601-1609` | notes 全部传下去，`panel_height` 按 notes 行数 + 按钮数算 | 用例：最后一回合时面板同时出现「已到最后一回合」与「时间 hh:mm」 |
 | **P3** | 面板没有收起入口，常驻条固定屏幕左下角一直挡地图 | `assembly.lua:1961`（仅内部调用） | 阶段条加「收起」，最小化成一行标题 + 「展开」（`panelMin` 会话态，不入存档） | 用例：收起后 `panel_height` 变小且按钮变成「展开」 |
 | **P3** | 抽签时不显示袋里还剩几张签 | `assembly.lua:1760`（`_cupHasSigns` 只回 true/false） | 新增 `_cupSignCount`，阶段条写「袋里还剩 N 张签」；查不到容器不写 | 用例：袋里 2 张签时阶段条出现「还剩 2 张」 |
-| **P3** | 阶段条没有「当前该哪一方行动」 | `turn_flow.lua` 无 `active_side` | 属功能缺口：要先加状态字段与推进规则，本轮不做，登记为后续 | — |
+| **P3** | 阶段条没有「当前该哪一方行动」 | `turn_flow.lua` 无 `active_side` | **已做**：先动方不另立状态，直接读抽取杯（8.9「抽出该签的一方首先移动」）的 `chitState.side`——有签且未结算时正文写「· 当前行动：法军/俄军」，标题按该方着色（`colorForSide`）；签结算完、没有签的阶段（7.3/7.4 双方同时行动）一律不显示，不造假状态 | 用例 ⑭：抽到法军的签 → 正文含「当前行动：法军」且标题非默认色；`done = true` 后该文案消失 |
 | **P3**（review 补） | 高度公式没算 `VerticalLayout spacing="8"`：阶段条按每按钮 50、每条 note 26 摊平，按钮/notes 一多就差 4–6px（6 按钮 1 note 给 442、真实 440；5 按钮 2 notes 给 418、真实 424），最后一行贴到 padding 下沿 | `assembly.lua:phasePanelHeight`、`panel.lua:computedHeight` | 改按「元素本体 52/40/24/40 + 8×(元素数−1) + 20 padding」精确算，阶段条与通用面板同口径 | 用例：6 按钮 1 note 时 XML 的 `height` ≥ 440；5 按钮 2 notes 时 ≥ 424 |
 
 ## 三、图包里该显示什么

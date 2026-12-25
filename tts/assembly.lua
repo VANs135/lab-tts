@@ -1544,6 +1544,13 @@ local function phasePanelHeight(notes, buttons)
     return height
 end
 
+-- 阵营的显示名（盘面口令与面板文案共用一套叫法）。
+function M:_sideName(side)
+    if side == "FR" then return "法军" end
+    if side == "RU" then return "俄军" end
+    return nil
+end
+
 -- 阶段条的正文与按钮：初设→"开始第 1 回合"，其余→"推进到下一阶段"。
 function M:phaseResult()
     if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
@@ -1551,12 +1558,23 @@ function M:phaseResult()
     end
     local state = self.turnState
     local label = self.turnFlow.label(state) or ""
+    -- 当前行动方（8.9）：抽取杯里抽出签/MU 的那一方先动，这是盘面上真实存在的状态，
+    -- 所以只在签还没结算时显示；没有签的阶段本来就双方同时行动（7.3/7.4），不造假状态。
+    local activeSide = nil
+    if not state.ended and type(self.chitState) == "table" and self.chitState.done ~= true then
+        activeSide = self.chitState.side
+    end
+    local sideName = self:_sideName(activeSide)
+    local text = label
+    if sideName then
+        text = string.format("%s · 当前行动：%s", label, sideName)
+    end
     -- 收起：只留标题与「展开」，把屏幕左下角让给地图（会话态，不入存档）。
     if self.panelMin then
         local buttons = { { value = "turn|expand", label = "展开面板" } }
         return {
             kind = "status", actionId = "turn", title = "回合流程（已收起）",
-            text = label, notes = {}, buttons = buttons, side = nil,
+            text = text, notes = {}, buttons = buttons, side = activeSide,
             panel_height = phasePanelHeight({}, buttons),
         }
     end
@@ -1572,7 +1590,7 @@ function M:phaseResult()
         picks[#picks + 1] = { value = "turn|pick:off", label = "返回" }
         return {
             kind = "status", actionId = "turn", title = "管理员设定阶段",
-            text = label, notes = {}, buttons = picks, side = nil,
+            text = text, notes = {}, buttons = picks, side = activeSide,
             panel_height = phasePanelHeight({}, picks),
         }
     end
@@ -1626,10 +1644,10 @@ function M:phaseResult()
         kind = "status", actionId = "turn",
         -- 当前签写在标题上最醒目；没有签就是常驻的"回合流程"。
         title = chitLine or "回合流程",
-        text = label,
+        text = text,
         notes = notes,
         buttons = buttons,
-        side = nil,
+        side = activeSide,
         panel_height = phasePanelHeight(notes, buttons),
     }
 end
@@ -1659,7 +1677,12 @@ function M:showPhase()
     if self.current then
         return { ok = true, noop = true, reason = "action panel active" }
     end
-    local rendered = self.panel.render(result, { panelId = M.PANEL_ID })
+    local opts = { panelId = M.PANEL_ID }
+    -- 抽签确定了先动方时，阶段条按该方分色，和行动面板的作答方配色保持一致。
+    if result.side ~= nil then
+        opts.color = self:colorForSide(result.side)
+    end
+    local rendered = self.panel.render(result, opts)
     local setRes = self:_setXml(rendered.xml)
     if not setRes.ok then
         return fail("ui write failed: " .. tostring(setRes.reason or "setXml"))

@@ -51,6 +51,7 @@ local function newAssembly(opts)
         turnFlow = opts.turnFlow,
         turnModule = opts.turnModule,
         turnState = opts.turnState,
+        sideColors = opts.sideColors,
     })
     return self, rt
 end
@@ -210,5 +211,22 @@ local fiveRender = panel.render({ kind = "status", title = "回合流程", text 
 assertTruthy(panelHeightOf(fiveRender.xml) >= 424, "5 按钮 2 notes 的面板高度 >= 424")
 assertTruthy(panelHeightOf(fiveRender.xml) > panelHeightOf(sixRender.xml) - 40,
     "note 变多时高度跟着涨")
+
+-- ⑭ 当前行动方（8.9）：抽出签的一方先动，阶段条要写出来并按该方着色；签结算完就不再显示。
+local sideState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+sideState.setup = false
+sideState.phase = "movement"
+local sideAsm, sideRt = newAssembly({ turnFlow = turnFlow, turnModule = command,
+    turnState = sideState, sideColors = { FR = "Blue", RU = "Red" } })
+sideAsm.chitState = { sign = "artillery", name = "火炮", side = "FR", done = false }
+local sideShown = sideAsm:showPhase()
+assertEq(sideShown.ok, true, "抽到签后阶段条照常显示")
+local sideXml = sideRt.lastXml()
+assertTruthy(sideXml:find("当前行动：法军", 1, true) ~= nil, "正文写出当前行动方")
+local titleLine = sideXml:match('<Text id="labTitle".-</Text>') or ""
+assertTruthy(titleLine:find("#F0E6D0", 1, true) == nil, "阶段条标题按行动方着色")
+sideAsm.chitState.done = true
+sideAsm:showPhase()
+assertTruthy(sideRt.lastXml():find("当前行动", 1, true) == nil, "签结算完不再显示当前行动方")
 
 print("  turn_panel: ok")
