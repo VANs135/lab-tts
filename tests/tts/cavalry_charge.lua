@@ -1719,9 +1719,9 @@ local function multiGrand()
     assert(LAB.grandCavalryChargeStatus(id).current_target==f)
     local shot={id=id,target=e,fire=false,additional_dice_shift=0,context_reviewed=true,evidence="fictional each actual flank",map=ground}
     assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok)
-    rr.target=f;rr.dice=11
+    rr.target=f;rr.dice=66
     local r2=LAB.presentGrandCavalryChargeResist("Red",rr)
-    assert(r2.ok and r2.action_id~=r.action_id and r2.result.target==f and r2.result.rider==y and not r2.result.resistance.passed,r2.reason)
+    assert(r2.ok and r2.action_id~=r.action_id and r2.result.target==f and r2.result.rider==y and r2.result.resistance.passed,r2.reason)
     confirm("Red",r2)
     assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending" and LAB.grandCavalryChargeStatus(id).current_target==e)
     shot.target=f;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.target=e
