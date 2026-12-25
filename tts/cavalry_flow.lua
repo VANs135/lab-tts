@@ -989,10 +989,11 @@ function M.presentOutcome(api,panel,player,spec)
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
     local reserveDefender=d.opportunity and d.result.opportunity_straight==2 and (code=="DR" or code:match("^DD%d+$") and not rout)
-    local advanceRetreat=d.opportunity and d.result.opportunity_straight==1 and (code=="AR" or code:match("^AD%d+$") and not rout)
+    local advanceDefender=d.opportunity and d.result.opportunity_straight==1 and defender and rout
+    local advanceRetreat=d.opportunity and d.result.opportunity_straight==1 and (code=="AR" or code:match("^AD%d+$") and not rout or advanceDefender)
     if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDefender) or advanceRetreat then
         local why
-        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDefender,advanceRetreat)
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDefender or advanceDefender,advanceRetreat)
         if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
@@ -1155,10 +1156,10 @@ local function postContext(api,panel,rider,spec)
     if not map then return nil,fail("charge map missing") end
     local outcome=spec.id and panel.ruleReceipts[key(spec.id,"outcome")]
     local d=spec.id and charge(panel,spec.id)
-    local auto=d and d.opportunity and d.result.opportunity_straight==2 and outcome
+    local auto=d and d.opportunity and (d.result.opportunity_straight==2 or d.result.opportunity_straight==1) and outcome
         and not outcome.result.retreat_eliminated and
         ((outcome.result.code:match("^DD%d+$") and not outcome.result.rout_guid)
-         or (outcome.result.code=="DR" and outcome.result.rout_guid==d.request.target))
+         or ((outcome.result.code=="DR" or outcome.result.code:match("^DD%d+$")) and outcome.result.rout_guid==d.request.target))
     if auto then
         local enemies={}
         for uid,u in pairs(expected) do
@@ -1166,7 +1167,7 @@ local function postContext(api,panel,rider,spec)
             if u.side~=rider.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
                 if type(u.strength)~="number" then return nil,fail("reserve pursuit enemy strength missing",uid) end
                 if u.strength>0 then
-                    if outcome.result.code=="DR" and uid==d.request.target then
+                    if outcome.result.rout_guid==d.request.target and uid==d.request.target then
                         -- 10.1: only the actual defeated PGD target has no influence.
                         -- Any other unhandled enemy still blocks this narrow resolver.
                         if arm~="infantry" or u.state~="pgd" or u.formation~="pgd" or u.multi_hex

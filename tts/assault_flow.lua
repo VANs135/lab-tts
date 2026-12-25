@@ -205,6 +205,7 @@ local function verifiedPendingInterruption(panel,id,guid,st,api)
         if proposal.kind=="assault_advance_proposal" and proposal.used~=true and proposal.request and proposal.request.id==id
             and proposal.request.sequence~=nil and proposal.guid==guid then
             if st.removed and api.reactionFlow.completedOpportunityDS(panel,proposalId,guid).ok then return true end
+            if st.state=="pgd" and api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,proposalId,guid).ok then return true end
             for _,rec in pairs(panel.ruleReceipts) do
                 if rec.special_proposal_id==proposalId and rec.used~=true and rec.postExpected
                     and ((st.strength==0 and rec.kind=="opportunity_shot") or (st.state=="pgd" and rec.kind=="opportunity_casualty_morale"))
@@ -2995,6 +2996,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,id.."-proposal",record.guid) end
                 if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityBounce(panel,id.."-proposal",record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,id.."-proposal",record.guid) end
                 if not proof.ok then return proof end
                 completedCombat=proof
             end
@@ -3014,7 +3016,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
         local adProofs=copy(progress.cavalry_ad_interruptions or {})
         if completedCombat and completedCombat.ds then dsProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat and (completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd") then arProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
-        elseif completedCombat and (completedCombat.ad or completedCombat.bounce and completedCombat.rider_state.state=="disorder") then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
+        elseif completedCombat and (completedCombat.ad or completedCombat.defender_pgd or completedCombat.bounce and completedCombat.rider_state.state=="disorder") then adProofs[panel.ruleReceipts[id.."-proposal"].guid]=completedCombat
         elseif completedCombat then removedSources[completedCombat.rider]=true end
         local pgdSources={}
         for _,proof in pairs(arProofs) do
@@ -3061,18 +3063,21 @@ function M.presentMultiAdvance(api,panel,player,spec)
             if not equal(rider,proof.rider_state) or panel.adapter.positions[proof.rider]~=rider.hex
                 or rider.formation~="line" or rider.state~="disorder" then return fail("DS rider aftermath changed") end
             dsSources[proof.rider]=true
-            local dirs={"E","SE","SW","W","NW","NE"}
-            local front={}
-            for _,dir in ipairs(dirs) do if api.move.edgeRelation(rider.facing,dir)=="front" then front[#front+1]=dir end end
-            if #front~=2 or api.formation.checkFacing({formation="line",facing=rider.facing}).status~="ok" then return fail("DS rider verified two front edges required") end
+            if api.formation.checkFacing({formation="line",facing=rider.facing}).status~="ok" then return fail("DS rider facing unverified") end
             local refreshed={}
-            for _,dir in ipairs(front) do
+            -- 12.11.1 / 10.1: a victorious but disordered rider has all
+            -- six fronts, not just the original two line-facing sides.
+            for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
                 local hex=panel.adapter.coords.neighbor(rider.hex,dir,panel.adapter.grid)
-                local terrain=hex and map.exists(hex) and map.terrain(hex)
-                local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
-                if type(terrain)~="table" or terrain.terrain~="Clear" or not edge or edge.slope~=0
-                    or edge.river~=0 or edge.stream~=0 then return fail("DS rider influence requires verified clear flat front") end
-                refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
+                if hex then
+                    local terrain=map.exists(hex) and map.terrain(hex)
+                    local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
+                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                        or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                        return fail("DS rider influence requires verified clear flat sides")
+                    end
+                    refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
+                end
             end
             if proof.revised_zones and not equal(proof.revised_zones,refreshed) then return fail("DS rider influence changed after confirmation") end
             proof.revised_zones=copy(refreshed)
@@ -3241,7 +3246,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 -- 19.18.3: this was a successful real opportunity charge,
                 -- even though its cavalry lost. The original step is canceled,
                 -- never converted into a decline. Other stacks continue.
-                if record.result.advance_kind~="entry" or spec.group_id~=nil or (not completedCombat.ds and (not ordinary(st) or st.state~="disorder" or st.hex~=record.result.from))
+                if record.result.advance_kind~="entry" or spec.group_id~=nil or (not completedCombat.ds and not completedCombat.defender_pgd and (not ordinary(st) or st.state~="disorder" or st.hex~=record.result.from))
+                    or (completedCombat.defender_pgd and (not equal(st,completedCombat.mover_state) or st.state~="pgd" or st.hex==record.result.from))
                     or progress.entered>=#spec.order or spec.order[progress.entered+1]~=guid then
                     return fail("opportunity combat aftermath outside ordinary initial entry")
                 end
@@ -3252,11 +3258,11 @@ function M.presentMultiAdvance(api,panel,player,spec)
                     progress.cavalry_ds_interruptions=progress.cavalry_ds_interruptions or {}
                     progress.cavalry_ds_interruptions[guid]=copy(completedCombat)
                 else
-                    progress.interrupted[guid]="cavalry_stopped"
+                    progress.interrupted[guid]=completedCombat.defender_pgd and "pgd" or "cavalry_stopped"
                     if completedCombat.ar or completedCombat.bounce and completedCombat.rider_state.state=="pgd" then
                         progress.cavalry_ar_interruptions=progress.cavalry_ar_interruptions or {}
                         progress.cavalry_ar_interruptions[guid]=copy(completedCombat)
-                    elseif completedCombat.ad or completedCombat.bounce and completedCombat.rider_state.state=="disorder" then
+                    elseif completedCombat.ad or completedCombat.defender_pgd or completedCombat.bounce and completedCombat.rider_state.state=="disorder" then
                         progress.cavalry_ad_interruptions=progress.cavalry_ad_interruptions or {}
                         progress.cavalry_ad_interruptions[guid]=copy(completedCombat)
                     else
