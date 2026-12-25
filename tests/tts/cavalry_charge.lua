@@ -1662,6 +1662,9 @@ grandSquareCrossing("disorder")
 -- contact happens later; no resistance may occur while that part moves.
 do
 local function multiGrand(code)
+    local firstCode,secondCode=code:match("^(%u%u)%-(%u%u)$")
+    firstCode=firstCode or code;secondCode=secondCode or code
+    local mixed=firstCode~=secondCode
     local id="grand-two-real-targets-"..code
     local x,y,l,e,f="multi-grand-a","multi-grand-b","multi-grand-leader","multi-grand-first","multi-grand-second"
     local startA="012.012";local startB=LAB.coords.neighbor(startA,"E",grid)
@@ -1669,6 +1672,7 @@ local function multiGrand(code)
     local aHex,bHex=lane(startA,10),lane(startB,8)
     local ux,uy=rider(),rider()
     for _,u in ipairs({ux,uy}) do u.cavalry_class="heavy";u.printed_movement=12;u.printed_melee=code=="DS" and 200 or 1;u.facing={front={"SE","NE"}} end
+    ux.printed_melee=firstCode=="DS" and 200 or 1;uy.printed_melee=secondCode=="DS" and 200 or 1
     ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
     local ue,uf=target(),target()
     for _,u in ipairs({ue,uf}) do u.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}};u.morale=21 end
@@ -1729,13 +1733,51 @@ local function multiGrand(code)
     local first=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",first)
     shot.target=f;local second=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",second)
     assert(second.action_id~=first.action_id and not ad.ruleUnits[e].first_fire_used and not ad.ruleUnits[f].first_fire_used)
-    local ms={id=id,target=e,dice=code=="DS" and 66 or 11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
+    local ms={id=id,target=e,dice=firstCode=="DS" and 66 or 11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
     local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
-    assert(ml.ok and ml.result.code==code and ml.result.straight_charge_hexes==10,ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
-    ms.target=f
+    assert(ml.ok and ml.result.code==firstCode and ml.result.straight_charge_hexes==10,ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
+    ms.target=f;ms.dice=secondCode=="DS" and 66 or 11
     local ml2=LAB.presentGrandCavalryChargeMelee("Blue",ms)
-    assert(ml2.ok and ml2.result.code==code and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
+    assert(ml2.ok and ml2.result.code==secondCode and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
     local out={id=id,target=e,context_reviewed=true,evidence="fictional actual surrender"}
+    if mixed then
+        local winner,loser,wonTarget,liveTarget,winHex= x,y,e,f,aHex
+        if firstCode=="AS" then winner,loser,wonTarget,liveTarget,winHex=y,x,f,e,bHex end
+        local adv={id=id,target=wonTarget,context_reviewed=true,evidence="fictional mixed actual winner",zones={},charge_zone_clear=true,map=ground}
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
+        for _,g in ipairs({{e,x,firstCode},{f,y,secondCode}}) do
+            out.target=g[1]
+            local side=g[3]=="AS" and "Blue" or "Red"
+            local gone=g[3]=="AS" and g[2] or g[1]
+            confirm(side,LAB.presentGrandCavalryChargeOutcome(side,out))
+            objects[gone].position={x=-100000,z=-100000,y=1};confirm(side,LAB.presentElimination(side,gone))
+        end
+        assert(LAB.grandCavalryChargeStatus(id).current_target==wonTarget)
+        local enemyHex=ad.positions[liveTarget]
+        local badHex=LAB.coords.neighbor(enemyHex,"E",grid)
+        local bad={terrain=function(h) return {terrain=h==badHex and "Forest" or "Clear",sub=""} end,crossing=ground.crossing}
+        adv.map=bad
+        local denied=LAB.presentGrandCavalryChargeAdvance("Blue",adv)
+        assert(not denied.ok and denied.reason=="grand influence terrain unverified",denied.reason)
+        adv.map=ground
+        local real=LAB.presentGrandCavalryChargeAdvance("Blue",adv)
+        assert(real.ok and #real.result.automatic_zones==2 and #real.result.surviving_influence_sources==1
+            and real.result.surviving_influence_sources[1]==liveTarget,real.reason)
+        confirm("Blue",real)
+        assert(ad.positions[winner]==winHex and ad.ruleUnits[winner].state=="disorder")
+        assert(ad.positions[liveTarget]==enemyHex and ad.ruleUnits[liveTarget].strength==5)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeAdvance("Blue",adv).duplicate)
+        local rg={id=id,paths={[winner]={}},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional actual winner declines regroup",map=ground}
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",rg))
+        local fin={id=id,evidence="fictional mixed real readiness markers",marker_flipped={[winner]=true,[loser]=false}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[loser].removed and ad.ruleUnits[wonTarget].removed
+            and ad.ruleUnits[winner].readiness=="exhausted" and not ad.ruleUnits[winner].charge_active
+            and not ad.ruleUnits[liveTarget].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two real mixed "..code.." contacts with actual surviving ordinary defender influence")
+        return
+    end
     if code=="DS" then
         local adv={id=id,target=e,context_reviewed=true,evidence="fictional actual distinct winner advance",zones={},charge_zone_clear=true,map=ground}
         assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
@@ -1785,5 +1827,5 @@ local function multiGrand(code)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
-multiGrand("AS");multiGrand("DS")
+multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS")
 end
