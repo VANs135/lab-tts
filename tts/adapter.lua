@@ -45,6 +45,28 @@ local function contains(list, value)
     return false
 end
 
+-- 静态编成字段（单位名/兵种/阵营/军归属/营等值）属于构建数据，不属于存档进度。
+-- 旧图包/旧存档带来的 rosterState 快照可能缺这些字段（当时 DEFS 没写名与归属）；
+-- 读档时把当前构建的静态字段补进缺项，动态字段（兵力/损失/位置）仍以存档为准。
+local ROSTER_STATIC_FIELDS = { "name", "kind", "side", "corps", "beq" }
+local function carryRosterStatic(state, freshUnits)
+    local units = type(state) == "table" and state.units or nil
+    if type(units) ~= "table" or type(freshUnits) ~= "table" then return 0 end
+    local filled = 0
+    for id, unit in pairs(units) do
+        local src = freshUnits[id]
+        if type(unit) == "table" and type(src) == "table" then
+            for _, field in ipairs(ROSTER_STATIC_FIELDS) do
+                if unit[field] == nil and src[field] ~= nil then
+                    unit[field] = src[field]
+                    filled = filled + 1
+                end
+            end
+        end
+    end
+    return filled
+end
+
 local function sortedKeys(t)
     local keys = {}
     for k in pairs(t or {}) do
@@ -2164,9 +2186,17 @@ function M:_onDropImpl(player, object, world)
             self:cancelAction("target outside reachable domain")
             self.action = nil
             self:rebuildStacks()
+            -- 落点若是作品明文禁入的格（专规 4.7 水库格），拒收提示带上条号，
+            -- 别让玩家只看到笼统的"不在可达域里"。
+            local deny = nil
+            if type(self.opts.entryDenied) == "function" then
+                local okD, d = pcall(self.opts.entryDenied, hex)
+                if okD and type(d) == "table" then deny = d end
+            end
             self:_log("move.auto_rejected", {
                 guid = guid, player = player, from = from, to = hex,
                 budget = reach.budget, reachable = #(reach.list or {}),
+                denied_rule = deny and deny.rule or nil,
             })
             return fail("target outside reachable domain", {
                 guid = guid,
@@ -2175,6 +2205,9 @@ function M:_onDropImpl(player, object, world)
                 budget = reach.budget,
                 reachable = #(reach.list or {}),
                 skipped = deepcopy(reach.skipped),
+                message = deny and (deny.message or deny.reason) or nil,
+                rule = deny and deny.rule or nil,
+                rule_set = deny and deny.rule_set or nil,
             })
         end
         if hex == reach.from then
@@ -2669,7 +2702,11 @@ function M:onLoad(data)
     end
     if type(snap.roster) == "table" then
         if self.rosterState then
+            -- 存档里的 roster 以动态进度为准；缺的静态编成字段（name/corps/beq）
+            -- 从当前构建的 rosterState 补回去（旧图包快照就缺这些字段）。
+            local freshUnits = self.rosterState.units
             replaceTable(self.rosterState, deepcopy(snap.roster))
+            carryRosterStatic(self.rosterState, freshUnits)
         else
             self.rosterState = deepcopy(snap.roster)
         end

@@ -155,4 +155,55 @@ do
     LAB.bootConfig = nil
 end
 
+-- 旧图包/旧存档的 rosterState 快照可能没带 name/corps/beq（这些是构建数据，早期 DEFS 没写）：
+-- 读档时按本次构建的 rosterState 补齐缺的静态字段；存档里的动态字段（兵力）不被覆盖。
+do
+    local rt = {
+        listObjects = function() return list end,
+        position = function(guid) return objects[guid] and objects[guid].position end,
+        getObject = function(guid) return objects[guid] end,
+        place = function() return true end,
+        broadcast = function() end,
+        setXml = function() return { ok = true } end,
+        show = function() return { ok = true } end,
+        hide = function() return { ok = true } end,
+        applyUnit = function() return { ok = true } end,
+        addMarker = function() return { ok = true } end,
+        removeMarker = function() return { ok = true } end,
+    }
+    local stale = { byGuid = { g1 = "inst1" }, instances = { inst1 = { id = "inst1", unitId = "u1" } },
+        units = { u1 = { id = "u1", side = "FR" } } }
+    LAB.bootConfig = nil
+    LAB.installAdapter({ positions = {}, ruleUnits = {}, validateObjects = false,
+        rosterState = stale, runtime = rt })
+    local pr = LAB.installPanel({ runtime = rt, sideColors = { FR = "Blue", RU = "Red" },
+        units = { g1 = { strength = 6, side = "FR", guid = "g1", hex = "034.060" } } })
+    local act = LAB.session.newAction({ id = "boot-static", step = "writeback", side = "FR",
+        options = { { id = "accept", label = "确认" } },
+        effects = { units = { { guid = "g1", strength = 3 } } } })
+    yes(pr:present(act).ok, "造旧档：present 应成功")
+    yes(pr:onButtonClick("Blue", "boot-static|option:accept", "labBtn1").ok, "造旧档：确认应成功")
+    local saved = pr:onSave()
+    LAB.panelRuntime = nil
+    LAB.adapterInstance = nil
+    local fresh = {
+        byGuid = { g1 = "inst1" },
+        instances = { inst1 = { id = "inst1", unitId = "u1" } },
+        units = { u1 = { id = "u1", side = "FR", kind = "步兵", name = "第 3 维斯瓦河团",
+            corps = "Jeune Garde", beq = 2 } },
+    }
+    LAB.bootConfig = {
+        adapter = { runtime = rt, validateObjects = false, rosterState = fresh },
+        unitDefs = { { id = "u1", side = "FR", kind = "步兵", strength = 6 } },
+        panelOpts = { sideColors = { FR = "Blue", RU = "Red" } },
+    }
+    LAB.onGlobalEvent("onLoad", saved)
+    local restored = LAB.panelRuntime.rosterState.units.u1
+    eq(restored.name, "第 3 维斯瓦河团", "旧档缺的 name 应由本次构建补齐")
+    eq(restored.corps, "Jeune Garde", "旧档缺的 corps 应由本次构建补齐")
+    eq(restored.beq, 2, "旧档缺的 beq 应由本次构建补齐")
+    eq(LAB.panelRuntime.units.g1.strength, 3, "存档里的动态兵力不被覆盖")
+    LAB.bootConfig = nil
+end
+
 print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力失败、配置即装配、roster 构造")

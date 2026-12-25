@@ -122,6 +122,18 @@ function M.movementValue(doc,terrain,arm)
     if not key then return nil end
     return M.cell(doc,key,arm,false)
 end
+-- 作品条文明文禁止进入的格：专规 4.7 水库格（Reservoir/Mill，5 格）。
+-- 盘面强行落子被拒、两格阵型另一格压水库格，都回这一份提示口径。
+function M.entryDenied(api,map,hex)
+    if type(map)~="table" or type(map.terrain)~="function" then return nil end
+    local cell=map.terrain(hex)
+    local terrain=type(cell)=="table" and cell.terrain or nil
+    if terrain=="Reservoir/Mill" then
+        return {rule="4.7",rule_set="专规",reason="title_terrain_not_permitted",
+                message="水库格不能进入（专规 4.7）"}
+    end
+    return nil
+end
 local function column(unit)
     local arm=unit.arm or unit.kind
     if arm=="infantry" and unit.formation=="skirmish" then

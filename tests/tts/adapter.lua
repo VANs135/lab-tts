@@ -951,9 +951,20 @@ assert(pickAdapter.action and pickAdapter.action.status == "declared", "auto mov
 assert(pickAdapter:reachStatus().budget == 2, "reach status carries the budget")
 
 -- 落到可达域外：不受理，棋子回原格并吸附。
+-- 同时验证落点是作品明文禁入的格（专规 4.7 水库格）时，拒收结果要带条号与提示，
+-- 不只说"不在可达域"。
+pickAdapter.opts.entryDenied = function(hex)
+    if hex == "030.030" then
+        return { rule = "4.7", rule_set = "专规", message = "水库格不能进入（专规 4.7）" }
+    end
+    return nil
+end
 objects[pickGuid]._world = worldAt("030.030")
 local outside = pickAdapter:onDrop("FR", objects[pickGuid])
+pickAdapter.opts.entryDenied = nil
 assert(not outside.ok and tostring(outside.reason):find("outside reachable domain"), "out of domain rejected")
+assert(outside.rule == "4.7" and tostring(outside.message):find("4.7", 1, true) ~= nil,
+    "reservoir drop rejection carries rule 4.7 with a message")
 assert(pickAdapter.reach == nil and pickHigh.cleared == 1, "rejection clears the highlight")
 assert(pickAdapter.positions[pickGuid] == "020.020", "position restored")
 assert(pickRuntime.placed[#pickRuntime.placed].hex == "020.020", "object snapped back to origin")

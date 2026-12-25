@@ -344,6 +344,34 @@ local lastLog = refuseRt.logs[#refuseRt.logs] or ""
 assertTruthy(lastLog:find("阶段未变", 1, true) ~= nil, "播报里写清阶段未变")
 assertTruthy(lastLog:find("进入下一阶段", 1, true) == nil, "播报不谎报进入下一阶段")
 
+-- ⑫ 实机 TTS 2.0 的 bag.getObjects() 返回普通 table 描述（name/nickname/guid 字段），
+-- 不是带方法的 userdata：剩签数必须认描述表的名字，不能数成 0（否则袋里还有签也被当成"抽完"推进）。
+assertEq(assembly.objectName({ name = "援军", nickname = "援军", guid = "bf41b9" }), "援军",
+    "容器描述表按 nickname 取名")
+assertEq(assembly.objectName({ name = "Custom_Tile" }), "Custom_Tile", "描述表没有 nickname 退回 name")
+local descState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+descState.setup = false
+descState.phase = "movement"
+local descAsm = newAssembly({ turnState = descState })
+local bagDesc = {
+    guid = "d5e1d0",
+    getName = function() return "MU判定袋" end,
+    getObjects = function()
+        return { { name = "援军", nickname = "援军", guid = "bf41b9" }, { name = "Custom_Tile" } }  -- 1 张签 + 1 无关物件
+    end,
+}
+descAsm.runtime.getObject = function(guid)
+    if guid == "d5e1d0" then return bagDesc end
+    return nil
+end
+descAsm:onObjectLeftContainer(bagDesc, piece("火炮", "Blue"))
+descAsm:showPhase()
+local descXml = descAsm.runtime.lastXml() or ""
+assertTruthy(descXml:find("袋里还剩 1 张签", 1, true) ~= nil, "描述表也能数出剩余签数")
+local descFinish = descAsm:finishChit("Blue")
+assertEq(descFinish.advanced, nil, "描述表认出还有签 → 不推进")
+assertEq(descState.phase, "movement", "仍停在机动节")
+
 -- 函数元表是所有 function 共享的，测试结束必须撤掉，免得污染同进程里的其它测试。
 debug.setmetatable(function() end, nil)
 

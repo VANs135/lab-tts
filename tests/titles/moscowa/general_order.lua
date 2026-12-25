@@ -120,6 +120,11 @@ local ctxR = m.context(LAB, { from = "901.000", to = "906.000" }, unit("infantry
     { map = map, zones = {}, enemy_combat_hexes = {}, existing_units = {} })
 assert(ctxR.ok == false and ctxR.kind == "invalid" and ctxR.reason == "title_terrain_not_permitted",
     "reservoir context must be invalid, not missing: " .. tostring(ctxR.kind) .. "/" .. tostring(ctxR.reason))
+-- 盘面拒收提示要带条号：entryDenied 对水库格给 4.7，对普通格返回 nil。
+local denied = m.entryDenied(LAB, map, "906.000")
+assert(type(denied) == "table" and denied.rule == "4.7", "reservoir entry denial carries rule 4.7")
+assert(denied.message:find("4.7", 1, true) ~= nil, "denial message cites 4.7")
+assert(m.entryDenied(LAB, map, "901.000") == nil, "ordinary hex is not denied")
 -- 两格横队平移：落点平地、另一格压水库 → 同样禁止。
 local lineUnit = unit("infantry", "901.000", "line")
 lineUnit.cells = 2

@@ -273,4 +273,47 @@ end
 asm:onButtonClick("Blue", "法军记损失", frLoss)
 assertTruthy(rt.lastXml():find("未计入，请手录", 1, true) ~= nil, "损失屏提示特殊部队待手录")
 
+-- ⑩ 栏键含下划线的两栏（old_guard / guard_cavalry）按钮编码也要解得出：
+-- 只认 %a 的正则会把这些按钮判成未知命令（点了没反应）。
+local ogId = nil
+for id, code in pairs(asm.buttonData) do
+    if code == "vp|loss:FR:old_guard" then ogId = id end
+end
+assertTruthy(ogId ~= nil, "法军损失屏给老近卫栏按钮")
+rt.input = "2"
+assertEq(asm:onButtonClick("Blue", "法军老年近卫军 ＋", ogId).ok, true, "老近卫栏可手录")
+assertEq(asm.vp.FR.half.old_guard, 12, "老近卫 2 点 × 权重 3 = 12 半点")
+local gcId = nil
+for id, code in pairs(asm.buttonData) do
+    if code == "vp|loss:FR:guard_cavalry" then gcId = id end
+end
+assertTruthy(gcId ~= nil, "法军损失屏给近卫骑兵栏按钮")
+rt.input = "1"
+assertEq(asm:onButtonClick("Blue", "法军近卫骑兵 ＋", gcId).ok, true, "近卫骑兵栏可手录")
+assertEq(asm.vp.FR.half.guard_cavalry, 6, "近卫骑兵 1 点 × 权重 3 = 6 半点")
+local autoAgain = nil
+for id, code in pairs(asm.buttonData) do
+    if code == "vp|auto" then autoAgain = id end
+end
+assertEq(asm:onButtonClick("Blue", "按盘面重算损失（自动）", autoAgain).ok, true, "手录后再自动重算")
+assertEq(asm.vp.FR.half.old_guard, 12, "重算不动手录的老近卫栏")
+assertEq(asm.vp.FR.half.guard_cavalry, 6, "重算不动手录的近卫骑兵栏")
+
+-- ⑪ TTS 2.0 的 UI 是 userdata：老版 getInputValue 不存在（索引即抛错），新版是 getValue/getAttribute。
+-- 默认 runtime 的输入读取要退回 getValue，否则实机所有手录/补录输入都读空（判 invalid_points）。
+do
+    local savedUI = _G.UI
+    local uiObj = {}
+    function uiObj.getValue(id) return uiObj._val or "" end
+    setmetatable(uiObj, { __index = function(_, key)
+        error("cannot access field " .. tostring(key) .. " of userdata<LuaUI>")
+    end })
+    _G.UI = uiObj
+    local rtDefault = assembly._defaultRuntime()
+    assertEq(rtDefault.getInputValue("labInput"), nil, "空输入返回 nil，不把空串当数值")
+    uiObj._val = "13"
+    assertEq(rtDefault.getInputValue("labInput"), "13", "TTS 2.0 无 getInputValue 时退回 getValue")
+    _G.UI = savedUI
+end
+
 print("  vp_ledger: ok")

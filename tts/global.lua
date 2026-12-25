@@ -801,6 +801,17 @@ return function(dice, night, policy, tts, bundle)
         -- 缺兵力/缺地形属于数据待核，不在这里拦，交给规则面板。
         if merged.spanCheck == nil then
             merged.spanCheck = function(unit, span)
+                -- 作品明文禁入的格（专规 4.7 水库格）：两格阵型任何一格压上去都不行。
+                if type(merged.entryDenied) == "function" then
+                    for _, hex in ipairs({ span and span.a, span and span.b }) do
+                        if type(hex) == "string" then
+                            local okD, deny = pcall(merged.entryDenied, hex)
+                            if okD and type(deny) == "table" then
+                                return false, deny.message or deny.reason or "terrain_denied"
+                            end
+                        end
+                    end
+                end
                 local formation = api.formation
                 if type(formation) ~= "table" or type(formation.validateFormation) ~= "function" then
                     return true
@@ -846,6 +857,18 @@ return function(dice, night, policy, tts, bundle)
                     return { ok = false, reason = "formation_change_rule_missing" }
                 end
                 return movement.formationChange(api, spec)
+            end
+        end
+        -- 作品条文明文禁入的格（专规 4.7 水库格）：盘面强行落子被拒的提示、
+        -- 两格阵型另一格压上去的校验，都走作品层的这一份口径。
+        if merged.entryDenied == nil then
+            merged.entryDenied = function(hex)
+                local movement = api.title_movement
+                if type(movement) ~= "table" or type(movement.entryDenied) ~= "function" then
+                    return nil
+                end
+                local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
+                return movement.entryDenied(api, map, hex)
             end
         end
         -- 12.6.6.1：横队受击面要按格地形判"有没有侧翼"，村庄、农舍与房屋格没有。

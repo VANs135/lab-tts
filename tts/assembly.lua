@@ -527,10 +527,27 @@ local function defaultRuntime(opts)
 
     function runtime.getInputValue(id)
         local ui = _G.UI
-        if ui and type(ui.getInputValue) == "function" then
-            local ok, value = pcall(ui.getInputValue, id or "labInput")
+        if ui == nil then
+            return nil
+        end
+        local key = id or "labInput"
+        -- TTS 的 UI 是 userdata：老版有 getInputValue(id)，TTS 2.0 改叫 getValue /
+        -- getAttribute(id,"value")，索引不存在的字段会直接抛错。三个按顺序试，
+        -- 取到非空就返回；以前只认 getInputValue，实机上所有手录/补录输入都读空。
+        local readers = {
+            function() return ui.getInputValue(key) end,
+            function() return ui.getValue(key) end,
+            function() return ui.getAttribute(key, "value") end,
+        }
+        for _, read in ipairs(readers) do
+            local ok, value = pcall(read)
             if ok then
-                return value
+                if type(value) == "string" and value ~= "" then
+                    return value
+                end
+                if type(value) == "number" then
+                    return tostring(value)
+                end
             end
         end
         return nil
@@ -777,6 +794,8 @@ local function defaultRuntime(opts)
 
     return runtime
 end
+-- 测试用：默认 runtime 的 UI 读取（getInputValue/getValue 兼容）要能被直接验。
+M._defaultRuntime = defaultRuntime
 
 -- Helpers -----------------------------------------------------------------
 
@@ -913,6 +932,45 @@ local function mergeRuleUnits(base, extras)
     end
     return merged
 end
+
+-- 静态编成字段（单位名/兵种/阵营/军归属/营等值）属于构建数据，不属于存档进度。
+-- 早期图包/旧存档里的 rosterState 快照可能没有这些字段（当时 DEFS 还没写进名与归属，
+-- 图包自带的 LuaScriptState 就是一份这样的旧快照）；读档时用本次构建的 rosterState
+-- 把缺的静态字段补齐，动态字段（兵力/损失/位置）仍以存档为准。
+local ROSTER_STATIC_FIELDS = { "name", "kind", "side", "corps", "beq" }
+local function snapshotRosterStatic(rosterState)
+    local out = {}
+    local units = type(rosterState) == "table" and rosterState.units or nil
+    if type(units) ~= "table" then return out end
+    for id, unit in pairs(units) do
+        if type(unit) == "table" then
+            local keep = {}
+            for _, field in ipairs(ROSTER_STATIC_FIELDS) do
+                if unit[field] ~= nil then keep[field] = unit[field] end
+            end
+            out[id] = keep
+        end
+    end
+    return out
+end
+local function applyRosterStatic(rosterState, snapshot)
+    local units = type(rosterState) == "table" and rosterState.units or nil
+    if type(units) ~= "table" then return 0 end
+    local filled = 0
+    for id, unit in pairs(units) do
+        local keep = snapshot[id]
+        if type(keep) == "table" then
+            for _, field in ipairs(ROSTER_STATIC_FIELDS) do
+                if unit[field] == nil and keep[field] ~= nil then
+                    unit[field] = keep[field]
+                    filled = filled + 1
+                end
+            end
+        end
+    end
+    return filled
+end
+M._rosterStatic = { snapshot = snapshotRosterStatic, apply = applyRosterStatic }
 
 -- Constructor -------------------------------------------------------------
 
@@ -1184,6 +1242,17 @@ local POSTURE_MARKER_TTL = 0.5
 local function objectName(obj)
     if obj == nil then
         return nil
+    end
+    -- TTS 2.0 的容器 getObjects() 返回普通 table 描述（name/nickname/guid 字段），
+    -- 不是带方法的 userdata。先认 table 描述字段，没有再回落到方法调用
+    -- （测试替身是"带方法的 table"仍能走通）。
+    if type(obj) == "table" then
+        if type(obj.nickname) == "string" and obj.nickname ~= "" then
+            return obj.nickname
+        end
+        if type(obj.name) == "string" and obj.name ~= "" then
+            return obj.name
+        end
     end
     local okNick, nickname = pcall(function() return obj.getNickname() end)
     if okNick and type(nickname) == "string" and nickname ~= "" then
@@ -1951,9 +2020,10 @@ function M:vpCommand(event)
         self.vpScreen = lossScreen
         return { ok = true, status = "ok", panel = self:showPhase() }
     end
-    local lossAdd = value:match("^vp|loss:(%a+):(%a+)$")
+    -- 栏键含下划线（old_guard / guard_cavalry），只认 %a 会把这两栏判成未知命令。
+    local lossAdd = value:match("^vp|loss:(%a+):([%w_]+)$")
     if lossAdd then
-        local side, category = value:match("^vp|loss:(%a+):(%a+)$")
+        local side, category = value:match("^vp|loss:(%a+):([%w_]+)$")
         local raw = self:_readInput("labInput")
         local result = ledger.addLoss(self.vp, side, category, raw)
         if not result.ok then
@@ -4064,6 +4134,8 @@ function M:onLoad(saved)
     end
 
     local sharedSaved=nil
+    -- 读档前先记住本次构建的静态编成字段（旧快照缺 name/corps/beq 时补回去）。
+    local freshRosterStatic = snapshotRosterStatic(self.rosterState)
     if type(data.adapter)=="table" and type(data.adapter.ruleUnits)=="table" then
         if not self.adapter then return fail("shared rule save requires adapter") end
         local ok,combined=pcall(mergeRuleUnits,data.adapter.ruleUnits,data.units or {})
@@ -4116,6 +4188,14 @@ function M:onLoad(saved)
         else
             self.rosterState = deepcopy(data.rosterState)
         end
+    end
+    -- 旧存档/旧图包快照的 rosterState 可能不带 name/corps/beq（构建数据当存档存了），
+    -- 用本次构建的静态字段补齐缺项；存档里已有的动态字段一律不动。
+    if next(freshRosterStatic) ~= nil then
+        applyRosterStatic(self.rosterState, freshRosterStatic)
+    end
+    if self.adapter and self.adapter.rosterState ~= self.rosterState then
+        applyRosterStatic(self.adapter.rosterState, freshRosterStatic)
     end
 
     if data.current then
