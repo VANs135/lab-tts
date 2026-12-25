@@ -1070,8 +1070,20 @@ local function defenderLoss(code,three,advance,variant)
                         local canceled=LAB.presentAssaultMultiAdvance("Blue",req)
                         assert(canceled.ok,canceled.reason);confirm("Blue",canceled)
                         assert(canceled.result.progress.interrupted[guid]=="eliminated" and p.ruleReceipts[declined.action_id].used)
+                        local zones=canceled.result.progress.cavalry_ds_interruptions[guid].revised_zones
+                        assert(#zones==6,"disordered DS actual six sides")
+                        local lateral
+                        for _,z in ipairs(zones) do
+                            assert(z.unit.id==cavalry and LAB.coords.adjacent(firstContact,z.hex,grid))
+                            if z.hex==LAB.coords.neighbor(firstContact,"NW",grid) then lateral=z.hex end
+                        end
+                        assert(lateral,"actual non-line-front side")
                         assert(onLoad(onSave()).ok and LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
                         req.interruption=nil;req.sequence=req.sequence+1
+                        req.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+                            terrain=function(h)return {terrain=h==lateral and "Forest" or "Clear",sub=""} end}
+                        assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok,"changed actual lateral side must block")
+                        req.map=retreatMap
                         local nextEntry=LAB.presentAssaultMultiAdvance("Blue",req)
                         assert(nextEntry.ok,nextEntry.reason);confirm("Blue",nextEntry)
                         assert(ad.positions[order[2]]==targetHex and ad.positions[cavalry]==firstContact)
@@ -1084,7 +1096,7 @@ local function defenderLoss(code,three,advance,variant)
                         confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
                         assert(LAB.assaultStatus(id).stage=="complete" and ad.ruleUnits[guid].removed and not ad.ruleUnits[order[2]].in_assault)
                         assert(ad.ruleUnits[cavalry].readiness=="fatigued")
-                        print("PASS actual opportunity DS removal and changed cavalry influence; surviving stack enters without momentum, save/load and cleanup")
+                        print("PASS actual opportunity DS removal and six-side disordered cavalry influence; surviving stack enters without momentum, save/load and cleanup")
                         return
                     end
                     if variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail" then
