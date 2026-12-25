@@ -28,6 +28,21 @@ assertEq(chitFlow.signOf(nil), nil, "没有名字就不是签")
 assertEq(chitFlow.isCup("MU判定袋"), true, "MU判定袋是抽取杯")
 assertEq(chitFlow.isCup("法军MU标记"), false, "MU 标记袋不是抽取杯")
 
+-- 物资名在 Nickname（图包里 Name 只有 "Custom_Tile"），抽取必须按 Nickname 认。
+local function nicknamePiece(name, holder, typeName)
+    return {
+        getName = function() return typeName or "Custom_Tile" end,
+        getNickname = function() return name end,
+        held_by_color = holder,
+    }
+end
+
+-- 取名口径：Nickname 优先、缺了才退回 Name；图包标记/签的认名都靠这一份实现。
+assertEq(assembly.objectName(nicknamePiece("火炮")), "火炮", "取名走 Nickname")
+assertEq(assembly.objectName({ getName = function() return "Custom_Tile" end }), "Custom_Tile",
+    "没有 Nickname 退回 Name")
+assertEq(assembly.objectName(nil), nil, "空物件没有名字")
+
 -- ② 闸门纯逻辑：每张签只放行原文给的那件事，抽到 MU 时不裁决。
 local function gate(sign, mu, kind, phase)
     return chitFlow.gate({ chit = { sign = sign, mu = mu }, phase = phase or "movement" }, kind)
@@ -115,6 +130,21 @@ assertEq(asm:onButtonClick("Red", "俄军先动", sideId).ok, true, "俄军玩�
 assertEq(asm.chitState.side, "RU", "先动方补记成功")
 asm.chitState = nil
 
+-- 图包实物：Name 只有类型名，中文名在 Nickname；抽取必须按 Nickname 认，否则整条链路认不出签。
+local realCup = { guid = "d5e1d0", getName = function() return "Bag" end,
+    getNickname = function() return "MU判定袋" end }
+local realDraw = asm:onObjectLeftContainer(realCup, nicknamePiece("火炮", "Blue"))
+assertTruthy(realDraw and realDraw.ok, "按 Nickname 认抽取杯")
+assertEq(realDraw.chit.sign, "artillery", "按 Nickname 认出炮兵签")
+assertEq(asm.chitState.cup_guid, "d5e1d0", "记下抽取杯 guid")
+asm.chitState = nil
+assertEq(asm:onObjectLeftContainer(realCup, nicknamePiece("1", "Blue")).chit.mu, true,
+    "MU 副本仍按自由 MU")
+asm.chitState = nil
+assertEq(asm:onObjectLeftContainer({ getName = function() return "Bag" end,
+    getNickname = function() return "法军MU标记" end }, nicknamePiece("1", "Blue")), nil,
+    "MU 标记袋按 Nickname 判出不是抽取杯")
+
 -- 不是抽取杯的袋子（MU 标记袋）不算抽签。
 assertEq(asm:onObjectLeftContainer({ getName = function() return "法军MU标记" end }, piece("1", "Blue")), nil,
     "别的袋子不触发抽签")
@@ -144,5 +174,101 @@ asm:onObjectLeftContainer(cup, piece("领袖", "Blue"))
 local second = asm:onObjectLeftContainer(cup, piece("援军", "Blue"))
 assertEq(second.chit.sign, "reinforcement", "按新签处理")
 assertTruthy(second.previous ~= nil, "提示上一张还没结算")
+
+-- ⑥ 袋里没有行动签了：签做完自动进下一阶段（8.9）。
+local advState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+advState.setup = false
+advState.phase = "movement"
+local advAsm = newAssembly({ turnState = advState })
+local bag = {
+    guid = "d5e1d0",
+    getName = function() return "MU判定袋" end,
+    getObjects = function() return { piece("1", "Blue") } end,  -- 只剩 MU
+}
+advAsm.runtime.getObject = function(guid)
+    if guid == "d5e1d0" then return bag end
+    return nil
+end
+advAsm:onObjectLeftContainer(bag, piece("火炮", "Blue"))
+local autoFinish = advAsm:finishChit("Blue")
+assertTruthy(autoFinish.ok, "签完成")
+assertEq(autoFinish.advanced, true, "袋里没有签了 → 自动推进阶段")
+assertEq(advState.phase, "fire", "机动节自动进入火力战")
+
+-- 袋里还有签就停在原阶段，等玩家再抽。
+local moreState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+moreState.setup = false
+moreState.phase = "movement"
+local moreAsm = newAssembly({ turnState = moreState })
+local bagMore = {
+    guid = "d5e1d0",
+    getName = function() return "MU判定袋" end,
+    getObjects = function() return { piece("援军", "Blue") } end,
+}
+moreAsm.runtime.getObject = function(guid)
+    if guid == "d5e1d0" then return bagMore end
+    return nil
+end
+moreAsm:onObjectLeftContainer(bagMore, piece("火炮", "Blue"))
+local stayed = moreAsm:finishChit("Blue")
+assertEq(stayed.advanced, nil, "袋里还有签不推进")
+assertEq(moreState.phase, "movement", "仍停在机动节")
+assertEq(stayed.remaining_signs, true, "报出还有签")
+
+-- 查不到容器（旧档/手摆）：只提示，不推进。
+local noCupState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+noCupState.setup = false
+noCupState.phase = "movement"
+local noCupAsm = newAssembly({ turnState = noCupState })
+noCupAsm.runtime.getObject = function() return nil end
+noCupAsm:onObjectLeftContainer({ getName = function() return "MU判定袋" end }, piece("火炮", "Blue"))
+local noCup = noCupAsm:finishChit("Blue")
+assertEq(noCup.advanced, nil, "查不到容器就不自动推进")
+assertEq(noCupState.phase, "movement", "阶段不动")
+
+-- ⑦ 盘面标记认名：中文名在 Nickname，_postureMarkerObjects 必须按它认，
+-- 否则 12.8 道路纵队 / 12.9 方阵在图包里全是死代码。
+local posture = dofile("tts/posture.lua")
+local markerAsm = assembly.new({ session = session, panel = panel, runtime = newRuntime(), posture = posture })
+local savedGetObjects = _G.getObjects
+_G.getObjects = function()
+    return {
+        { tag = "Tile", getName = function() return "Custom_Tile" end,
+          getNickname = function() return "道路纵队" end },
+        { tag = "Tile", getName = function() return "Custom_Tile" end,
+          getNickname = function() return "无关物件" end },
+    }
+end
+local foundMarkers = markerAsm:_postureMarkerObjects()
+_G.getObjects = savedGetObjects
+assertEq(#foundMarkers, 1, "按 Nickname 认出道路纵队标记")
+assertEq(foundMarkers[1].kind, "march_column", "标记类型是道路纵队")
+
+-- ⑧ 管理员手动设定阶段（7.0）：只有 host 能改，且只对阶段指针。
+local hostState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
+hostState.setup = true
+local hostAsm = newAssembly({ turnState = hostState })
+hostAsm.runtime.isHost = function(color) return color == "Black" end
+assertEq(hostAsm:setPhase("Red", "fire").ok, false, "非管理员不能改阶段")
+assertEq(hostAsm:setPhase("Black", "assault").ok, true, "管理员可以改阶段")
+assertEq(hostState.phase, "assault", "阶段落到突击")
+assertEq(hostState.setup, false, "从初设设定阶段等于开局")
+assertTruthy(hostAsm.lastPanel and hostAsm.lastPanel.xml, "面板刷新过")
+local pickId
+assertTruthy(hostAsm.buttonData and next(hostAsm.buttonData) ~= nil, "阶段条上有按钮")
+for id, encoded in pairs(hostAsm.buttonData or {}) do
+    if encoded == "turn|pick:on" then pickId = id end
+end
+assertTruthy(pickId, "阶段条给「设定阶段…」按钮")
+hostAsm:onButtonClick("Black", "设定阶段…", pickId)
+local setFireId
+for id, encoded in pairs(hostAsm.buttonData or {}) do
+    if encoded == "turn|set:fire" then setFireId = id end
+end
+assertTruthy(setFireId, "设定屏列出各阶段")
+hostAsm:onButtonClick("Black", "火力战阶段", setFireId)
+assertEq(hostState.phase, "fire", "点阶段按钮落到火力战")
+assertEq(hostAsm.phasePick, nil, "设完退出设定屏")
+assertEq(hostAsm:setPhase("Black", "nonesuch").ok, false, "未知阶段拒绝")
 
 print("  chit_flow: ok")

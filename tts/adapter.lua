@@ -313,6 +313,23 @@ local function defaultRuntime()
         end
         return obj.position
     end
+    -- 管理员判定（TTS 里 host 是坐在 Black 座位上的玩家）。拿不到 Player 表就按"不是管理员"，
+    -- 不让面板因此以为任何人都能改阶段。
+    function runtime.isHost(playerColor)
+        if playerColor == nil then
+            return false
+        end
+        local players = _G.Player
+        if type(players) ~= "table" then
+            return false
+        end
+        local okSeat, seat = pcall(function() return players[tostring(playerColor)] end)
+        if not okSeat or seat == nil then
+            return false
+        end
+        local okHost, host = pcall(function() return seat.host end)
+        return okHost and host == true
+    end
     return runtime
 end
 

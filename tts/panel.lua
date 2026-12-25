@@ -120,8 +120,8 @@ function M.render(result, opts)
     end
 
     local xml = {
-        string.format('<Panel id="%s" active="true" rectAlignment="LowerLeft" width="440" height="360" color="%s">',
-            escape(panelId), escape(background)),
+        string.format('<Panel id="%s" active="true" rectAlignment="LowerLeft" width="440" height="%d" color="%s">',
+            escape(panelId), tonumber(result.panel_height) or 360, escape(background)),
         '<VerticalLayout childForceExpandWidth="true" childControlHeight="true" spacing="8" padding="10">',
         textLine("labTitle", title, accent, 52),
         textLine("labBody", body, nil, 40),

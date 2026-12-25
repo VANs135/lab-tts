@@ -911,6 +911,15 @@ return function(dice, night, policy, tts, bundle)
         adapterOpts.validateObjects = opts.validateObjects ~= nil and opts.validateObjects or false
         local ad = api.adapterInstance or api.createAdapter(adapterOpts)
         local runtime = ad.runtime or {}
+        -- 物件中文名在 Nickname；assembly 导出同一份取名实现，扫盘与面板口径必须一致。
+        local lookupName = (api.assembly and api.assembly.objectName) or function(obj)
+            if obj == nil then return nil end
+            local ok, nick = pcall(function() return obj.getNickname() end)
+            if ok and type(nick) == "string" and nick ~= "" then return nick end
+            local okName, name = pcall(function() return obj.getName() end)
+            if okName and type(name) == "string" then return name end
+            return nil
+        end
         if type(runtime.listObjects) ~= "function" then
             return { ok = false, reason = "board listing unavailable" }
         end
@@ -949,17 +958,17 @@ return function(dice, night, policy, tts, bundle)
             local guid = guidOf(obj)
             if guid then
                 scanned = scanned + 1
+                -- 中文名都在 Nickname，getName() 只给类型名（"Custom_Tile"/"Infinite_Bag"），
+                -- 认名一律走 assembly 的同一份实现，别各写一套。
+                local objName = lookupName(obj)
                 -- 图包把被动状态标记做成无限袋（"大混乱"等），取贴片要靠它的 guid。
                 local okTag, tag = pcall(function() return obj.tag end)
                 if okTag and tag == "Infinite" then
-                    local okName, name = pcall(function() return obj.getName() end)
-                    local nm = okName and tostring(name) or ""
+                    local nm = objName or ""
                     if nm:find("混乱") and markerAssets.disorder == nil then
                         markerAssets.disorder = guid
                     end
                 end
-                local okName, nm = pcall(function() return obj.getName() end)
-                local objName = okName and type(nm) == "string" and nm or nil
                 if byGuid and not byGuid[guid] then
                     -- 延展标记也是未绑定物件，但它不是棋子：按名字认出来，落格后挂到横队上。
                     if objName and objName:find("延展", 1, true) then

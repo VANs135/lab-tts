@@ -147,4 +147,29 @@ function M.advance(command, state, opts)
     return res
 end
 
+-- 管理员手动设定阶段：只改阶段指针，不结算阶段末、不推时钟。
+-- 规则没有"跳阶段"的结算口径，所以这里不替玩家结算任何东西，只让盘面对上当前的阶段。
+function M.setPhase(command, state, phase)
+    if type(state) ~= "table" then
+        return fail("turn state missing")
+    end
+    if state.ended then
+        return fail("scenario_ended")
+    end
+    local index = nil
+    for i, name in ipairs(M.PHASES) do
+        if name == phase then index = i end
+    end
+    if index == nil then
+        return fail("unknown_phase " .. tostring(phase), { phases = M.PHASES })
+    end
+    local before = state.phase
+    local was_setup = state.setup == true
+    state.setup = false
+    state.phase = phase
+    state.phase_index = index
+    return { ok = true, status = "ok", previous = before, previous_name = M.phaseName(before),
+        phase = phase, phase_name = M.phaseName(phase), from_setup = was_setup, label = M.label(state) }
+end
+
 return M

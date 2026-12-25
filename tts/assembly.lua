@@ -434,6 +434,24 @@ local function defaultRuntime(opts)
         return nil
     end
 
+    -- 管理员判定（TTS 里 host 是坐在 Black 座位上的玩家）。拿不到 Player 表就按"不是管理员"，
+    -- 免得面板以为谁都能改阶段。
+    function runtime.isHost(playerColor)
+        if playerColor == nil then
+            return false
+        end
+        local players = _G.Player
+        if type(players) ~= "table" then
+            return false
+        end
+        local okSeat, seat = pcall(function() return players[tostring(playerColor)] end)
+        if not okSeat or seat == nil then
+            return false
+        end
+        local okHost, host = pcall(function() return seat.host end)
+        return okHost and host == true
+    end
+
     function runtime.setXml(xml)
         local ui = _G.UI
         if ui and type(ui.setXml) == "function" then
@@ -1139,6 +1157,25 @@ local POSTURE_MARKER_RADIUS = 1.0
 -- 所以把「哪些物件是姿态标记」缓存半秒，玩家刚放上去的标记最多晚半秒生效。
 local POSTURE_MARKER_TTL = 0.5
 
+-- 物件给人看/给规则认的名字：图包里中文名都在 Nickname，getName() 只给类型名
+-- （"Custom_Tile" / "Bag" / "Infinite_Bag"），拿 getName() 认名永远认不出来。
+local function objectName(obj)
+    if obj == nil then
+        return nil
+    end
+    local okNick, nickname = pcall(function() return obj.getNickname() end)
+    if okNick and type(nickname) == "string" and nickname ~= "" then
+        return nickname
+    end
+    local okName, name = pcall(function() return obj.getName() end)
+    if okName and type(name) == "string" then
+        return name
+    end
+    return nil
+end
+
+M.objectName = objectName
+
 function M:_postureMarkerObjects()
     local cached = self._postureMarkerCache
     local now = os.clock()
@@ -1150,9 +1187,9 @@ function M:_postureMarkerObjects()
     if okAll and type(all) == "table" then
         for _, obj in ipairs(all) do
             local okTag, tag = pcall(function() return obj.tag end)
-            if okTag and tag == "Tile" then
-                local okName, name = pcall(function() return obj.getName() end)
-                local kind = okName and self.posture.markerKind(name) or nil
+            -- tag 读不到就按名字认（白名单很窄，不会误伤）；读到了就必须是 tile 类。
+            if (not okTag) or type(tag) ~= "string" or tag:find("Tile", 1, true) ~= nil then
+                local kind = self.posture.markerKind(objectName(obj))
                 if kind then
                     list[#list + 1] = { kind = kind, obj = obj }
                 end
@@ -1495,6 +1532,28 @@ function M:phaseResult()
     end
     local state = self.turnState
     local label = self.turnFlow.label(state) or ""
+    -- 管理员点「设定阶段…」后，阶段条原地换成一排阶段按钮（不另造面板）。
+    if self.phasePick and not state.ended then
+        local picks = {}
+        for _, name in ipairs(self.turnFlow.PHASES or {}) do
+            picks[#picks + 1] = {
+                value = "turn|set:" .. name,
+                label = self.turnFlow.phaseName(name) .. (name == state.phase and "（当前）" or ""),
+            }
+        end
+        picks[#picks + 1] = { value = "turn|pick:off", label = "返回" }
+        return {
+            kind = "status",
+            actionId = "turn",
+            title = "管理员设定阶段",
+            text = label,
+            notes = {},
+            buttons = picks,
+            -- 六个阶段加"返回"共七个按钮，常驻条 360 高装不下。
+            panel_height = 480,
+            side = nil,
+        }
+    end
     local notes = {}
     local button
     if state.ended then
@@ -1529,6 +1588,10 @@ function M:phaseResult()
             end
             buttons[#buttons + 1] = { value = "chit|finish", label = "该签完成，抽下一张" }
         end
+    end
+    -- 阶段对不上（初设没收尾、上一阶段漏结算）时由管理员自己纠正（7.0）。
+    if not state.ended then
+        buttons[#buttons + 1] = { value = "turn|pick:on", label = "设定阶段…" }
     end
     return {
         kind = "status",
@@ -1598,10 +1661,10 @@ function M:onObjectLeftContainer(container, object)
     if type(self.chitFlow) ~= "table" or type(container) ~= "table" or type(object) ~= "table" then
         return nil
     end
-    local cupName, objectName, holder
+    local cupName, pieceName, holder
     pcall(function()
-        cupName = container.getName()
-        objectName = object.getName()
+        cupName = objectName(container)
+        pieceName = objectName(object)
         holder = object.held_by_color
     end)
     if not self.chitFlow.isCup(cupName) then
@@ -1613,14 +1676,17 @@ function M:onObjectLeftContainer(container, object)
     if type(self.chitState) == "table" and self.chitState.done ~= true then
         previous = self.chitFlow.describe(self.chitState)
     end
-    local sign = self.chitFlow.signOf(objectName)
+    local sign = self.chitFlow.signOf(pieceName)
     local side = self:resolvePlayerSide(holder, {})
+    local cupGuid = nil
+    pcall(function() cupGuid = container.guid end)
     local chit = {
         sign = sign,
         mu = sign == nil,
-        name = objectName,
+        name = pieceName,
         side = side,
         player = holder,
+        cup_guid = cupGuid,
         turn = type(self.turnState) == "table" and self.turnState.turn or nil,
         phase = type(self.turnState) == "table" and self.turnState.phase or nil,
     }
@@ -1629,7 +1695,7 @@ function M:onObjectLeftContainer(container, object)
         sign = chit.sign, mu = chit.mu, name = chit.name, side = side, player = holder,
         turn = chit.turn, previous_unfinished = previous,
     })
-    local text = self.chitFlow.describe(chit) or ("机动节：抽到 " .. tostring(objectName))
+    local text = self.chitFlow.describe(chit) or ("机动节：抽到 " .. tostring(pieceName))
     if previous then
         text = text .. "（上一张签还没结算，已按新签处理）"
     end
@@ -1649,17 +1715,97 @@ function M:finishChit(playerColor)
         return fail("action_chit_already_finished")
     end
     local label = type(self.chitFlow) == "table" and self.chitFlow.describe(self.chitState) or nil
+    local cupGuid = self.chitState.cup_guid
     self.chitState.done = true
     self.chitState.finished_by = playerColor
     self:_log("chit.finish", { sign = self.chitState.sign, mu = self.chitState.mu,
         turn = self.chitState.turn, player = playerColor })
     self.chitState = nil
+    -- 8.9：一张做完再抽下一张；袋里已经没有行动签了＝机动节抽签结束，自动进下一阶段。
+    -- 查不到容器（旧档、手摆盘面）就只提示、不推进，绝不猜。
+    local remaining = self:_cupHasSigns(cupGuid)
+    if remaining == false and type(self.turnState) == "table" and type(self.current) ~= "table" then
+        self:_broadcast("抽取杯：" .. tostring(label or "该签已结算") .. "——行动签已抽完，进入下一阶段")
+        local advanced = self:advancePhase(playerColor)
+        if advanced and advanced.ok then
+            return { ok = true, status = "ok", label = label, advanced = true,
+                phase = advanced.phase, panel = advanced.panel }
+        end
+        -- 推进被拒（例如剧本已结束）：把拒因带回去，面板仍刷新到抽签状态。
+        local shown = self:showPhase()
+        return { ok = true, status = "ok", label = label, advanced = false,
+            advance_reason = advanced and advanced.reason or nil, panel = shown }
+    end
     self:_broadcast("抽取杯：" .. tostring(label or "该签已结算") .. "——可以抽下一张")
     local shown = nil
     if type(self.current) ~= "table" then
         shown = self:showPhase()
     end
-    return { ok = true, status = "ok", label = label, panel = shown }
+    return { ok = true, status = "ok", label = label, panel = shown, remaining_signs = remaining }
+end
+
+function M:isHostPlayer(playerColor)
+    if playerColor == nil then
+        return false
+    end
+    local rt = self.runtime
+    if type(rt) == "table" and type(rt.isHost) == "function" then
+        local ok, res = pcall(rt.isHost, playerColor)
+        return ok and res == true
+    end
+    return false
+end
+
+-- 抽取杯里还剩不剩行动签。返回 true/false；查不到容器就返回 nil（不猜，绝不因为查不到就自动推进）。
+function M:_cupHasSigns(cupGuid)
+    if type(cupGuid) ~= "string" or type(self.chitFlow) ~= "table" then
+        return nil
+    end
+    local rt = self.runtime
+    local get = type(rt) == "table" and rt.getObject or nil
+    if type(get) ~= "function" then
+        return nil
+    end
+    local okCup, cup = pcall(get, cupGuid)
+    -- TTS 的物件是 userdata，不能用 type(...)=="table" 判。
+    if not okCup or cup == nil then
+        return nil
+    end
+    local okList, list = pcall(function() return cup.getObjects() end)
+    if not okList or type(list) ~= "table" then
+        return nil
+    end
+    for _, obj in ipairs(list) do
+        if self.chitFlow.signOf(objectName(obj)) then
+            return true
+        end
+    end
+    return false
+end
+
+-- 管理员手动设定阶段（7.0）：只对阶段指针，不结算阶段末。
+function M:setPhase(playerColor, phase)
+    if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
+        return fail("turn flow not enabled")
+    end
+    if not self:isHostPlayer(playerColor) then
+        return fail("only_host_can_set_phase", { message = "只有管理员（host）能手动设定阶段" })
+    end
+    if type(self.current) == "table" then
+        return fail("action panel pending")
+    end
+    local res = self.turnFlow.setPhase(self.turnModule, self.turnState, phase)
+    if res == nil or res.ok == false then
+        return fail(tostring((res or {}).reason or "phase not set"), res)
+    end
+    self.phasePick = nil
+    self:_log("turn.set_phase", {
+        player = playerColor, previous = res.previous, phase = res.phase,
+        from_setup = res.from_setup, turn = self.turnState.turn,
+    })
+    self:_broadcast(string.format("回合流程：管理员把阶段设为%s", tostring(res.phase_name or res.phase)))
+    local shown = self:showPhase()
+    return { ok = true, status = "ok", phase = res, panel = shown, label = res.label }
 end
 
 -- 抽签事件不带玩家颜色，抽出来才发现认不出先动方时由玩家点一下（法军/俄军）。
@@ -1701,6 +1847,7 @@ function M:advancePhase(playerColor)
     if res == nil or res.ok == false then
         return fail(tostring((res or {}).reason or "phase advance rejected"), res)
     end
+    self.phasePick = nil
     self:_log("turn.phase", {
         player = playerColor,
         turn = self.turnState.turn,
@@ -2526,6 +2673,25 @@ function M:onButtonClick(playerColor, value, buttonId)
     local chitSide = tostring(event.value or ""):match("^chit|side:(%u%u)$")
     if chitSide then
         return self:setChitSide(event.player_color, chitSide)
+    end
+    -- 管理员设定阶段：先开一屏阶段按钮，再按选中的阶段落盘。
+    if tostring(event.value or "") == "turn|pick:on" then
+        if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
+            return fail("turn flow not enabled")
+        end
+        if not self:isHostPlayer(event.player_color) then
+            return fail("only_host_can_set_phase", { message = "只有管理员（host）能手动设定阶段" })
+        end
+        self.phasePick = true
+        return { ok = true, status = "ok", picking = true, panel = self:showPhase() }
+    end
+    if tostring(event.value or "") == "turn|pick:off" then
+        self.phasePick = nil
+        return { ok = true, status = "ok", picking = false, panel = self:showPhase() }
+    end
+    local setPhaseCmd = tostring(event.value or ""):match("^turn|set:([a-z_]+)$")
+    if setPhaseCmd then
+        return self:setPhase(event.player_color, setPhaseCmd)
     end
     -- 机会射击提示面板没有活动动作，按钮在这里直接转投全局链路。
     local reactionCmd = tostring(event.value or ""):match("|option:reaction|([a-z]+)$")
