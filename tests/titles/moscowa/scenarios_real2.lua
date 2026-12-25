@@ -78,7 +78,7 @@ end
 check(has21, "10.3 第 21 轻炮连必须入表为 mos-RU-9064bbb8c017（sub=2CG）")
 
 -- 10.5 增援：十次「自抽出增援签时」，round 是最早可用回合
-eq(#cfg10.reinforcements, 104, "第 10 章增援 104 条")
+eq(#cfg10.reinforcements, 106, "第 10 章增援 106 条（符腾堡三个整合营逐营入表）")
 local byRound10 = {}
 for i = 1, #cfg10.reinforcements do
     local r = cfg10.reinforcements[i]
@@ -87,7 +87,7 @@ for i = 1, #cfg10.reinforcements do
     check(seen10[r.unit] == nil, "第 10 章增援与初设不得重叠：" .. tostring(r.unit))
     byRound10[r.round] = (byRound10[r.round] or 0) + 1
 end
-eq(byRound10[4], 43, "7:00（第 4 回合）法军 43 个")
+eq(byRound10[4], 45, "7:00（第 4 回合）法军 45 个（第 25 师符腾堡三个整合营逐营入表）")
 eq(byRound10[6], 2, "7:40（第 6 回合）俄军 2 个")
 eq(byRound10[8], 4, "8:20（第 8 回合）俄军 4 个")
 eq(byRound10[9], 4, "8:40（第 9 回合）俄军 4 个")
@@ -98,8 +98,8 @@ eq(byRound10[14], 18, "10:20（第 14 回合）法军 18 个")
 eq(byRound10[16], 14, "11:00（第 16 回合）俄军 14 个")
 
 local t10 = table.concat(work10.verify, "\n")
-check(string.find(t10, "符腾堡第 1 整合步兵营", 1, true) ~= nil,
-    "第 10 章库缺条目必须逐条点名（符腾堡第 1 整合步兵营）")
+check(string.find(t10, "Kombiniert", 1, true) ~= nil,
+    "第 10 章 verify 要说明符腾堡三个整合营按印面营号（1/2 Kombiniert、3 Komb. Lei.）入表")
 check(string.find(t10, "19", 1, true) ~= nil, "第 10 章 verify 要覆盖回合数取 19 的理由")
 
 -- ② 第 11 章大多面堡
@@ -124,7 +124,7 @@ eq(#cfg11.oob, 61, "第 11 章初设 61 个单位")
 eq(n11.RU, 27, "第 11 章初设俄军 27")
 eq(n11.FR, 34, "第 11 章初设法军 34")
 
-eq(#cfg11.reinforcements, 123, "第 11 章增援 123 条")
+eq(#cfg11.reinforcements, 125, "第 11 章增援 125 条（近卫候补步兵团按 1/2 营入表）")
 local byRound11, seenR11, dupKey = {}, {}, {}
 for i = 1, #cfg11.reinforcements do
     local r = cfg11.reinforcements[i]
@@ -139,7 +139,7 @@ eq(byRound11["3|RU"], 3, "10:20（第 3 回合）俄军 3 个")
 eq(byRound11["5|RU"], 3, "11:00（第 5 回合）俄军 3 个")
 eq(byRound11["8|FR"], 26, "12:00（第 8 回合）法军 26 个")
 eq(byRound11["8|RU"], 16, "12:00（第 8 回合）俄军 16 个")
-eq(byRound11["11|FR"], 13, "13:00（第 11 回合）法军 13 个（意大利王家近卫师）")
+eq(byRound11["11|FR"], 15, "13:00（第 11 回合）法军 15 个（意大利王家近卫师，含近卫候补步兵团 1/2 营）")
 eq(byRound11["11|RU"], 13, "13:00（第 11 回合）俄军 13 个")
 eq(byRound11["14|FR"], 28, "14:00（第 14 回合）法军 28 个")
 eq(byRound11["14|RU"], 5, "14:00（第 14 回合）俄军 5 个")
@@ -240,5 +240,5 @@ end
 check(area.scenario("../secrets") == nil, "area.scenario 仍拒绝非法名字")
 
 print("PASS: 箭堡/大多面堡/乌季察/巴克莱真实剧本配置 " .. tostring(checks)
-    .. " assertions (第 10 章 19 回合 OOB 70(俄 43 法 27) 增援 104、第 11 章 20 回合 OOB 61(俄 27 法 34) 增援 123 且跨波次去重、"
+    .. " assertions (第 10 章 19 回合 OOB 70(俄 43 法 27) 增援 106、第 11 章 20 回合 OOB 61(俄 27 法 34) 增援 125 且跨波次去重、"
     .. "第 12 章 25 回合 OOB 45(俄 29 法 16) 增援 20、第 13 章 48 回合自由初设 core 判 missing(cp), 四章 id 均可经 area.scenario 装载)")

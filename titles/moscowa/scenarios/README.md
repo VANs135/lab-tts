@@ -29,7 +29,7 @@
   正文没有固定单位清单，因此 `oob` 与 `reinforcements` 留空表（表示「按部署规则自由布设」，不是待核）；
   全章没有每回合 CP，`cp` 留空、core 判定 `missing(cp)`。
 - 六个剧本的 `id` 都已登记到 `titles/moscowa/map/area.lua` 的 `SCENARIO_FILES`，可按 id 经 `M.scenario` 装载。
-- 第 10–13 章验收用例 `tests/titles/moscowa/scenarios_real2.lua`（1295 断言）。
+- 第 10–13 章验收用例 `tests/titles/moscowa/scenarios_real2.lua`（1305 断言）。
 - `oob_audit.json` —— 第 8–13 章与单位库的核对记录（逐章首轮粗扫数、未覆盖片段原文、舍瓦尔季诺逐波次明细、第 9–13 章落地值、库缺项与已裁定记录）。
 - `sample_scenario.lua` 仅为合成示例；`fixtures/` 只服务虚构用例 `tests/titles/moscowa/scenarios.lua`。
 

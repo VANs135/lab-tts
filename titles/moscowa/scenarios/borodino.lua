@@ -327,6 +327,9 @@ return {
         { id = "mos-FR-872c513246b6", side = "FR", role = "炮兵" },
         { id = "mos-FR-f04703c1cce5", side = "FR", role = "炮兵" },
         { id = "mos-FR-b6c6511bff83", side = "FR", role = "步兵" },
+        -- 9.x 第 25 师：符腾堡三个整合营按印面营号入表（1 Kombiniert / 2 Kombiniert / 3 Komb. Lei.）。
+        { id = "mos-FR-bc0b5059bf0f", side = "FR", role = "步兵" },
+        { id = "mos-FR-ed134254c5ad", side = "FR", role = "步兵" },
         { id = "mos-FR-607862d8d829", side = "FR", role = "炮兵" },
         { id = "mos-FR-ae1cc5ec8a31", side = "FR", role = "炮兵" },
         { id = "mos-FR-95676ae43e2c", side = "FR", role = "炮兵" },
@@ -342,6 +345,9 @@ return {
         { id = "mos-FR-214825fb83bf", side = "FR", role = "步兵" },
         { id = "mos-FR-c378d590b4c0", side = "FR", role = "步兵" },
         { id = "mos-FR-36297b8eef53", side = "FR", role = "步兵" },
+        -- 9.4 意大利王家近卫师步兵旅：近卫候补步兵团按团内两个营入表（原文 Coscritti，对应青年近卫军）。
+        { id = "mos-FR-dc1108e218c1", side = "FR", role = "步兵" },
+        { id = "mos-FR-48cbb67a597f", side = "FR", role = "步兵" },
         { id = "mos-FR-a033f9a00c46", side = "FR", role = "骑兵" },
         { id = "mos-FR-bd9aba20b06a", side = "FR", role = "骑兵" },
         { id = "mos-FR-b08c83566d39", side = "FR", role = "骑兵" },
@@ -476,7 +482,7 @@ return {
         "cp：第 9 章条文未规定每回合 CP，未填，待按指挥/通规核对后再补",
         "oob 部署位置：格区代号（RC/RC1/RC2/R3/R4/R11/R17/R1G/RMM/F13/FYG/LGB/CGB/RGB 等）需要地图标记层，当前地图无地名与区域标记",
         "oob 范围：将领、军/师/旅编制与 HQ 未入表；除下列库缺条目外，9.3/9.4/9.5 正文里以「团/营/连」结尾的单位行都已入表",
-        "库内无对应条目的正文单位：第 2 步炮团第 2 连、符腾堡第 1 整合步兵营、符腾堡第 3 整合轻步兵营、近卫候补步兵团（库内只有 1 营与 2 营）",
+        "库内无对应条目的正文单位只剩「第 2 步炮团第 2 连」（9.4 第 4 军预备炮兵；图包内「第 2 步炮团」只有 5/7/9/12 连四枚，无此连，待图包补件）；符腾堡三个整合营与近卫候补步兵团已按印面营号/团内两个营入表",
         "团种已按图包实物裁定：9.5「波兰第 14 骑炮连」入表为 mos-FR-19a7b79e10f3（背面印面 14/Pol. AaP 步炮，近18/中12/远6、士气22、近战3、mp5；库内该条名为「波兰第 14 重炮连」，专规「骑炮」与 mp5 不符，按实物入表）",
         "9.1.1.2 续战移动力削减（步兵 -1、骑兵与炮兵 -2）、9.1.1.3 兵力恢复、9.1.1.4 弹药补给、9.1.1.5 炮连格都是续战期流程，未做成数值字段",
     },

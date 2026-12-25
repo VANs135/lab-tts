@@ -169,8 +169,8 @@ for i = 1, #cfg9.oob do
     check(u.role == "步兵" or u.role == "骑兵" or u.role == "炮兵", "role 只登记兵种：" .. tostring(u.role))
 end
 eq(ru9, 211, "9.3 俄军部署认出 211 个单位，实际 " .. tostring(ru9))
-eq(fr9, 216, "9.4 法军部署认出 216 个单位，实际 " .. tostring(fr9))
-eq(#cfg9.oob, 427, "第 9 章初设合计 427 个单位")
+eq(fr9, 220, "9.4 法军部署认出 220 个单位（符腾堡三个整合营、近卫候补步兵团 1/2 营均已入表），实际 " .. tostring(fr9))
+eq(#cfg9.oob, 431, "第 9 章初设合计 431 个单位")
 
 -- ⑩ 增援：9.5 三次法军（第 5 军波兰部队）自旧斯摩棱斯克大道进场
 eq(#cfg9.reinforcements, 16, "9.5 增援共 16 条，实际 " .. tostring(#cfg9.reinforcements))
@@ -217,5 +217,5 @@ check(string.find(verifyText, "第 2 步炮团第 2 连", 1, true) ~= nil,
 
 print("PASS: 舍瓦尔季诺 + 莫斯科河会战真实剧本配置 " .. tostring(checks)
     .. " assertions (第 8 章 8.0–8.5 → rounds/CP/事件开关/OOB 30/增援 48 波次分布, "
-    .. "第 9 章 9.0–9.5 → rounds 48/事件表开/续战 48/OOB 427(俄 211 法 216)/增援 16(7-8-9), "
+    .. "第 9 章 9.0–9.5 → rounds 48/事件表开/续战 48/OOB 431(俄 211 法 220)/增援 16(7-8-9), "
     .. "core 判定第 8 章 missing(map_overrides)、第 9 章 missing(cp) 均为预期, 待核项显式且不补默认值)")

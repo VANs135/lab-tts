@@ -131,6 +131,9 @@ return {
         { id = "w01-FR-31", round = 4, side = "FR", unit = "mos-FR-872c513246b6" },
         { id = "w01-FR-32", round = 4, side = "FR", unit = "mos-FR-f04703c1cce5" },
         { id = "w01-FR-33", round = 4, side = "FR", unit = "mos-FR-b6c6511bff83" },
+        -- 10.5 第 25 师：符腾堡三个整合营按印面营号入表（1 Kombiniert / 2 Kombiniert / 3 Komb. Lei.）。
+        { id = "w01-FR-44", round = 4, side = "FR", unit = "mos-FR-bc0b5059bf0f" },
+        { id = "w01-FR-45", round = 4, side = "FR", unit = "mos-FR-ed134254c5ad" },
         { id = "w01-FR-34", round = 4, side = "FR", unit = "mos-FR-607862d8d829" },
         { id = "w01-FR-35", round = 4, side = "FR", unit = "mos-FR-ae1cc5ec8a31" },
         { id = "w01-FR-36", round = 4, side = "FR", unit = "mos-FR-95676ae43e2c" },
@@ -208,7 +211,7 @@ return {
         "10.3/10.4 部署位置：格区代号与地形名（RUT/R2C/RCU/F4/F5/F10/F11/F25/LGB/CGB/RGB 等）需要地图标记层，当前地图无地名与区域标记",
         "oob 范围：将领、军/师/旅编制与 HQ 未入表；正文中以「团/营/连/兵」结尾的单位行已入表，库内无对应条目的见下一条",
         "库内无对应条目或写法差异的正文单位，逐条登记在本文件生成时的核对记录（docs/剧本OOB核对.md）",
-        "10.5 的「符腾堡第 1 整合步兵营」「符腾堡第 3 整合轻步兵营」在 units.csv 无对应条目（库内只有第 2 整合步兵营的 3 个分营变体），未入表",
+        "10.5 的「符腾堡第 1/2 整合步兵营」「第 3 整合轻步兵营」按印面营号（1 Kombiniert / 2 Kombiniert / 3 Komb. Lei.）逐营入表，名字沿用 units.csv",
         "10.5 增援为「自抽出增援签时」入场，round 字段是该波次最早可用的回合，不是到点自动到场",
         "10.0 原文写「结束于下午 12 时（次日 0 时）」，与 19 回合 × 20 分钟自 6:00 起自洽的终点是 12:00；按回合数取 19、起始 06:00",
     },
