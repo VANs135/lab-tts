@@ -1672,7 +1672,7 @@ local function multiGrand(code)
     local aHex,bHex=lane(startA,10),lane(startB,8)
     local ux,uy=rider(),rider()
     for _,u in ipairs({ux,uy}) do u.cavalry_class="heavy";u.printed_movement=12;u.printed_melee=code=="DS" and 200 or 1;u.facing={front={"SE","NE"}} end
-    local function printed(c)return c=="DS" and 200 or c=="AD2" and 5 or c=="AR" and 2 or 1 end
+    local function printed(c)return c=="DS" and 200 or c=="AD2" and 5 or c=="AR" and 2 or c=="DR" and 20 or 1 end
     ux.printed_melee=printed(firstCode);uy.printed_melee=printed(secondCode)
     ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
     local ue,uf=target(),target()
@@ -1734,13 +1734,83 @@ local function multiGrand(code)
     local first=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",first)
     shot.target=f;local second=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",second)
     assert(second.action_id~=first.action_id and not ad.ruleUnits[e].first_fire_used and not ad.ruleUnits[f].first_fire_used)
-    local ms={id=id,target=e,dice=firstCode=="DS" and 66 or 11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
+    local ms={id=id,target=e,dice=firstCode=="DS" and 66 or firstCode=="DR" and 55 or 11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
     local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
     assert(ml.ok and ml.result.code==firstCode and ml.result.straight_charge_hexes==10,ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
-    ms.target=f;ms.dice=secondCode=="DS" and 66 or 11
+    ms.target=f;ms.dice=secondCode=="DS" and 66 or secondCode=="DR" and 55 or 11
     local ml2=LAB.presentGrandCavalryChargeMelee("Blue",ms)
     assert(ml2.ok and ml2.result.code==secondCode and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
     local out={id=id,target=e,context_reviewed=true,evidence="fictional actual surrender"}
+    if code=="DR" then
+        local paths={}
+        local advance={id=id,target=e,context_reviewed=true,evidence="fictional dual actual vacancy",zones={},charge_zone_clear=true,map=retreatMap}
+        local regroup={id=id,context_reviewed=true,evidence="fictional both winners decline regroup",paths={[x]={},[y]={}},zones={},charge_zone_clear=true,map=retreatMap}
+        local fin={id=id,evidence="fictional both actual readiness markers",marker_flipped={[x]=true,[y]=true}}
+        for _,g in ipairs({{e,x,aHex,"SE"},{f,y,bHex,"NE"}}) do
+            local rs={id=id,target=g[1],context_reviewed=true,evidence="fictional each actual defender rout",choices={},map=retreatMap}
+            assert(not LAB.presentGrandCavalryChargeOutcome("Blue",rs).ok)
+            assert(not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok)
+            local res=LAB.presentGrandCavalryChargeOutcome("Red",rs)
+            for _=1,16 do
+                if res.ok then break end
+                assert(res.detail and res.detail.options and #res.detail.options>0,res.reason)
+                local choices={}
+                for k=2,#res.detail.path do choices[#choices+1]=res.detail.path[k] end
+                local current=res.detail.path[#res.detail.path]
+                local chosen
+                for _,dir in ipairs({g[4],"E","NE","SE","NW","SW","W"}) do
+                    local h=LAB.coords.neighbor(current,dir,grid)
+                    for _,opt in ipairs(res.detail.options) do if opt.next_hex==h then
+                        local occupied=false;for other,pos in pairs(ad.positions) do if other~=g[1] and pos==h then occupied=true end end
+                        if not occupied then chosen=h;break end
+                    end end
+                    if chosen then break end
+                end
+                assert(chosen,"actual empty retreat choice")
+                choices[#choices+1]=chosen;rs.choices=choices
+                res=LAB.presentGrandCavalryChargeOutcome("Red",rs)
+            end
+            assert(res.ok,res.reason)
+            assert(res.result.path.path[1]==g[3] and #res.result.actual_zones==4 and res.result.rout_guid==g[1]
+                and res.result.path.allowance.allowance==6 and res.result.path.retreat_loss>=1)
+            confirm("Red",res)
+            paths[g[1]]=res.result.path.path
+            assert(ad.positions[g[1]]==res.result.path.final_hex and ad.ruleUnits[g[1]].state=="pgd" and ad.ruleUnits[g[1]].remaining_mp==0)
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Red",rs).duplicate)
+        end
+        for _,g in ipairs({{e,x,aHex,f},{f,y,bHex,e}}) do
+            advance.target=g[1]
+            assert(LAB.grandCavalryChargeStatus(id).current_target==g[1] and LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending")
+            assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok)
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+            local entered=LAB.presentGrandCavalryChargeAdvance("Blue",advance)
+            assert(entered.ok and #entered.result.automatic_zones==0 and #entered.result.surviving_influence_sources==1
+                and entered.result.surviving_influence_sources[1]==g[4],entered.reason)
+            confirm("Blue",entered)
+            assert(ad.positions[g[2]]==g[3] and ad.ruleUnits[g[2]].state=="disorder")
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_pursuit_pending")
+            advance.attempt_recall=true;assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok);advance.attempt_recall=nil
+            assert(not LAB.presentGrandCavalryChargePursuit("Red",advance).ok)
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+            local before=ad.ruleUnits[g[1]].strength
+            local chased=LAB.presentGrandCavalryChargePursuit("Blue",advance)
+            assert(chased.ok,chased.reason)
+            assert(#chased.result.steps==3 and chased.result.losses==3 and not chased.result.eliminated_guid
+                and #chased.result.surviving_routed_sources==1 and chased.result.surviving_routed_sources[1]==g[4]
+                and #chased.result.automatic_zones==0 and chased.result.recall=="prohibited_19_16_12")
+            confirm("Blue",chased)
+            assert(ad.positions[g[2]]==paths[g[1]][4] and ad.ruleUnits[g[1]].strength==before-3 and ad.ruleUnits[g[1]].state=="pgd")
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargePursuit("Blue",advance).duplicate)
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",regroup))
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="exhausted"
+            and ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand dual actual DR defender rout, both real advances and mandatory pursuit, PGD and finish")
+        return
+    end
     local function retreatCode(c)return c=="AD2" or c=="AR" end
     if retreatCode(firstCode) and retreatCode(secondCode) then
         local rg={id=id,paths={},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional both actual defeated riders",map=retreatMap}
@@ -1924,5 +1994,5 @@ local function multiGrand(code)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
-multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR")
+multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR")
 end
