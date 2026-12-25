@@ -6,6 +6,14 @@ local function copy(v)
     if type(v)~="table" then return v end
     local t={};for k,x in pairs(v)do t[k]=copy(x)end;return t
 end
+-- 盘面姿态的朝向可能是表（横队 {edges={...}} / 方阵 {all_around=true}），两处 unitState 各是深拷贝，不能按引用比。
+local function equal(a,b)
+    if type(a)~=type(b) then return false end
+    if type(a)~="table" then return a==b end
+    for k,v in pairs(a)do if not equal(v,b[k])then return false end end
+    for k in pairs(b)do if a[k]==nil then return false end end
+    return true
+end
 local function proof(doc)return type(doc)=="table" and doc.status=="proofread" and type(doc.rows)=="table" end
 local function dice(n)
     return type(n)=="number" and n%1==0 and math.floor(n/10)>=1 and math.floor(n/10)<=6 and n%10>=1 and n%10<=6
@@ -257,7 +265,7 @@ function M.recipe(api,panel,spec)
                 local u=panel:unitState(guid)
                 local arm=u and (u.arm or u.kind)
                 if seen[guid] or not u or (arm~="infantry" and arm~="artillery") or u.hex~=st.hex or u.side~=st.side
-                    or u.state~="good" or u.formation~=st.formation or u.facing~=st.facing
+                    or u.state~="good" or u.formation~=st.formation or not equal(u.facing,st.facing)
                     or u.in_assault~=false or u.assault_target~=false
                     or (arm=="infantry" and u.echelon~="battalion")
                     or (arm=="artillery" and (u.echelon~="battery" or u.artillery_state~="deployed"))
@@ -563,7 +571,7 @@ function M.recipeWithArtillery(api,panel,spec)
                 local u=panel:unitState(guid);local decl=allByGuid[guid]
                 if seen[guid] or not u or not decl or type(decl.stack)~="table" or #decl.stack~=#group
                     or decl.stack_order_reviewed~=true or decl.stack_evidence~=d.stack_evidence
-                    or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+                    or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or not equal(u.facing,st.facing)
                     or (gunByGuid[guid] and u.artillery_state~="deployed") or (not mixed and not gunByGuid[guid])
                     or u.state~="good" or decl.target_hex~=d.target_hex
                     or decl.facing~=d.facing or decl.direction~=d.direction or decl.ricochet then return fail("artillery_stack_declaration_mismatch",guid) end

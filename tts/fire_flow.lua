@@ -233,7 +233,7 @@ function M.begin(shooting,panel,spec)
         for _,guid in ipairs(guids) do
             local u=panel:unitState(guid)
             local gun=u and (u.arm or u.kind)=="artillery"
-            if expected[guid] or (not targetState(u) and not ((t.mixed==true or t.counter_battery==true) and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or u.facing~=st.facing
+            if expected[guid] or (not targetState(u) and not ((t.mixed==true or t.counter_battery==true) and validGun(u))) or u.hex~=st.hex or u.side~=st.side or u.formation~=st.formation or not equal(u.facing,st.facing)
                 or type(u.base)~="number" or not nonempty(u.echelon) or type(u.morale)~="number" then
                 return fail("target_stack_member_invalid",guid) end
             if #guids>1 and (u.state~="good" or (gun and u.echelon~="battery" or not gun and u.echelon~="battalion") or not nonempty(u.nationality)
