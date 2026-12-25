@@ -1948,7 +1948,7 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
     end
     local snap=copy(movement.postExpected)
     local latest=movement
-    local removed,done={},{}
+    local removed,done,victories={},{},{}
     local function status(stage,g,guid)
         local now=board(panel)
         if not now or not equal(now,snap) then return fail("grand multi-contact board changed") end
@@ -1964,7 +1964,8 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
     end
     local function physical(rec,g)
         local guid=rec.result.eliminated_guid
-        if guid~=g.rider or not snap[guid] or snap[guid].strength~=0 then return nil,"grand multi-contact unexpected removal" end
+        local loser=rec.result.code=="DS" and g.target or g.rider
+        if guid~=loser or not snap[guid] or snap[guid].strength~=0 then return nil,"grand multi-contact unexpected removal" end
         local st=panel:unitState(guid)
         local gone=panel.ruleReceipts["eliminate-"..guid]
         if st and not st.removed and not gone then return false end
@@ -1995,13 +1996,26 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
     end end
     for _,g in ipairs(groups) do if not done[g.target] then
         local melee=panel.ruleReceipts[grandBattleKey(id,"melee",g.target,true)]
-        if melee.result.code~="AS" then return status("grand_multi_outcome_pending",g) end
+        if melee.result.code~="AS" and melee.result.code~="DS" then return status("grand_multi_outcome_pending",g) end
         local r=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
         if not r then return status("grand_apply_results_pending",g) end
-        if not consume(r,"grand_charge_outcome",g) or r.result.code~="AS" then return fail("grand multi-contact AS chain changed") end
+        if not consume(r,"grand_charge_outcome",g) or r.result.code~=melee.result.code then return fail("grand multi-contact surrender chain changed") end
         local yes,why=physical(r,g)
         if yes==nil then return fail(why) elseif not yes then return status("grand_surrender_removal_pending",g,r.result.eliminated_guid) end
+        if r.result.code=="DS" then victories[#victories+1]=g end
     end end
+    -- All real outcomes and removals precede winner movement, so another
+    -- defeated target cannot supply a false surviving influence source.
+    for _,g in ipairs(victories) do
+        local r=panel.ruleReceipts[grandBattleKey(id,"advance",g.target,true)]
+        if not r then return status("grand_advance_pending",g) end
+        if not consume(r,"grand_charge_advance",g) or r.result.pursuit~="target_removed_no_pursuit"
+            or not r.position_moves or not r.position_moves[g.rider]
+            or r.position_moves[g.rider].from~=movement.postExpected[g.rider].hex
+            or r.position_moves[g.rider].to~=movement.postExpected[g.target].hex
+            or not snap[g.rider] or snap[g.rider].state~="disorder"
+            or snap[g.rider].hex~=movement.postExpected[g.target].hex then return fail("grand multi-contact DS advance changed") end
+    end
     local regroup=panel.ruleReceipts[grandKey(id,"regroup")]
     if not regroup then return status("grand_regroup_pending") end
     if regroup.kind~="grand_charge_regroup" or not equal(regroup.expected,snap) or not regroup.postExpected
@@ -3070,7 +3084,7 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local melee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",spec.target,scope.multi)]
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
-    if scope.multi and code~="AS" then return fail("grand multiple contact non-AS outcome requires separate resolver",code) end
+    if scope.multi and code~="AS" and code~="DS" then return fail("grand multiple contact non-surrender outcome requires separate resolver",code) end
     if code=="blank" then return grandBounceMove(api,panel,player,spec,melee) end
     if code=="AR" or code=="DR" or code:match("^[AD]D%d+$") then return grandRetreat(api,panel,player,spec,melee) end
     if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
@@ -3118,12 +3132,14 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
     local d=grandLatest(panel,spec.id)
     if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand advance player") end
-    local id=grandKey(spec.id,"advance")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local id=grandBattleKey(spec.id,"advance",spec.target,scope.multi)
+    local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
     local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    local outcome=panel.ruleReceipts[grandKey(spec.id,"outcome")]
-    if not status.ok or status.stage~="grand_advance_pending" or not outcome then
+    local outcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",spec.target,scope.multi)]
+    if not status.ok or status.stage~="grand_advance_pending" or not outcome or scope.multi and status.current_target~=spec.target then
         return fail("grand defender physical retreat or surrender must finish first",status)
     end
     local guid=outcome.result.rider
@@ -3330,8 +3346,14 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
             if not decision or not rider.charge_active or spec.marker_flipped[guid]~=true then
                 return fail("grand surviving marker and regroup receipt required",guid)
             end
+            local actualMelee=melee~=nil and melee.result.rider==guid
+            if status.multi_contact then
+                for _,g in ipairs(status.contact_groups) do if g.rider==guid then
+                    actualMelee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",g.target,true)]~=nil
+                end end
+            end
             units[#units+1]={unit=charged,
-                melee=melee~=nil and melee.result.rider==guid and not d.request.keep_readiness[guid],charge_kind={grand=true}}
+                melee=actualMelee and not d.request.keep_readiness[guid],charge_kind={grand=true}}
             seen[guid]=true
         elseif (status.removed_guid~=guid and not (status.removed_guids and status.removed_guids[guid])) or spec.marker_flipped[guid]~=false then
             return fail("grand removed rider cannot have a flipped marker",guid)
