@@ -6,13 +6,21 @@ reference rule (``titles/moscowa/map/index.lua`` ``M.normalize``) applied to a
 table that already satisfies it.
 
 A. ``titles/moscowa/map/edges.csv`` -- opposite cell.
-   The board is an odd-row-left-shifted half-column grid
-   (``titles/moscowa/bindings/tts.lua``: ``stagger = {parity="odd", offset=-0.5}``).
-   The export had been generated with the *even* row convention, so every
-   internal ``hex_b/side_b`` was half a cell off and the whole ``009`` column of
-   same-column inter-row edges was missing.  Every ``hex_b/side_b`` is
-   recomputed here from ``(hex_a, side_a)`` and the grid, and rows that
-   described the same pair twice are dropped.
+   The board is an odd-row **east**-shifted half-column grid, i.e. the
+   map/calibration convention (``titles/moscowa/bindings/tts.lua``:
+   ``stagger = {parity="odd", offset=0.5}``; the calibration export
+   ``02_地图标定/莫斯科瓦地图_六角格标定.json`` spells the same thing
+   ``protrudeLR="right"`` with ``origin_rc00_px=[138.1236, 12813.3178]``).
+   The 2026-12-24/25 (#166 A+B) round read the same export as an odd-row
+   **west**-shifted grid, so that table's every internal ``hex_b/side_b`` was
+   half a cell off and its row count was inflated to 25001
+   (24007 internal + 994 border).  Under this grid the export resolves to
+   24881 rows (24127 internal + 754 border), which is what the map's own
+   tables count (``04_地图地形/map_edges.json`` ``meta.count`` /
+   ``meta.border_count``, and both ``05_地图编辑器`` patches' ``meta.base``
+   ``edge_count`` / ``counts.border``).  Every ``hex_b/side_b`` is recomputed
+   here from ``(hex_a, side_a)`` and the grid, and rows that described the same
+   pair twice are dropped.
 
    What is *not* recomputed: the attribute layers.  ``side_a`` is the hex's own
    physical side and does not depend on the row parity, so the attributes stay
@@ -20,17 +28,20 @@ A. ``titles/moscowa/map/edges.csv`` -- opposite cell.
    references; when a row is rebuilt from the counterpart side they only follow
    the corrected counterpart hex, and a reference that resolves to neither
    endpoint of the corrected edge is left empty rather than guessed.
-   A pair that no original row described (the ``009`` column, and border sides
-   the export never wrote) is created with no attribute values at all, which is
-   serialised as the file's own "not yet marked" marker ``0`` (see the caveat
-   in ``titles/moscowa/map/README.md``: 0 means 尚未标记, not 确认为无).
+   A pair that no original row described (border sides the export never wrote)
+   is created with no attribute values at all, which is serialised as the
+   file's own "not yet marked" marker ``0`` (see the caveat in
+   ``titles/moscowa/map/README.md``: 0 means 尚未标记, not 确认为无).
    ``--null-policy empty`` writes true blanks instead; ``tools/build.py``
    cannot pack those (its numeric layers are single digits), so the shipped
    file uses the file's existing convention.
 
 B. ``titles/moscowa/map/hexes.csv`` -- centres.
-   ``cx = OX + COL*(col - 0.5)`` on staggered (odd) rows, ``cx = OX + COL*col``
-   elsewhere, ``cy = OY - ROW*row``, matching ``tts/coords.lua`` ``M.center``.
+   ``cx = OX + COL*col`` on the plain rows and
+   ``cx = OX + COL*col + 0.5*COL`` on the staggered (odd) rows, with
+   ``OX = 16.6236 = 138.1236 - COL`` (the calibration's origin is the centre of
+   its 0-based column 0, this repository numbers columns from 1);
+   ``cy = OY - ROW*row``.  Same formula as ``tts/coords.lua`` ``M.center``.
 
 Usage (from the repository root):
 
@@ -104,18 +115,23 @@ LEGACY_EDGE_FIELDS = EDGE_FIELDS[:len(EDGE_FIELDS) - len(WATER_FIELDS)]
 HEX_FIELDS = ("hex", "col", "row", "cx", "cy", "terrain", "terrain_zh", "sub",
               "settlement", "settlement_name", "on_map")
 
-# Issue #166 expected counts.  They must be hit exactly; the script refuses to
-# write a table that disagrees.
-EXPECT_ROWS = 25001
-EXPECT_INTERNAL = 24007
-EXPECT_BORDER = 994
+# Issue #166 expected counts, in the map/calibration convention
+# (odd rows shifted east).  They must be hit exactly; the script refuses to
+# write a table that disagrees.  The 25001 = 24007 + 994 shape that #166 A+B
+# produced belongs to the *reversed* (odd-row-west) convention; the map's own
+# tables count 24881 = 24127 + 754 (`04_地图地形/map_edges.json` meta.count /
+# meta.border_count; the pre-#166 repository export and both 05_地图编辑器
+# patches' meta.base agree).
+EXPECT_ROWS = 24881
+EXPECT_INTERNAL = 24127
+EXPECT_BORDER = 754
 EXPECT_DIRECTED_SIDES = 2 * EXPECT_INTERNAL
 EXPECT_HEXES = 8168
 EXPECT_COL9_INTERROW = 120
 
 # Fallbacks for the grid if titles/moscowa/bindings/tts.lua cannot be read.
-FALLBACK_GRID = {"ox": 138.1236, "oy": 12813.3178, "col": 121.5,
-                 "row": 105.22208655980927, "parity": "odd", "offset": -0.5}
+FALLBACK_GRID = {"ox": 16.6236, "oy": 12813.3178, "col": 121.5,
+                 "row": 105.22208655980927, "parity": "odd", "offset": 0.5}
 
 
 def hex_of(col, row):
@@ -123,7 +139,13 @@ def hex_of(col, row):
 
 
 def step_of(side, row, grid):
-    """Mirror of index.lua stepOf(): (dcol, drow) for a side at a row."""
+    """Mirror of index.lua stepOf(): (dcol, drow) for a side at a row.
+
+    STEP is the "staggered rows shifted east" (map convention) table; the
+    diagonal column delta flips sign on the rows that are *not* shifted in that
+    direction.  With ``offset < 0`` (odd rows shifted west) this is value for
+    value the behaviour before the 2026-12-26 flip.
+    """
     dcol, drow = STEP[side]
     offset = grid["offset"]
     if offset == 0 or drow == 0:
@@ -131,12 +153,12 @@ def step_of(side, row, grid):
     sign = -1 if offset < 0 else 1
     odd = (row % 2) == 1
     shifted = (grid["parity"] == "odd" and odd) or (grid["parity"] == "even" and not odd)
-    if shifted:
-        if drow > 0:
-            dcol += sign
-    else:
+    if shifted == (sign > 0):
         if drow < 0:
-            dcol -= sign
+            dcol += 1
+    else:
+        if drow > 0:
+            dcol -= 1
     return dcol, drow
 
 
@@ -713,7 +735,8 @@ def grid_stats(hexes, edges, grid):
         pair = frozenset((row["hex_a"], neighbour(row["hex_a"], row["side_a"], grid)))
         canonical.setdefault(pair, []).append(row)
 
-    # The 009 column's same-column inter-row edges: the whole column was missing.
+    # The 009 column's same-column inter-row edges: the spot check issue #166
+    # used (the export it was filed against had that whole column missing).
     col9_pairs = {p for p in truth_pairs if all(hexid[:3] == "009" for hexid in p)}
     duplicate_pairs = sum(1 for rows in canonical.values() if len(rows) > 1)
     duplicate_extra_rows = sum(len(rows) - 1 for rows in canonical.values() if len(rows) > 1)
@@ -755,8 +778,11 @@ def rebuild_hexes(hexes, grid):
     changed_cx = 0
     changed_cy = 0
     shifted_cells = 0
+    plain_cells = 0
     shifted_delta = set()
+    changed_delta = set()
     cy_value_mismatch = 0
+    short_cy = 0
     for row in hexes:
         col, row_no = int(row["col"]), int(row["row"])
         odd = (row_no % 2) == 1
@@ -767,21 +793,29 @@ def rebuild_hexes(hexes, grid):
             shifted_cells += 1
             if row["cx"] != number_text(x):
                 shifted_delta.add(round(float(row["cx"]) - float(number_text(x)), 6))
+        else:
+            plain_cells += 1
         y = grid["oy"] - grid["row"] * row_no
         if abs(float(row["cy"]) - round(y, 3)) > 1e-9:
             cy_value_mismatch += 1
         cx, cy = number_text(x), number_text(y)
-        out = dict(row)
         if cx != row["cx"]:
             changed_cx += 1
+            changed_delta.add(round(float(row["cx"]) - float(cx), 6))
         if cy != row["cy"]:
             changed_cy += 1
+        if len(cy.split(".")[-1]) < 3:
+            short_cy += 1
+        out = dict(row)
         out["cx"] = cx
         out["cy"] = cy
         rows.append(out)
     return rows, {"changed_cx": changed_cx, "changed_cy": changed_cy,
                   "shifted_row_cells": shifted_cells,
+                  "plain_row_cells": plain_cells,
                   "shifted_row_cx_delta": sorted(shifted_delta),
+                  "changed_row_cx_delta": sorted(changed_delta),
+                  "cy_short_decimals": short_cy,
                   "cy_value_mismatch": cy_value_mismatch}
 
 
@@ -818,8 +852,9 @@ COUNT_LABELS = (
 
 
 def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cleared,
-                          col9_missing_before, extra_lines, edges=None, patches=()):
+                          missing_before, extra_lines, edges=None, patches=(), grid=None):
     edges = edges or []
+    grid = grid or FALLBACK_GRID
     out = []
     add = out.append
     add("# 未标格边与重建登记（Issue #166 A/B）")
@@ -828,6 +863,14 @@ def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cl
     add("它只登记**结构性的重建结果与没有图源依据的格边**；C–G 的人工标注层（道路、坡、")
     add("工事正面、水库/阻塞水线）仍未标完，`0` 只表示“尚未标记”，不表示“确认为无”。")
     add("")
+    add("格网口径（地图／标定）：奇数行（`row` 1,3,…,119）格心在偶数行格心**以东**半格，"
+        "即 `cx = OX + COL × col + (奇数行 ? 0.5 × COL : 0)`，`cy = OY − ROW × row`；")
+    add("`OX = %s`（= 标定件 `origin_rc00_px[0]` 138.1236 − COL，标定件的原点是它 0 基列号的"
+        "「列 0」格心，本仓库格号列从 1 起）、`OY = %s`、`COL = %s`、`ROW = %s`。"
+        % (grid["ox"], grid["oy"], grid["col"], grid["row"]))
+    add("这与 `titles/moscowa/bindings/tts.lua` 的 `grid` 和 `tts/coords.lua` 的 `M.center` 同一式，"
+        "也与图板标定件 `_grid_fit`（`protrudeLR=\"right\"`）一致。")
+    add("")
     add("## 一、边表重建前后计数")
     add("")
     add("| 计数 | 重建前 | 重建后 |")
@@ -835,18 +878,30 @@ def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cl
     for key, label in COUNT_LABELS:
         add("| %s | %d | %d |" % (label, before[key], after[key]))
     add("")
-    add("重建前漏掉的邻接对共 %d 对，全部在 009 列（行间边）：%s" %
-        (len(col9_missing_before),
-         "、".join("{%s,%s}" % tuple(sorted(p)) for p in col9_missing_before)))
+    missing_cols = sorted({sorted(p)[0][:3] for p in missing_before})
+    if missing_before:
+        add("重建前漏掉的邻接对共 %d 对，分布在 %s 列：%s"
+            % (len(missing_before), "、".join(missing_cols),
+               "、".join("{%s,%s}" % tuple(sorted(p)) for p in missing_before)))
+    else:
+        add("重建前一条真实邻接对都不缺（每条都有 `hex_a|side_a` 记录）。")
     add("")
     add("## 二、格心坐标（B）")
     add("")
-    add("- 奇数行（错位行）格心 %d 个，`cx` 各减 `0.5 × COL = 60.75` px。" % hex_stats["shifted_row_cells"])
-    add("- 实际改动 `cx` 的格：%d 个；改动量恒为 %s px。" %
-        (hex_stats["changed_cx"], hex_stats["shifted_row_cx_delta"]))
-    add("- `cy` 改动 0 个：旧值逐格等于 `OY − ROW × row`（第 3 位小数末尾的 0 被省略，"
-        "742 行写作两位小数，值不变）。")
-    add("- 偶数行不失位，第 0 行 68 格 `cx/cy` 一字未动。")
+    add("- 错位行（奇数行）格心 %d 个：按上式各比非错位行（偶数行）偏 `offset × COL = %s` px。"
+        % (hex_stats["shifted_row_cells"], grid["offset"] * grid["col"]))
+    add("- 非错位行（偶数行）格心 %d 个：上式里不加错位量。" % hex_stats.get("plain_row_cells", 0))
+    add("- 从旧口径（奇数行左偏半格，`offset = -0.5`）翻到本口径，格心的净效果：非错位行"
+        "（偶数行）%d 个格心各 `−COL = %s` px（旧表把偶数行的格号按错位行一侧记了一整列），"
+        "错位行（奇数行）%d 个不动。"
+        % (hex_stats.get("plain_row_cells", 0), -grid["col"], hex_stats["shifted_row_cells"]))
+    add("- 本次运行实际改动 `cx` 的格 %d 个，“旧值 − 新值”恒为 %s px（即各 `−COL`）；"
+        "`cx` 已是上式的不动点时就是 0 个、`[]`。"
+        % (hex_stats["changed_cx"], hex_stats["changed_row_cx_delta"]))
+    add("- `cy` 改动 %d 个：旧值逐格等于 `OY − ROW × row`（其中 %d 行的第 3 位小数是 0，"
+        "写作两位小数，值不变）；与 `OY − ROW × row` 的真正不符 %d 格。"
+        % (hex_stats["changed_cy"], hex_stats.get("cy_short_decimals", 0),
+           hex_stats["cy_value_mismatch"]))
     add("")
     add("## 三、没有图源依据的格边（%d 条）" % len(no_source))
     add("")
@@ -869,7 +924,20 @@ def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cl
     add("修正后的对面格；修正后落不到任一端的一律留空。没有按坡度或地形重新推断方向。")
     add("")
     add("- 数值随修正后的对面格改变：%d 处" % len(dir_moved))
-    add("- 修正后落不到两端、留空：%d 处" % len(dir_cleared))
+    patch_cleared = {}
+    for report in patches:
+        for row in report.get("rows", []):
+            for column, value in (row.get("target") or {}).items():
+                if column in DIR_FIELDS and value == "":
+                    patch_cleared.setdefault((row["hex_a"], row["side_a"]), []).append(
+                        "%s 的 `%s` 按键清空" % (report["name"],
+                                              "slope_up=0" if column == "slope_up_hex"
+                                              else "fleche_front=0"))
+    cleared_by_patch = sum(1 for e in dir_cleared
+                           if (e["hex_a"], e["side_a"]) in patch_cleared)
+    add("- 修正后落不到两端、留空：%d 处（其中 %d 处是编辑器补丁按键清空，见 §4.1「来源」列；"
+        "其余是重建后对不上修正格边的任何一端）。补丁要求清空的方向引用另见 §4.3。"
+        % (len(dir_cleared), cleared_by_patch))
     add("")
     if dir_cleared:
         add("### 4.1 留空的方向引用（需人工重标）")
@@ -877,9 +945,11 @@ def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cl
         add("| 格 A | 侧 A | 格 B | 侧 B | 字段 | 原值 | 来源行 |")
         add("|---|---|---|---|---|---|---|")
         for entry in dir_cleared:
+            notes = patch_cleared.get((entry["hex_a"], entry["side_a"]))
+            source = entry["source"] + ("；" + "、".join(notes) if notes else "")
             add("| %s | %s | %s | %s | %s | %s | %s |" %
                 (entry["hex_a"], entry["side_a"], entry["hex_b"] or "（出界）",
-                 entry["side_b"] or "（出界）", entry["field"], entry["before"], entry["source"]))
+                 entry["side_b"] or "（出界）", entry["field"], entry["before"], source))
         add("")
     if dir_moved:
         add("### 4.2 跟随修正后对面格的引用")
@@ -890,6 +960,47 @@ def registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cl
             add("| %s | %s | %s | %s | %s | %s | %s | %s |" %
                 (entry["hex_a"], entry["side_a"], entry["hex_b"], entry["side_b"],
                  entry["field"], entry["before"], entry["after"], entry["source"]))
+        add("")
+    bare_slope = [e for e in edges if e["slope"] not in ("", "0") and not e.get("slope_up_hex")]
+    add("### 4.4 判了坡但没判方向的位置（`slope`≠0 而 `slope_up_hex` 为空）")
+    add("")
+    add("%d 处。坡种已有判据、上下坡方向仍空着，**未经地形或邻居推断补方向**，"
+        "要补得由编辑器逐条判（专规 4.9–4.9.2 的上下坡修正依赖这一列）。" % len(bare_slope))
+    add("")
+    if bare_slope:
+        add("| 格 A | 侧 A | 格 B | 侧 B | slope | border |")
+        add("|---|---|---|---|---:|---:|")
+        for e in bare_slope:
+            add("| %s | %s | %s | %s | %s | %s |" %
+                (e["hex_a"], e["side_a"], e["hex_b"] or "（出界）", e["side_b"] or "（出界）",
+                 e["slope"], e.get("border") or "0"))
+        add("")
+    add("判了方向的位置共 %d 处（`slope_up_hex` 非空），工事正面 %d 处（`front_hex` 非空）；"
+        "两类引用一律落在本行两个端点之间，落不到端点的会被脚本留空并登记在 §4.1。"
+        % (sum(1 for e in edges if e.get("slope_up_hex")), sum(1 for e in edges if e.get("front_hex"))))
+    add("")
+    patch_clears = {}
+    for report in patches:
+        for entry in report.get("rows", []):
+            for column, value in (entry.get("target") or {}).items():
+                if column in DIR_FIELDS and value == "":
+                    patch_clears[(entry["hex_a"], entry["side_a"], column)] = report["name"]
+    if patch_clears:
+        current = {(e["hex_a"], e["side_a"]): e for e in edges}
+        add("### 4.3 补丁按键清空的方向引用（`slope_up=0` / `fleche_front=0`）")
+        add("")
+        add("编辑器补丁用 `slope_up=0`（或 `fleche_front=0`）表示“这条边没有上坡方向／没有工事正面”"
+            "并清空该引用。**这不是重建的判定**，所以另立一表，免得跟 §4.1 的“修正后落不到两端”混在一起："
+            "本表一样逐条列出补丁的判定，“本表当前值”为空即已按补丁落地（本次运行落的或更早的运行落的）。")
+        add("")
+        add("| 格 A | 侧 A | 格 B | 侧 B | 字段 | 本表当前值 | 补丁 |")
+        add("|---|---|---|---|---|---|---|")
+        for key in sorted(patch_clears):
+            h, s, column = key
+            e = current.get((h, s)) or {}
+            add("| %s | %s | %s | %s | %s | %s | `%s` |" %
+                (h, s, e.get("hex_b") or "（出界）", e.get("side_b") or "（出界）", column,
+                 e.get(column) or "（空）", patch_clears[key]))
         add("")
     add("## 五、复跑")
     add("")
@@ -957,8 +1068,9 @@ def water_registration(edges):
                      or r.get("water_kind", "") not in UNMARKED)
     add("全表 %d 行里已有水线标注的 %d 行、尚未标记的 %d 行。下表把**已经存在的图源依据**分组"
         "列出，供维护者照单勾选；`river` / `stream` 是重建前就有的判据，两个新列与它们"
-        "**互不推导**（没有按邻居推断、没有按对称猜），所以下面每行的 `water_class`/"
-        "`water_kind` 都留空等人工判定（要填就填上表里的名字／数码；阻塞水线只填 `water_kind`）。"
+        "**互不推导**（没有按邻居推断、没有按对称猜）。表里两列照抄本表**当前**的取值：已经"
+        "落地的标注原样显示（`water_kind=5` 就是阻塞水线），仍是“尚未标记”的（`water_class` "
+        "空、`water_kind` `0`）留空等人工判定（要填就填上表里的名字／数码）。"
         % (len(edges), marked_any, len(edges) - marked_any))
     add("")
     groups = (
@@ -982,10 +1094,11 @@ def water_registration(edges):
         add("| 格 A | 侧 A | 格 B | 侧 B | border | river | stream | bridge | water_class | water_kind |")
         add("|---|---|---|---|---:|---:|---:|---:|---|---|")
         for row in rows:
-            add("| %s | %s | %s | %s | %s | %s | %s | %s |  |  |"
+            add("| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |"
                 % (row["hex_a"], row["side_a"], row["hex_b"] or "（出界）",
                    row["side_b"] or "（出界）", row["border"], row["river"], row["stream"],
-                   row["bridge"]))
+                   row["bridge"], row.get("water_class", ""),
+                   "" if row.get("water_kind", "") in ("", "0") else row["water_kind"]))
         add("")
     add("其余 %d 行没有任何水线判据（`river=0`、`stream=0`），不在本表逐条列出；"
         % (len(edges) - grouped))
@@ -1065,7 +1178,7 @@ local edgesPath = arg[3] or (root .. "/titles/moscowa/map/edges.csv")
 local hexesPath = arg[4] or (root .. "/titles/moscowa/map/hexes.csv")
 local outPath = arg[5]
 local M = dofile(root .. "/titles/moscowa/map/index.lua")
-local grid = { stagger = { parity = "odd", offset = -0.5 } }
+local grid = { stagger = { parity = "odd", offset = 0.5 } }
 local SIDES = {"E","SE","SW","W","NW","NE"}
 
 local function readText(path)
@@ -1158,7 +1271,7 @@ if firstMismatch then print("LUA first mismatch: " .. firstMismatch) end
 
 -- Full-board assertions in the spirit of tests/titles/moscowa/map_index.lua:
 -- every hex side carries an edge object, neighbours pair up both ways, and the
--- only sides without a neighbour are the 994 table-edge sides.
+-- only sides without a neighbour are the 754 table-edge sides.
 local map = M.new(hexRows, normRows)
 local holes, asymmetric, dangling, borderSides, pairs = 0, 0, 0, 0, 0
 for _, h in ipairs(map.hexes()) do
@@ -1190,8 +1303,8 @@ print(string.format("LUA col9 neighbour 009.000/SW=%s has_edge=%s border=%s",
 -- B: the exported cx/cy must equal what the runtime itself computes
 -- (tts/coords.lua M.center), rounded the way the CSV spells numbers.
 local coords = dofile(root .. "/tts/coords.lua")
-local gridFull = { ox = 138.1236, oy = 12813.3178, col = 121.5, row = 105.22208655980927,
-    stagger = { parity = "odd", offset = -0.5 } }
+local gridFull = { ox = 16.6236, oy = 12813.3178, col = 121.5, row = 105.22208655980927,
+    stagger = { parity = "odd", offset = 0.5 } }
 local centerMismatch, maxDelta = 0, 0
 for i = 1, #hexRows do
     local col, row = tonumber(hexRows[i].col), tonumber(hexRows[i].row)
@@ -1308,8 +1421,8 @@ def verify_lua(root, lua, source_dir, original_path, out_dir, scratch_root=None)
                 raise SystemExit("M.normalize rewrites the rebuilt table")
             if line.startswith("LUA board") and (
                     "holes=0" not in line or "asymmetric=0" not in line
-                    or "dangling_one_sided=0" not in line or "pairs=24007" not in line
-                    or "border_sides=994" not in line):
+                    or "dangling_one_sided=0" not in line or "pairs=24127" not in line
+                    or "border_sides=754" not in line):
                 raise SystemExit("rebuilt table fails the full-board pairing assertions")
             if line.startswith("LUA centers") and "mismatches=0" not in line:
                 raise SystemExit("exported cx/cy disagree with tts/coords.lua M.center")
@@ -1457,8 +1570,10 @@ def main():
             print("!! " + line)
         raise SystemExit("issue #166 expected counts not hit; refusing to write")
     print("counts match the issue #166 expectations exactly "
-          "(25001 = 24007 internal + 994 border, 48014 directed adjacency sides, 0 duplicate, "
-          "0 one-sided, 120 in the 009 column)")
+          "(%d = %d internal + %d border, %d directed adjacency sides, 0 duplicate, "
+          "0 one-sided, %d in the 009 column)"
+          % (EXPECT_ROWS, EXPECT_INTERNAL, EXPECT_BORDER, EXPECT_DIRECTED_SIDES,
+             EXPECT_COL9_INTERROW))
     print("rows with no source record at all: %d (they carry %s; no review flag is set)"
           % (origin.get("internal/none", 0) + origin.get("border/none", 0),
              "the file's 尚未标记 marker 0" if args.null_policy == "zero" else "blanks"))
@@ -1475,11 +1590,12 @@ def main():
     if hex_stats["changed_cy"] != 0:
         raise SystemExit("cy text changed; the old cy column already holds these values")
     sample = [h for h in rebuilt_hexes if h["row"] == "0"][:3]
-    print("   row 0 sample (even rows must keep the plain formula): %s"
-          % ", ".join("%s cx=%s cy=%s" % (h["hex"], h["cx"], h["cy"]) for h in sample))
+    print("   row 0 sample (plain rows: cx = OX + COL*col, OX = %r): %s"
+          % (grid["ox"], ", ".join("%s cx=%s cy=%s" % (h["hex"], h["cx"], h["cy"]) for h in sample)))
     odd_sample = [h for h in rebuilt_hexes if h["row"] == "1"][:3]
-    print("   row 1 sample (shifted rows, cx - 60.75): %s"
-          % ", ".join("%s cx=%s cy=%s" % (h["hex"], h["cx"], h["cy"]) for h in odd_sample))
+    print("   row 1 sample (staggered rows, cx %+g): %s"
+          % (grid["offset"] * grid["col"],
+             ", ".join("%s cx=%s cy=%s" % (h["hex"], h["cx"], h["cy"]) for h in odd_sample)))
 
     if args.check:
         print("\n--check: nothing written")
@@ -1495,14 +1611,14 @@ def main():
     if args.registration:
         if Path(args.registration).suffix != ".md":
             raise SystemExit("--registration expects a .md path")
-        extras = ["- 重建前的 009 列行间边全部漏登（%d 对），重建后全部有记录，`M.normalize` 不再改动这些行。"
-                  % len(missing_pairs),
+        extras = ["- 重建前漏掉的邻接对 %d 对（列分布见第一节），重建后全部有记录，"
+                  "`M.normalize` 不再改动这些行。" % len(missing_pairs),
                   "- 沿用原行属性的来源分布：自有记录 %d 条（含图边），取自对面格记录 %d 条。"
                   % (origin.get("internal/own", 0) + origin.get("border/own", 0),
                      origin.get("internal/other", 0))]
         markdown = registration_markdown(before, after, hex_stats, no_source, dir_moved, dir_cleared,
                                          sorted(missing_pairs, key=lambda p: sorted(p)), extras,
-                                         rebuilt, patch_reports)
+                                         rebuilt, patch_reports, grid)
         path = Path(args.registration)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(markdown.encode("utf-8"))

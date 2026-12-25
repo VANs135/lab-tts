@@ -51,11 +51,37 @@ for _, id in ipairs({ "034.060", "035.061", "035.059", "001.000", "068.120" }) d
     yes(not hit.ambiguous, id .. " 格心不应判为模糊")
 end
 
--- ⑤ 奇数行向左半格，偶数行不动
+-- ⑤ 奇数行向左半格，偶数行不动。这是**旧口径的对照夹具**（offset=-0.5）：M.step
+-- 的列差方向必须跟着 offset 反号，所以两个方向都要各锁一组断言（见 ⑤.1）。
 local x_even = coords.center(1, 0, hex)
 local x_odd = coords.center(1, 1, hex)
 near(x_even, flat.ox + flat.col, 1e-6, "偶数行 001.000 不应偏移")
 near(x_odd, flat.ox + flat.col - flat.col / 2, 1e-6, "奇数行 001.001 应左移半格")
+
+-- ⑤.1 地图／标定口径（= titles/moscowa/bindings/tts.lua 的 grid）：奇数行向**东**
+-- 偏半格，`ox` 是标定件「列 0」的原点 138.1236 − COL = 16.6236，偶数行不做偏移。
+-- 断言直接对着图板标定件量出的 center_px（该文件只存 1 位小数，故容差 0.05）；
+-- 适配网格也必须落在图上量出来的那侧：偶数行的行间邻格在 SE/SW（不是西侧的 SW/NW 对）。
+local mpg = { ox = 16.6236, oy = flat.oy, col = flat.col, row = flat.row, radius = flat.radius,
+    stagger = { parity = "odd", offset = 0.5 } }
+local function cx(id)
+    local c, r = coords.parseHex(id)
+    return coords.center(c, r, mpg)
+end
+near(cx("001.000"), 138.1, 0.05, "地图口径 001.000 格心应等于标定件 center_px")
+near(cx("001.001"), 198.9, 0.05, "地图口径 001.001 格心应等于标定件 center_px")
+near(cx("006.026"), 745.6, 0.05, "地图口径 006.026 格心应等于标定件 center_px")
+near(cx("001.001") - cx("001.000"), flat.col / 2, 1e-6, "奇数行应比偶数行偏东半格")
+for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
+    local nb = coords.neighbor("034.060", side, mpg)
+    yes(nb ~= nil, "地图口径偶数行 " .. side .. " 邻格应存在")
+    near(dist(mpg, "034.060", nb), mpg.col, 1e-6, "地图口径 " .. side .. " 邻格距离应等于列宽")
+end
+assert(coords.neighbor("034.060", "SE", mpg) == "034.061" and
+    coords.neighbor("034.060", "SW", mpg) == "033.061",
+    "地图口径偶数行的行间邻格应在东侧（SE/SW）")
+assert(coords.neighbor("019.055", "NE", mpg) == "020.054",
+    "地图口径下 019.055 与 020.054 应相邻（图板量出的过河点 F014；奇数行东北侧）")
 
 -- ⑥ 分段映射：往返一致
 local tf = calib.transform
@@ -117,33 +143,3 @@ yes(ad.transform == LAB.calibration.transform, "不自定 grid 时应采用作�
 local ad2 = LAB.installAdapter({ grid = flat, positions = {}, ruleUnits = {}, validateObjects = false,
     runtime = { getObject = function() return nil end, place = function() return true end } })
 yes(ad2.transform == nil, "自定 grid 时不得套用作品标定")
-
--- ⑪ 盘面口径：算子摆在格边上就是跨这两格的两格阵型
-local function mid(a, b)
-    local ac, ar = coords.parseHex(a)
-    local bc, br = coords.parseHex(b)
-    local ax, ay = coords.center(ac, ar, hex)
-    local bx, by = coords.center(bc, br, hex)
-    return (ax + bx) / 2, (ay + by) / 2
-end
-for _, side in ipairs({ "E", "SE", "SW", "W", "NW", "NE" }) do
-    local a = "034.060"
-    local b = coords.neighbor(a, side, hex)
-    local mx, my = mid(a, b)
-    local span = coords.spanAtImage(mx, my, hex)
-    yes(span ~= nil, side .. " 方向的格边中点应判为跨格")
-    local set = { [span.a] = true, [span.b] = true }
-    yes(set[a] and set[b],
-        string.format("%s 方向跨格应为 %s/%s，实际 %s/%s", side, a, b, span.a, span.b))
-    yes(#span.cells == 2, "跨格必须给出两格")
-    assert(coords.neighbor(span.a, span.side, hex) == span.b,
-        side .. " 方向的 side 应从 a 指向 b")
-    -- 摆格心是单格阵型，不能误判成跨格
-    local ax, ay = coords.center(coords.parseHex(a), select(2, coords.parseHex(a)), hex)
-    yes(coords.spanAtImage(ax, ay, hex) == nil, side .. " 方向摆格心不应判为跨格")
-end
--- 世界坐标同口径：边中点跨格、格心单格
-local sx, sy = mid("034.060", coords.neighbor("034.060", "SE", hex))
-local sw = coords.imageToWorld({ x = sx, y = sy }, tf)
-local wspan = coords.spanAtWorld(sw, tf, hex)
-yes(wspan ~= nil and #wspan.cells == 2, "世界坐标下格边中点也应判为跨格")

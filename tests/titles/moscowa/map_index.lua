@@ -142,23 +142,37 @@ end
 print("PASS packed map matches CSV cell by cell and side by side")
 
 -- 边表的对面格必须以图板格网为准，不能照抄 CSV 的 hex_b：外部生成器若用错
--- 行偏移方向，整表会差半格，同列行间边还会整列缺失。这里用合成格网锁住
--- normalize() 的口径，并检查真实盘面上每条边都有对偶、不出现单端孤边。
-local gg={stagger={parity="odd",offset=-0.5}}
+-- 行偏移方向，整表会差半格。这里用合成格网锁住 normalize() 的口径：主口径是
+-- 地图口径（奇数行向东偏半格，与 bindings/tts.lua 的 stagger 相同），另附一组
+-- 向西偏半格的旧口径做对照，确认列差随偏移方向整体反号。最后检查真实盘面上
+-- 每条边都有对偶、不出现单端孤边。
+local gg={stagger={parity="odd",offset=0.5}}
 local cells2={{hex="901.000",on_map="1"},{hex="901.001",on_map="1"}}
 local _,rows2=loader.normalize(cells2,{},gg)
 local seen2={}
 for _,r in ipairs(rows2) do seen2[r.hex_a.."|"..r.side_a]=r end
-assert(seen2["901.000|SW"] and seen2["901.000|SW"].hex_b=="901.001"
-    and seen2["901.000|SW"].side_b=="NE",
-    "normalize: 同列行间边必须按格网补出来且对侧方向闭合")
-assert(seen2["901.000|SE"] and seen2["901.000|SE"].hex_b==""
-    and seen2["901.000|SE"].border=="1", "normalize: 出界侧必须是边界边")
+assert(seen2["901.000|SE"] and seen2["901.000|SE"].hex_b=="901.001"
+    and seen2["901.000|SE"].side_b=="NW",
+    "normalize: 奇数行东偏时同列行间边应是 (901.000)SE-(901.001)NW")
+assert(seen2["901.000|SW"] and seen2["901.000|SW"].hex_b==""
+    and seen2["901.000|SW"].border=="1", "normalize: 出界侧必须是边界边")
 local m2=loader.new(cells2,rows2)
-assert(m2.neighbour("901.000","SW")=="901.001", "normalize: 同列行间边没接上")
-assert(m2.neighbour("901.001","NE")=="901.000", "normalize: 对侧方向没闭合")
-assert(m2.edge("901.000","SE").border==1, "normalize: 出界侧没标边界")
-assert(m2.edge("901.000","SW").border==0, "normalize: 相邻侧被误标成边界")
+assert(m2.neighbour("901.000","SE")=="901.001", "normalize: 同列行间边没接上")
+assert(m2.neighbour("901.001","NW")=="901.000", "normalize: 对侧方向没闭合")
+assert(m2.edge("901.000","SW").border==1, "normalize: 出界侧没标边界")
+assert(m2.edge("901.000","SE").border==0, "normalize: 相邻侧被误标成边界")
+-- 对照：同一对格、同一张图，偏移方向反过来（旧口径：奇数行向西偏半格）时
+-- 同列行间边落到 SW/NE 一侧。两条都要成立，列差才算真的跟偏移方向走。
+local gw={stagger={parity="odd",offset=-0.5}}
+local _,rows2w=loader.normalize(cells2,{},gw)
+local seen2w={}
+for _,r in ipairs(rows2w) do seen2w[r.hex_a.."|"..r.side_a]=r end
+assert(seen2w["901.000|SW"] and seen2w["901.000|SW"].hex_b=="901.001"
+    and seen2w["901.000|SW"].side_b=="NE" and seen2w["901.000|SW"].border=="0",
+    "normalize: 奇数行西偏时同列行间边应落在 SW/NE 一侧")
+local m2w=loader.new(cells2,rows2w)
+assert(m2w.neighbour("901.000","SW")=="901.001" and m2w.neighbour("901.001","NE")=="901.000",
+    "normalize: 向西偏半格的对照组没闭合")
 local _,same=loader.normalize(cells2,{},nil)
 assert(#same==0, "normalize: 没有 stagger 时不得改写")
 

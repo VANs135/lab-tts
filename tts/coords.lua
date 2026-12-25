@@ -97,8 +97,14 @@ function M.hexCenter(hexOrCol, rowOrGrid, maybeGrid)
 end
 
 -- 斜向邻格的列差随行偏移方向变化：错位图里从"偏移行"出发与从"不偏移行"
--- 出发，SE/SW 与 NE/NW 的列差各差一格。M.STEP 是无错位图的符号表（按偏移行
--- 写定），有 stagger 时在此按行修正列差，不改 M.STEP 本身（area.lua 等仍用它）。
+-- 出发，SE/SW 与 NE/NW 的列差各差一格。M.STEP 是"偏移行向东偏半格"（地图口径）
+-- 的符号表，不改 M.STEP 本身（area.lua 等仍用它）；有 stagger 时在此按行与
+-- 偏移方向修正列差：
+--   * 偏移行向东（offset > 0）时，M.STEP 直接成立（SE/SW 各 +1 列）；
+--   * 偏移行向西（offset < 0）时，斜向列差整体反号（NE/NW 各 +1 列）；
+--   * 不偏移行与偏移行相反。
+-- 判别式就是上面两条：shifted ~= (sign > 0) 时把 dr>0 的斜向列差减 1。
+-- offset < 0（奇数行左偏的旧口径）下逐值等于改动前的行为，向东偏移才是新分支。
 local function staggerSign(g)
     local st = g and g.stagger
     if type(st) ~= "table" or not st.offset or st.offset == 0 then
@@ -127,13 +133,13 @@ function M.step(side, row, g)
     if not sign or dr == 0 then
         return { dc, dr }
     end
-    if isShiftedRow(row, g) then
-        if dr > 0 then
-            dc = dc + sign
+    if isShiftedRow(row, g) == (sign > 0) then
+        if dr < 0 then
+            dc = dc + 1
         end
     else
-        if dr < 0 then
-            dc = dc - sign
+        if dr > 0 then
+            dc = dc - 1
         end
     end
     return { dc, dr }
@@ -286,63 +292,6 @@ function M.hexAtImage(x, y, g, opts)
         ambiguous = ambiguous,
         candidates = candidates,
     }
-end
-
--- 落点压在一条格边上（到两个相邻格心的距离几乎相等）＝ 两格阵型。
--- 盘面口径：算子摆在格边上就是跨这两格的阵型，再往长里摆就靠延展标记。
--- spanTolerance 是"两格距离差"的绝对容差（图像像素），默认取列宽的六分之一：
--- 摆格心时 |d1-d2| = 格宽，摆边中点时 |d1-d2| = 0。实盘 732 枚在盘算子实测，
--- 距离差中位数 105.6px、p1 71.1px，只有刻意压格边的才会掉到 20px 以内，
--- 所以六分之一格既能认住刻意的跨格摆法，又不会把没摆正的算子误判成两格。
-function M.spanAtImage(x, y, g, opts)
-    copyGrid(g)
-    if not finite(x) or not finite(y) then
-        return fail("image point required")
-    end
-    opts = opts or {}
-    local best, second = nearestHex(x, y, g)
-    if not best or not second then
-        return nil
-    end
-    local tol = opts.spanTolerance or g.spanTolerance or (g.col / 6)
-    if second.d - best.d > tol then
-        return nil
-    end
-    if not M.adjacent(best.hex, second.hex, g) then
-        return nil
-    end
-    local side
-    for _, s in ipairs(M.SIDES) do
-        if M.neighbor(best.hex, s, g) == second.hex then
-            side = s
-            break
-        end
-    end
-    if not side then
-        return nil
-    end
-    return {
-        ok = true,
-        a = best.hex,
-        b = second.hex,
-        side = side,
-        cells = { best.hex, second.hex },
-        image = { x = x, y = y },
-        offset = second.d - best.d,
-    }
-end
-
-function M.spanAtWorld(world, tf, g, opts)
-    local img = M.worldToImage(world, tf)
-    if not img then
-        return nil
-    end
-    local span = M.spanAtImage(img.x, img.y, g, opts)
-    if not span then
-        return nil
-    end
-    span.world = { x = world.x, z = world.z }
-    return span
 end
 
 local function solve3(A, b)

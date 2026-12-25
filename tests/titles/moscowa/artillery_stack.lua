@@ -2,7 +2,9 @@
 -- short ballistic route. Both shells must be available and spent together.
 dofile("dist/moscowa/Global.lua")
 local a,b,w,t="stack-gun-top","stack-gun-bottom","stack-wagon","stack-infantry"
-local ha,hwa,ht="010.010","009.010","011.011"
+-- ha（炮位）与 ht（靶格）取地图口径下的相邻对：偶数行 010.010 的行间邻格在东侧 010.011
+-- （旧口径奇数行左偏时才是 011.011）。hwa（弹药车）是 010.010 的正西邻格，两个口径下相同。
+local ha,hwa,ht="010.010","009.010","010.011"
 local function gun(id,strength,base,printed)
     return {id=id,arm="artillery",side="FR",hex=ha,formation="line",facing="SE",state="good",artillery_state="deployed",
         mounted=false,nationality="FR",caliber="12",points=strength,strength=strength,base=base,echelon="battery",morale=33,

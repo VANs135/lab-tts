@@ -3,7 +3,9 @@
 -- counter-battery fire is allowed through the ordinary infantry slice.
 dofile("dist/moscowa/Global.lua")
 local a,g,b="mixed-attacker","mixed-gun","mixed-infantry"
-local ha,hb="010.010","011.011"
+-- 进攻方与目标格取地图口径下的相邻对（偶数行 010.010 的行间邻格在东侧 010.011；
+-- 旧口径奇数行左偏时才是 011.011），这样“近距”档与预期数值才成立。
+local ha,hb="010.010","010.011"
 local function infantry(id,side,hex,strength)
     return {id=id,arm="infantry",side=side,hex=hex,formation="line",facing="SE",state="good",strength=strength,
         points=strength,base=strength,echelon="battalion",morale=33,nationality=side,corps="I",old_guard=false,

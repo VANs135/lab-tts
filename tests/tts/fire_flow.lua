@@ -2,7 +2,9 @@
 -- lookup tables; no real saved game. Both sides fire before either loses strength.
 dofile("dist/moscowa/Global.lua")
 local a,b="tst-fire-fr","tst-fire-ru"
-local h1,h2="010.010","011.011"
+-- 地图口径下的相邻格对：偶数行 (010.010) 的行间邻格在东侧，即 010.011（旧口径奇数行左偏
+-- 时 010.010 与 011.011 才是相邻；翻正以后那一对隔两步、不再是 1 步距离）。
+local h1,h2="010.010","010.011"
 local function units()
     return {
         [a]={id="u-a",arm="infantry",side="FR",hex=h1,formation="line",facing="SE",state="good",points=5,base=5,echelon="battalion",morale=20,remaining_mp=4,first_fire_used=false},

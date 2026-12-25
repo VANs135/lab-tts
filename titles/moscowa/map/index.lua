@@ -25,10 +25,15 @@ local waterFields = {"water_class","water_kind"}
 local WKIND_NAME = {[0]="",[1]="hexside_river",[2]="lake_shore",[3]="dry_streambed",[4]="ford",
                     [5]="blocked_waterline"}
 
--- 对面格以图板格网为准。edges.csv 是从外部转换来的，若生成时用错行偏移方向，
--- 整表的 hex_b/side_b 会差半格（例：001.000 的 SW 被写成边界，009 列的行间边
--- 整列缺失）。这里按 (hex_a, side_a) 与格网 stagger 重算对面格，属性一律沿用
--- 原行，缺行不补值、方向字段对不上就留空，交由 crossing() 显式报缺。
+-- 对面格以图板格网为准。edges.csv 由 tools/rebuild_moscowa_map.py 按同一格网导出，
+-- 所以 M.normalize 现在是不动点；这里仍按 (hex_a, side_a) 与格网 stagger 重算对面格，
+-- 是为了挡住"外部出口件用错行偏移方向"的情况——那种表整表 hex_b/side_b 会差半格
+-- （旧口径的实例：001.000 的 SE 被写成 002.001，009 列 120 条行间边整列缺失）。
+-- 重算只换对面格；属性一律沿用原行，缺行不补值、方向字段对不上就留空，
+-- 交由 crossing() 显式报缺。
+-- STEP 表给出"未偏移行"的六向列差；某行被偏移半格时它的斜边整体挪半格：地图口径
+-- （奇数行向东偏）把该行的 NE/NW 列号 +1、未偏移行的 SE/SW 列号 −1；偏移方向相反
+-- （旧口径 offset=-0.5）时两组互换。判别式见 stepOf。
 local STEP = {E={1,0},SE={1,1},SW={0,1},W={-1,0},NW={-1,-1},NE={0,-1}}
 local edgeFields = {"road","path","rail","bridge","ferry","river","stream","slope"}
 local dirFields = {"slope_up_hex","front_hex"}
@@ -45,10 +50,10 @@ local function stepOf(side, row, grid)
     local odd = (row % 2) == 1
     local parity = st.parity or "odd"
     local shifted = (parity == "odd" and odd) or (parity == "even" and not odd)
-    if shifted then
-        if dr > 0 then dc = dc + sign end
+    if shifted == (sign > 0) then
+        if dr < 0 then dc = dc + 1 end
     else
-        if dr < 0 then dc = dc - sign end
+        if dr > 0 then dc = dc - 1 end
     end
     return dc, dr
 end
