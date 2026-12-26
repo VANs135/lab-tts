@@ -3212,6 +3212,23 @@ local function grandMultiRetreatedTarget(panel,id,status,guid,u)
     end end
     return false
 end
+local function grandMultiWinningDefender(panel,id,status,guid,u,expected)
+    if not status.multi_contact or (u.arm or u.kind)~="infantry" or (u.state~="good" and u.state~="disorder") then return false end
+    for _,g in ipairs(status.contact_groups) do
+        if g.target==guid then
+            local resolved=panel.ruleReceipts[grandBattleKey(id,"outcome",guid,true)]
+            if resolved and resolved.result.code=="AS" and resolved.result.eliminated_guid==g.rider
+                and status.removed_guids[g.rider] then return true
+            elseif resolved and (resolved.result.code=="AR" or resolved.result.code:match("^AD%d+$"))
+                and resolved.result.retreat_guid==g.rider and not status.removed_guids[g.rider] then
+                local defeated=expected[g.rider]
+                return defeated and resolved.postExpected and equal(defeated,resolved.postExpected[g.rider])
+                    and resolved.result.path and defeated.hex==resolved.result.path.final_hex
+            end
+        end
+    end
+    return false
+end
 function M.presentGrandChargeAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
@@ -3242,24 +3259,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
             -- Only a separately resolved actual winning ordinary defender
             -- can supply this context. Never assume a surviving enemy absent.
             local retreated=scope.multi and grandMultiRetreatedTarget(panel,spec.id,status,other,u)
-            local survivor=retreated
-            if scope.multi and surrender then
-                for _,g in ipairs(status.contact_groups) do
-                    if g.target==other then
-                        local resolved=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",other,true)]
-                        if resolved and resolved.result.code=="AS" and resolved.result.eliminated_guid==g.rider
-                            and status.removed_guids[g.rider] then survivor=true
-                        elseif resolved and (resolved.result.code=="AR" or resolved.result.code:match("^AD%d+$"))
-                            and resolved.result.retreat_guid==g.rider and not status.removed_guids[g.rider] then
-                            local defeated=expected[g.rider]
-                            -- grandMultiStatus already consumed the precise retreat
-                            -- receipt and full-board chain; verify its real ending.
-                            if defeated and resolved.postExpected and equal(defeated,resolved.postExpected[g.rider])
-                                and resolved.result.path and defeated.hex==resolved.result.path.final_hex then survivor=true end
-                        end
-                    end
-                end
-            end
+            local survivor=retreated or scope.multi and grandMultiWinningDefender(panel,spec.id,status,other,u,expected)
             if not survivor or (u.arm or u.kind)~="infantry" or (not retreated and u.state~="good" and u.state~="disorder") then
                 return fail("grand advance unrelated live enemy opportunity requires resolver",other)
             end
@@ -3313,7 +3313,8 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
     if #ctx.zones~=0 then return fail("grand pursuit uses automatically derived target influence") end
     local survivingSources={}
     for other,u in pairs(ctx.expected) do if other~=targetGuid and u.side~=rider.side and grandCombatant(u) then
-        if not scope.multi or not grandMultiRetreatedTarget(panel,spec.id,status,other,u) then
+        if not scope.multi or not (grandMultiRetreatedTarget(panel,spec.id,status,other,u)
+            or grandMultiWinningDefender(panel,spec.id,status,other,u,ctx.expected)) then
             return fail("grand pursuit unrelated enemy opportunity requires resolver",other)
         end
         local zones,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
