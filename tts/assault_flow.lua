@@ -566,6 +566,21 @@ end
 -- are separately committed physical moves. A pending reaction may be resolved
 -- only against its original proposal, never by editing the earlier outcome.
 local positionSnapshot
+-- One proposal per actual opportunity, all bound to the same advance.
+-- A later window exists only after the preceding receipt was consumed.
+local function advanceWindow(panel,root)
+    local current,rec,index=root,panel.ruleReceipts[root],1
+    while rec and rec.used and rec.result and rec.result.window_count and index<rec.result.window_count do
+        index=index+1
+        local nextId=root.."-window-"..index.."-proposal"
+        local nextRec=panel.ruleReceipts[nextId]
+        if not nextRec or not nextRec.consumed_receipts or nextRec.consumed_receipts[1]~=current
+            or not equal(nextRec.request,rec.request) or nextRec.guid~=rec.guid then break end
+        current,rec=nextId,nextRec
+    end
+    return current,rec,index
+end
+
 multiAdvanceProgress=function(panel,id,prefix)
     prefix=prefix or "multi-advance-"
     local plan=panel.ruleReceipts[key(id,prefix.."plan")]
@@ -1198,8 +1213,7 @@ function M.status(api,panel,id)
         if staged then
             local progress=staged.progress
             if not progress or not equal(staged.plan.result.participants,participants) then return fail("multi-advance participants changed") end
-            local nextId=key(id,"multi-advance-step-"..staged.next_sequence).."-proposal"
-            local pending=panel.ruleReceipts[nextId]
+            local nextId,pending=advanceWindow(panel,key(id,"multi-advance-step-"..staged.next_sequence).."-proposal")
             local pendingRemoval={}
             if not pending then
                 local now=positionSnapshot(panel)
@@ -1346,7 +1360,11 @@ function M.status(api,panel,id)
                 expected[guid]=nil
             else pending[#pending+1]=guid end
         end
-        local proposal=currentProgress and panel.ruleReceipts[key(id,groupAdvancePrefix(currentGroup).."step-"..currentProgress.next_sequence).."-proposal"]
+        local proposal
+        if currentProgress then
+            local _,active=advanceWindow(panel,key(id,groupAdvancePrefix(currentGroup).."step-"..currentProgress.next_sequence).."-proposal")
+            proposal=active
+        end
         if proposal then
             if proposal.used or proposal.kind~="assault_advance_proposal" then return fail("group advance proposal invalid") end
         elseif not now or not equal(now,expected) then return fail("grouped assault board changed") end
@@ -3690,6 +3708,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
     local prefix=spec.group_id and groupAdvancePrefix(spec.group_id) or "multi-advance-"
     local id=key(spec.id,prefix..(spec.sequence==0 and "plan" or "step-"..spec.sequence))
     local request={id=spec.id,sequence=spec.sequence,group_id=spec.group_id,context_reviewed=true,evidence=spec.evidence,order=copy(spec.order),
+        reaction_order=copy(spec.reaction_order),
         zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_path=copy(spec.momentum_path),momentum_facing=copy(spec.momentum_facing),
         interruption=spec.interruption,interruption_choices=copy(spec.interruption_choices),interruption_zones=copy(spec.interruption_zones),harassment_clear=spec.harassment_clear}
     local duplicate=existing(panel,id,request,a.side,player);if duplicate then return duplicate end
@@ -3778,15 +3797,17 @@ function M.presentMultiAdvance(api,panel,player,spec)
         if partialDefeat then progress.vacancy_zones=copy(actualZones) end
         local effectiveZones,defenders={},{}
         local completedCombat
+        local root=id.."-proposal"
+        local windowId,windowRecord,windowIndex=advanceWindow(panel,root)
         if spec.interruption==true then
-            local record=panel.ruleReceipts[id.."-proposal"]
+            local record=windowRecord
             if record and record.result and record.result.opportunity and record.result.opportunity.opportunity_reactions then
-                local proof=api.reactionFlow.completedOpportunityAS(panel,id.."-proposal",record.guid)
-                if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,id.."-proposal",record.guid) end
-                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,id.."-proposal",record.guid) end
-                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,id.."-proposal",record.guid) end
-                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityBounce(panel,id.."-proposal",record.guid) end
-                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,id.."-proposal",record.guid) end
+                local proof=api.reactionFlow.completedOpportunityAS(panel,windowId,record.guid)
+                if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,windowId,record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,windowId,record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,windowId,record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityBounce(panel,windowId,record.guid) end
+                if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,windowId,record.guid) end
                 if not proof.ok then return proof end
                 completedCombat=proof
             end
@@ -3965,8 +3986,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=mover,from=from,to=to,voluntary=false})
                 if cost.status~="ok" then return fail("multi-advance edge or facing pending",guid) end
             end
-            local proposal=id.."-proposal"
-            local record=panel.ruleReceipts[proposal]
+            local proposal,record=windowId,windowRecord
             local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
             local reactionZones={};for _,z in ipairs(zones) do
                 local src=expected[z.unit.id]
@@ -3976,12 +3996,13 @@ function M.presentMultiAdvance(api,panel,player,spec)
             end
             local op=api.opportunity.check({action="leave",from=from,to=to,zones=reactionZones,mover=mover})
             if op.status~="ok" then return fail("multi-advance opportunity unresolved",op) end
-            if facingPatch and (op.opportunity_fire or op.opportunity_reactions) then return fail("momentum turn with opportunity requires separate facing resolver",op) end
+            -- 10.4: a free facing change generates no extra reaction.
+            -- The facing is held in the request and applied only on entry.
             -- 19.18.2: the two-hex opportunity-charge zone is not a
             -- normal adjacent influence projection. Derive the supported
             -- straight one-step contact from the actual board; never add
             -- a fabricated two-hex ZOI to spec.zones.
-            local oneStepRider,oneStepTo
+            local approaches={}
             if kind=="entry" and not spec.group_id and #guids==1 then
                 for guid,u in pairs(expected) do
                     if u.side~=a.side and (u.arm or u.kind)=="cavalry" and u.state=="good"
@@ -3998,9 +4019,6 @@ function M.presentMultiAdvance(api,panel,player,spec)
                             if valid then for _,dir in ipairs(front) do
                                 local mid=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
                                 if mid and panel.adapter.coords.neighbor(mid,dir,panel.adapter.grid)==from then
-                                    if oneStepRider or op.opportunity_fire or op.opportunity_reactions then
-                                        return fail("combined two-hex cavalry opportunity requires separate resolver",guid)
-                                    end
                                     if not bound(panel,guid,u) then return fail("two-hex cavalry source unbound",guid) end
                                     for _,occupant in pairs(expected) do if occupant.hex==mid then
                                         return fail("two-hex cavalry opportunity contact path occupied",guid)
@@ -4010,80 +4028,110 @@ function M.presentMultiAdvance(api,panel,player,spec)
                                         or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
                                         return fail("two-hex cavalry opportunity contact path unverified",guid)
                                     end
-                                    oneStepRider,oneStepTo=guid,mid
+                                    approaches[guid]=mid
                                 end
                             end end
                         end
                     end
                 end
-                if oneStepRider then
-                    op.opportunity_reactions=true
-                    op.reaction_sources={{unit={id=oneStepRider},side=expected[oneStepRider].side,arm="cavalry",hex=from}}
-                end
             end
-            local cavalrySide,cavalrySources
-            if op.opportunity_reactions then
-                if op.opportunity_fire or #guids~=1 then return fail("combined fire or joined-stack cavalry reaction requires separate resolver",op) end
-                cavalrySources={}
-                for _,source in ipairs(op.reaction_sources or {}) do
-                    local guid=type(source.unit)=="table" and source.unit.id or source.unit
-                    if not token(guid) or not token(source.side) or source.side==a.side or (cavalrySide and cavalrySide~=source.side) then
-                        return fail("multi-side cavalry reaction requires separate resolver",op)
+            -- 15.6 combines fire into one shot. 19.18.1 permits every
+            -- eligible stack to try once, stopping at the first success.
+            local windows,sources,seen={},{},{}
+            if op.opportunity_fire then
+                local shot=copy(op)
+                shot.opportunity_reactions=false;shot.reaction_sources={}
+                for _,src in ipairs(shot.fire_sources) do
+                    if not token(src.side) or src.side==a.side or src.side~=shot.fire_sources[1].side then
+                        return fail("invalid defending fire side")
                     end
-                    cavalrySide=source.side;cavalrySources[guid]=true
                 end
-                if not cavalrySide then return fail("cavalry reaction source missing",op) end
-                op.reaction_proposals={proposal.."-"..cavalrySide}
+                windows[1]={op=shot,side=shot.fire_sources[1].side}
             end
+            local function addSource(src)
+                local guid=type(src.unit)=="table" and src.unit.id or src.unit
+                if not token(guid) or not token(src.side) or src.side==a.side then return false end
+                if not seen[guid] then
+                    sources[#sources+1]={guid=guid,side=src.side,source=copy(src)}
+                    seen[guid]=true
+                end
+                return true
+            end
+            for _,src in ipairs(op.reaction_sources or {}) do if not addSource(src) then return fail("invalid cavalry source") end end
+            for guid in pairs(approaches) do
+                addSource({unit={id=guid},side=expected[guid].side,arm="cavalry",hex=from})
+            end
+            -- Use a stable default order across saved games and
+            -- allow a complete explicit order where several stacks qualify.
+            local ranks={}
+            if spec.reaction_order~=nil then
+                if not list(spec.reaction_order) then return fail("reviewed reaction order required") end
+                for i,guid in ipairs(spec.reaction_order) do
+                    if not token(guid) or ranks[guid] then return fail("duplicate reaction order") end
+                    ranks[guid]=i
+                end
+                if not record and #sources~=#spec.reaction_order then return fail("incomplete cavalry order") end
+                for _,src in ipairs(sources) do if not ranks[src.guid] then return fail("missing cavalry source",src.guid) end end
+            end
+            table.sort(sources,function(a,b)
+                if spec.reaction_order then return ranks[a.guid]<ranks[b.guid] end
+                return a.guid<b.guid
+            end)
+            for _,src in ipairs(sources) do
+                if #guids~=1 then return fail("joined-stack cavalry reaction requires actual stack combat") end
+                local reaction=copy(op)
+                reaction.opportunity_fire=false;reaction.fire_sources={}
+                reaction.opportunity_reactions=true;reaction.reaction_sources={src.source}
+                windows[#windows+1]={op=reaction,side=src.side,rider=src.guid,to=approaches[src.guid]}
+            end
+            local function offer(index,ids)
+                local w=windows[index]
+                local pid=index==1 and root or root.."-window-"..index.."-proposal"
+                if w.rider then w.op.reaction_proposals={pid.."-"..w.side} end
+                local pending={status="pending",from=from,to=to,opportunity=w.op,reaction_side=w.side,mover_side=a.side,
+                    mover_guid=guids[1],formation=first.formation,mover_state="disorder",advance_kind=kind,zones=copy(zones),
+                    window_index=index,window_count=#windows,active_rider=w.rider,rider_guid=w.to and w.rider or nil,rider_to=w.to}
+                local action=panel.session.newAction({id=pid,step="assault_advance_proposal",side=a.side,
+                    options={{id="apply",label=w.rider and "确认推进，等待骑兵反应" or "确认推进，等待机会射击"}},
+                    rule_commit={kind="assault_advance_proposal",guid=guids[1],side=a.side,request=request,result=pending,
+                        consumed_receipts=ids,expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={log="拟多堆突击推进 "..to}})
+                local shown=panel:present(action);if not shown.ok then return shown end
+                return {ok=true,action_id=pid,result=pending,panel=shown}
+            end
+            local w=windows[windowIndex]
             if record then
-                if not equal(record.request,request) or record.guid~=guids[1] or record.result.from~=from or record.result.to~=to then
+                if record.used or not equal(record.request,request) or record.guid~=guids[1] or record.result.from~=from or record.result.to~=to then
                     return fail("multi-advance opportunity proposal conflict")
                 end
                 local res=api.reactionFlow.receipt(panel,{actionId=proposal,step=1,guid=guids[1],from=from,to=to,side=a.side},
                     {opportunity=record.result.opportunity,morale_checks={},special={proposal_id=proposal,record=record}})
                 if not res.ok then return res end
+                -- Successful contact changes the source geometry. It can
+                -- only cancel the locked attempt, never open a fresh window.
+                if record.result.opportunity.opportunity_reactions and not res.resolution.allow_move then
+                    return fail("cavalry contact interrupts advance; actual combat resolution pending",res)
+                end
+                if not w or (record.result.window_index and record.result.active_rider~=w.rider) or (record.result.window_count or 1)~=#windows then
+                    return fail("multi-advance reaction sources changed")
+                end
                 if record.result.opportunity.opportunity_reactions then
-                    -- #92 owns eligibility and the decision receipt. Never
-                    -- let a different cavalry unit stand in for the source.
                     local decided=panel.ruleReceipts[proposal.."-"..tostring(record.result.reaction_side).."-decided"]
-                    if record.result.rider_to then
-                        -- A successful real one-step contact changes the
-                        -- board and rider readiness, so the original
-                        -- two-hex geometry must not be recomputed as a
-                        -- fresh decision. Only the locked source can stop
-                        -- the attempted entry; a decline must still match
-                        -- the unchanged actual geometry.
-                        if not decided or decided.guid~=record.result.rider_guid
-                            or decided.kind~="cavalry_reaction_decision" then return fail("cavalry decision must be from actual opportunity source") end
-                        if not res.resolution.allow_move then return fail("cavalry contact interrupts advance; actual combat resolution pending",res) end
-                        if oneStepRider~=record.result.rider_guid or oneStepTo~=record.result.rider_to then return fail("two-hex declined opportunity geometry changed") end
-                    elseif not decided or not cavalrySources or not cavalrySources[decided.guid] then return fail("cavalry decision must be from actual opportunity source") end
-                    if not res.resolution.allow_move then return fail("cavalry contact interrupts advance; actual combat resolution pending",res) end
+                    if not decided or decided.kind~="cavalry_reaction_decision" or decided.guid~=w.rider then
+                        return fail("cavalry decision must be from actual opportunity source")
+                    end
+                    if w.to~=record.result.rider_to then return fail("two-hex declined opportunity geometry changed") end
                     if decided.decision~="decline" then return fail("cavalry reaction movement requires updated verified influence before advancing",res) end
                     if not equal(record.position_snapshot,panel.adapter.positions) then return fail("declined cavalry reaction changed positions") end
-                elseif not res.resolution.allow_move then return fail("multi-advance interrupted by elimination, dedicated resolver pending",res) end
+                elseif not res.resolution.allow_move then return fail("advance canceled; confirm the actual casualty interruption",res) end
                 consumed=copy(res.ids or {})
                 expected=positionSnapshot(panel);if not expected then return fail("multi-advance post-reaction board missing") end
                 for _,guid in ipairs(guids) do
                     local st=expected[guid]
-                    if not ordinary(st) or st.state~="disorder" or st.hex~=from then return fail("multi-advance interrupted by morale, dedicated resolver pending",guid) end
+                    if not ordinary(st) or st.state~="disorder" or st.hex~=from then return fail("advance canceled; confirm the actual morale interruption",guid) end
                 end
-            elseif op.opportunity_fire or op.opportunity_reactions then
-                local side=cavalrySide
-                for _,source in ipairs(op.fire_sources or {}) do
-                    if not token(source.side) or source.side==a.side or (side and side~=source.side) then return fail("multi-side reaction pending") end
-                    side=source.side
-                end
-                if not side then return fail("multi-advance opportunity source missing") end
-                local pending={status="pending",from=from,to=to,opportunity=op,reaction_side=side,mover_side=a.side,
-                    mover_guid=guids[1],formation=first.formation,mover_state="disorder",advance_kind=kind,zones=copy(zones),
-                    rider_guid=oneStepRider,rider_to=oneStepTo}
-                local action=panel.session.newAction({id=proposal,step="assault_advance_proposal",side=a.side,
-                    options={{id="apply",label="确认拟移动，等候机会反应"}},
-                    rule_commit={kind="assault_advance_proposal",guid=guids[1],side=a.side,request=request,result=pending,
-                        expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={log="拟多堆突击推进 "..to}})
-                local shown=panel:present(action);if not shown.ok then return shown end
-                return {ok=true,action_id=proposal,result=pending,panel=shown}
+                if windows[windowIndex+1] then return offer(windowIndex+1,consumed) end
+            elseif w then
+                return offer(1)
             end
             for _,guid in ipairs(guids) do
                 patches[#patches+1]={guid=guid,hex=to,state="disorder",facing=facingPatch and copy(facingPatch) or nil}
@@ -4095,8 +4143,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
             -- Resolve only the actual already-locked #91 reaction on this
             -- stage. A normal failed morale from disorder is PGD; never
             -- continue a canceled movement or reuse its consumed dice.
-            local proposalId=id.."-proposal"
-            local record=panel.ruleReceipts[proposalId]
+            local proposalId,record=windowId,windowRecord
             if not record or record.kind~="assault_advance_proposal" or record.used or not record.result then return fail("confirmed interruption proposal required") end
             local guid=record.guid;local st=expected[guid]
             if (not st and not (completedCombat and (completedCombat.ds or completedCombat.defender_removed))) or not stackMembers[guid] or #stackMembers[guid]~=1 then return fail("interrupted joined-stack reaction requires shared stack resolver") end

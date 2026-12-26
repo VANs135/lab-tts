@@ -1646,6 +1646,9 @@ function M.presentReactionDecision(api,panel,player,spec)
     if not proposal or type(proposal.result)~="table" or type(proposal.result.opportunity)~="table"
         or proposal.result.opportunity.opportunity_reactions~=true then return fail("cavalry reaction proposal required") end
     local opportunity=proposal.result.opportunity
+    if proposal.result.active_rider and proposal.result.active_rider~=spec.guid then
+        return fail("wrong rider for this opportunity window")
+    end
     local rider=panel:unitState(spec.guid)
     if not rider or (rider.arm or rider.kind)~="cavalry" then return fail("reaction rider must be cavalry") end
     if panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong reaction player") end
