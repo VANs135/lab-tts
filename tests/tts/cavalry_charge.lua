@@ -3017,15 +3017,31 @@ do
     spec.los_rider=f.y;spec.modifiers={{source="grand_charge_19_16_5",value=6}}
     bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
     assert(not bad.ok and bad.reason=="reviewed grand square formation modifiers required",bad.reason)
+    spec.modifiers={{source="lancer_stack_19_7",value=6}}
+    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok and bad.reason=="reviewed grand square formation modifiers required",bad.reason)
+    spec.modifiers={{source="leader_stack",value=-6},{source="leader_stack",value=-6}}
+    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok and bad.reason=="reviewed grand square formation modifiers required",bad.reason)
     spec.modifiers={}
     spec.dice=56
-    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
-    assert(not bad.ok and bad.reason=="grand square formation PGD rout requires separate resolver",tostring(bad.reason))
+    local pgd=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(pgd.ok and pgd.pgd_pending and pgd.result.status=="pgd_pending" and pgd.result.outcome=="pgd",
+        pgd.reason or tostring(pgd.detail))
     assert(f.ad.ruleUnits[f.e].state=="good" and f.ad.ruleUnits[f.e2].state=="good")
-    spec.sequence=2
+    assert(labPanelClick("Red",pgd.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(spec.id).stage=="grand_square_pgd_pending")
+    spec.dice=45
     bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
-    assert(not bad.ok and bad.reason=="grand square formation not pending during movement",bad.reason)
-    spec.sequence=1;spec.dice=45
+    assert(not bad.ok,"PGD outcome must lock the stack against changing dice")
+    assert(f.ad.ruleUnits[f.e].state=="good" and f.ad.ruleUnits[f.e2].state=="good")
+    assert(onLoad(onSave()).ok and not LAB.presentGrandCavalryChargeSquareFormation("Red",spec).ok)
+    assert(LAB.grandCavalryChargeStatus(spec.id).stage=="grand_square_pgd_pending")
+    print("PASS grand square formation: +6 shift, nearest LOS rider, duplicate/one-shot modifier rejection, locked PGD and save lock")
+
+    f=setupSquare("grand-square-disorder-2")
+    spec={id="grand-square-disorder-2",sequence=1,unit=f.e,dice=45,los=true,los_rider=f.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron",modifiers={}}
     local disorder=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
     assert(disorder.ok,disorder.reason or tostring(disorder.detail))
     assert(disorder.result.outcome=="disorder" and disorder.result.dice_shift==6 and disorder.result.distance==1
@@ -3033,12 +3049,13 @@ do
     assert(labPanelClick("Red",disorder.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(f.ad.ruleUnits[f.e].state=="disorder" and f.ad.ruleUnits[f.e2].state=="disorder"
         and f.ad.ruleUnits[f.e].formation=="line")
-    assert(LAB.grandCavalryChargeStatus(spec.id).stage=="grand_movement")
+    assert(LAB.grandCavalryChargeStatus(spec.id).stage=="grand_movement"
+        and LAB.grandCavalryChargeStatus(spec.id).sequence==1)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareFormation("Red",spec).duplicate)
     spec.sequence=2;spec.dice=22
     bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
     assert(not bad.ok,tostring(bad.reason))
-    print("PASS grand square formation: +6 shift, nearest LOS rider, duplicate modifier rejection, PGD pending, stack-wide disorder, save replay")
+    print("PASS grand square formation: stack-wide disorder, shared movement sequence untouched, save replay")
 
     local g=setupSquare("grand-square-formed")
     local form={id="grand-square-formed",sequence=1,unit=g.e,dice=25,los=true,los_rider=g.y,
@@ -3052,7 +3069,8 @@ do
         assert(g.ad.ruleUnits[guid].formation=="square" and g.ad.ruleUnits[guid].state=="good"
             and type(g.ad.ruleUnits[guid].facing)=="table" and g.ad.ruleUnits[guid].facing.all_around==true)
     end
-    assert(LAB.grandCavalryChargeStatus(form.id).stage=="grand_movement")
+    assert(LAB.grandCavalryChargeStatus(form.id).stage=="grand_movement"
+        and LAB.grandCavalryChargeStatus(form.id).sequence==1)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareFormation("Red",form).duplicate)
     print("PASS grand square formation: Russian adjacent column forms square with 19.16.5 +6, all stack infantry patched, movement continues")
 end

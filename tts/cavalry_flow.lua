@@ -2175,6 +2175,7 @@ function M.grandChargeStatus(api,panel,id)
     end
     local pendingSquare=panel.ruleReceipts[grandKey(id,"square-window-"..n)]
     local squareMorale=panel.ruleReceipts[grandKey(id,"square-morale-"..n)]
+    local squarePgd=panel.ruleReceipts[grandKey(id,"square-formation-pgd-"..n)]
     local resistance=panel.ruleReceipts[grandKey(id,"resist")]
     local fired=panel.ruleReceipts[grandKey(id,"defensive-fire")]
     local melee=panel.ruleReceipts[grandKey(id,"melee")]
@@ -2185,7 +2186,7 @@ function M.grandChargeStatus(api,panel,id)
     local bounceRout=panel.ruleReceipts[grandKey(id,"bounce-rout")]
     local regroup=panel.ruleReceipts[grandKey(id,"regroup")]
     local finish=panel.ruleReceipts[grandKey(id,"finish")]
-    latest=finish or regroup or bounceRout or bounceMorale or pursuit or advance or outcome or melee or fired or resistance or squareMorale or pendingSquare or latest
+    latest=finish or regroup or bounceRout or bounceMorale or pursuit or advance or outcome or melee or fired or resistance or squarePgd or squareMorale or pendingSquare or latest
     local now=board(panel)
     local snap=copy(latest.postExpected or latest.expected)
     local removed=false
@@ -2203,10 +2204,33 @@ function M.grandChargeStatus(api,panel,id)
             snap[loser]=nil;removed=true
         elseif removal or (advance and source~=pursuit) or regroup or finish then return fail("grand charge removal snapshot changed") end
     end
+    if not squarePgd then
+        local formations={}
+        for _,r in pairs(panel.ruleReceipts) do
+            if type(r)=="table" and r.kind=="grand_square_formation" and r.request and r.request.id==id
+                and r.request.sequence==n and r.expected and r.postExpected then
+                formations[#formations+1]=r
+            end
+        end
+        if #formations>0 then
+            local used={}
+            local progressed=true
+            while progressed do
+                progressed=false
+                for i,r in ipairs(formations) do
+                    if not used[i] and equal(snap,r.expected) then
+                        used[i]=true;snap=copy(r.postExpected);progressed=true;break
+                    end
+                end
+            end
+            for i=1,#formations do if not used[i] then return fail("grand square formation chain changed") end end
+        end
+    end
     if not now or not equal(now,snap) then return fail("grand charge board changed; real reaction resolver required") end
     local stage
     if finish then stage="complete"
     elseif regroup then stage="grand_finish_pending"
+    elseif squarePgd then stage="grand_square_pgd_pending"
     elseif pendingSquare then
         stage=pendingSquare.result.eliminated_guid and (removed and "grand_regroup_pending" or "grand_square_removal_pending")
             or pendingSquare.result.morale_required and (not squareMorale and "grand_square_morale_pending"
@@ -2279,7 +2303,9 @@ end
 -- square once per grand charge while an active charging cavalry unit is within
 -- four hexes. The defender certifies LOS; the +6 grand-charge modifier is
 -- applied once and any reviewed table-bottom modifiers are added explicitly.
--- A PGD result needs the immediate rout/pursuit resolver and stays pending.
+-- A PGD result needs the immediate rout/pursuit resolver and is locked as a
+-- pending outcome; it must not be rerolled. Formation attempts use their own
+-- receipt key and never consume the shared grand-movement step sequence.
 local function grandSquareDistance(panel,from,to)
     if from==to then return 0 end
     local seen={[from]=0};local queue={from};local head=1
@@ -2316,25 +2342,28 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     if not unit or unit.side==d.result.side or panel:resolvePlayerSide(player,{})~=unit.side then
         return fail("wrong grand square defending player")
     end
-    local modifiers={}
+    local modifiers,known={},{}
     for _,m in ipairs(spec.modifiers or {}) do
-        if type(m)~="table" or not token(m.source) or m.source=="grand_charge_19_16_5"
-            or type(m.value)~="number" or m.value%1~=0 then
+        if type(m)~="table" or not token(m.source) or known[m.source] or m.source=="grand_charge_19_16_5"
+            or m.value==6 or type(m.value)~="number" or m.value%1~=0 then
             return fail("reviewed grand square formation modifiers required")
         end
+        known[m.source]=true
         modifiers[#modifiers+1]={source=m.source,value=m.value}
     end
-    local id=grandKey(spec.id,"step-"..spec.sequence)
+    local id=grandKey(spec.id,"square-formation-"..spec.unit)
+    local pendingId=grandKey(spec.id,"square-formation-pgd-"..spec.sequence)
     local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=unit.hex,
         dice=spec.dice,los=true,los_rider=spec.los_rider,modifiers=copy(modifiers),
         context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,unit.side);if duplicate then return duplicate end
+    duplicate=existing(panel,pendingId,request,player,unit.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then
         return fail("grand square formation not pending during movement",status)
     end
-    local expected=board(panel);local progress=copy(latest.result.progress)
-    if not expected then return fail("grand square formation board unavailable") end
+    local expected=board(panel);local progress=status.result and copy(status.result.progress)
+    if not expected or type(progress)~="table" then return fail("grand square formation board unavailable") end
     local target=expected[spec.unit]
     if not target or (target.arm or target.kind)~="infantry" or target.state~="good"
         or (target.formation~="line" and target.formation~="column") or target.multi_hex
@@ -2392,7 +2421,18 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     local checked=api.opportunity.squareTable({nationality=nationality,distance=nearest,dice=spec.dice,
         dice_shift=shift,table=tableData})
     if checked.status~="result" then return fail("grand square formation roll unresolved",checked) end
-    if checked.outcome=="pgd" then return fail("grand square formation PGD rout requires separate resolver",checked) end
+    if checked.outcome=="pgd" then
+        local result={status="pgd_pending",outcome="pgd",pgd=true,progress=copy(progress),checked=checked,
+            dice_shift=shift,modifiers=copy(modifiers),formed=false,disordered=false,nationality=nationality,
+            distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence}
+        local receipt={kind="grand_square_formation_pgd",request=request,result=result,expected=expected,
+            position_snapshot=copy(panel.adapter.positions)}
+        local action=panel.session.newAction({id=pendingId,step="grand_square_formation_pgd",side=target.side,
+            options={{id="apply",label="锁定大冲锋方阵 PGD 结果（待溃退处理）"}},rule_commit=receipt,
+            effects={units={},log="大冲锋方阵结成 PGD 待处理 "..spec.id.." / "..spec.unit}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=pendingId,result=copy(result),pgd_pending=true,panel=shown}
+    end
     local patches={}
     for _,guid in ipairs(infantry) do
         if checked.outcome=="square" then
