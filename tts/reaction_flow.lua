@@ -774,14 +774,76 @@ local function completedReserveOpportunityRetreat(panel,proposalId,guid,wantRout
     local distance=type(code)=="string" and tonumber(code:match("^AD(%d+)$"))
     local rout=code=="AR"
     if wantRout~=rout or not rout and (not distance or distance<=0) then return fail("reserve retreat outcome type mismatch") end
+    local lethal=outcome.result.retreat_eliminated==true
     if not resist or resist.kind~="cavalry_charge_resist" or not fire or fire.kind~="cavalry_defensive_fire"
         or not melee or melee.kind~="cavalry_charge_melee" or melee.result.opportunity_source~=decisionId
         or not outcome or outcome.kind~="cavalry_charge_outcome"
-        or outcome.result.code~=code or outcome.result.retreat_eliminated or outcome.result.surrender_guid
-        or (rout and outcome.result.rout_guid~=rider) or (not rout and outcome.result.rout_guid~=nil)
-        or type(outcome.result.automatic_retreat_zones)~="table" or not outcome.result.applied or outcome.result.applied.status~="ok"
+        or outcome.result.code~=code or outcome.result.surrender_guid
         or not finish or finish.kind~="cavalry_charge_finish" or finish.used
-        or finish.result.readiness_already_recorded~=true or finish.result.opportunity_source~=decisionId then
+        or not (finish.result.attacker_removed==true
+            or (finish.result.readiness_already_recorded==true and finish.result.opportunity_source==decisionId)) then
+        return fail("actual reserve opportunity AD retreat and finish required")
+    end
+    if lethal then
+        -- 10.5 + 19.17/19.18.3：败退离格损兵归零，实体退场后再完成收据；无后续退移或集结。
+        local removal=panel.ruleReceipts["eliminate-"..rider]
+        if not advance or outcome.result.retreat_guid~=rider or outcome.result.retreat_reason~="retreat_loss_elimination"
+            or outcome.result.rout_guid~=nil or outcome.result.applied~=nil
+            or not removal or removal.kind~="elimination" or removal.guid~=rider
+            or finish.request.marker_flipped~=false or finish.result.attacker_removed~=true
+            or finish.result.readiness_already_recorded==true then
+            return fail("actual fatal opportunity retreat removal and finish required")
+        end
+        local path=outcome.result.path
+        local actual=outcome.result.actual_path
+        local fstart=decision.postExpected[rider].hex
+        local before=outcome.expected[rider]
+        local after=outcome.postExpected[rider]
+        local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
+        if not path or path.status~="ok" or path.mode~=(rout and "rout" or "flinch") or type(path.path)~="table" or #path.path<2
+            or path.path[1]~=fstart or path.path[#path.path]~=path.final_hex
+            or type(path.retreat_loss)~="number" or path.retreat_loss<before.strength
+            or type(actual)~="table" or #actual<2 or #actual>#path.path
+            or after.hex~=outcome.result.actual_final_hex or actual[#actual]~=after.hex
+            or type(path.lost_hexes)~="table" or path.lost_hexes[before.strength]~=actual[#actual-1]
+            or after.strength~=0 or after.charge_active~=false or after.charge_contact~=false then
+            return fail("fatal retreat actual departure prefix changed")
+        end
+        for i=1,#actual do if actual[i]~=path.path[i] then return fail("fatal retreat actual prefix mismatch") end end
+        for i=2,#actual do
+            if not panel.adapter.coords.adjacent(actual[i-1],actual[i],panel.adapter.grid) then return fail("fatal retreat path not adjacent") end
+        end
+        for _,pair in ipairs({{decision,resist},{resist,fire},{fire,melee},{melee,outcome}}) do
+            if not pair[1].postExpected or not pair[2].expected then return fail("opportunity combat snapshot missing") end
+            for _,uid in ipairs({rider,guid}) do
+                if not equal(pair[1].postExpected[uid],pair[2].expected[uid]) then return fail("opportunity battle snapshot chain broken",uid) end
+            end
+        end
+        if not equal(outcome.postExpected[guid],finish.expected[guid]) or not equal(finish.postExpected[guid],actualMover) then
+            return fail("fatal retreat finish snapshot changed")
+        end
+        if not actualRider or not actualRider.removed or actualRider.strength~=0 or panel.adapter.positions[rider]~=nil
+            or not equal(removal.expected[rider],outcome.postExpected[rider]) or not equal(removal.postExpected[rider],actualRider) then
+            return fail("fatal retreat removal receipt changed")
+        end
+        local unchangedFatal=copy(proposal.expected[guid])
+        if not unchangedFatal then return fail("opportunity mover snapshot missing") end
+        unchangedFatal.charge_targeted=false
+        if not equal(unchangedFatal,actualMover) or panel.adapter.positions[guid]~=proposal.result.from then
+            return fail("opportunity target changed; dedicated aftermath resolver required")
+        end
+        for uid,state in pairs(proposal.expected) do
+            if uid~=rider and uid~=guid and (not equal(state,panel:unitState(uid)) or panel.adapter.positions[uid]~=state.hex) then
+                return fail("other board participant changed",uid)
+            end
+        end
+        for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
+        return {ok=true,ad=not rout,ar=rout,code=code,eliminated=true,rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),
+            removal_id="eliminate-"..rider,rider_state=copy(actualRider),ids={proposalId,decisionId,battleKey("finish")}}
+    end
+    if (rout and outcome.result.rout_guid~=rider) or (not rout and outcome.result.rout_guid~=nil)
+        or type(outcome.result.automatic_retreat_zones)~="table" or not outcome.result.applied or outcome.result.applied.status~="ok"
+        or finish.result.readiness_already_recorded~=true or finish.result.opportunity_source~=decisionId or finish.result.attacker_removed==true then
         return fail("actual reserve opportunity AD retreat and finish required")
     end
     for _,pair in ipairs({{decision,resist},{resist,fire},{fire,melee},{melee,outcome},{outcome,finish}}) do
