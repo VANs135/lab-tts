@@ -2942,3 +2942,22 @@ do
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).duplicate)
     print("PASS grand gentle downhill contact: higher ground -3, reviewed general modifiers, cavalry-type rejection, slope defensive fire")
 end
+do
+    -- Title rule 4.9.1: contact edge itself cannot be a steep slope hexside.
+    local id="ordinary-steep-contact"
+    ad,p=install()
+    local steep={terrain=map.terrain,crossing=function(from,to)
+        if from==h1 and to==h2 then
+            return {known=true,slope=2,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0}
+        end
+        return map.crossing(from,to)
+    end}
+    local declared=LAB.presentCavalryCharge("Blue",declaration(id))
+    assert(declared.ok,declared.reason)
+    assert(labPanelClick("Blue",declared.action_id.."|option:apply","labBtn1").writeback.ok)
+    local mv=path(id);mv.map=steep;mv.evidence="fictional steep slope contact edge"
+    local bad=LAB.presentCavalryChargeMove("Blue",mv)
+    assert(not bad.ok and bad.reason=="charge_steep_slope_forbidden_4_47",bad.reason)
+    assert(ad.positions[a]==h0 and not ad.ruleUnits[a].charge_contact and not ad.ruleUnits[b].charge_targeted)
+    print("PASS ordinary charge steep-slope contact rejected")
+end

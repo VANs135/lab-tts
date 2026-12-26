@@ -355,6 +355,9 @@ function M.presentChargeMove(api,panel,player,spec)
         nextStep[current]=to;costs[current]=cost.cost;visited[to]=true;spent=spent+cost.cost;current=to
     end
     if not panel.adapter.coords.adjacent(current,target.hex,panel.adapter.grid) then return fail("charge contact not reached") end
+    -- Title rule 4.9.1: cavalry may not charge into melee across a steep slope hexside.
+    local contactEdge=map and type(map.crossing)=="function" and map.crossing(current,target.hex)
+    if type(contactEdge)=="table" and contactEdge.slope==2 then return fail("charge_steep_slope_forbidden_4_47") end
     local reach=api.cavalry.reach({unit=unit,origin=rider.hex,charge_id=spec.id,zone=d.result.zone.zone,
         deps={neighbors=function(_,from)return nextStep[from] and {nextStep[from]} or {} end,
             step_cost=function(_,from,to)if nextStep[from]==to then return costs[from] end end}})
