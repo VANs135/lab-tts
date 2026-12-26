@@ -2692,10 +2692,44 @@ end
 -- an isolated formed infantry target once, using the actual contact.
 -- Automatic square resistance, multi-contact modifiers and stacked targets
 -- keep their distinct unresolved state; no ordinary-charge receipt is forged.
+-- 19.6 General Morale Check Chart: charging cavalry on higher ground -3.
+-- Title rule 4.47 forbids cavalry charging across a steep slope; a gentle
+-- slope contact stays legal and is read from the actual crossed hexside.
+-- Clear-terrain-only and stream gates remain explicit.
+local function grandResistanceEdge(map,riderHex,targetHex)
+    local edge=map.crossing(riderHex,targetHex)
+    local terrain=map.terrain(targetHex)
+    local attackerTerrain=map.terrain(riderHex)
+    if type(edge)~="table" or edge.known~=true or type(edge.slope)~="number"
+        or edge.slope<0 or edge.slope>2 or type(edge.stream)~="number" or edge.stream~=0
+        or type(terrain)~="table" or terrain.terrain~="Clear"
+        or type(attackerTerrain)~="table" or attackerTerrain.terrain~="Clear" then
+        return nil,"grand terrain or elevation resistance modifiers pending"
+    end
+    if edge.slope==2 then return nil,"grand steep slope contact prohibited by 4.47" end
+    local higher=false
+    if edge.slope==1 then
+        if edge.uphill==edge.downhill then return nil,"grand resistance slope direction unverified" end
+        higher=edge.downhill==true
+    end
+    return edge,higher
+end
 function M.presentGrandChargeResist(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.target)
-        or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.modifiers)
-        or #spec.modifiers~=0 then return fail("reviewed isolated grand resistance without other morale modifiers required") end
+        or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.modifiers) then
+        return fail("reviewed grand resistance context and modifiers list required")
+    end
+    local mods={}
+    for _,mod in ipairs(spec.modifiers) do
+        if type(mod)~="table" or not token(mod.source) or type(mod.value)~="number" or mod.value%1~=0 then
+            return fail("grand resistance morale modifier invalid")
+        end
+        -- 19.16.10: a grand charge ignores the cavalry type forming it.
+        if mod.source=="cavalry_type" or mod.source:match("^cavalry_type[:_]") then
+            return fail("grand charge resistance ignores cavalry type (19.16.10)")
+        end
+        mods[#mods+1]={source=mod.source,value=mod.value}
+    end
     local d,latest,n=grandLatest(panel,spec.id)
     if not d then return fail("grand charge declaration required") end
     local scope,why=grandMultiScope(panel,spec.id,spec.target)
@@ -2706,7 +2740,7 @@ function M.presentGrandChargeResist(api,panel,player,spec)
         return fail("wrong grand charge defender")
     end
     local request={id=spec.id,target=spec.target,dice=spec.dice,defensive_die=spec.defensive_die,
-        context_reviewed=true,evidence=spec.evidence,modifiers={}}
+        context_reviewed=true,evidence=spec.evidence,modifiers=copy(mods)}
     local duplicate=existing(panel,id,request,player,original.side)
     if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
@@ -2739,13 +2773,9 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     if dir~="front" and dir~="flank" and dir~="rear" then return fail("actual grand resistance direction unresolved") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
     if not map or type(map.crossing)~="function" or type(map.terrain)~="function" then return fail("verified grand resistance map required") end
-    local edge=map.crossing(rider.hex,target.hex)
-    local terrain=map.terrain(target.hex)
-    local attackerTerrain=map.terrain(rider.hex)
-    if type(edge)~="table" or edge.known~=true or edge.slope~=0 or edge.stream~=0
-        or type(terrain)~="table" or terrain.terrain~="Clear" or type(attackerTerrain)~="table" or attackerTerrain.terrain~="Clear" then
-        return fail("grand terrain or elevation resistance modifiers pending")
-    end
+    local edge,higherOrWhy=grandResistanceEdge(map,rider.hex,target.hex)
+    if not edge then return fail(higherOrWhy) end
+    local higherGround=higherOrWhy==true
     local event=api.morale.newEvent({id=id,cause="grand_charge_resistance"})
     api.morale.addReason(event,{unit=spec.target,source="grand_charge_19_16_10",value=-12})
     -- 19.6.3: a square stands automatically, but still checks whether
@@ -2756,12 +2786,20 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     if dir=="flank" or dir=="rear" then
         api.morale.addReason(event,{unit=spec.target,source="charge_from_"..dir,value=dir=="flank" and -12 or -6})
     end
+    if higherGround then
+        api.morale.addReason(event,{unit=spec.target,source="cavalry_charge_higher_ground_19_6",value=-3,rules="19.6"})
+    end
+    for _,mod in ipairs(mods) do
+        local added=api.morale.addReason(event,{unit=spec.target,source=mod.source,value=mod.value})
+        if not added.ok or added.duplicate then return fail("grand resistance morale modifier invalid or duplicate",mod.source) end
+    end
     local morale=api.morale.resolve(event,{dice=spec.dice,stack={{id=spec.target,morale=target.morale,state=target.state}}})
     local resisted=api.cavalry.resistCheck({unit=normalized(spec.target,target),morale=morale,
         auto_resist=false,dice=spec.defensive_die,charge_kind="grand"})
     if resisted.status~="ok" then return fail("grand resistance unresolved",resisted) end
     local result={status="ok",rule="19.16.10/11",progress=copy(progress),target=spec.target,rider=riderGuid,
-        direction=dir,morale=morale,resistance=resisted,automatic_square_resistance=square==true}
+        direction=dir,morale=morale,resistance=resisted,automatic_square_resistance=square==true,
+        higher_ground=higherGround}
     local receipt={kind="grand_charge_resist",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_resist",side=target.side,
@@ -2800,10 +2838,13 @@ function M.presentGrandChargeDefensiveFire(api,panel,player,spec)
         if target.state~="good" then return fail("disordered frontal grand defensive fire pending") end
         local map=spec.map or api.newTitleMap(spec.edge_review)
         local ft=api.title_fire_tables
-        local terrain=map and type(map.terrain)=="function" and map.terrain(rider.hex)
-        local edge=map and type(map.crossing)=="function" and map.crossing(rider.hex,target.hex)
-        if type(terrain)~="table" or terrain.terrain~="Clear" or type(edge)~="table" or edge.known~=true
-            or edge.slope~=0 or edge.stream~=0 then return fail("grand defensive fire terrain changed or unverified") end
+        if not map or type(map.crossing)~="function" or type(map.terrain)~="function" then
+            return fail("grand defensive fire terrain changed or unverified")
+        end
+        local terrain=map.terrain(rider.hex)
+        if not grandResistanceEdge(map,rider.hex,target.hex) then
+            return fail("grand defensive fire terrain changed or unverified")
+        end
         local defense=ft.cavalryDefense(api,rider,terrain)
         if not defense.ok then return fail("grand cavalry defense missing") end
         local value,combat

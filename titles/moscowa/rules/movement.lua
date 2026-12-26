@@ -428,6 +428,8 @@ function M.chargeStep(api,map,unit,from,to)
     local edge=map.crossing(from,to)
     if not edge or not edge.known or edge.river~=0 or edge.stream~=0 or edge.bridge~=0 or edge.ferry~=0
         or type(edge.slope)~="number" or edge.slope<0 or edge.slope>2 then return missing("charge_edge_unverified") end
+    -- 专规 4.47：骑兵不得跨陡坡冲锋（常规坡按斜坡费用照常）。
+    if edge.slope==2 then return missing("charge_steep_slope_forbidden_4_47") end
     local doc=api.table("moscowa.movement")
     local base=M.movementValue(doc,"Clear","cavalry")
     if type(base)~="number" then return missing("charge_movement_cell_missing") end

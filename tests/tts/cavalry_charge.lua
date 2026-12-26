@@ -2820,3 +2820,125 @@ multiGrandThree("DS-DS-DS")
 multiGrandThree("AS-AS-AS")
 multiGrandThree("DS-blank-DS")
 end
+
+-- #97 19.6 抵抗修正：大冲锋骑兵自高地冲下 -3，调用方已审阅的一般士气
+-- 修正可登记，19.16.10 仍忽略骑兵类型修正；4.47 陡坡接触被拒绝。
+do
+    local id="grand-hill-resist"
+    local x,y,l,e="hill-rider-a","hill-rider-b","hill-leader","hill-enemy"
+    local startA="012.012"
+    local startB=LAB.coords.neighbor(startA,"E",grid)
+    local dir="SE"
+    local function lane(h,n) for _=1,n do h=LAB.coords.neighbor(h,dir,grid) end return h end
+    local yStop,targetHex=lane(startB,1),lane(startB,2)
+    local ux,uy=rider(),rider()
+    for _,u in ipairs({ux,uy}) do
+        u.cavalry_class="heavy";u.printed_movement=12
+        u.facing={front={"SE","NE"}}
+    end
+    ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
+    local ue=target();ue.id=e;ue.hex=targetHex;ue.morale=21
+    ue.facing={front={"NW","SE"},rear={"E","W"},flank={"NE","SW"}}
+    local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+    local positions={[x]=startA,[y]=startB,[l]=startA,[e]=targetHex}
+    local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
+    local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
+        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+    local mu=LAB.command.createMU(cmd,{id="hill-mu",side="FR",leader={id=l,kind="leader"},
+        members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+    assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
+    assert(LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"}).ok)
+    local function flat(from,to)
+        if from==targetHex and to==yStop then
+            return {known=true,side="NW",slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+        end
+        return {known=true,side="SE",slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+    end
+    local ground={terrain=function()return {terrain="Clear",sub=""}end,
+        crossing=function(from,to)
+            if from==yStop and to==targetHex then
+                return {known=true,side="SE",slope=1,uphill=false,downhill=true,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+            end
+            return flat(from,to)
+        end}
+    local function confirm(side,res)
+        assert(res.ok,res.reason or "actual grand transaction failed")
+        assert(labPanelClick(side,res.action_id.."|option:apply","labBtn1").writeback.ok)
+    end
+    local declaration=LAB.presentGrandCavalryCharge("Blue",{id=id,mu_id="hill-mu",leader=l,leader_stack=x,direction=dir,
+        participants={x,y},keep_readiness={[x]=false,[y]=false},command_state=cmd,context_reviewed=true,
+        evidence="fictional actual lanes with a gentle downhill contact edge",map=ground})
+    assert(declaration.ok,declaration.reason);confirm("Blue",declaration)
+    local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,
+        evidence="fictional actual synchronized lanes",map=ground}
+    local first=LAB.presentGrandCavalryChargeStep("Blue",tick)
+    assert(first.ok,tostring(first.reason).." / "..tostring(first.detail));confirm("Blue",first)
+    assert(ad.positions[x]==lane(startA,1) and ad.positions[y]==yStop)
+    tick.sequence=2
+    local contact=LAB.presentGrandCavalryChargeStep("Blue",tick)
+    assert(contact.ok,tostring(contact.reason).." / "..tostring(contact.detail));confirm("Blue",contact)
+    assert(ad.positions[y]==yStop and ad.ruleUnits[y].charge_contact and ad.ruleUnits[e].charge_targeted)
+    assert(contact.result.progress.contacts[y].target==e and contact.result.progress.contacts[y].entry_cost==3
+        and ad.positions[x]==lane(startA,2))
+    for i=3,12 do
+        tick.sequence=i
+        local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
+        assert(step.ok,tostring(step.reason).." / "..tostring(step.detail));confirm("Blue",step)
+    end
+    assert(ad.positions[x]==lane(startA,12) and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+    local rr={id=id,target=e,dice=42,defensive_die=3,context_reviewed=true,
+        evidence="fictional actual downhill frontal contact",modifiers={},map=ground}
+    assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
+    rr.modifiers={{source="cavalry_type",value=-9}}
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok)
+    rr.modifiers={}
+    rr.map={terrain=ground.terrain,crossing=function(from,to)
+        if from==yStop and to==targetHex then
+            return {known=true,side="SE",slope=1,uphill=false,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+        end
+        return ground.crossing(from,to)
+    end}
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok)
+    rr.map={terrain=ground.terrain,crossing=function(from,to)
+        if from==yStop and to==targetHex then
+            return {known=true,side="SE",slope=2,uphill=false,downhill=true,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+        end
+        return ground.crossing(from,to)
+    end}
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok)
+    rr.map=ground
+    rr.modifiers={{source="commander_morale_20_1",value=3}}
+    local resisted=LAB.presentGrandCavalryChargeResist("Red",rr)
+    assert(resisted.ok,resisted.reason)
+    assert(resisted.result.direction=="front" and resisted.result.higher_ground==true
+        and resisted.result.morale.results[1].total_modifier==-12 and resisted.result.resistance.passed
+        and resisted.result.resistance.firepower_multiplier==2,resisted.reason)
+    local higherSeen=false
+    for _,m in ipairs(resisted.result.morale.results[1].modifiers) do
+        if m.source=="cavalry_charge_higher_ground_19_6" and m.value==-3 and m.rules=="19.6" then higherSeen=true end
+    end
+    assert(higherSeen,"higher ground -3 must be an applied morale reason")
+    assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
+    confirm("Red",resisted)
+    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending"
+        and ad.ruleUnits[e].state=="good")
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    local kept=rr.modifiers;rr.modifiers={}
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.modifiers=kept
+    local shot={id=id,fire=true,dice=11,context_reviewed=true,evidence="fictional gentle slope defensive fire",
+        additional_dice_shift=0,map=ground}
+    assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+    local fired=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+    assert(fired.ok,fired.reason)
+    confirm("Red",fired)
+    assert(ad.ruleUnits[y].strength==5 and fired.result.losses==0
+        and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_roll_pending",
+        "strength="..tostring(ad.ruleUnits[y].strength).." stage="..tostring(LAB.grandCavalryChargeStatus(id).stage)
+        .." losses="..tostring(fired.result.losses).." firepower="..tostring(fired.result.firepower))
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).duplicate)
+    print("PASS grand gentle downhill contact: higher ground -3, reviewed general modifiers, cavalry-type rejection, slope defensive fire")
+end

@@ -66,6 +66,14 @@ assert(spanCost.ok and spanCost.cost==2, "两格横队骑兵冲锋每格 2 MP，
 local singleCost=m.chargeStep(LAB,chargeMap,cav,"101.101","102.101")
 assert(singleCost.ok and singleCost.cost==1, "单格横队骑兵冲锋仍是 1 MP")
 print("PASS chargeStep line surcharge")
+-- 专规 4.47：骑兵冲锋不得跨陡坡；普通坡仍按斜坡费用放行。
+local steepCharge={known=true,side="E",slope=2,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0}
+local steepCost=m.chargeStep(LAB,{crossing=function()return steepCharge end,terrain=function()return {terrain="Clear"} end},cav,"101.101","102.101")
+assert(not steepCost.ok and steepCost.reason=="charge_steep_slope_forbidden_4_47", tostring(steepCost.reason))
+local gentleCharge={known=true,side="E",slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0}
+local gentleCost=m.chargeStep(LAB,{crossing=function()return gentleCharge end,terrain=function()return {terrain="Clear"} end},cav,"101.101","102.101")
+assert(gentleCost.ok and gentleCost.cost==2, "骑兵上常规坡冲锋为 1+1=2 MP，得到 "..tostring(gentleCost.cost or gentleCost.reason))
+print("PASS chargeStep 4.47 steep slope forbidden, gentle slope cost")
 
 
 
