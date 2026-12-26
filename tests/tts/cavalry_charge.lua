@@ -2140,18 +2140,21 @@ end
 multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS");multiGrand("AD2-DR");multiGrand("DR-AD2");multiGrand("AD2-DD2");multiGrand("DD2-AD2");multiGrand("AR-DR");multiGrand("DR-AR");multiGrand("AR-DD2");multiGrand("DD2-AR")
 end
 
--- #97 19.16.8：两处独立接触的近战结果都为空白。两名骑兵各自按 19.9.3
--- 弹回（各自 4MP，影响区取两处敌方战斗单位的并集），先弹回者士气通过转为
--- 混乱，后弹回者士气失败转入真实 PGD 退移；最后统一重整与收尾。
+-- #97 19.16.8：两处独立接触（先空白弹回，第二个接触可为空白、DS 或 AS）。
+-- 空白接触按 19.9.3 各自弹回（4MP，影响区取两处敌方战斗单位并集），
+-- 弹回士气通过转混乱、失败转入真实 PGD 退移；另一接触照常结算消灭/推进；
+-- 最后统一重整与收尾。
 do
-local function multiGrandBlank()
-    local id="grand-two-blank-bounce"
+local function multiGrandBlank(secondCode)
+    local other=secondCode or "blank"
+    local id=secondCode and ("grand-two-blank-vs-"..secondCode) or "grand-two-blank-bounce"
     local x,y,l,e,f="multi-blank-a","multi-blank-b","multi-blank-leader","multi-blank-first","multi-blank-second"
     local startA="012.012";local startB=LAB.coords.neighbor(startA,"E",grid)
     local function lane(h,n) for _=1,n do h=LAB.coords.neighbor(h,"SE",grid) end return h end
     local aHex,bHex=lane(startA,10),lane(startB,8)
     local ux,uy=rider(),rider()
     for _,u in ipairs({ux,uy}) do u.cavalry_class="heavy";u.printed_movement=12;u.printed_melee=1;u.facing={front={"SE","NE"}} end
+    uy.printed_melee=other=="DS" and 200 or 1
     ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
     local ue,uf=target(),target()
     for _,u in ipairs({ue,uf}) do u.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}};u.morale=21 end
@@ -2201,9 +2204,9 @@ local function multiGrandBlank()
     local ms={id=id,target=e,dice=44,time_of_day="day",context_reviewed=true,evidence="fictional independent blank melee"}
     local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
     assert(ml.ok and ml.result.code=="blank",ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
-    ms.target=f;ms.dice=44
+    ms.target=f;ms.dice=other=="DS" and 66 or other=="blank" and 44 or 11
     local ml2=LAB.presentGrandCavalryChargeMelee("Blue",ms)
-    assert(ml2.ok and ml2.result.code=="blank",ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
+    assert(ml2.ok and ml2.result.code==other,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
     local st=LAB.grandCavalryChargeStatus(id)
     assert(st.ok and st.stage=="grand_apply_results_pending" and st.current_target==e and st.multi_contact,st.reason)
     local function used(except)
@@ -2262,9 +2265,48 @@ local function multiGrandBlank()
     assert(ad.ruleUnits[x].state=="disorder" and ad.ruleUnits[x].charge_active)
     st=LAB.grandCavalryChargeStatus(id)
     assert(st.ok and st.stage=="grand_apply_results_pending" and st.current_target==f,st.reason)
-    local out2={id=id,target=f,context_reviewed=true,evidence="fictional second actual blank bounce",choices={},map=moveMap}
+    local out2={id=id,target=f,context_reviewed=true,evidence="fictional second resolved contact",choices={},map=moveMap}
     local idle=LAB.presentGrandCavalryChargeOutcome("Blue",out)
     assert(idle.ok and idle.duplicate and ad.positions[x]==bounced.result.path.final_hex)
+    if other~="blank" then
+        local side=other=="DS" and "Red" or "Blue"
+        local gone=other=="DS" and f or y
+        assert(not LAB.presentGrandCavalryChargeOutcome(side=="Blue" and "Red" or "Blue",out2).ok)
+        confirm(side,LAB.presentGrandCavalryChargeOutcome(side,out2))
+        st=LAB.grandCavalryChargeStatus(id)
+        assert(st.ok and st.stage=="grand_surrender_removal_pending" and st.removed_guid==gone,st.reason)
+        objects[gone].position={x=-100000,z=-100000,y=1}
+        confirm(side,LAB.presentElimination(side,gone))
+        assert(ad.ruleUnits[gone].strength==0 and ad.ruleUnits[gone].removed)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome(side,out2).duplicate)
+        local rg={id=id,paths={},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional bounced rider ineligible",map=ground}
+        local fin={id=id,evidence="fictional resolved readiness markers",marker_flipped={}}
+        if other=="DS" then
+            st=LAB.grandCavalryChargeStatus(id)
+            assert(st.ok and st.stage=="grand_advance_pending" and st.current_target==f,st.reason)
+            local adv={id=id,target=f,context_reviewed=true,evidence="fictional actual DS advance",zones={},charge_zone_clear=true,map=ground}
+            assert(not LAB.presentGrandCavalryChargeAdvance("Blue",{id=id,target=e,context_reviewed=true,evidence="fictional wrong advance",zones={},charge_zone_clear=true,map=ground}).ok)
+            confirm("Blue",LAB.presentGrandCavalryChargeAdvance("Blue",adv))
+            assert(ad.positions[y]==bHex and ad.ruleUnits[y].state=="disorder")
+            rg.paths={[y]={}};fin.marker_flipped={[x]=true,[y]=true}
+        else
+            fin.marker_flipped={[x]=true,[y]=false}
+        end
+        local regrouped=LAB.presentGrandCavalryChargeRegroup("Blue",rg)
+        assert(regrouped.ok and regrouped.result.decisions[x].ineligible and regrouped.result.decisions[x].reason=="bounce",regrouped.reason)
+        if other=="DS" then assert(regrouped.result.decisions[y] and regrouped.result.decisions[y].rules,"actual DS winner regroup decision required") end
+        confirm("Blue",regrouped)
+        local finished=LAB.presentGrandCavalryChargeFinish("Blue",fin)
+        assert(finished.ok,finished.reason);confirm("Blue",finished)
+        local done=LAB.grandCavalryChargeStatus(id)
+        assert(done.ok and done.stage=="complete" and ad.ruleUnits[x].state=="disorder" and ad.ruleUnits[x].readiness=="exhausted"
+            and not ad.ruleUnits[x].charge_active and ad.ruleUnits[gone].removed
+            and (other~="DS" or (ad.ruleUnits[y].state=="disorder" and ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[y].charge_active))
+            and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted, done.reason)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two real mixed contacts: first blank 4MP bounce over both influences and second "..other..", group finish")
+        return
+    end
     local bounced2=resolveChoices(LAB.presentGrandCavalryChargeOutcome,out2,y)
     assert(bounced2.ok and bounced2.action_id~=bounced.action_id and bounced2.result.bounce and bounced2.result.budget==4
         and bounced2.result.path.total_cost==4 and bounced2.result.rout_guid==nil,bounced2.reason)
@@ -2307,4 +2349,6 @@ local function multiGrandBlank()
     print("PASS grand two real blank contacts: each 4MP bounce over both influences, passed disorder and failed actual PGD rout, group finish")
 end
 multiGrandBlank()
+multiGrandBlank("DS")
+multiGrandBlank("AS")
 end

@@ -3371,6 +3371,23 @@ local function grandMultiWinningDefender(panel,id,status,guid,u,expected)
     end
     return false
 end
+-- 19.9.3 blank bounce leaves the contacted ordinary defender in place: it
+-- stays a real surviving influence source for later advances and pursuits.
+local function grandMultiBouncedDefender(panel,id,status,guid,u)
+    if not status.multi_contact or (u.arm or u.kind)~="infantry" then return false end
+    for _,g in ipairs(status.contact_groups) do
+        if g.target==guid then
+            local resolved=panel.ruleReceipts[grandBattleKey(id,"outcome",guid,true)]
+            if resolved and resolved.kind=="grand_charge_outcome" and resolved.result.code=="blank"
+                and resolved.result.bounce and resolved.result.target==guid and not resolved.result.rout_guid
+                and resolved.result.retreat_guid==g.rider then
+                local after=resolved.postExpected and resolved.postExpected[guid]
+                return after~=nil and equal(u,after)
+            end
+        end
+    end
+    return false
+end
 function M.presentGrandChargeAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
@@ -3402,6 +3419,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
             -- can supply this context. Never assume a surviving enemy absent.
             local retreated=scope.multi and grandMultiRetreatedTarget(panel,spec.id,status,other,u)
             local survivor=retreated or scope.multi and grandMultiWinningDefender(panel,spec.id,status,other,u,expected)
+                or scope.multi and grandMultiBouncedDefender(panel,spec.id,status,other,u)
             if not survivor or (u.arm or u.kind)~="infantry" or (not retreated and u.state~="good" and u.state~="disorder") then
                 return fail("grand advance unrelated live enemy opportunity requires resolver",other)
             end
@@ -3456,7 +3474,8 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
     local survivingSources={}
     for other,u in pairs(ctx.expected) do if other~=targetGuid and u.side~=rider.side and grandCombatant(u) then
         if not scope.multi or not (grandMultiRetreatedTarget(panel,spec.id,status,other,u)
-            or grandMultiWinningDefender(panel,spec.id,status,other,u,ctx.expected)) then
+            or grandMultiWinningDefender(panel,spec.id,status,other,u,ctx.expected)
+            or grandMultiBouncedDefender(panel,spec.id,status,other,u)) then
             return fail("grand pursuit unrelated enemy opportunity requires resolver",other)
         end
         local zones,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
