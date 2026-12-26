@@ -102,4 +102,17 @@ local fireFightOnly = realTableResolver.resolve({
 })
 assert(fireFightOnly.status == "ok" and fireFightOnly.code == "AD3"
     and fireFightOnly.table_status == "fire_fight")
+local half = melee.resolve({
+    attacker = { unit("A-half", 20) }, defender = { unit("D-half", 10) }, dice = 11,
+    attacker_melee_divisor = 2
+})
+assert(half.status == "ok" and half.trace.attacker.undivided_total == 20
+    and half.trace.attacker.total == 10 and half.trace.attacker.divisor == 2)
+assert(math.abs(half.trace.raw_ratio.numerator / half.trace.raw_ratio.denominator - 1) < 0.000000001)
+assert(half.code == "DR")
+local badDivisor = melee.resolve({
+    attacker = { unit("A-bad", 20) }, defender = { unit("D-bad", 10) }, dice = 11,
+    attacker_melee_divisor = 0
+})
+assert(badDivisor.status == "invalid" and badDivisor.reason == "attacker_melee_divisor_must_be_positive")
 print("PASS: T13 melee odds, casualty-derived strength, column shifts, 36x9 authoritative matrix and Fire-Fight column")

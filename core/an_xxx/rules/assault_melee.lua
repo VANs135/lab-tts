@@ -101,6 +101,18 @@ function M.make(deps)
         local attacker, err = sumMelee(input.attacker, casualty, unitModifiers, "attacker",
             input.attacker_modifier or 0, attackerContext)
         if not attacker then return err end
+        -- 16.2.7.1: a multi-hex attacker fights each target with half its
+        -- melee value. Apply the divisor after all attacker modifiers but
+        -- before odds capping and table lookup.
+        local divisor = input.attacker_melee_divisor or 1
+        if type(divisor) ~= "number" or divisor <= 0 then
+            return result("invalid", "attacker_melee_divisor_must_be_positive", { side = "attacker", divisor = divisor })
+        end
+        if divisor ~= 1 then
+            attacker.undivided_total = attacker.total
+            attacker.total = attacker.total / divisor
+            attacker.divisor = divisor
+        end
         local defender
         defender, err = sumMelee(input.defender, casualty, unitModifiers, "defender",
             input.defender_modifier or 0, defenderContext)
