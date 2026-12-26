@@ -2029,17 +2029,34 @@ local function multiGrand(code)
     if fatal then
         for _,u in ipairs({ue,uf}) do u.strength=4;u.points=4;u.base=4 end
     end
+    local triple=case:match("^triple")~=nil
+    local z="multi-grand-third"
+    local startC=LAB.coords.neighbor(startA,"W",grid)
+    local uz=rider()
+    if triple then
+        aHex=lane(startA,8);bHex=lane(startC,8)
+        ue.hex=aHex;uf.hex=bHex;uz.id=z;uz.hex=startC
+        for _,u in ipairs({ux,uy,uz,ue,uf}) do
+            u.facing={front={"SE","SW"},rear={"NW","NE"},flank={"W","E"}}
+        end
+        for _,u in ipairs({ux,uy,uz}) do
+            u.printed_movement=12;u.cavalry_class="heavy";u.printed_melee=case~="tripleAS" and 200 or 1
+        end
+    end
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=aHex,[f]=bHex}
     local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue,[f]=uf}
+    if triple then units[z]=uz;positions[z]=startC end
     local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
     local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
         setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
     local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+    local members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}}
+    if triple then members[#members+1]={id=z,kind="cavalry",in_command=true} end
     local mu=LAB.command.createMU(cmd,{id="multi-grand-mu",side="FR",leader={id=l,kind="leader"},
-        members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+        members=members,require_all_members_command=true})
     assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
     assert(LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"}).ok)
     local ground={terrain=function()return {terrain="Clear",sub=""}end,crossing=function()
@@ -2049,10 +2066,95 @@ local function multiGrand(code)
         assert(labPanelClick(side,res.action_id.."|option:apply","labBtn1").writeback.ok)
     end
     local declaration=LAB.presentGrandCavalryCharge("Blue",{id=id,mu_id="multi-grand-mu",leader=l,leader_stack=x,direction="SE",
-        participants={x,y},keep_readiness={[x]=false,[y]=false},command_state=cmd,context_reviewed=true,evidence="fictional actual two lanes",map=ground})
+        participants=triple and {x,y,z} or {x,y},keep_readiness={[x]=false,[y]=false,[z]=triple and true or nil},command_state=cmd,context_reviewed=true,evidence="fictional actual two lanes",map=ground})
     assert(declaration.ok and #declaration.result.potential_targets==2,declaration.reason);confirm("Blue",declaration)
     local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional actual synchronized advance",map=ground}
     local rr={id=id,target=f,dice=66,defensive_die=3,context_reviewed=true,evidence="fictional each genuine defender",modifiers={},map=ground}
+    if triple then
+        for i=1,8 do
+            tick.sequence=i
+            if i==8 then tick.shared_contacts={[y]=e} end
+            confirm("Blue",LAB.presentGrandCavalryChargeStep("Blue",tick))
+        end
+        local st=LAB.grandCavalryChargeStatus(id)
+        assert(st.multi_contact and #st.contact_groups==2 and #st.contact_groups[1].riders==2)
+        for _,guid in ipairs({e,f}) do
+            rr.target=guid;confirm("Red",LAB.presentGrandCavalryChargeResist("Red",rr))
+        end
+        rr.fire=false;rr.dice=nil;rr.additional_dice_shift=0
+        for _,guid in ipairs({e,f}) do
+            rr.target=guid;confirm("Red",LAB.presentGrandCavalryChargeDefensiveFire("Red",rr))
+        end
+        local won=case~="tripleAS"
+        rr.time_of_day="day";rr.dice=won and 66 or 11
+        for _,guid in ipairs({e,f}) do
+            rr.target=guid
+            rr.dice=case=="tripleBlank" and guid==e and 11 or won and 66 or 11
+            local hit=LAB.presentGrandCavalryChargeMelee("Blue",rr)
+            confirm("Blue",hit)
+            assert(hit.result.code==(case=="tripleBlank" and guid==e and "blank" or won and "DS" or "AS"),hit.result.code)
+        end
+        if case=="tripleBlank" then
+            for _,unit in ipairs({x,y}) do
+                local out={id=id,target=e,rider=unit,choices={},map=retreatMap,evidence="joint battle",context_reviewed=true}
+                local actual=LAB.presentGrandCavalryChargeOutcome("Blue",out)
+                for _=1,10 do
+                    if actual.ok then break end
+                    assert(actual.detail and actual.detail.options,actual.reason)
+                    local path=actual.detail.path
+                    out.choices={}
+                    for j=2,#path do out.choices[#out.choices+1]=path[j] end
+                    local chosen=actual.detail.options[1].next_hex
+                    for _,o in ipairs(actual.detail.options) do
+                        if o.next_hex==LAB.coords.neighbor(path[#path],unit==x and "NW" or "NE",grid) then chosen=o.next_hex end
+                    end
+                    out.choices[#out.choices+1]=chosen
+                    actual=LAB.presentGrandCavalryChargeOutcome("Blue",out)
+                end
+                confirm("Blue",actual)
+            end
+            for _,unit in ipairs({x,y}) do
+                rr.rider=unit;rr.dice=66;rr.target=e
+                confirm("Blue",LAB.presentGrandCavalryChargeBounceMorale("Blue",rr))
+            end
+            rr.rider=nil;rr.target=f
+            confirm("Red",LAB.presentGrandCavalryChargeOutcome("Red",rr))
+            objects[f].position={x=-100000,z=-100000,y=1}
+            confirm("Red",LAB.presentElimination("Red",f))
+            rr.zones={};rr.charge_zone_clear=true
+            confirm("Blue",LAB.presentGrandCavalryChargeAdvance("Blue",rr))
+            rr.paths={[z]={}}
+            confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",rr))
+            rr.marker_flipped={[x]=true,[y]=true,[z]=true}
+            confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",rr))
+            assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).stage=="complete")
+            print("PASS three riders, two targets, joint bounce then independent victory")
+            return
+        end
+        local owner=won and "Red" or "Blue"
+        for _,guid in ipairs({e,f}) do
+            rr.target=guid;confirm(owner,LAB.presentGrandCavalryChargeOutcome(owner,rr))
+            for _,dead in ipairs(won and {guid} or guid==e and {y,x} or {z}) do
+                objects[dead].position={x=-100000,z=-100000,y=1}
+                confirm(owner,LAB.presentElimination(owner,dead))
+            end
+        end
+        rr.zones={};rr.charge_zone_clear=true
+        if won then
+            for _,guid in ipairs({e,f}) do
+                rr.target=guid;confirm("Blue",LAB.presentGrandCavalryChargeAdvance("Blue",rr))
+            end
+            assert(ad.positions[x]==aHex and ad.positions[y]==aHex and ad.positions[z]==bHex)
+        end
+        rr.paths=won and {[x]={},[y]={},[z]={}} or {}
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",rr))
+        rr.marker_flipped={[x]=won,[y]=won,[z]=won}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",rr))
+        assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).stage=="complete")
+        if won then assert(ad.ruleUnits[y].readiness=="exhausted" and ad.ruleUnits[z].readiness=="fatigued") end
+        print("PASS three riders, two targets, joint and independent "..case)
+        return
+    end
     for i=1,10 do
         tick.sequence=i
         if case=="counter" and i==4 then
@@ -2097,7 +2199,7 @@ local function multiGrand(code)
         confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",rr))
         assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).stage=="complete")
         assert(ad.positions[f]==lane(startB,5) and ad.ruleUnits[f].readiness=="fatigued" and not ad.ruleUnits[e].charge_targeted)
-        print("PASS two battles, one intercepted, actual opposite winners and forced advance")
+        print("PASS two battles, one intercepted, actual opposing attacks and forced advance")
         return
     end
     assert(ad.positions[x]==lane(startA,9) and ad.positions[y]==lane(startB,7))
@@ -2511,6 +2613,7 @@ local function multiGrand(code)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
+multiGrand("triple");multiGrand("tripleAS");multiGrand("tripleBlank")
 multiGrand("AS");multiGrand("counter");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS");multiGrand("AD2-DR");multiGrand("DR-AD2");multiGrand("AD2-DD2");multiGrand("DD2-AD2");multiGrand("AR-DR");multiGrand("DR-AR");multiGrand("AR-DD2");multiGrand("DD2-AR")
 end
 
