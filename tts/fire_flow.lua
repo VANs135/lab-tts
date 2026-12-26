@@ -203,12 +203,14 @@ local function replay(shooting,batch)
     end
     return phase,results
 end
+local occupiedHowitzerPending
 function M.begin(shooting,panel,spec)
     if not panel or not panel.sharedRuleUnits then return fail("shared unit state required") end
     if not spec or not nonempty(spec.id) or spec.id:find("|",1,true) or not nonempty(spec.finish_side)
         or type(spec.shooters)~="table" or type(spec.targets)~="table" or type(spec.inject)~="table"
         or #spec.shooters==0 or #spec.targets==0 then return fail("fire_phase_data_missing") end
     if panel.pendingWriteback then return fail("panel_writeback_pending") end
+    if occupiedHowitzerPending(panel) then return fail("occupied howitzer consequences pending") end
     local batch=current(panel)
     panel.fireHistory=panel.fireHistory or {}
     if panel.fireHistory[spec.id] or (batch and batch.id==spec.id) then return fail("fire_phase_id_already_used") end
@@ -465,7 +467,7 @@ end
 local function fired(record,guid)
     return record.request.shooter_unit==guid or includes(record.guids,guid) or record.guid==guid
 end
-function M.attack(shooting,panel,player,shot,artillery)
+function M.attack(shooting,panel,player,shot,artillery,artilleryChain)
     local batch=current(panel)
     if not batch or batch.stage~="open" then return fail("no_open_fire_phase") end
     if not shot or not nonempty(shot.id) then return fail("shot_id_required") end
@@ -570,7 +572,7 @@ function M.attack(shooting,panel,player,shot,artillery)
     for _,record in ipairs(batch.shots) do
         if record.id==shot.id then
             if not equal(record.request,request) then return fail("shot_id_conflicting_request") end
-            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items),counter_battery=copy(record.counter_battery)}
+            return {ok=true,duplicate=true,result=results[record.id],ammo=copy(record.ammo),ammo_items=copy(record.ammo_items),counter_battery=copy(record.counter_battery),counter_battery_chain=copy(record.counter_battery_chain)}
         end
     end
     local ammo,items
@@ -626,15 +628,32 @@ function M.attack(shooting,panel,player,shot,artillery)
     if d.group and #(res.shooters or {})~=#d.group then return fail("artillery_stack_incomplete_shot") end
     if d.coordinated and #(res.shooters or {})~=#d.coordinated then return fail("cross_hex_artillery_incomplete_shot") end
     if d.volley and #(res.shooters or {})~=#d.volley then return fail("infantry_volley_incomplete_shot") end
-    local cb
+    local cb,chain
     if batch.targets[d.target_hex].counter_battery then
-        -- The ordinary fire table already rejected ratios below 1:3.
-        -- Check the actual raw dice, never the shifted result.
-        cb=artillery.counterBattery({dice=shot.dice,table=batch.counterBatteryTable,target={guid=batch.targets[d.target_hex].guid,kind="artillery"}})
-        if cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
+        -- 18.6.1: actual raw dice, never the shifted ordinary fire result.
+        -- Delegate the verified lone-gun case to the authored #94 chain.
+        -- Normal fire owns its existing ammo reservation/ordinary losses.
+        -- The chain must not duplicate those; complex explosion effects
+        -- remain blocked pending dedicated combined-ledger integration.
+        local target={guid=batch.targets[d.target_hex].guid,kind="artillery"}
+        local counter={dice=shot.dice,table=batch.counterBatteryTable,target=target}
+        if artilleryChain then
+            chain=artilleryChain.settle({event_id=request.event_id,counter_battery=counter})
+            if chain.status~="ok" then return fail("counter_battery_chain_unresolved",chain) end
+            if chain.explosion_triggered or (chain.ammo_spent or 0)~=0 or #(chain.removals or {})>0
+                or chain.steps and chain.steps.losses and chain.steps.losses.components
+                   and (chain.steps.losses.components.counter_battery~=nil or chain.steps.losses.components.explosion~=nil) then
+                return fail("counter_battery_complex_chain_requires_actual_combined_ledger",chain)
+            end
+            cb=chain.steps and copy(chain.steps.counter_battery)
+            -- The chain step reports the table result; bind its target from the actual frozen attack.
+            if cb then cb.target=copy(target) end
+        else cb=artillery.counterBattery(counter) end
+        if not cb or cb.status~="result" and not (cb.status=="none" and cb.reason=="table_blank") then return fail("counter_battery_unresolved",cb) end
     end
-    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley or d.coordinated) and copy(d.group or d.volley or d.coordinated) or nil,counter_battery=copy(cb)}
-    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb)}
+    batch.shots[#batch.shots+1]={id=shot.id,request=copy(request),ammo=ammo,ammo_items=items,guids=(d.group or d.volley or d.coordinated) and copy(d.group or d.volley or d.coordinated) or nil,counter_battery=copy(cb),
+        counter_battery_chain=copy(chain)}
+    return {ok=true,result=res,ammo=copy(ammo),ammo_items=copy(items),counter_battery=copy(cb),counter_battery_chain=copy(chain)}
 end
 -- A trajectory is one fire attack, calculated independently of ordinary
 -- shooting's per-hex quota, but all losses stay frozen until the common panel.
@@ -1412,4 +1431,738 @@ function M.cancel(panel)
     batch.stage="cancelled"
     return {ok=true,id=batch.id}
 end
+
+-- 18.15.2–3 optional detachment: prepare a genuine three-battery
+-- attack and lock actual scatter dice. The eventual fire/ignition action
+-- is a separate stage: never consume ammo or inflict synthetic losses here.
+function M.presentHowitzerPlan(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not nonempty(spec.id) or spec.id:find("|",1,true)
+        or not nonempty(spec.side) or panel:resolvePlayerSide(player,{})~=spec.side or type(spec.guns)~="table" or #spec.guns~=3
+        or not nonempty(spec.target_hex) or type(spec.directions)~="table" or #spec.directions~=6
+        or spec.context_reviewed~=true or spec.marker_reviewed~=true or not nonempty(spec.evidence) then
+        return fail("reviewed three-battery howitzer plan required")
+    end
+    local option=api.howitzerFire.options(spec.opts)
+    if option.status~="ok" or option.optional.howitzer~=true then return fail("howitzer optional rule not enabled",option) end
+    local command=spec.command_state
+    if type(command)~="table" or type(command.turn)~="number" or command.turn%1~=0 or type(command.hour)~="number"
+        or command.minute~=0 then return fail("actual whole-hour command phase required") end
+    local chit=api.command.currentChit(copy(command))
+    if command.phase~="fire" and not (command.phase=="movement" and chit and chit.kind=="action" and chit.action=="artillery"
+        and (not chit.side or chit.side==spec.side)) then return fail("howitzer attack requires fire phase or actual artillery chit") end
+    local function die(n)return type(n)=="number" and n%1==0 and n>=1 and n<=6 end
+    if not die(spec.direction_die) or not die(spec.distance_die) or spec.directions[1]~=spec.marker_one_edge then
+        return fail("actual scatter marker orientation and two distinct d6 rolls required")
+    end
+    local geometry={"E","SE","SW","W","NW","NE"}
+    local order={};for i,d in ipairs(geometry) do order[d]=i end
+    local step
+    for i,d in ipairs(spec.directions) do
+        if not order[d] then return fail("invalid scatter marker edge",d) end
+        local nextDir=spec.directions[i%6+1]
+        if not order[nextDir] then return fail("invalid scatter marker edge",nextDir) end
+        local n=(order[nextDir]-order[d])%6
+        if (n~=1 and n~=5) or (step and n~=step) then return fail("scatter marker directions must cover six cyclic edges") end
+        step=n
+    end
+    local id="howitzer-plan-"..#spec.id..":"..spec.id
+    local request={id=spec.id,side=spec.side,turn=command.turn,hour=command.hour,phase=command.phase,chit=chit and chit.id or nil,
+        guns=copy(spec.guns),target_hex=spec.target_hex,optional=copy(option.optional),directions=copy(spec.directions),
+        marker_one_edge=spec.marker_one_edge,direction_die=spec.direction_die,distance_die=spec.distance_die,
+        context_reviewed=true,marker_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("howitzer plan receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    if occupiedHowitzerPending(panel) then return fail("occupied howitzer consequences pending") end
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex or not nonempty(st.side) then return fail("complete actual howitzer board required") end
+        expected[guid]=st
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    if not map or type(map.exists)~="function" or type(map.terrain)~="function" or not map.exists(spec.target_hex) then
+        return fail("verified howitzer target map required")
+    end
+    local seen,hexes,participants={}, {},{}
+    local longFire,noLos,far,special=0,false,false,false
+    for k in pairs(spec.guns) do if type(k)~="number" or k%1~=0 or k<1 or k>3 then return fail("three-battery list must be dense") end end
+    for _,d in ipairs(spec.guns) do
+        if type(d)~="table" or not nonempty(d.guid) then return fail("howitzer gun ID required") end
+        local st=expected[d.guid]
+        if not validGun(st) or seen[d.guid] or st.side~=spec.side or type(d.los)~="boolean"
+            or hexes[st.hex] or not singleBound(panel,d.guid,st) then return fail("distinct bound deployed howitzer detachment guns required",d.guid) end
+        seen[d.guid]=true;hexes[st.hex]=true
+        for _,receipt in pairs(panel.ruleReceipts) do
+            if receipt.kind=="howitzer_plan" and receipt.request.turn==command.turn then
+                for _,old in ipairs(receipt.request.guns) do if old.guid==d.guid then return fail("battery already assigned to howitzer this turn",d.guid) end end
+            end
+        end
+        local part=api.title_fire_tables.howitzerParticipant(api,panel,{guid=d.guid,target_hex=spec.target_hex,supply=d.supply})
+        if not part.ok then return part end
+        for guid,u in pairs(expected) do
+            local arm=u.arm or u.kind
+            if u.side~=st.side and (arm=="infantry" or arm=="artillery" or arm=="cavalry") and not u.removed
+                and type(u.strength)=="number" and u.strength>0 then
+                local route=panel.adapter.coords.route(st.hex,u.hex,panel.adapter.grid)
+                if not route.ok then return fail("howitzer enemy distance unverified",guid) end
+                if route.steps<=part.range.short then return fail("enemy within battery short range",d.guid) end
+            elseif u.side==st.side and (arm=="leader" or arm=="general") and u.hex==st.hex and not u.removed then
+                local desc=panel.adapter:describeGuid(guid)
+                if desc.unitId and u.unitId and desc.unitId~=u.unitId then return fail("howitzer leader binding conflict",guid) end
+                local facts=panel.leaderFacts
+                local key=desc.unitId or u.unitId
+                local fact=type(facts)=="table" and type(facts.byUnitId)=="function" and key and facts.byUnitId(key)
+                if not fact or fact.side~=st.side then return fail("howitzer stacked leader facts unverified",guid) end
+                if fact.special_artillery then special=true end
+            end
+        end
+        participants[#participants+1]=part;longFire=longFire+part.long_fire
+        noLos=noLos or not d.los;far=far or part.distance>=6
+    end
+    -- 18.15.3: raw direction die and a separately modified distance die.
+    -- Only the verified printed drift table determines the distance.
+    local shift=(noLos and 2 or 0)+(far and 1 or 0)-(special and 1 or 0)
+    local modified=spec.distance_die+shift
+    local direction=spec.directions[spec.direction_die]
+    local drift=api.howitzerFire.scatter({opts=spec.opts,dice=modified,dice_scale="zero_to_nine",
+        table=api.table("anxxx.howitzer_drift"),direction=direction,target={hex=spec.target_hex}})
+    if drift.status~="result" or not drift.drift or type(drift.drift.distance)~="number" then return fail("howitzer scatter table unresolved",drift) end
+    local landing=spec.target_hex
+    local path={landing}
+    for _=1,drift.drift.distance do
+        landing=panel.adapter.coords.neighbor(landing,direction,panel.adapter.grid)
+        if not landing or not map.exists(landing) then return fail("howitzer scattered outside verified map",path) end
+        path[#path+1]=landing
+    end
+    local terrain=map.terrain(landing)
+    if type(terrain)~="table" or not nonempty(terrain.terrain) then return fail("howitzer landing terrain unknown") end
+    local occupants={}
+    for guid,u in pairs(expected) do if u.hex==landing then occupants[#occupants+1]=guid end end
+    table.sort(occupants)
+    local result={status="scatter_resolved_fire_pending",participants=participants,long_fire=longFire,ammo_spent=0,
+        original_target=spec.target_hex,target_hex=landing,terrain=copy(terrain),occupants=occupants,path=path,drift=drift.drift,
+        distance_die=spec.distance_die,modified_distance=modified,direction_die=spec.direction_die,shift=shift,
+        modifiers={no_los=noLos,range_six_or_more=far,special_artillery_leader=special},optional=copy(option.optional)}
+    local action=panel.session.newAction({id=id,step="howitzer_plan",side=spec.side,options={{id="apply",label="确认榴弹炮分队散射目标 "..landing}},
+        rule_commit={kind="howitzer_plan",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+        effects={log="榴弹炮散射方案 "..spec.id.." / "..landing}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+
+-- 18.15.3/5 empty scatter hex: no casualties, but still a natural
+-- fire roll and a real marker when a verified town/village ignites.
+function M.presentHowitzerEmptyResult(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not nonempty(spec.plan_id)
+        or spec.context_reviewed~=true or not nonempty(spec.evidence) then return fail("reviewed howitzer empty-result inputs required") end
+    local planId="howitzer-plan-"..#spec.plan_id..":"..spec.plan_id
+    local plan=panel.ruleReceipts[planId]
+    if not plan or plan.kind~="howitzer_plan" or panel:resolvePlayerSide(player,{})~=plan.request.side then
+        return fail("confirmed howitzer plan and correct player required")
+    end
+    local id="howitzer-result-"..#spec.plan_id..":"..spec.plan_id
+    local request={plan_id=spec.plan_id,dice=spec.dice,marker_guid=spec.marker_guid,marker_reviewed=spec.marker_reviewed,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(request,prior.request) then return fail("howitzer result receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    if plan.result.status~="scatter_resolved_fire_pending" or #(plan.result.occupants or {})~=0 then
+        return fail("occupied scatter target requires combined real fire casualties")
+    end
+    local expected={}
+    local hex=plan.result.target_hex
+    for guid,pos in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=pos or pos==hex then return fail("scatter target occupancy changed",guid) end
+        expected[guid]=st
+    end
+    if not equal(expected,plan.postExpected or plan.expected) then return fail("howitzer plan board snapshot changed") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local terrain=map and map.terrain(hex)
+    if not equal(terrain,plan.result.terrain) then return fail("howitzer landing terrain changed") end
+    local flammable=api.title_fire_tables.howitzerFlammable(api,terrain)
+    if flammable==nil then return fail("howitzer landing flammability not verified") end
+    local burning
+    for _,marker in pairs(panel.markers or {}) do
+        if marker.kind=="fire" and marker.hex==hex and marker.present~=false and marker.state=="burning" then
+            if burning then return fail("duplicate physical fire markers") end
+            burning=marker
+        end
+    end
+    local result=api.howitzerFire.ignition({opts={optional=plan.result.optional},attack="howitzer",turn=plan.request.turn,
+        target={hex=hex,terrain=terrain.terrain,terrain_flammable=flammable,already_lit=burning~=nil,units={}},dice=spec.dice})
+    if result.status~="result" and result.status~="ok" and result.status~="none" then return fail("howitzer ignition unresolved",result) end
+    local markers={}
+    if result.marker_added then
+        local guid=spec.marker_guid
+        if spec.marker_reviewed~=true or not nonempty(guid) or panel.adapter.positions[guid] then return fail("reviewed actual separate fire marker GUID required") end
+        for _,marker in pairs(panel.markers or {}) do if marker.guid==guid and marker.present~=false then return fail("fire marker already used") end end
+        local _,obj,point=panel.adapter:_object(guid)
+        local place=point and panel.adapter:_hexFromWorld(point)
+        if not obj or not place or not place.ok or place.hex~=hex then return fail("actual fire marker must be at scattered hex",hex) end
+        local marker=copy(result.marker);marker.id="howitzer-fire:"..hex;marker.guid=guid;marker.kind="fire"
+        markers.add={marker};result.actual_marker=copy(marker);result.marker_key=marker.id.."|"..guid
+    elseif spec.marker_guid~=nil then return fail("no extra fire marker without new ignition") end
+    result.target_hex=hex;result.ammo_spent=0;result.ordinary_casualties=0
+    local action=panel.session.newAction({id=id,step="howitzer_empty_result",side=plan.request.side,
+        options={{id="apply",label=result.marker_added and "落实空格起火标记" or "落实空格榴弹炮结果"}},
+        rule_commit={kind="howitzer_empty_result",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+        effects={markers=markers,log="榴弹炮空格结算 "..hex.." / "..tostring(spec.dice)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
+
+-- Optional detached howitzer: a single ordinary column on verified Clear
+-- terrain has direction-independent defense. The agreed scatter receipt
+-- supplies the *only* firepower and landing hex (18.15.2.1/3/4).
+local function howitzerId(id)
+    if not nonempty(id) or id:find("|",1,true) then return nil end
+    return "howitzer-result-"..#id..":"..id
+end
+local function howitzerBoard(panel)
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex or not nonempty(st.side) then return nil end
+        expected[guid]=st
+    end
+    return expected
+end
+function M.howitzerOccupiedStatus(panel,planId)
+    local id=howitzerId(planId)
+    local rec=id and panel and panel.ruleReceipts[id]
+    if not rec or rec.kind~="howitzer_occupied_result" then return fail("confirmed occupied howitzer result required") end
+    local guid=rec.result.target_guid
+    if rec.result.strength_after==0 then
+        local removal=panel.ruleReceipts["eliminate-"..guid]
+        local st=panel:unitState(guid)
+        if removal and removal.kind=="elimination" and equal(removal.expected[guid],rec.postExpected[guid])
+            and equal(removal.postExpected[guid],st) and st.removed and not panel.adapter.positions[guid] then
+            return {ok=true,stage="complete",guid=guid}
+        end
+        return {ok=true,stage="removal_pending",guid=guid}
+    end
+    -- 18.15.5/12.12.2: an already-disordered occupant routs immediately
+    -- on a new ignition, independently of any casualty morale die.
+    local rout=panel.ruleReceipts[id.."-rout"]
+    if rec.result.automatic_fire_rout and (not rout or rout.kind~="howitzer_occupied_rout") then
+        return {ok=true,stage="rout_pending",guid=guid,automatic_fire_rout=true}
+    end
+    if rec.result.morale_required then
+        local morale=panel.ruleReceipts[id.."-morale"]
+        if not morale or morale.kind~="howitzer_occupied_morale" then return {ok=true,stage="morale_pending",guid=guid} end
+        if not rec.result.automatic_fire_rout and morale.result.results[1].next_state=="pgd" then
+            if not rout or rout.kind~="howitzer_occupied_rout" then return {ok=true,stage="rout_pending",guid=guid} end
+        end
+    end
+    return {ok=true,stage="complete",guid=guid}
+end
+occupiedHowitzerPending=function(panel)
+    for _,rec in pairs(panel.ruleReceipts or {}) do
+        if rec.kind=="howitzer_occupied_result" then
+            local status=M.howitzerOccupiedStatus(panel,rec.request.plan_id)
+            if not status.ok or status.stage~="complete" then return true end
+        end
+    end
+    return false
+end
+function M.presentHowitzerOccupiedResult(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or spec.context_reviewed~=true
+        or not nonempty(spec.evidence) then return fail("reviewed occupied howitzer result required") end
+    local id=howitzerId(spec.plan_id)
+    local plan=id and panel.ruleReceipts["howitzer-plan-"..#spec.plan_id..":"..spec.plan_id]
+    if not plan or plan.kind~="howitzer_plan" or panel:resolvePlayerSide(player,{})~=plan.request.side then
+        return fail("confirmed howitzer plan and correct player required") end
+    local request={plan_id=spec.plan_id,dice=spec.dice,marker_guid=spec.marker_guid,marker_reviewed=spec.marker_reviewed,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if prior.kind~="howitzer_occupied_result" or not equal(request,prior.request) then return fail("howitzer result receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local batch=current(panel)
+    if occupiedHowitzerPending(panel) or batch and (batch.stage=="open" or batch.stage=="presented" or batch.stage=="applied" and outstanding(batch)) then
+        return fail("other actual fire consequences pending") end
+    if plan.result.status~="scatter_resolved_fire_pending" or #(plan.result.occupants or {})~=1 then
+        return fail("single actual occupied scatter target required") end
+    local guid=plan.result.occupants[1];local hex=plan.result.target_hex
+    local expected=howitzerBoard(panel)
+    if not expected or not equal(expected,plan.postExpected or plan.expected) then return fail("howitzer plan board snapshot changed") end
+    local target=expected[guid];local map=spec.map or api.newTitleMap(spec.edge_review)
+    local terrain=map and map.terrain(hex)
+    if not equal(terrain,plan.result.terrain) or type(terrain)~="table" or (terrain.terrain~="Clear" and terrain.terrain~="Village")
+        or api.title_fire_tables.howitzerFlammable(api,terrain)==nil then return fail("occupied target terrain unresolved") end
+    local alreadyDisordered=target and target.state=="disorder" and terrain.terrain=="Village" and (spec.dice==65 or spec.dice==66)
+    if not validUnit(target) or target.hex~=hex or target.formation~="column" or (target.state~="good" and not alreadyDisordered)
+        or target.in_assault~=false or target.assault_target~=false or not singleBound(panel,guid,target)
+        or target.morale==nil then return fail("single ordinary bound good infantry column required") end
+    -- No assumption about additional artillery leader fire bonuses. This
+    -- narrow path accepts only batteries with no stacked officer at all.
+    for _,gun in ipairs(plan.result.participants) do
+        for _,u in pairs(expected) do
+            if u.hex==gun.hex and (u.arm=="leader" or u.arm=="general" or u.kind=="leader" or u.kind=="general") then
+                return fail("occupied howitzer leader fire bonus requires separate review") end
+        end
+    end
+    local lookup=api.title_fire_tables.howitzerColumnLookups(api,target,terrain.terrain)
+    if not lookup.ok then return lookup end
+    local shot=api.fire.resolve({firepower=plan.result.long_fire,defense=lookup.defense,dice=spec.dice,table=lookup.combat,dice_shift=lookup.density})
+    if not accepted(shot) or not shot.effects or type(shot.effects.losses)~="number" then return fail("occupied howitzer combat unresolved",shot) end
+    local allocation=api.casualty.allocate({event=id,cause="fire_combat",losses=shot.effects.losses,
+        stack={{id=guid,kind="infantry",strength=target.strength,base=target.base,echelon=target.echelon,capabilities=copy(target.capabilities)}},
+        attack={kind="artillery",band="long"}})
+    if (allocation.status~="ok" and allocation.status~="incomplete") or allocation.applied~=math.min(shot.effects.losses,target.strength) then
+        return fail("occupied howitzer loss allocation unresolved",allocation) end
+    local strength=target.strength-allocation.applied
+    local result={status="ok",target_guid=guid,target_hex=hex,target_side=target.side,firepower=plan.result.long_fire,defense=lookup.defense,
+        rolled=shot,allocation=allocation,strength_after=strength,ammo_spent=0,morale_required=strength>0 and allocation.morale.required==true}
+    -- Natural dice are independent of the fire combat modifier. A new
+    -- fire immediately disorders the surviving good-order occupant (18.15.5).
+    -- 17.3.1 casualty morale follows against that actual current state.
+    local burning
+    for _,marker in pairs(panel.markers or {}) do
+        if marker.kind=="fire" and marker.hex==hex and marker.present~=false and marker.state=="burning" then
+            if burning then return fail("duplicate physical fire markers") end
+            local _,obj,point=panel.adapter:_object(marker.guid)
+            local place=point and panel.adapter:_hexFromWorld(point)
+            if not obj or not place or not place.ok or place.hex~=hex then return fail("existing fire marker not at scatter hex") end
+            burning=marker
+        end
+    end
+    local ignition=api.howitzerFire.ignition({opts={optional=plan.result.optional},attack="howitzer",turn=plan.request.turn,
+        target={hex=hex,terrain=terrain.terrain,terrain_flammable=api.title_fire_tables.howitzerFlammable(api,terrain),
+            already_lit=burning~=nil,units={guid}},dice=spec.dice})
+    if ignition.status~="result" and ignition.status~="ok" and ignition.status~="none" then return fail("occupied ignition unresolved",ignition) end
+    if alreadyDisordered and not ignition.marker_added then return fail("disordered target requires new actual ignition") end
+    local markers={}
+    if ignition.marker_added then
+        local markerGuid=spec.marker_guid
+        if spec.marker_reviewed~=true or not nonempty(markerGuid) or panel.adapter.positions[markerGuid] then return fail("reviewed actual separate fire marker GUID required") end
+        for _,marker in pairs(panel.markers or {}) do if marker.guid==markerGuid and marker.present~=false then return fail("fire marker already used") end end
+        local _,obj,point=panel.adapter:_object(markerGuid)
+        local place=point and panel.adapter:_hexFromWorld(point)
+        if not obj or not place or not place.ok or place.hex~=hex then return fail("actual fire marker must be at scattered hex",hex) end
+        local marker=copy(ignition.marker);marker.id="howitzer-fire:"..hex;marker.guid=markerGuid;marker.kind="fire"
+        markers.add={marker};ignition.actual_marker=copy(marker);ignition.marker_key=marker.id.."|"..markerGuid
+    elseif spec.marker_guid~=nil then return fail("no extra fire marker without new ignition") end
+    result.ignition=ignition
+    result.automatic_fire_rout=alreadyDisordered and ignition.marker_added and strength>0 or nil
+    result.state_after=result.automatic_fire_rout and "pgd" or ignition.marker_added and strength>0 and "disorder" or target.state
+    local patches={}
+    if allocation.applied>0 or result.state_after~=target.state then
+        patches[1]={guid=guid,strength=strength,state=result.state_after}
+        if result.automatic_fire_rout then patches[1].formation="pgd";patches[1].facing={all_around=true};patches[1].remaining_mp=0 end
+    end
+    local action=panel.session.newAction({id=id,step="howitzer_occupied_result",side=plan.request.side,
+        options={{id="apply",label="落实散射格联合火力损失"}},rule_commit={kind="howitzer_occupied_result",request=request,result=result,
+            expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={units=patches,markers=markers,log="榴弹炮分队实际火力 "..hex}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+function M.presentHowitzerOccupiedMorale(api,panel,player,spec)
+    if not panel or type(spec)~="table" or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or type(spec.modifiers)~="table" then return fail("reviewed occupied howitzer morale required") end
+    local resultId=howitzerId(spec.plan_id)
+    local rec=resultId and panel.ruleReceipts[resultId]
+    if not rec or rec.kind~="howitzer_occupied_result" or panel:resolvePlayerSide(player,{})~=rec.result.target_side then
+        return fail("confirmed occupied fire result and target player required") end
+    local id=resultId.."-morale";local request={plan_id=spec.plan_id,dice=spec.dice,modifiers=copy(spec.modifiers),context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("howitzer morale receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local expected=howitzerBoard(panel);local guid=rec.result.target_guid
+    local status=M.howitzerOccupiedStatus(panel,spec.plan_id)
+    local basis=rec
+    if rec.result.automatic_fire_rout then
+        basis=panel.ruleReceipts[resultId.."-rout"]
+        if not basis or basis.kind~="howitzer_occupied_rout" then return fail("automatic fire rout must precede casualty morale") end
+    end
+    if not status.ok or status.stage~="morale_pending" or not expected or not equal(expected,basis.postExpected)
+        or not validUnit(expected[guid]) or expected[guid].state~=(rec.result.state_after or "good") then return fail("howitzer morale snapshot or stage changed") end
+    local event=api.morale.newEvent({id=id,cause="fire_combat"});local seen={current_morale_state=true}
+    local stateMod=expected[guid].state=="disorder" and -3 or expected[guid].state=="pgd" and -6 or nil
+    if stateMod and not api.morale.addReason(event,{unit=guid,source="current_morale_state",value=stateMod}).ok then return fail("current morale state unresolved") end
+    for _,reason in ipairs(rec.result.allocation.morale.reasons or {}) do
+        if not api.morale.addReason(event,reason).ok then return fail("howitzer loss morale reason invalid") end
+        seen[reason.source]=true
+    end
+    for k in pairs(spec.modifiers) do if type(k)~="number" or k%1~=0 or k<1 or k>#spec.modifiers then return fail("morale modifiers must be a list") end end
+    for _,reason in ipairs(spec.modifiers) do
+        if type(reason)~="table" or not nonempty(reason.source) or seen[reason.source] or reason.unit and reason.unit~=guid
+            or not api.morale.addReason(event,{unit=guid,source=reason.source,value=reason.value}).ok then return fail("howitzer morale modifier invalid or duplicate") end
+        seen[reason.source]=true
+    end
+    local outcome=api.morale.resolve(event,{dice=spec.dice,stack={{id=guid,morale=expected[guid].morale,state=expected[guid].state}}})
+    if outcome.status~="ok" or #outcome.results~=1 then return fail("howitzer morale unresolved",outcome) end
+    local patch={guid=guid,state=outcome.results[1].next_state or expected[guid].state}
+    if patch.state=="pgd" then patch.formation="pgd";patch.facing={all_around=true};patch.remaining_mp=0 end
+    local action=panel.session.newAction({id=id,step="howitzer_occupied_morale",side=rec.result.target_side,
+        options={{id="apply",label="落实榴弹炮火力伤亡后士气"}},rule_commit={kind="howitzer_occupied_morale",request=request,result=outcome,
+            expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={units={patch},log="榴弹炮伤亡士气"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(outcome),action_id=id,panel=shown}
+end
+
+-- 20.1.4 / 12.12.2: actual PGD caused by casualty morale after
+-- new ignition needs displacement before the fire event can be complete.
+-- Only survivable, fully verified ordinary paths are accepted; map exit,
+-- distant cover and fatal/complex stacking remain explicit pending cases.
+local function ordinaryFireRout(api,panel,spec,expected,guid,st,id)
+    local printed=st.printed_movement or st.printed_mp
+    if type(printed)~="number" or printed<=0 or st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp then
+        return nil,fail("verified printed movement required") end
+    local allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
+    if allowance.status~="ok" then return nil,fail("PGD allowance unresolved",allowance) end
+    local enemies,zones={},{}
+    for other,u in pairs(expected) do
+        local arm=u.arm or u.kind
+        if u.side~=st.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") then
+            if type(u.strength)~="number" then return nil,fail("enemy strength required",other) end
+            if u.strength>0 then enemies[#enemies+1]={id=other,hex=u.hex,kind=arm} end
+        end
+    end
+    local function dense(xs) for k in pairs(xs) do if type(k)~="number" or k%1~=0 or k<1 or k>#xs then return false end end;return true end
+    if not dense(spec.zones) or not dense(spec.choices) then return nil,fail("PGD choices and zones require dense lists") end
+    for _,z in ipairs(spec.zones) do
+        local source=type(z)=="table" and z.guid
+        local u=source and expected[source]
+        if not u or u.side==st.side or not nonempty(z.hex) or not panel.adapter.coords.adjacent(u.hex,z.hex,panel.adapter.grid)
+            or ((u.arm or u.kind)~="infantry" and (u.arm or u.kind)~="artillery" and (u.arm or u.kind)~="cavalry") then return nil,fail("PGD influence source invalid") end
+        zones[#zones+1]={unit={id=source},side=u.side,arm=u.arm or u.kind,hex=z.hex}
+    end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return nil,ctx end
+    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    local path=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=st,start=st.hex,mode="rout",use_all_mp=true,
+        remaining_mp=allowance.allowance,choices=spec.choices,zones=zones,enemies=enemies,through_friendly={},distance=distance})
+    if path.status~="ok" then return nil,fail(path.reason,path) end
+    if path.removed or path.retreat_loss>=st.strength or path.remaining_mp~=0 then return nil,fail("howitzer fatal/cover PGD requires dedicated resolver",path) end
+    for i,choice in ipairs(spec.choices) do if path.path[i+1]~=choice then return nil,fail("PGD choice mismatch",path) end end
+    for i=2,#path.path do
+        for other,u in pairs(expected) do if other~=guid and u.hex==path.path[i] then return nil,fail("PGD occupied path requires stack resolver",other) end end
+        local nearest
+        for _,enemy in ipairs(enemies) do local n=distance(path.path[i],enemy.hex);if not n then return nil,fail("PGD distance missing") end;nearest=not nearest and n or math.min(nearest,n) end
+        if not nearest or nearest>=15 then return nil,fail("PGD distant cover requires separate resolver",path) end
+    end
+    local allocated=api.casualty.allocate({event=id,cause="involuntary_move",losses=path.retreat_loss,
+        stack={{id=guid,kind="infantry",strength=st.strength,base=st.base,echelon=st.echelon}}})
+    if allocated.status~="ok" or allocated.applied~=path.retreat_loss then return nil,fail("PGD losses unresolved") end
+    return {status="ok",path=path,allocation=allocated,allowance=allowance}
+end
+function M.presentHowitzerOccupiedRout(api,panel,player,spec)
+    if not panel or type(spec)~="table" or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or spec.harassment_clear~=true or type(spec.choices)~="table" or type(spec.zones)~="table" then return fail("reviewed howitzer PGD context required") end
+    local resultId=howitzerId(spec.plan_id)
+    local rec=resultId and panel.ruleReceipts[resultId]
+    local morale=resultId and panel.ruleReceipts[resultId.."-morale"]
+    if not rec or rec.kind~="howitzer_occupied_result" or (not rec.result.automatic_fire_rout and not morale)
+        or panel:resolvePlayerSide(player,{})~=rec.result.target_side then
+        return fail("confirmed fire morale or automatic ignition rout and target player required") end
+    local id=resultId.."-rout"
+    local request={plan_id=spec.plan_id,choices=copy(spec.choices),zones=copy(spec.zones),context_reviewed=true,
+        evidence=spec.evidence,harassment_clear=true}
+    local prior=panel.ruleReceipts[id];local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("howitzer PGD receipt conflict") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    local status=M.howitzerOccupiedStatus(panel,spec.plan_id)
+    local expected=howitzerBoard(panel);local guid=rec.result.target_guid;local st=expected and expected[guid]
+    local basis=rec.result.automatic_fire_rout and rec or morale
+    if not status.ok or status.stage~="rout_pending" or not equal(expected,basis.postExpected) or not validUnit(st)
+        or st.state~="pgd" or st.formation~="pgd" or not singleBound(panel,guid,st) then return fail("howitzer PGD board or stage changed") end
+    local result,problem=ordinaryFireRout(api,panel,spec,expected,guid,st,id)
+    if not result then return problem end
+    local path=result.path
+    local action=panel.session.newAction({id=id,step="howitzer_occupied_rout",side=st.side,options={{id="apply",label="落实榴弹炮火灾后溃退"}},
+        rule_commit={kind="howitzer_occupied_rout",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
+            position_moves={[guid]={from=st.hex,to=path.final_hex}}},effects={units={{guid=guid,hex=path.final_hex,strength=st.strength-path.retreat_loss,remaining_mp=0}},log="榴弹炮火灾后溃退"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+
+-- 7.5.6/18.15.5: all occupants of all burning hexes must finish
+-- fire morale and any resulting retreat before any extinction roll.
+-- Freeze actual marker and unit identities for the entire reorg turn.
+local function reorgTurn(spec)
+    local c=type(spec)=="table" and spec.command_state
+    if type(c)=="table" and c.phase=="reorganization" and type(c.turn)=="number" and c.turn%1==0 then return c.turn end
+end
+local function fireToken(id)return id:gsub(".",function(c)return string.format("%02x",string.byte(c))end) end
+local function reorgKey(turn)return "fire-reorg-"..turn end
+local function reorgCheckKey(turn,markerId)return reorgKey(turn).."-morale-"..fireToken(markerId) end
+local function fireMarkerPhysical(panel,marker)
+    if not marker or marker.kind~="fire" or marker.present==false or marker.state~="burning" or not nonempty(marker.guid) or not nonempty(marker.hex) then return false end
+    local _,obj,point=panel.adapter:_object(marker.guid);local hex=point and panel.adapter:_hexFromWorld(point)
+    return obj and hex and hex.ok and hex.hex==marker.hex
+end
+local function reorgProgress(panel,turn)
+    local plan=panel.ruleReceipts[reorgKey(turn)]
+    if not plan or plan.kind~="fire_reorg_plan" then return fail("confirmed fire reorganization plan required") end
+    local expected=copy(plan.postExpected or plan.expected);local markers={};local pendingMorale,pendingRout,pendingDice={}, {},{}
+    local allEffects={}
+    for _,entry in ipairs(plan.result.entries) do
+        local markerId,guid=entry.marker_id,entry.guid
+        local key=reorgCheckKey(turn,markerId)
+        if guid then
+            local morale=panel.ruleReceipts[key]
+            if not morale then pendingMorale[markerId]=guid
+            elseif morale.kind~="fire_reorg_morale" or not morale.postExpected[guid] then return fail("fire morale receipt invalid",guid)
+            else
+                expected[guid]=morale.postExpected[guid]
+                if morale.result.results[1].next_state=="pgd" then
+                    local rout=panel.ruleReceipts[key.."-rout"]
+                    if not rout then pendingRout[markerId]=guid
+                    elseif rout.kind~="fire_reorg_rout" or not equal(rout.expected[guid],expected[guid]) then return fail("fire retreat receipt invalid",guid)
+                    else expected[guid]=rout.postExpected[guid] end
+                end
+            end
+        end
+        local die=panel.ruleReceipts["fire-extinguish-"..fireToken(markerId)..":"..turn]
+        local marker=panel:markerState(markerId)
+        if die then
+            if die.kind~="fire_reorg_extinguish" or not die.result.hexes or not die.result.hexes[1] then return fail("fire extinction receipt conflict") end
+            allEffects[markerId]=die.result.hexes[1]
+        else pendingDice[markerId]=true end
+        if not die or not die.result.hexes[1].extinguished then
+            if not equal(marker,entry.marker) or not fireMarkerPhysical(panel,marker) then return fail("burning marker changed",markerId) end
+            markers[markerId]=true
+        elseif marker and marker.present~=false then return fail("extinguished marker still present",markerId) end
+    end
+    for markerId,marker in pairs(panel.markers or {}) do
+        if marker.kind=="fire" and marker.present~=false and marker.state=="burning" and not markers[markerId] then return fail("unplanned burning marker",markerId) end
+    end
+    if not equal(howitzerBoard(panel),expected) then return fail("fire reorganization board changed outside its receipts") end
+    local stage=next(pendingMorale) and "morale_pending" or next(pendingRout) and "rout_pending" or next(pendingDice) and "extinguish_pending" or "complete"
+    -- A pending rout must be handled before later morale/any extinction.
+    if next(pendingRout) then stage="rout_pending" end
+    return {ok=true,stage=stage,plan=plan,expected=expected,pending_morale=pendingMorale,pending_rout=pendingRout,pending_dice=pendingDice,effects=allEffects}
+end
+function M.fireReorganizationStatus(panel,turn)
+    if not panel or type(turn)~="number" then return fail("fire reorganization turn required") end
+    local out=reorgProgress(panel,turn);if not out.ok then return out end
+    return {ok=true,stage=out.stage,morale=copy(out.pending_morale),rout=copy(out.pending_rout),extinguish=copy(out.pending_dice),effects=copy(out.effects)}
+end
+function M.presentFireReorganization(api,panel,player,spec)
+    local turn=reorgTurn(spec)
+    if not panel or not turn or not nonempty(spec.side) or panel:resolvePlayerSide(player,{})~=spec.side
+        or spec.context_reviewed~=true or not nonempty(spec.evidence) then return fail("reviewed reorganization phase required") end
+    local id=reorgKey(turn);local request={turn=turn,side=spec.side,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id];local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then if not equal(prior.request,request) then return fail("fire reorganization plan conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(prior.result)} end
+    if occupiedHowitzerPending(panel) then return fail("earlier occupied howitzer consequences pending") end
+    for _,rec in pairs(panel.ruleReceipts) do
+        if rec.kind=="empty_fire_extinguish" and rec.request.turn==turn then return fail("extinction already rolled before reorganization plan") end
+    end
+    local expected=howitzerBoard(panel);if not expected then return fail("complete actual fire board required") end
+    local map=spec.map or api.newTitleMap(spec.edge_review)
+    local entries,seen={},{}
+    for markerId,marker in pairs(panel.markers or {}) do
+        if marker.kind=="fire" and marker.present~=false and marker.state=="burning" then
+            if not fireMarkerPhysical(panel,marker) or seen[marker.hex] or type(marker.lit_turn)~="number" or marker.lit_turn>turn then return fail("actual burning markers unresolved") end
+            seen[marker.hex]=true
+            local terrain=map and map.terrain(marker.hex)
+            if not terrain or terrain.terrain~="Village" or api.title_fire_tables.howitzerFlammable(api,terrain)~=true then return fail("verified burning Village required") end
+            local guid
+            for uid,st in pairs(expected) do if st.hex==marker.hex then
+                if guid or not validUnit(st) or st.formation~="column" or (st.state~="good" and st.state~="disorder")
+                    or st.in_assault~=false or st.assault_target~=false or st.morale==nil then return fail("burning stack requires dedicated morale resolver",uid) end
+                guid=uid
+            end end
+            entries[#entries+1]={marker_id=markerId,marker=copy(marker),guid=guid}
+        end
+    end
+    if #entries==0 then return fail("no actual burning markers") end
+    table.sort(entries,function(a,b)return a.marker_id<b.marker_id end)
+    local result={entries=entries,status="ok"}
+    local action=panel.session.newAction({id=id,step="fire_reorg_plan",side=spec.side,options={{id="apply",label="锁定所有着火格及待检定单位"}},
+        rule_commit={kind="fire_reorg_plan",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},effects={log="重整火灾清单"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+function M.presentFireReorgMorale(api,panel,player,spec)
+    local turn=reorgTurn(spec)
+    if not panel or not turn or not nonempty(spec.marker_id) or spec.context_reviewed~=true or not nonempty(spec.evidence) or type(spec.modifiers)~="table" then return fail("reviewed fire morale required") end
+    local plan=panel.ruleReceipts[reorgKey(turn)]
+    local entry
+    for _,e in ipairs(plan and plan.result.entries or {}) do if e.marker_id==spec.marker_id then entry=e end end
+    local guid=entry and entry.guid;local st=guid and panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("target owner fire morale required") end
+    local id=reorgCheckKey(turn,spec.marker_id)
+    local request={turn=turn,marker_id=spec.marker_id,dice=spec.dice,modifiers=copy(spec.modifiers),recovery_edge=spec.recovery_edge,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id];local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then if not equal(prior.request,request) then return fail("fire morale receipt conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(prior.result)} end
+    local progress=reorgProgress(panel,turn)
+    if not progress.ok or progress.stage~="morale_pending" or progress.pending_morale[spec.marker_id]~=guid then return fail("fire morale not pending",progress) end
+    local event=api.morale.newEvent({id=id,cause="fire_reorganization"});local seen={current_morale_state=true}
+    if st.state=="disorder" and not api.morale.addReason(event,{unit=guid,source="current_morale_state",value=-3}).ok then return fail("fire morale state modifier unresolved") end
+    for k in pairs(spec.modifiers) do if type(k)~="number" or k%1~=0 or k<1 or k>#spec.modifiers then return fail("morale modifiers must be a list") end end
+    for _,reason in ipairs(spec.modifiers) do
+        if type(reason)~="table" or not nonempty(reason.source) or seen[reason.source] or reason.unit and reason.unit~=guid
+            or not api.morale.addReason(event,{unit=guid,source=reason.source,value=reason.value}).ok then return fail("fire morale modifier invalid") end
+        seen[reason.source]=true
+    end
+    local result=api.morale.resolve(event,{dice=spec.dice,stack={{id=guid,morale=st.morale,state=st.state}}})
+    if result.status~="ok" or #result.results~=1 then return fail("fire morale roll unresolved",result) end
+    local patch={guid=guid,state=result.results[1].next_state or st.state}
+    -- 20.1.5/20.2.1/20.2.4: a successful test in reorganization
+    -- restores an eligible disordered infantry to column, owner chooses facing.
+    local adjacent=false
+    for _,u in pairs(progress.expected) do
+        local arm=u.arm or u.kind
+        if u.side~=st.side and (arm=="infantry" or arm=="artillery" or arm=="cavalry") then
+            if type(u.strength)~="number" then return fail("enemy strength unavailable") end
+            if u.strength>0 and panel.adapter.coords.adjacent(st.hex,u.hex,panel.adapter.grid) then adjacent=true end
+        end
+    end
+    if result.results[1].outcome=="pass" and st.state=="disorder" and not adjacent then
+        local dirs={"E","SE","SW","W","NW","NE"};local facing
+        for i,dir in ipairs(dirs) do if dir==spec.recovery_edge then
+            facing={edge=dir,front={dirs[(i+4)%6+1],dir,dirs[i%6+1]},flank={dirs[(i+3)%6+1],dirs[(i+1)%6+1]},rear={dirs[(i+2)%6+1]}} end end
+        if not facing then return fail("player selected recovery facing required") end
+        patch.state="good";patch.formation="column";patch.facing=facing;result.recovered=true
+    elseif spec.recovery_edge~=nil then return fail("recovery facing not applicable") end
+    if patch.state=="pgd" then patch.formation="pgd";patch.facing={all_around=true};patch.remaining_mp=0 end
+    local action=panel.session.newAction({id=id,step="fire_reorg_morale",side=st.side,options={{id="apply",label="落实着火格士气检定"}},
+        rule_commit={kind="fire_reorg_morale",request=request,result=result,expected=progress.expected,position_snapshot=copy(panel.adapter.positions)},effects={units={patch},log="着火格士气"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+function M.presentFireReorgRout(api,panel,player,spec)
+    local turn=reorgTurn(spec)
+    if not panel or not turn or not nonempty(spec.marker_id) or spec.context_reviewed~=true or not nonempty(spec.evidence)
+        or spec.harassment_clear~=true or type(spec.choices)~="table" or type(spec.zones)~="table" then return fail("reviewed fire reorganization retreat required") end
+    local plan=panel.ruleReceipts[reorgKey(turn)];local guid
+    for _,e in ipairs(plan and plan.result.entries or {}) do if e.marker_id==spec.marker_id then guid=e.guid end end
+    local st=guid and panel:unitState(guid)
+    if not st or panel:resolvePlayerSide(player,{})~=st.side then return fail("target owner fire retreat required") end
+    local id=reorgCheckKey(turn,spec.marker_id).."-rout"
+    local request={turn=turn,marker_id=spec.marker_id,choices=copy(spec.choices),zones=copy(spec.zones),context_reviewed=true,evidence=spec.evidence,harassment_clear=true}
+    local prior=panel.ruleReceipts[id];local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then if not equal(prior.request,request) then return fail("fire retreat receipt conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(prior.result)} end
+    local progress=reorgProgress(panel,turn)
+    if not progress.ok or progress.stage~="rout_pending" or progress.pending_rout[spec.marker_id]~=guid or st.state~="pgd" or st.formation~="pgd" then return fail("fire retreat not pending",progress) end
+    local result,problem=ordinaryFireRout(api,panel,spec,progress.expected,guid,st,id)
+    if not result then return problem end
+    local path=result.path
+    for i=2,#path.path do for _,e in ipairs(plan.result.entries) do
+        if path.path[i]==e.marker.hex then return fail("retreat through other burning hex requires dedicated resolver") end
+    end end
+    local action=panel.session.newAction({id=id,step="fire_reorg_rout",side=st.side,options={{id="apply",label="落实重整火灾PGD溃退"}},
+        rule_commit={kind="fire_reorg_rout",request=request,result=result,expected=progress.expected,position_snapshot=copy(panel.adapter.positions),
+            position_moves={[guid]={from=st.hex,to=path.final_hex}}},effects={units={{guid=guid,hex=path.final_hex,strength=st.strength-path.retreat_loss,remaining_mp=0}},log="重整火灾溃退"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+function M.presentFireReorgExtinguish(api,panel,player,spec)
+    local turn=reorgTurn(spec)
+    if not panel or not turn or not nonempty(spec.marker_id) or not nonempty(spec.side) or panel:resolvePlayerSide(player,{})~=spec.side
+        or spec.context_reviewed~=true or not nonempty(spec.evidence) then return fail("reviewed fire extinction required") end
+    local plan=panel.ruleReceipts[reorgKey(turn)]
+    if not plan or plan.request.side~=spec.side then return fail("confirmed fire reorganization player required") end
+    local id="fire-extinguish-"..fireToken(spec.marker_id)..":"..turn
+    local request={turn=turn,marker_id=spec.marker_id,side=spec.side,die=spec.die,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id];local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then if prior.kind~="fire_reorg_extinguish" or not equal(prior.request,request) then return fail("fire extinction receipt conflict") end
+        return {ok=true,duplicate=true,action_id=id,result=copy(prior.result)} end
+    local progress=reorgProgress(panel,turn)
+    if not progress.ok or progress.stage~="extinguish_pending" or not progress.pending_dice[spec.marker_id] then return fail("all burning hex morale and retreats must finish before extinction",progress) end
+    local marker=panel:markerState(spec.marker_id)
+    local check=api.howitzerFire.fireCheck({fire=marker,turn=turn})
+    if check.status~="ok" or not check.due then return fail("fire extinction not due",check) end
+    -- 18.15.5 requires a die for each hex after *all* morale checks,
+    -- including failures. Use actual receipted morale, not caller booleans.
+    local morale
+    for _,e in ipairs(plan.result.entries) do if e.marker_id==spec.marker_id and e.guid then morale=panel.ruleReceipts[reorgCheckKey(turn,e.marker_id)].result end end
+    local result=api.howitzerFire.extinguish({fire={hex=marker.hex,die=spec.die},morale=morale,roll_if_morale_fails=true,turn=turn})
+    if result.status~="ok" or not result.hexes or not result.hexes[1] or not result.hexes[1].rolled then return fail("fire extinction unresolved",result) end
+    local markers={};if result.hexes[1].extinguished then markers.remove={marker} end
+    local action=panel.session.newAction({id=id,step="fire_reorg_extinguish",side=spec.side,options={{id="apply",label="落实着火格灭火骰"}},
+        rule_commit={kind="fire_reorg_extinguish",request=request,result=result,expected=progress.expected,position_snapshot=copy(panel.adapter.positions)},effects={markers=markers,log="重整火灾灭火"}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,result=copy(result),action_id=id,panel=shown}
+end
+
+-- 7.5.6/18.15.5 empty burning hex in the actual reorganization
+-- phase. Occupied hexes must first resolve actual stack morale/retreat;
+-- no caller booleans may replace that event.
+function M.presentEmptyFireExtinguish(api,panel,player,spec)
+    if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not nonempty(spec.marker_id) or not nonempty(spec.side)
+        or panel:resolvePlayerSide(player,{})~=spec.side or spec.context_reviewed~=true or not nonempty(spec.evidence) then
+        return fail("reviewed fire extinguish inputs required")
+    end
+    local command=spec.command_state
+    if type(command)~="table" or command.phase~="reorganization" or type(command.turn)~="number" or command.turn%1~=0 then
+        return fail("actual reorganization turn required")
+    end
+    local markerToken=spec.marker_id:gsub(".",function(c)return string.format("%02x",string.byte(c))end)
+    local id="fire-extinguish-"..markerToken..":"..command.turn
+    local request={marker_id=spec.marker_id,side=spec.side,turn=command.turn,die=spec.die,context_reviewed=true,evidence=spec.evidence}
+    local prior=panel.ruleReceipts[id]
+    local active=panel.current and panel.current.action
+    if not prior and active and active.id==id then prior=active.rule_commit end
+    if prior then
+        if not equal(prior.request,request) then return fail("fire hex already checked for this turn") end
+        return {ok=true,duplicate=true,result=copy(prior.result),action_id=id}
+    end
+    if panel.ruleReceipts[reorgKey(command.turn)] then return fail("use confirmed fire reorganization plan") end
+    for _,fire in pairs(panel.markers or {}) do
+        if fire.kind=="fire" and fire.present~=false and fire.state=="burning" then
+            for _,hex in pairs(panel.adapter.positions) do if hex==fire.hex then return fail("all occupied burning hex morale requires a fire reorganization plan") end end
+        end
+    end
+    local marker=panel:markerState(spec.marker_id)
+    if not marker or marker.kind~="fire" or marker.present==false or marker.state~="burning" or not nonempty(marker.guid) or not nonempty(marker.hex)
+        or type(marker.lit_turn)~="number" or marker.lit_turn>command.turn then return fail("confirmed actual burning marker required") end
+    local _,obj,point=panel.adapter:_object(marker.guid);local place=point and panel.adapter:_hexFromWorld(point)
+    if not obj or not place or not place.ok or place.hex~=marker.hex then return fail("actual burning marker location changed") end
+    local expected={}
+    for guid,hex in pairs(panel.adapter.positions) do
+        local st=panel:unitState(guid)
+        if not st or st.hex~=hex then return fail("complete actual fire occupancy required") end
+        if hex==marker.hex then return fail("occupied burning hex requires actual morale before extinction dice",guid) end
+        expected[guid]=st
+    end
+    local check=api.howitzerFire.fireCheck({fire=marker,turn=command.turn})
+    if check.status~="ok" or not check.due then return fail("fire hex check not due",check) end
+    local result=api.howitzerFire.extinguish({fire={hex=marker.hex,die=spec.die},morale_failed=false,turn=command.turn})
+    if result.status~="ok" and result.status~="result" then return fail("fire extinction unresolved",result) end
+    local hexes=result.hexes or result.fires
+    local effect=hexes and hexes[1]
+    if not effect or effect.hex~=marker.hex or type(effect.extinguished)~="boolean" or not effect.rolled then
+        return fail("fire extinction table result unresolved",result)
+    end
+    local markers={}
+    if effect.extinguished then markers.remove={marker} end
+    local action=panel.session.newAction({id=id,step="empty_fire_extinguish",side=spec.side,
+        options={{id="apply",label=effect.extinguished and "落实灭火" or "火仍燃烧，本回合已检定"}},
+        rule_commit={kind="empty_fire_extinguish",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+        effects={markers=markers,log="空格灭火 "..marker.hex.." / "..tostring(spec.die)}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
 return M

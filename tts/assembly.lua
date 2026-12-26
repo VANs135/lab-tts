@@ -1087,7 +1087,7 @@ function M.new(opts)
     -- 盘面姿态（阵型/朝向）：由 tts/posture.lua 从算子朝向、翻面与同格标记推出。
     self.posture = opts.posture
     -- 胜利点数台账（专规 7.0–7.2）：vpLedger 是 tts/vp_ledger.lua，victory 是
-    -- titles/moscowa/rules/victory.lua 的剧本胜利条件表。两样都在才有计分页；
+    -- 作品层 rules/victory.lua 的剧本胜利条件表。两样都在才有计分页；
     -- 缺任何一样就整个不出现（不给半截功能）。
     self.vpLedger = opts.vpLedger
     self.victory = opts.victory

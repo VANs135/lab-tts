@@ -449,6 +449,60 @@ function M.chargeStep(api,map,unit,from,to)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
 end
+-- 19.2.5 / 19.16.4.4: a proofread NP cell, with a confirmed
+-- absence of the road/path passage exceptions, stops that part.
+-- Unknown terrain or crossing is not a legal stop and must stay pending.
+function M.grandChargeEntry(api,map,unit,from,to)
+    if map and type(map.terrain)=="function" and type(map.crossing)=="function" then
+        local terrain=map.terrain(to);local edge=map.crossing(from,to)
+        if type(terrain)=="table" and (terrain.sub==nil or terrain.sub=="") and edge and edge.known
+            and edge.road==0 and edge.path==0 and edge.river==0 and edge.stream==0 and edge.bridge==0 and edge.ferry==0 then
+            local value,raw=M.movementValue(api.table("moscowa.movement"),terrain.terrain,"cavalry")
+            if value=="NP" then return {ok=true,blocked=true,reason="verified_no_entry",terrain=terrain.terrain,entry=raw} end
+            -- Title forest/marsh clauses require general formation.
+            -- Only known flat, roadless entry for this cut; the printed
+            -- movement cost is charged before involuntary charge-end.
+            if (terrain.terrain=="Forest" or terrain.terrain=="Marsh") and edge.slope==0
+                and type(value)=="number" and value>0 and value%1==0 then
+                return {ok=true,cost=value,general_formation=true,terrain=terrain.terrain,entry=raw,rule="19.2.4"}
+            end
+        end
+    end
+    return M.chargeStep(api,map,unit,from,to)
+end
+-- Title rule 5.3.8 identifies the four special cavalry officers.
+-- Match the stable roster key, not an unverified printed name or GUID.
+-- 19.16.2 uses the actual morale-check modifier, never cavalry melee bonus.
+-- 13.1.6/19.16.1: a special officer can use a reviewed clear flat
+-- adjacent hex to maintain the grand charge's command range. Other terrain
+-- or edge types stay pending instead of borrowing the cavalry's MP cost.
+function M.grandChargeOfficerStep(api,map,from,to)
+    if map.exists and not map.exists(to) then return missing("grand_officer_destination_not_verified") end
+    local terrain=map.terrain(to)
+    local edge=map.crossing(from,to)
+    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+        or not edge or edge.known~=true or edge.slope~=0 or edge.river~=0 or edge.stream~=0
+        or edge.bridge~=0 or edge.ferry~=0 then return missing("grand_officer_clear_flat_crossing_not_verified") end
+    local cost=M.movementValue(api.table("moscowa.movement"),"Clear","leader")
+    if type(cost)~="number" or cost<=0 then return missing("grand_officer_movement_cell_missing") end
+    return {ok=true,cost=cost}
+end
+function M.grandChargeLeader(api,unitId)
+    local officers={["mos-FR-1906eaf1d65d"]=true,["mos-FR-5ca077f0a9fc"]=true,
+        ["mos-FR-bb6482beedde"]=true,["mos-FR-80938762aa71"]=true}
+    if not officers[unitId] then return missing("grand_charge_special_leader_not_listed") end
+    local units=api.csv("units/units.csv")
+    if not units or type(units.rows)~="table" then return missing("grand_charge_leader_roster_missing") end
+    local found
+    for _,row in ipairs(units.rows) do if row.unitId==unitId then
+        if found then return missing("grand_charge_leader_roster_duplicate") end
+        found=row
+    end end
+    local mp=found and tonumber(found.mp);local morale=found and tonumber(found.moraleCheckMod)
+    if not found or found.kind~="将领" or not mp or mp<=0 or not morale then return missing("grand_charge_leader_values_missing") end
+    return {ok=true,unitId=unitId,side=found.side,printed_movement=mp,morale_check_modifier=morale,
+        cavalry_melee_modifier=0,rule="5.3.8/19.16.2"}
+end
 -- The source recall chart separates national contingents and guard modifiers.
 -- A single counter has no stacked leader. Require reviewed identity rather
 -- than infer it merely from the owning player's side.
@@ -492,6 +546,23 @@ function M.caissonReturnRule(unit,spec,map)
 end
 function M.displacementStackChart(api,terrainName,units)
     local doc=api.table("moscowa.stacking")
+    -- Proofread special-building column: any one battalion OR six
+    -- general-formation infantry points. Disorder retains its old formation
+    -- on entry (12.7); the same physical stacking limit still applies.
+    if terrainName=="Church" then
+        if type(doc)~="table" or doc.status~="proofread" then return nil end
+        for _,u in ipairs(units) do
+            if (u.arm or u.kind)~="infantry" or (u.formation~="general" and u.state~="disorder") then return nil end
+        end
+        for _,row in ipairs(doc.rows or {}) do
+            if row.unit_type=="步兵" then
+                local cell=row.cells and row.cells["特殊建筑"]
+                local n=type(cell)=="string" and tonumber(cell:match("^任意1个营或(%d+)点通用阵型%^7$"))
+                if n then return {terrains={[terrainName]={max_points=n,max_battalions=1}}} end
+            end
+        end
+        return nil
+    end
     local key=(terrainName=="Clear" or terrainName=="Brush" or terrainName=="Orchard"
         or terrainName=="Cultivated" or terrainName=="Village") and "平地、耕地、城镇、果园、灌木"
         or ((terrainName=="Forest" or terrainName=="Marsh") and "森林、沼泽" or nil)
@@ -531,4 +602,18 @@ function M.displacementStackChart(api,terrainName,units)
     end
     return {terrains={[terrainName]={max_points=math.max(infMax,cavMax),max_battalions=1}}}
 end
+-- 12.9.5/19.7.4: ordinary clear-hex combined point cap for a single
+-- infantry square and one crossing cavalry counter. Both title cells
+-- must agree; never import an inferred capacity.
+function M.grandSquareCapacity(api)
+    local doc=api.table("moscowa.stacking")
+    local a=row(doc,"unit_type","步兵");local b=row(doc,"unit_type","骑兵")
+    local key="平地、耕地、城镇、果园、灌木"
+    local av=a and a.cells and a.cells[key];local bv=b and b.cells and b.cells[key]
+    local x=type(av)=="string" and tonumber(av:match("或(%d+)点纵队"))
+    local y=type(bv)=="string" and tonumber(bv:match("或(%d+)点纵队"))
+    if not x or x~=y then return missing("proofread_grand_square_capacity_missing") end
+    return {ok=true,max_points=x,rule="12.9.5"}
+end
+
 return M

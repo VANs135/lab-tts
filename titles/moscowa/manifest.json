@@ -15,7 +15,8 @@
     "title_fire_tables": "rules/fire_tables.lua",
     "title_ricochet": "rules/ricochet.lua",
     "title_victory": "rules/victory.lua",
-    "title_terrain": "tables/terrain.lua"
+    "title_terrain": "tables/terrain.lua",
+    "title_leader_facts": "rules/leader_facts.lua"
   },
   "data": [
     {

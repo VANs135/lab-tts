@@ -25,14 +25,29 @@ local function target()
         strength=5,points=5,base=5,echelon="battalion",morale=33,charge_targeted=false,in_assault=false,assault_target=false,
         fire_group="俄国",fire_class="火枪兵",printed_fire=8,printed_melee=10,printed_movement=4,first_fire_used=false}
 end
-local function install(third,winningRider,bounceRider)
+local function install(third,winningRider,bounceRider,targetSize,trapped)
     local positions,units={[a]=h0,[b]=h2},{[a]=rider(),[b]=target()}
     if winningRider then units[a].printed_melee=type(winningRider)=="number" and winningRider or 40 end
-    if bounceRider then units[a].printed_movement=15 end
+    if bounceRider then
+        units[a].printed_movement=type(bounceRider)=="number" and bounceRider or 15
+        if units[a].printed_movement<=12 then units[a].cavalry_class="heavy" end
+    end
+    if targetSize then units[b].strength=targetSize;units[b].points=targetSize;units[b].base=targetSize end
     if third then
         positions[c]=hc
         units[c]={id=c,arm="cavalry",side="RU",hex=hc,formation="line",facing="SW",state="good",strength=4,points=4,base=4,echelon="regiment",
             cavalry_class="heavy",readiness="ready",printed_movement=12,nationality="俄罗斯"}
+    end
+    if trapped then
+        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+            local hex=LAB.coords.neighbor(h2,dir,grid)
+            if hex~=h1 then
+                local guid="trap-"..dir
+                positions[guid]=hex;objects[guid]={position=world(hex)}
+                units[guid]={id=guid,arm="infantry",side="FR",hex=hex,formation="column",facing="W",
+                    strength=4,points=4,base=4,echelon="battalion",morale=33,state="good",in_assault=false,assault_target=false}
+            end
+        end
     end
     local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
         runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
@@ -57,7 +72,7 @@ local function start(id)
     assert(not LAB.presentCavalryCharge("Red",declaration(id)).ok)
     local declared=LAB.presentCavalryCharge("Blue",declaration(id))
     assert(declared.ok,declared.reason)
-    assert(declared.result.zone.depth==5 and #declared.result.stages==6)
+    assert(declared.result.zone.depth==(ad.ruleUnits[a].cavalry_class=="heavy" and 3 or 5) and #declared.result.stages==6)
     assert(labPanelClick("Blue",declared.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.ruleUnits[a].charge_active and LAB.cavalryChargeStatus(id).stage=="charge_movement")
     assert(not ad:declareMove("Blue",{id="ordinary",guid=a,side="FR"}).ok)
@@ -130,9 +145,7 @@ local hit=LAB.presentCavalryMelee("Blue",meleeSpec)
 assert(hit.ok,hit.reason)
 assert(hit.result.straight_charge_hexes==2 and hit.result.attack.melee==8 and hit.result.defend.melee==10)
 assert(hit.result.rolled.shift==-6 and hit.result.odds.column_shift==2)
--- The inline melee table records its own proofreading state; the receipt must
--- echo that state instead of a stale hardcoded label.
-assert(hit.result.source_status=="proofread_against_user_scan")
+assert(hit.result.source_status==LAB.table("anxxx.assault_melee_matrix").status)
 assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(LAB.cavalryChargeStatus(id).stage=="apply_results")
 assert(p:undoLast().ok)
@@ -189,24 +202,36 @@ local function confirm(player,shown)
     assert(shown.ok,shown.reason)
     assert(labPanelClick(player,shown.action_id.."|option:apply","labBtn1").writeback.ok)
 end
-local function win(id,third)
-    ad,p=install(third,true);start(id)
+local function win(id,third,targetSize,contact,trapped)
+    ad,p=install(third,true,false,targetSize,trapped);start(id)
     local r={id=id,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional",modifiers={}}
     confirm("Red",LAB.presentCavalryResist("Red",r))
-    confirm("Red",LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=oneLoss,context_reviewed=true,
-        evidence="fictional frontal defensive fire",additional_dice_shift=0,map=map}))
+    local fireDie=oneLoss
+    if targetSize then
+        local chart=LAB.title_fire_tables.combat(LAB.table("anxxx.fire_combat"))
+        fireDie=nil
+        for t=1,6 do for n=1,6 do
+            local die=t*10+n
+            local r=LAB.fire.resolve({firepower=targetSize*6,defense=8,dice=die,table=chart})
+            if r.effects and r.effects.losses==1 then fireDie=die end
+        end end
+        assert(fireDie)
+    end
+    local shot=LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=fireDie,context_reviewed=true,
+        evidence="fictional frontal defensive fire",additional_dice_shift=0,map=map})
+    assert(shot.ok and shot.result.losses==1,shot.reason);confirm("Red",shot)
     local o=LAB.cavalry.odds({attacker_melee=16,defender_melee=10,column_shift=0,columns=LAB.assaultMeleeTable.columns})
     local winning
     for tens=1,6 do for ones=1,6 do
         local die=tens*10+ones
         local shifted=LAB.fire.shift_dice(die,-6)
         local cell=shifted and LAB.assaultMeleeTable.rows[shifted][o.column]
-        if cell and type(cell.code)=="string" and cell.code:match("^DD[23]$") then winning=die end
+        if cell and type(cell.code)=="string" and cell.code:match(contact and "^DD1$" or "^DD[23]$") then winning=die end
     end end
     assert(winning,"ordinary win DD2/3 required")
     local m={id=id,dice=winning,context_reviewed=true,evidence="fictional frontal day charge",target_direction="front",time_of_day="day",leader_modifier=0}
     local hit=LAB.presentCavalryMelee("Blue",m)
-    assert(hit.ok and hit.result.code:match("^DD[23]$"),hit.reason or (hit.result and hit.result.code))
+    assert(hit.ok and hit.result.code:match(contact and "^DD1$" or "^DD[23]$"),hit.reason or (hit.result and hit.result.code))
     confirm("Blue",hit)
     local rs={id=id,context_reviewed=true,evidence="fictional open retreat path",choices={},zones={{guid=a,hex=h2}},harassment_clear=true,map=retreatMap}
     local wr=LAB.presentCavalryOutcome("Red",rs)
@@ -221,7 +246,20 @@ local function win(id,third)
         choices[#choices+1]=chosen;rs.choices=choices;wr=LAB.presentCavalryOutcome("Red",rs)
     end
     confirm("Red",wr)
-    assert(wr.result.path.path[2]==h3 and ad.ruleUnits[b].strength==4)
+    if trapped then
+        assert(wr.result.retreat_eliminated and wr.result.retreat_reason=="no_legal_retreat_elimination" and wr.result.path.surrendered)
+        assert(ad.ruleUnits[b].strength==0 and ad.positions[b]==h2 and LAB.cavalryChargeStatus(id).stage=="surrender_removal")
+        assert(not LAB.presentElimination("Red",b).ok)
+        objects[b].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",b))
+        assert(LAB.cavalryChargeStatus(id).stage=="advance")
+        confirm("Blue",LAB.presentCavalryAdvance("Blue",{id=id,context_reviewed=true,evidence="fictional no route elimination advance",zones={},charge_zone_clear=true,map=retreatMap}))
+        assert(ad.positions[a]==h2 and LAB.cavalryChargeStatus(id).stage=="regroup")
+        confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=id,context_reviewed=true,evidence="fictional decline",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+        confirm("Blue",LAB.presentCavalryFinish("Blue",{id=id,marker_flipped=true,evidence="fictional marker"}))
+        assert(LAB.cavalryChargeStatus(id).stage=="complete")
+        return
+    end
+    assert(wr.result.path.path[2]==h3 and ad.ruleUnits[b].strength==(targetSize or 5)-1)
     assert(LAB.cavalryChargeStatus(id).stage=="advance")
     local adv={id=id,context_reviewed=true,evidence="fictional verified no reactions on advance",zones={},charge_zone_clear=true,map=retreatMap}
     assert(not LAB.presentCavalryAdvance("Red",adv).ok)
@@ -271,11 +309,80 @@ confirm("Blue",LAB.presentCavalryRegroup("Blue",regroup))
 confirm("Blue",LAB.presentCavalryFinish("Blue",{id=followId,marker_flipped=true,evidence="fictional physical marker"}))
 assert(LAB.cavalryChargeStatus(followId).stage=="complete")
 print("PASS cavalry win, mandatory advance, actual recall chart, failed recall receipt, light pursuit loss and cavalry ZOI stop, regroup/finish")
--- Ordinary blank bounce: exactly divisible printed movement, nonvoluntary
+-- Actual low-strength target: after DD2/3's first ZOI loss it has two
+-- points; a light rider kills it on pursuit hex 1, before reaching contact.
+objects[a].position=world(h0);objects[b].position=world(h2)
+local killId="pursuit-stop-on-elimination"
+win(killId,false,3)
+local targetHex=ad.positions[b]
+assert(ad.ruleUnits[b].strength==2 and targetHex~=h3)
+confirm("Blue",LAB.presentCavalryRecall("Blue",{id=killId,context_reviewed=true,evidence="fictional declined recall",zones={},charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
+local kill={id=killId,context_reviewed=true,evidence="fictional no further reactions",zones={},charge_zone_clear=true,map=retreatMap}
+assert(not LAB.presentCavalryPursuit("Red",kill).ok)
+local caught=LAB.presentCavalryPursuit("Blue",kill)
+assert(caught.ok and caught.result.eliminated_guid==b and caught.result.losses==2 and #caught.result.steps==1,caught.reason)
+assert(ad.positions[a]==h2 and ad.ruleUnits[b].strength==2)
+confirm("Blue",caught)
+assert(ad.positions[a]==h3 and ad.positions[b]==targetHex and ad.ruleUnits[b].strength==0 and not ad.ruleUnits[b].charge_targeted)
+assert(LAB.cavalryChargeStatus(killId).stage=="pursuit_removal")
+assert(LAB.presentCavalryPursuit("Blue",kill).duplicate)
+local regroupKill={id=killId,context_reviewed=true,evidence="fictional declined regroup",zones={},charge_zone_clear=true,path={},map=retreatMap}
+assert(not LAB.presentCavalryRegroup("Blue",regroupKill).ok)
+assert(not LAB.presentElimination("Red",b).ok)
+assert(p:undoLast().ok and ad.positions[a]==h2 and ad.ruleUnits[b].strength==2 and LAB.cavalryChargeStatus(killId).stage=="pursuit")
+confirm("Blue",caught)
+objects[b].position={x=-100000,z=-100000,y=1}
+assert(not LAB.presentElimination("Blue",b).ok)
+local removal=LAB.presentElimination("Red",b);confirm("Red",removal)
+assert(ad.ruleUnits[b].removed and not ad.positions[b] and LAB.cavalryChargeStatus(killId).stage=="regroup")
+assert(p:undoLast().ok and LAB.cavalryChargeStatus(killId).stage=="pursuit_removal")
+objects[b].position={x=-100000,z=-100000,y=1};confirm("Red",removal)
+confirm("Blue",LAB.presentCavalryRegroup("Blue",regroupKill))
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=killId,marker_flipped=true,evidence="fictional marker after confirmed removal"}))
+assert(LAB.cavalryChargeStatus(killId).stage=="complete" and ad.ruleUnits[a].readiness=="exhausted")
+print("PASS cavalry pursuit early elimination on first hex, actual removal before regroup, undo and readiness")
+-- One-hex DD1 retreat is the actual target's current hex. Enter it only
+-- when the pursuit step itself exhausts that target, then require removal.
+objects[a].position=world(h0);objects[b].position=world(h2)
+local contactId="pursuit-terminal-contact-elimination"
+win(contactId,false,3,true)
+assert(ad.positions[b]==h3 and ad.ruleUnits[b].strength==2)
+confirm("Blue",LAB.presentCavalryRecall("Blue",{id=contactId,context_reviewed=true,evidence="fictional declined recall",zones={},charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
+local terminalReq={id=contactId,context_reviewed=true,evidence="fictional terminal pursuit",zones={},charge_zone_clear=true,map=retreatMap}
+local terminal=LAB.presentCavalryPursuit("Blue",terminalReq)
+assert(terminal.ok and terminal.result.contact_elimination and terminal.result.losses==2 and #terminal.result.steps==1,terminal.reason)
+confirm("Blue",terminal)
+assert(ad.positions[a]==h3 and ad.positions[b]==h3 and ad.ruleUnits[b].strength==0 and LAB.cavalryChargeStatus(contactId).stage=="pursuit_removal")
+assert(LAB.presentCavalryPursuit("Blue",terminalReq).duplicate)
+assert(onLoad(onSave()).ok and LAB.cavalryChargeStatus(contactId).stage=="pursuit_removal")
+assert(not LAB.presentElimination("Red",b).ok)
+assert(p:undoLast().ok and ad.positions[a]==h2 and ad.ruleUnits[b].strength==2)
+confirm("Blue",terminal)
+objects[b].position={x=-100000,z=-100000,y=1}
+confirm("Red",LAB.presentElimination("Red",b))
+assert(ad.positions[a]==h3 and ad.positions[b]==nil and LAB.cavalryChargeStatus(contactId).stage=="regroup")
+confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=contactId,context_reviewed=true,evidence="fictional decline",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=contactId,marker_flipped=true,evidence="fictional marker"}))
+assert(LAB.cavalryChargeStatus(contactId).stage=="complete")
+objects[a].position=world(h0);objects[b].position=world(h2)
+local liveId="pursuit-terminal-live-target"
+win(liveId,false,4,true)
+confirm("Blue",LAB.presentCavalryRecall("Blue",{id=liveId,context_reviewed=true,evidence="fictional declined recall",zones={},charge_zone_clear=true,attempt_recall=false,map=retreatMap}))
+terminalReq.id=liveId
+local live=LAB.presentCavalryPursuit("Blue",terminalReq)
+assert(live.ok and live.result.contact_blocked and live.result.losses==0 and #live.result.steps==0,live.reason)
+confirm("Blue",live)
+assert(ad.positions[a]==h2 and ad.ruleUnits[b].strength==3 and LAB.cavalryChargeStatus(liveId).stage=="regroup")
+confirm("Blue",LAB.presentCavalryRegroup("Blue",{id=liveId,context_reviewed=true,evidence="fictional decline",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=liveId,marker_flipped=true,evidence="fictional marker"}))
+assert(LAB.cavalryChargeStatus(liveId).stage=="complete")
+print("PASS actual terminal-contact elimination, physical counter removal and surviving-enemy contact guard")
+
+-- Ordinary blank bounce: general MP rounding, nonvoluntary
 -- retreat with observed source damage, then independent morale receipt.
-local function bounceBattle(id,die)
+local function bounceBattle(id,die,printed,exitBefore)
     objects[a].position=world(h0);objects[b].position=world(h2)
-    ad,p=install(false,false,true);start(id)
+    ad,p=install(false,false,printed or true);start(id)
     confirm("Red",LAB.presentCavalryResist("Red",{id=id,choice="resist_roll",dice=66,defensive_die=6,context_reviewed=true,
         evidence="fictional resistance",modifiers={}}))
     confirm("Red",LAB.presentCavalryDefensiveFire("Red",{id=id,fire=true,defender_front_verified=true,dice=oneLoss,context_reviewed=true,
@@ -293,6 +400,21 @@ local function bounceBattle(id,die)
     assert(hit.ok and hit.result.code=="blank",hit.reason or hit.result.code);confirm("Blue",hit)
     local bs={id=id,context_reviewed=true,evidence="fictional verified ordinary bounce",choices={},
         zones={{guid=b,hex=h1}},harassment_clear=true,map=retreatMap}
+    if exitBefore then
+        local edgeHex=ad.positions[a]
+        bs.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=function(h)return h==edgeHex end,
+            crossing=retreatMap.crossing,terrain=retreatMap.terrain}
+        local result=LAB.presentCavalryBounceMove("Blue",bs)
+        assert(result.ok and result.result.eliminated_guid==a and result.result.path.ended=="off_map",result.reason)
+        confirm("Blue",result)
+        assert(LAB.cavalryChargeStatus(id).stage=="bounce_removal" and ad.ruleUnits[a].strength==0)
+        assert(not LAB.presentCavalryBounceMorale("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional no morale",modifiers={}}).ok)
+        objects[a].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",a))
+        assert(LAB.cavalryChargeStatus(id).stage=="finish")
+        confirm("Blue",LAB.presentCavalryFinish("Blue",{id=id,marker_flipped=false,evidence="fictional offboard marker"}))
+        assert(LAB.cavalryChargeStatus(id).stage=="complete")
+        return
+    end
     local result=LAB.presentCavalryBounceMove("Blue",bs)
     for _=1,12 do
         if result.ok then break end
@@ -302,12 +424,15 @@ local function bounceBattle(id,die)
         choices[#choices+1]=result.detail.options[1].next_hex;bs.choices=choices
         result=LAB.presentCavalryBounceMove("Blue",bs)
     end
-    assert(result.ok and result.result.budget==5 and result.result.path.total_cost==5 and result.result.path.retreat_loss==1,result.reason)
+    local rounded=math.floor((printed or 15)/3+0.5)
+    assert(result.ok and result.result.budget==rounded and result.result.path.total_cost==rounded and result.result.path.retreat_loss==1,result.reason)
+    assert(result.result.author_floor==math.floor((printed or 15)/3))
     confirm("Blue",result)
     assert(ad.ruleUnits[a].strength==3 and ad.positions[a]==result.result.path.final_hex and ad.ruleUnits[a].state=="good")
     assert(LAB.cavalryChargeStatus(id).stage=="bounce_morale")
     local req={id=id,dice=die,context_reviewed=true,evidence="fictional reviewed bounce morale",modifiers={}}
     local rolled=LAB.presentCavalryBounceMorale("Blue",req);confirm("Blue",rolled)
+    assert(rolled.result.rounded_bounce_mp==rounded and rolled.result.author_bounce_mp==math.floor((printed or 15)/3))
     assert(LAB.presentCavalryBounceMorale("Blue",req).duplicate)
     req.dice=die==11 and 66 or 11
     assert(not LAB.presentCavalryBounceMorale("Blue",req).ok)
@@ -323,6 +448,137 @@ local failedBounce=bounceBattle(failBounce,11)
 assert(failedBounce.result.rout_pending and LAB.cavalryChargeStatus(failBounce).stage=="bounce_rout_pending")
 assert(not LAB.presentCavalryFinish("Blue",{id=failBounce,marker_flipped=true,evidence="fictional marker premature"}).ok)
 print("PASS cavalry blank bounce actual 5 MP loss, locked morale, passed finish and failed rout gate")
+-- For printed 15, already spent 5; 12.12.2/13.1.1.1 gives 23 full
+-- PGD MP, so 18 remain (not the author bounce result's 20). The example
+-- in 19.9.3 is reconciled by the explicit general rounding rule.
+local startRout=ad.positions[a]
+local oldDistance=LAB.coords.route(startRout,ad.positions[b],grid).steps
+local preferred
+for _,dir in ipairs({"NW","W","NE","SW","E","SE"}) do
+    local h=LAB.coords.neighbor(startRout,dir,grid)
+    local distance=h and LAB.coords.route(h,ad.positions[b],grid)
+    if distance and distance.ok and distance.steps>oldDistance then preferred=h;break end
+end
+assert(preferred)
+-- One orchard (2MP) plus four brush (4MP) stays inside 15 hexes.
+local routMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+    terrain=function(hex)return {terrain=hex==preferred and "Orchard" or "Brush",sub=""}end}
+local rr={id=failBounce,context_reviewed=true,evidence="fictional verified ordinary remaining rout after failed bounce",
+    choices={},zones={},harassment_clear=true,map=routMap}
+assert(not LAB.presentCavalryBounceRout("Red",rr).ok)
+local routResult=LAB.presentCavalryBounceRout("Blue",rr)
+for _=1,14 do
+    if routResult.ok then break end
+    assert(routResult.detail and routResult.detail.options and #routResult.detail.options>0,routResult.reason)
+    local choices={}
+    for j=2,#routResult.detail.path do choices[#choices+1]=routResult.detail.path[j] end
+    local chosen=routResult.detail.options[1].next_hex
+    for _,option in ipairs(routResult.detail.options) do if option.next_hex==preferred then chosen=preferred end end
+    choices[#choices+1]=chosen;rr.choices=choices
+    routResult=LAB.presentCavalryBounceRout("Blue",rr)
+end
+assert(routResult.ok,routResult.reason)
+assert(routResult.result.full_allowance.allowance==23 and routResult.result.bounce_spent==5 and routResult.result.budget==18
+    and routResult.result.author_rout_mp==20 and routResult.result.path.total_cost==18)
+assert(ad.positions[a]==startRout and ad.ruleUnits[a].state=="good")
+confirm("Blue",routResult)
+assert(ad.positions[a]==routResult.result.path.final_hex and ad.ruleUnits[a].state=="pgd" and ad.ruleUnits[a].formation=="pgd")
+assert(ad.ruleUnits[a].remaining_mp==0 and ad.ruleUnits[a].facing.all_around and ad.ruleUnits[a].strength==3)
+assert(LAB.cavalryChargeStatus(failBounce).stage=="finish" and LAB.presentCavalryBounceRout("Blue",rr).duplicate)
+assert(p:undoLast().ok and ad.positions[a]==startRout and LAB.cavalryChargeStatus(failBounce).stage=="bounce_rout_pending")
+confirm("Blue",routResult)
+local routFinish=LAB.presentCavalryFinish("Blue",{id=failBounce,marker_flipped=true,evidence="fictional confirmed exhausted rider marker"})
+assert(routFinish.ok and routFinish.result.formation_basis=="confirmed_original_charge",routFinish.reason);confirm("Blue",routFinish)
+assert(LAB.cavalryChargeStatus(failBounce).stage=="complete" and ad.ruleUnits[a].state=="pgd" and ad.ruleUnits[a].readiness=="exhausted")
+print("PASS failed bounce PGD remaining 18 MP from verified 23-minus-5, no author source change, physical movement and undo")
+local nonIntegral="bounce-printed11-fail"
+local nonIntegralM=bounceBattle(nonIntegral,11,11)
+assert(nonIntegralM.result.rout_pending and nonIntegralM.result.rounded_bounce_mp==4 and nonIntegralM.result.author_bounce_mp==3)
+local from=ad.positions[a]
+local preferredClear
+local old=LAB.coords.route(from,ad.positions[b],grid).steps
+for _,dir in ipairs({"NW","W","NE","SW","E","SE"}) do
+    local h=LAB.coords.neighbor(from,dir,grid)
+    local d=h and LAB.coords.route(h,ad.positions[b],grid)
+    if d and d.ok and d.steps>old then preferredClear=h;break end
+end
+assert(preferredClear)
+local shortMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+    terrain=function(hex)return {terrain=hex==preferredClear and "Clear" or "Brush",sub=""}end}
+local nr={id=nonIntegral,context_reviewed=true,evidence="fictional 11/3 rounded and 17 minus 4",choices={},zones={},harassment_clear=true,map=shortMap}
+local n=LAB.presentCavalryBounceRout("Blue",nr)
+for _=1,16 do
+    if n.ok then break end
+    assert(n.detail and n.detail.options and #n.detail.options>0,n.reason)
+    local choices={};for j=2,#n.detail.path do choices[#choices+1]=n.detail.path[j] end
+    local chosen=n.detail.options[1].next_hex
+    for _,option in ipairs(n.detail.options) do if option.next_hex==preferredClear then chosen=preferredClear end end
+    choices[#choices+1]=chosen;nr.choices=choices
+    n=LAB.presentCavalryBounceRout("Blue",nr)
+end
+assert(n.ok,n.reason)
+assert(n.result.full_allowance.allowance==17 and n.result.bounce_spent==4 and n.result.budget==13 and n.result.path.total_cost==13)
+confirm("Blue",n)
+assert(ad.ruleUnits[a].state=="pgd" and ad.positions[a]==n.result.path.final_hex)
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=nonIntegral,marker_flipped=true,evidence="fictional marker"}))
+assert(LAB.cavalryChargeStatus(nonIntegral).stage=="complete")
+local roundedPass="bounce-printed14-pass"
+local rp=bounceBattle(roundedPass,66,14)
+assert(rp.result.passed and rp.result.rounded_bounce_mp==5 and rp.result.author_bounce_mp==4)
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=roundedPass,marker_flipped=true,evidence="fictional marker"}))
+assert(LAB.cavalryChargeStatus(roundedPass).stage=="complete")
+print("PASS 13.1.1.1 rounding printed 11 -> 4 / PGD remaining 13; printed 14 -> 5 and passed morale")
+-- 13.2.6: real PGD uses remaining allowance to verified non-open cover
+-- at least 15 hexes from every enemy, not an arbitrary early stop.
+local coverId="bounce-rout-cover"
+bounceBattle(coverId,11)
+local coverMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+    terrain=function(hex)
+        local d=LAB.coords.route(hex,ad.positions[b],grid)
+        return {terrain=d.ok and d.steps>=16 and "Orchard" or "Clear",sub=""}
+    end}
+local cov={id=coverId,context_reviewed=true,evidence="fictional verified cover outside 15",choices={},zones={},harassment_clear=true,map=coverMap}
+local coverResult=LAB.presentCavalryBounceRout("Blue",cov)
+for _=1,24 do
+    if coverResult.ok then break end
+    assert(coverResult.detail and coverResult.detail.options and #coverResult.detail.options>0,coverResult.reason)
+    local choices={};for j=2,#coverResult.detail.path do choices[#choices+1]=coverResult.detail.path[j] end
+    choices[#choices+1]=coverResult.detail.options[1].next_hex;cov.choices=choices
+    coverResult=LAB.presentCavalryBounceRout("Blue",cov)
+end
+assert(coverResult.ok and coverResult.result.cover_reached and coverResult.result.path.remaining_mp>0,coverResult.reason)
+confirm("Blue",coverResult)
+assert(ad.positions[a]==coverResult.result.path.final_hex and LAB.coords.route(ad.positions[a],ad.positions[b],grid).steps>=15)
+assert(ad.ruleUnits[a].formation=="pgd" and LAB.cavalryChargeStatus(coverId).stage=="finish")
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=coverId,marker_flipped=true,evidence="fictional marker after cover"}))
+local exitId="bounce-rout-offboard"
+bounceBattle(exitId,11)
+local edgeHex=ad.positions[a]
+-- Synthetic map edge at the verified end of the preceding bounce; all
+-- neighbours lie outside this small test map. Physical offboard is still
+-- verified separately against the adapter's calibrated grid.
+local edgeMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=function(h)return h==edgeHex end,
+    crossing=retreatMap.crossing,terrain=retreatMap.terrain}
+local off={id=exitId,context_reviewed=true,evidence="fictional map boundary",choices={},zones={},harassment_clear=true,map=edgeMap}
+local exited=LAB.presentCavalryBounceRout("Blue",off)
+assert(exited.ok and exited.result.eliminated_guid==a and exited.result.path.ended=="off_map",exited.reason)
+confirm("Blue",exited)
+assert(ad.ruleUnits[a].strength==0 and ad.positions[a]==edgeHex and LAB.cavalryChargeStatus(exitId).stage=="bounce_removal")
+assert(not LAB.presentCavalryFinish("Blue",{id=exitId,marker_flipped=false,evidence="fictional premature finish"}).ok)
+assert(not LAB.presentElimination("Blue",a).ok)
+objects[a].position={x=-100000,z=-100000,y=1}
+confirm("Blue",LAB.presentElimination("Blue",a))
+assert(LAB.cavalryChargeStatus(exitId).stage=="finish" and ad.positions[a]==nil)
+assert(not LAB.presentCavalryFinish("Blue",{id=exitId,marker_flipped=true,evidence="fictional marker on removed rider"}).ok)
+confirm("Blue",LAB.presentCavalryFinish("Blue",{id=exitId,marker_flipped=false,evidence="fictional confirmed offboard removal"}))
+assert(LAB.cavalryChargeStatus(exitId).stage=="complete" and not ad.ruleUnits[b].charge_targeted)
+print("PASS failed bounce special 15-hex cover and offboard elimination with physical removal")
+objects[a].position=world(h0);objects[b].position=world(h2)
+win("ordinary-defender-no-legal-retreat",false,5,false,true)
+print("PASS surrounded losing target no legal retreat, physical surrender removal, advance without pursuing removed target")
+bounceBattle("bounce-before-morale-offboard",11,15,true)
+print("PASS bounce offboard before morale requires removal and no morale or readiness reroll")
+
 -- Actual AS/DS matrix cells with fictional strong/weak cavalry. The losing
 -- counter must physically leave the calibrated table before advancing or finish.
 local function surrenderBattle(code)
@@ -468,3 +724,1418 @@ assert(failed.ok and not failed.result.resistance.passed)
 assert(labPanelClick("Red",failed.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[b].state=="disorder" and LAB.cavalryChargeStatus(badId).stage=="defensive_fire")
 print("PASS cavalry author module declaration, real forward grid path and cost, no bypass, defender choice/resist, persistence and explicit next stage")
+
+-- 19.16 genuine multi-counter grand charge using an actual drawn command
+-- chit, title roster officer, fixed facing and simultaneous entity steps.
+local function grandFixture(id,slope,barrier,failResistance,finishCode)
+    local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
+    local startA="012.012"
+    local startB=LAB.coords.neighbor(startA,barrier=="square-blocked" and "W" or (barrier=="bypass-contact" or barrier=="bypass-no-route") and "NW" or "E",grid)
+    local dir="SE"
+    local function lane(start,n)
+        local hex=start
+        for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
+        return hex
+    end
+    local enemyHex=finishCode=="no-contact" and lane(startB,12) or (barrier=="bypass-contact" or barrier=="bypass-no-route" or barrier=="square-blocked") and lane(startA,1) or barrier=="anchor-church" and lane(startB,10) or barrier and lane(startA,barrier=="forest" and 6 or 10) or lane(startB,8)
+    local function cv(guid,hex)
+        local v=rider();v.id=guid;v.hex=hex;v.cavalry_class="heavy";v.printed_movement=12
+        v.facing={front={"SE","NE"}}
+        if finishCode=="AS" then v.printed_melee=1 elseif finishCode=="DS" then v.printed_melee=200
+        elseif finishCode=="AD2" then v.printed_melee=5 elseif finishCode=="AR" then v.printed_melee=2 end
+        if finishCode=="firezero" and guid==y then v.strength=1;v.points=1;v.base=1 end
+        return v
+    end
+    local ux,uy=cv(x,startA),cv(y,startB)
+    local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+    local ue=target();ue.id=e;ue.hex=enemyHex;ue.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}}
+    if barrier=="square-blocked" then ue.formation="square";ue.facing={all_around=true} end
+    if barrier=="anchor-church" then ue.facing={front={"NW","NE"},rear={"SE","SW"},flank={"E","W"}} end
+    if not barrier and not slope then ue.morale=21 end -- -24 shifts 66 to 26; a 21 target passes.
+    local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
+    local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
+    local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
+        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+    local mu=LAB.command.createMU(cmd,{id="grand-mu",side="FR",leader={id=l,kind="leader"},
+        members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+    assert(mu.ok,mu.reason)
+    cmd.phase="movement";cmd.phase_index=2
+    local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok and not drawn.void,drawn.reason)
+    local ground={terrain=function(h)return {terrain=(barrier=="square-blocked" and (h==lane(startA,2) or h==LAB.coords.neighbor(startA,"NE",grid))) and "Church" or (barrier=="bypass-no-route" and h==LAB.coords.neighbor(startB,"NE",grid)) and "Church" or barrier and barrier~="bypass-contact" and barrier~="bypass-no-route" and barrier~="square-blocked" and h==lane(barrier=="anchor-church" and startA or startB,4) and (barrier=="forest" and "Forest" or "Church") or "Clear",sub=""}end,
+        crossing=function(from,to)
+            if slope and from==startB and to==lane(startB,1) then return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end
+            if (finishCode=="slowmomentum" and from==lane(startA,5) and to==lane(startA,6))
+                or (finishCode=="no-contact" and from==startA and to==lane(startA,1)) then
+                return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+            end
+            return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+        end}
+    local req={id=id,mu_id="grand-mu",leader=l,leader_stack=x,direction=dir,participants={x,y},keep_readiness={[x]=false,[y]=false},
+        command_state=cmd,context_reviewed=true,evidence="fictional actual mapped officer and drawn activation",map=ground}
+    assert(not LAB.presentGrandCavalryCharge("Red",req).ok)
+    cmd.current_chit=nil;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.current_chit=mu.chit.id
+    req.participants={x,"unknown-rider"};assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);req.participants={x,y}
+    req.direction="W";assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);req.direction=dir
+    cmd.units_moved[x]=true;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.units_moved[x]=nil
+    local d=LAB.presentGrandCavalryCharge("Blue",req)
+    assert(d.ok and d.result.zone_mp==12 and d.result.leader.morale_check_modifier==14 and d.result.leader.cavalry_melee_modifier==0,d.reason)
+    assert(#d.result.potential_targets==1 and d.result.potential_targets[1].target==e)
+    assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.ruleUnits[x].charge_active and ad.ruleUnits[y].charge_active and not ad.ruleUnits[e].charge_targeted)
+    assert(not ad:declareMove("Blue",{id="grand-not-normal",guid=x,side="FR"}).ok)
+    assert(LAB.presentGrandCavalryCharge("Blue",req).duplicate)
+    local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional exact fixed direction verified step",map=ground}
+    assert(not LAB.presentGrandCavalryChargeStep("Red",tick).ok)
+    tick.sequence=2;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok);tick.sequence=1
+    if barrier=="square-blocked" then
+        local rear=lane(startA,2)
+        -- With a legal rear hex, overrun is mandatory; never substitute a
+        -- melee result or move through a square without real opportunity fire.
+        tick.map={terrain=function(h) if h==rear then return {terrain="Clear",sub=""} end return ground.terrain(h) end,crossing=ground.crossing}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[x].charge_contact)
+        tick.map={terrain=ground.terrain,crossing=function(from,to)
+            local e=ground.crossing(from,to);if from==enemyHex and to==rear then e.road=nil end;return e
+        end}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted)
+        tick.map=ground
+        local blocked=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(blocked.ok,tostring(blocked.reason).." / "..tostring(blocked.detail))
+        assert(labPanelClick("Blue",blocked.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[x]==startA and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted and ad.ruleUnits[e].formation=="square")
+        assert(blocked.result.progress.contacts[x].square_blocked and blocked.result.progress.contacts[x].rear_hex==rear
+            and blocked.result.progress.contacts[x].block_reason=="prohibited_rear_terrain")
+        assert(ad.positions[y]==lane(startB,1) and blocked.result.progress.active[y] and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+        assert(p:undoLast().ok and not ad.ruleUnits[x].charge_contact and ad.positions[y]==startB)
+        local replay=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(replay.ok,replay.reason)
+        assert(labPanelClick("Blue",replay.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+        print("PASS grand square contact only after proofread rear and original-front bypass blocked; other part moves; no fake overrun or combat")
+        return
+    end
+    if barrier=="bypass-no-route" then
+        local blocked=LAB.coords.neighbor(startB,"NE",grid)
+        tick.map={terrain=ground.terrain,crossing=function(from,to)
+            local e=ground.crossing(from,to)
+            if to==blocked then e.road=nil end
+            return e
+        end}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.map=ground
+        tick.bypass={[y]="NE"}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.bypass=nil
+        local stopped=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(stopped.ok,stopped.reason)
+        assert(labPanelClick("Blue",stopped.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==startB and ad.positions[l]==startA and ad.ruleUnits[x].charge_contact)
+        assert(stopped.result.progress.stopped[y]=="no_legal_bypass" and stopped.result.progress.remaining[y]==12)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        print("PASS no legal original-front bypass verified church, unknown edge does not cause fake stop")
+        return
+    end
+    if barrier=="bypass-contact" then
+        -- The front rider stops in contact, following rider must choose a
+        -- different original front and maintain the actual officer range.
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.bypass={[y]="W"};tick.leader_to=startB
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.bypass={[y]="NE"}
+        local diverted=LAB.coords.neighbor(startB,"NE",grid)
+        tick.map={terrain=ground.terrain,crossing=function(from,to)
+            if from==startB and to==diverted then return {known=false} end
+            return ground.crossing(from,to)
+        end}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        tick.map=ground
+        local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
+        assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[x]==startA and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted)
+        assert(ad.positions[y]==diverted and ad.positions[l]==startB and ad.ruleUnits[y].facing.front[1]=="SE")
+        assert(step.result.progress.bypasses[y][1].blocked_by==x and step.result.progress.remaining[y]==12-step.result.group_mp)
+        assert(p:undoLast().ok and ad.positions[y]==startB and ad.positions[l]==startA and not ad.ruleUnits[x].charge_contact)
+        local replay=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(replay.ok,replay.reason)
+        assert(labPanelClick("Blue",replay.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+        tick.sequence=2;tick.bypass=nil;tick.leader_to=nil
+        local continued=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(continued.ok,tostring(continued.reason).." / "..tostring(continued.detail))
+        assert(labPanelClick("Blue",continued.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==lane(diverted,1) and ad.ruleUnits[y].facing.front[1]=="SE")
+        print("PASS actual grand charge bypass of contact-stopped preceding member, original front, charge MP, officer range, straight continuation, undo and save")
+        return
+    end
+    local first=LAB.presentGrandCavalryChargeStep("Blue",tick)
+    assert(first.ok,first.reason)
+    assert(first.result.group_mp>=1 and first.result.progress.remaining[x]==12-first.result.group_mp
+        and first.result.progress.remaining[y]==12-first.result.group_mp)
+    if slope then assert(first.result.group_mp>1,"cost of the more expensive actual entered hex must apply to both") end
+    assert(labPanelClick("Blue",first.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[x]==lane(startA,1) and ad.positions[y]==lane(startB,1) and ad.positions[l]==ad.positions[x])
+    assert(p:undoLast().ok and ad.positions[x]==startA and ad.positions[y]==startB and ad.positions[l]==startA)
+    local again=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(again.ok,again.reason)
+    assert(labPanelClick("Blue",again.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).sequence==2)
+    assert(LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+    if slope then return end
+    if barrier=="anchor-church" then
+        for i=2,10 do
+            tick.sequence=i
+            if i>=4 and i<10 then
+                tick.leader_to=lane(startB,i-1)
+                if i==4 then
+                    tick.leader_to=lane(startB,i+2)
+                    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                    tick.leader_to=lane(startB,i-1)
+                    tick.map={terrain=ground.terrain,crossing=function(from,to)
+                        if from==ad.positions[l] and to==tick.leader_to then return {known=false} end
+                        return ground.crossing(from,to)
+                    end}
+                    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                    tick.map=ground
+                end
+            else tick.leader_to=nil end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
+            assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[x]==lane(startA,3) and step.result.progress.stopped[x]=="prohibited_terrain")
+                assert(ad.positions[y]==lane(startB,math.min(i,9)))
+                assert(LAB.coords.adjacent(ad.positions[y],ad.positions[l],grid))
+                if i<10 then
+                    assert(ad.positions[l]==lane(startB,i-1) and step.result.leader_mp==LAB.title_movement.movementValue(LAB.table("moscowa.movement"),"Clear","leader"))
+                end
+                if i==4 then
+                    assert(p:undoLast().ok and ad.positions[l]==lane(startA,3) and ad.positions[y]==lane(startB,3))
+                    local again=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(again.ok,again.reason)
+                    assert(labPanelClick("Blue",again.action_id.."|option:apply","labBtn1").writeback.ok)
+                    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+                end
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending" and ad.ruleUnits[y].charge_contact)
+        local rr={id=id,target=e,dice=66,defensive_die=3,context_reviewed=true,
+            evidence="fictional verified front contact",modifiers={},map=ground}
+        local resistance=LAB.presentGrandCavalryChargeResist("Red",rr)
+        assert(resistance.ok and resistance.result.resistance.passed,resistance.reason)
+        assert(labPanelClick("Red",resistance.action_id.."|option:apply","labBtn1").writeback.ok)
+        local shot={id=id,fire=true,context_reviewed=true,evidence="fictional front fire",
+            additional_dice_shift=0,map=ground}
+        local die
+        for first=1,6 do for second=1,6 do
+            local d=first*10+second
+            local cell=LAB.fire.resolve({firepower=24,defense=8,dice=d,table=combat})
+            if cell.effects and cell.effects.losses==1 then die=d end
+        end end
+        assert(die);shot.dice=die
+        assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+        shot.fire=false;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.fire=true
+        local fire=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+        assert(fire.ok,fire.reason)
+        assert(fire.result.losses==1 and fire.result.melee_dice_shift==-6,tostring(fire.result.losses).." / "..tostring(fire.result.firepower))
+        assert(labPanelClick("Red",fire.action_id.."|option:apply","labBtn1").writeback.ok)
+        if finishCode=="firezero" then
+            assert(ad.ruleUnits[y].strength==0 and fire.result.eliminated_guid==y and not ad.ruleUnits[y].charge_active)
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_removal_pending")
+            local fin={id=id,evidence="fictional physical marker choices",marker_flipped={[x]=true,[y]=false}}
+            local regroup={id=id,context_reviewed=true,evidence="fictional survivor declines",paths={[x]={}},
+                zones={},charge_zone_clear=true,map=ground}
+            local melee={id=id,dice=55,context_reviewed=true,evidence="fictional no melee after zero strength",time_of_day="day"}
+            assert(not LAB.presentGrandCavalryChargeMelee("Blue",melee).ok)
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok and not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+            assert(not LAB.presentElimination("Blue",y).ok)
+            objects[y].position={x=-100000,z=-100000,y=1}
+            local removal=LAB.presentElimination("Blue",y);assert(removal.ok,removal.reason)
+            assert(labPanelClick("Blue",removal.action_id.."|option:apply","labBtn1").writeback.ok)
+            assert(ad.ruleUnits[y].removed and ad.positions[y]==nil and LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+            local r=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(r.ok,r.reason)
+            assert(labPanelClick("Blue",r.action_id.."|option:apply","labBtn1").writeback.ok)
+            local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+            assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+            assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued"
+                and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[y].charge_flipped)
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+            print("PASS actual grand defensive fire zero with physical removal and no fabricated melee")
+            return
+        end
+        assert(ad.ruleUnits[y].strength==4 and ad.ruleUnits[e].first_fire_used and ad.ruleUnits[y].state=="good")
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).duplicate)
+        assert(p:undoLast().ok and ad.ruleUnits[y].strength==5 and not ad.ruleUnits[e].first_fire_used)
+        assert(labPanelClick("Red",fire.action_id.."|option:apply","labBtn1").writeback.ok)
+        local melee={id=id,dice=55,context_reviewed=true,evidence="fictional actual post-fire grand melee",time_of_day="day"}
+        assert(not LAB.presentGrandCavalryChargeMelee("Red",melee).ok)
+        local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee)
+        assert(hit.ok,hit.reason)
+        assert(hit.result.straight_charge_hexes==10 and hit.result.code==hit.result.rolled.result)
+        assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_apply_results_pending" and ad.ruleUnits[y].strength==4)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeMelee("Blue",melee).duplicate)
+        print("PASS actual frontal grand defensive fire casualty, no casualty morale, actual melee matrix, physical state, save and undo")
+        print("PASS actual grand officer redistribution after original anchor blocked, clear title officer MP, adjacency, undo and reload")
+        return
+    end
+    if barrier=="forest" then
+        for i=2,6 do
+            tick.sequence=i
+            if i==4 then
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+                tick.general_facing={[y]="W"}
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==lane(startB,3))
+                tick.general_facing={[y]="SE"}
+            end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[y]==lane(startB,4) and ad.ruleUnits[y].formation=="general"
+                    and ad.ruleUnits[y].facing.edge=="SE" and step.result.progress.stopped[y]=="generic_formation")
+                assert(step.result.progress.general_entries[y].cost==7 and not ad.ruleUnits[y].charge_contact)
+                if i==4 then assert(step.result.group_mp==7 and step.result.progress.remaining[x]==2 and step.result.progress.remaining[y]==2) end
+            end
+            tick.general_facing=nil
+            if i<6 then assert(ad.positions[x]==lane(startA,i)) else
+                assert(ad.positions[x]==lane(startA,5) and ad.ruleUnits[x].charge_contact)
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        return
+    end
+    if barrier then
+        for i=2,10 do
+            tick.sequence=i
+            if i==4 then
+                tick.map={terrain=ground.terrain,crossing=function(from,to)
+                    local edge=ground.crossing(from,to)
+                    if to==lane(startB,4) then edge.road=nil end
+                    return edge
+                end}
+                assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==lane(startB,3))
+                tick.map=ground
+            end
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            if i>=4 then
+                assert(ad.positions[y]==lane(startB,3) and step.result.progress.stopped[y]=="prohibited_terrain"
+                    and step.result.progress.blocked[y].terrain=="Church" and not ad.ruleUnits[y].charge_contact)
+            end
+            if i<10 then assert(ad.positions[x]==lane(startA,i) and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+            else assert(ad.positions[x]==lane(startA,9) and ad.ruleUnits[x].charge_contact and ad.ruleUnits[e].charge_targeted) end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        return
+    end
+    -- A valid target in the original individual zone may never be
+    -- contacted once the whole group pays a more expensive real edge.
+    if finishCode=="no-contact" then
+        assert(first.result.group_mp>1)
+        local i=2
+        while LAB.grandCavalryChargeStatus(id).stage=="grand_movement" do
+            assert(i<=12)
+            tick.sequence=i
+            local step=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(step.ok,step.reason)
+            assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+            i=i+1
+        end
+        local state=LAB.grandCavalryChargeStatus(id)
+        assert(state.stage=="grand_regroup_pending" and not next(state.result.progress.contacts)
+            and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[y].charge_contact
+            and state.result.progress.remaining[x]==0 and state.result.progress.remaining[y]==0)
+        local fin={id=id,evidence="fictional actual no-contact readiness markers",marker_flipped={[x]=true,[y]=true}}
+        assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+        local regroup={id=id,context_reviewed=true,evidence="fictional both surviving components decline",
+            paths={[x]={},[y]={}},zones={},charge_zone_clear=true,map=ground}
+        assert(not LAB.presentGrandCavalryChargeRegroup("Red",regroup).ok)
+        assert(not LAB.presentGrandCavalryChargeMelee("Blue",{id=id,dice=66,context_reviewed=true,evidence="fictional invalid no contact melee",time_of_day="day"}).ok)
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local endCharge=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(endCharge.ok,endCharge.reason)
+        assert(labPanelClick("Blue",endCharge.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete")
+        assert(ad.ruleUnits[x].readiness=="fatigued" and ad.ruleUnits[y].readiness=="fatigued"
+            and ad.ruleUnits[x].charge_flipped and ad.ruleUnits[y].charge_flipped
+            and not ad.ruleUnits[x].charge_active and not ad.ruleUnits[y].charge_active and not ad.ruleUnits[e].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        assert(p:undoLast().ok and ad.ruleUnits[x].readiness=="ready" and LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        assert(labPanelClick("Blue",endCharge.action_id.."|option:apply","labBtn1").writeback.ok)
+        print("PASS actual grand no-contact movement exhaustion, both regroup choices and single level readiness with no battle dice")
+        return
+    end
+    local limit=finishCode=="slowmomentum" and 11 or 12
+    for i=2,limit do
+        tick.sequence=i
+        if i==2 then
+            tick.map={terrain=ground.terrain,crossing=ground.crossing,exists=function(h)return h~=lane(startA,2)end}
+            assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[x]==lane(startA,1))
+            tick.map=ground
+        elseif i==8 then
+            tick.map={terrain=ground.terrain,crossing=function(from,to)
+                if from==lane(startB,7) and to==enemyHex then return {known=false} end
+                return ground.crossing(from,to)
+            end}
+            assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted and ad.positions[y]==lane(startB,7))
+            tick.map=ground
+        end
+        local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
+        assert(step.ok,tostring(step.reason).." / "..tostring(step.detail))
+        assert(labPanelClick("Blue",step.action_id.."|option:apply","labBtn1").writeback.ok)
+        if i<=7 then assert(ad.positions[y]==lane(startB,i))
+        else
+            assert(ad.positions[y]==lane(startB,7) and ad.ruleUnits[y].charge_contact and ad.ruleUnits[e].charge_targeted)
+            if i<limit then
+                assert(LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+                assert(not LAB.presentGrandCavalryChargeResist("Red",{id=id,target=e,dice=66,defensive_die=6,
+                    context_reviewed=true,evidence="fictional isolated target",modifiers={},map=ground}).ok)
+            end
+        end
+        assert(ad.positions[x]==lane(startA,i) and ad.positions[l]==ad.positions[x])
+    end
+    local status=LAB.grandCavalryChargeStatus(id)
+    assert(status.ok and status.stage=="grand_melee_pending" and status.result.progress.remaining[x]==0
+        and status.result.progress.contacts[y].target==e and status.result.progress.stopped[x]=="mp_used")
+    tick.sequence=13;assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+    local rr={id=id,target=e,dice=failResistance and 11 or 66,defensive_die=finishCode and 3 or 6,context_reviewed=true,
+        evidence="fictional isolated target with no additional general morale modifiers",modifiers={},map=ground}
+    assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
+    rr.target=y;assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.target=e
+    rr.modifiers={{source="cavalry_type",value=-9}}
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.modifiers={}
+    rr.map={terrain=ground.terrain,crossing=function()return {known=false}end}
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.map=ground
+    local r=LAB.presentGrandCavalryChargeResist("Red",rr)
+    assert(r.ok,r.reason)
+    assert(r.result.direction=="flank" and r.result.morale.results[1].total_modifier==-24,
+        tostring(r.result.direction).." / "..tostring(r.result.morale.results[1].total_modifier))
+    if failResistance then
+        assert(not r.result.resistance.passed and r.result.resistance.defensive_shift==0)
+    else
+        assert(r.result.resistance.passed and r.result.resistance.firepower_multiplier==2
+            and r.result.resistance.defensive_shift==(finishCode and 0 or 2))
+    end
+    local expectedState=failResistance and "disorder" or "good"
+    assert(onLoad(onSave()).ok)
+    assert(labPanelClick("Red",r.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending" and ad.ruleUnits[e].state==expectedState)
+    assert(LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    local die=rr.dice;rr.dice=die==11 and 66 or 11
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.dice=die
+    assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending" and ad.ruleUnits[e].state=="good")
+    assert(LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    assert(labPanelClick("Red",r.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.ruleUnits[e].state==expectedState and ad.positions[y]==lane(startB,7)
+        and ad.positions[x]==lane(startA,limit) and LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending")
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    local shot={id=id,fire=false,context_reviewed=true,evidence="fictional actual nonfrontal grand contact",
+        additional_dice_shift=0,map=ground}
+    assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+    shot.dice=66;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.dice=nil
+    local fired=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+    assert(fired.ok and not fired.result.fired and fired.result.losses==0,fired.reason)
+    assert(labPanelClick("Red",fired.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(not ad.ruleUnits[e].first_fire_used and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_roll_pending")
+    local meleeDie=(finishCode=="AS" or finishCode=="AD2" or finishCode=="AR" or finishCode=="bouncepass" or finishCode=="bouncefail") and 11 or finishCode=="DS" and 66
+        or finishCode=="DD2" and 15 or 55
+    local melee={id=id,dice=meleeDie,context_reviewed=true,evidence="fictional actual flanking grand melee",time_of_day="day"}
+    assert(not LAB.presentGrandCavalryChargeMelee("Red",melee).ok)
+    local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee)
+    assert(hit.ok,hit.reason)
+    assert(hit.result.direction=="flank" and hit.result.straight_charge_hexes==8 and hit.result.code==hit.result.rolled.result)
+    local factors={}
+    for _,f in ipairs(hit.result.attack.trace.factors) do factors[f.id]=true end
+    if finishCode=="slowmomentum" then
+        assert(not hit.result.momentum_eligible and hit.result.last_charge_costs[1]>1
+            and not factors.heavy_charge_momentum and not factors.short_charge)
+        print("PASS grand expensive final straight group step suppresses heavy momentum without falsely halving charge")
+    else
+        assert(hit.result.momentum_eligible and factors.heavy_charge_momentum)
+    end
+    assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_apply_results_pending")
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeMelee("Blue",melee).duplicate)
+    melee.dice=meleeDie==11 and 66 or 11;assert(not LAB.presentGrandCavalryChargeMelee("Blue",melee).ok);melee.dice=meleeDie
+    assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_roll_pending")
+    assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+    if finishCode=="AD2" or finishCode=="AR" then
+        assert(hit.result.code==finishCode,hit.result.code.." expected "..finishCode)
+        local out={id=id,context_reviewed=true,evidence="fictional actual attacker retreat",choices={},map=retreatMap}
+        local regroup={id=id,context_reviewed=true,evidence="fictional defeated rider cannot regroup",paths={[x]={}},
+            zones={},charge_zone_clear=true,map=retreatMap}
+        local fin={id=id,evidence="fictional actual readiness markers",marker_flipped={[x]=true,[y]=true}}
+        assert(not LAB.presentGrandCavalryChargeOutcome("Red",out).ok)
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+        local actual=LAB.presentGrandCavalryChargeOutcome("Blue",out)
+        for _=1,24 do
+            if actual.ok then break end
+            assert(actual.detail and actual.detail.options and #actual.detail.options>0,actual.reason)
+            local choices={}
+            for i=2,#actual.detail.path do choices[#choices+1]=actual.detail.path[i] end
+            local chosen=actual.detail.options[1].next_hex
+            for _,option in ipairs(actual.detail.options) do
+                if option.next_hex==LAB.coords.neighbor(actual.detail.path[#actual.detail.path],"NW",grid) then chosen=option.next_hex end
+            end
+            choices[#choices+1]=chosen;out.choices=choices
+            actual=LAB.presentGrandCavalryChargeOutcome("Blue",out)
+        end
+        assert(actual.ok,actual.reason)
+        assert(actual.result.path.path[1]==lane(startB,7) and #actual.result.actual_zones==2)
+        if finishCode=="AR" then
+            assert(actual.result.path.allowance.allowance==18 and actual.result.rout_guid==y)
+            assert(actual.result.path.remaining_mp==0 or actual.result.path.ended=="distance_15" or actual.result.path.ended=="cover_reached")
+        else assert(actual.result.path.retreated_hexes==2 and actual.result.rout_guid==nil) end
+        assert(labPanelClick("Blue",actual.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==actual.result.path.final_hex and ad.ruleUnits[y].strength==5-actual.result.path.retreat_loss)
+        assert(ad.ruleUnits[y].state==(finishCode=="AR" and "pgd" or "disorder"))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Blue",out).duplicate)
+        assert(p:undoLast().ok and ad.positions[y]==lane(startB,7) and ad.ruleUnits[y].state=="good")
+        assert(labPanelClick("Blue",actual.action_id.."|option:apply","labBtn1").writeback.ok)
+        regroup.paths[y]={}
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);regroup.paths[y]=nil
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup)
+        assert(rg.ok and rg.result.decisions[y].ineligible,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued"
+            and ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[e].charge_targeted)
+        if finishCode=="AR" then assert(ad.ruleUnits[y].formation=="pgd" and ad.ruleUnits[y].state=="pgd") end
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS actual grand "..finishCode.." attacker retreat, verified influence and no illegal regroup, group finish")
+    end
+    if finishCode=="bouncepass" or finishCode=="bouncefail" then
+        assert(hit.result.code=="blank",hit.result.code)
+        local coverHex=enemyHex
+        for _=1,15 do coverHex=LAB.coords.neighbor(coverHex,"NW",grid) end
+        local bounceMap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,
+            crossing=retreatMap.crossing,terrain=function(hex)
+                local route=LAB.coords.route(hex,enemyHex,grid)
+                return {terrain=route.ok and route.steps>=15 and "Cultivated" or "Clear",sub=""}
+            end}
+        local out={id=id,context_reviewed=true,evidence="fictional actual blank bounce",choices={},map=bounceMap}
+        local morale={id=id,context_reviewed=true,evidence="fictional actual special leader",dice=finishCode=="bouncepass" and 66 or 11,modifiers={}}
+        local rout={id=id,context_reviewed=true,evidence="fictional actual failed bounce PGD",choices={},map=bounceMap}
+        local regroup={id=id,context_reviewed=true,evidence="fictional bounced rider ineligible",paths={[x]={}},
+            zones={},charge_zone_clear=true,map=bounceMap}
+        local fin={id=id,evidence="fictional marker choices",marker_flipped={[x]=true,[y]=true}}
+        assert(not LAB.presentGrandCavalryChargeBounceMorale("Blue",morale).ok)
+        assert(not LAB.presentGrandCavalryChargeOutcome("Red",out).ok)
+        local function resolveChoices(present,req)
+            local actual=present("Blue",req)
+            for _=1,28 do
+                if actual.ok then return actual end
+                assert(actual.detail and actual.detail.options and #actual.detail.options>0,tostring(actual.reason).." / "..tostring(actual.detail and actual.detail.final_hex).." / "..tostring(actual.detail and actual.detail.ended).." / cover "..tostring(coverHex).." / "..table.concat(actual.detail and actual.detail.path or {},","))
+                local choices={}
+                for i=2,#actual.detail.path do choices[#choices+1]=actual.detail.path[i] end
+                local chosen=actual.detail.options[1].next_hex
+                for _,option in ipairs(actual.detail.options) do
+                    if option.next_hex==LAB.coords.neighbor(actual.detail.path[#actual.detail.path],"NW",grid) then chosen=option.next_hex end
+                end
+                choices[#choices+1]=chosen;req.choices=choices
+                actual=present("Blue",req)
+            end
+            return actual
+        end
+        local bounced=resolveChoices(LAB.presentGrandCavalryChargeOutcome,out)
+        assert(bounced.ok and bounced.result.budget==4 and bounced.result.path.total_cost==4,bounced.reason)
+        assert(labPanelClick("Blue",bounced.action_id.."|option:apply","labBtn1").writeback.ok)
+        local bounceHex=ad.positions[y];assert(bounceHex==bounced.result.path.final_hex and ad.ruleUnits[y].state=="good")
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_bounce_morale_pending")
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Blue",out).duplicate)
+        assert(not LAB.presentGrandCavalryChargeBounceMorale("Red",morale).ok)
+        local check=LAB.presentGrandCavalryChargeBounceMorale("Blue",morale)
+        assert(check.ok and check.result.leader_modifier==14 and check.result.checked.results[1].total_modifier==14,check.reason)
+        assert(check.result.passed==(finishCode=="bouncepass"))
+        assert(labPanelClick("Blue",check.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeBounceMorale("Blue",morale).duplicate)
+        if finishCode=="bouncefail" then
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_bounce_rout_pending" and not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+            local pgd=resolveChoices(LAB.presentGrandCavalryChargeBounceRout,rout)
+            assert(pgd.ok,pgd.reason)
+            assert(pgd.result.budget==14 and pgd.result.bounce_spent==4 and pgd.result.full_allowance.allowance==18)
+            assert(labPanelClick("Blue",pgd.action_id.."|option:apply","labBtn1").writeback.ok)
+            assert(ad.ruleUnits[y].state=="pgd" and ad.ruleUnits[y].formation=="pgd" and ad.positions[y]==pgd.result.path.final_hex)
+            assert(p:undoLast().ok and ad.positions[y]==bounceHex and ad.ruleUnits[y].state=="good")
+            assert(labPanelClick("Blue",pgd.action_id.."|option:apply","labBtn1").writeback.ok)
+        else assert(ad.ruleUnits[y].state=="disorder" and not LAB.presentGrandCavalryChargeBounceRout("Blue",rout).ok) end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+        regroup.paths[y]={};assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);regroup.paths[y]=nil
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok and rg.result.decisions[y].ineligible,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued"
+            and ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[e].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS actual grand blank "..finishCode.." 4MP bounce, special officer morale, lawful PGD and no regroup")
+    end
+    if finishCode=="DD2" or finishCode=="DR" then
+        assert(hit.result.code==finishCode,hit.result.code.." expected "..finishCode)
+        local out={id=id,context_reviewed=true,evidence="fictional actual defender retreat",choices={},map=retreatMap}
+        local advance={id=id,context_reviewed=true,evidence="fictional actual vacated target",zones={},charge_zone_clear=true,map=retreatMap}
+        local pursuit={id=id,context_reviewed=true,evidence="fictional mandatory pursuit",zones={},charge_zone_clear=true,map=retreatMap}
+        local regroup={id=id,context_reviewed=true,evidence="fictional both riders decline",paths={[x]={},[y]={}},
+            zones={},charge_zone_clear=true,map=retreatMap}
+        local fin={id=id,evidence="fictional readiness markers",marker_flipped={[x]=true,[y]=true}}
+        assert(not LAB.presentGrandCavalryChargeOutcome("Blue",out).ok)
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok)
+        local actual=LAB.presentGrandCavalryChargeOutcome("Red",out)
+        for _=1,16 do
+            if actual.ok then break end
+            assert(actual.detail and actual.detail.options and #actual.detail.options>0,actual.reason)
+            local choices={}
+            for i=2,#actual.detail.path do choices[#choices+1]=actual.detail.path[i] end
+            local chosen=actual.detail.options[1].next_hex
+            local preferred=finishCode=="DR" and {"NE","SE"} or {"SE","NE"}
+            for j=#preferred,1,-1 do
+                for _,option in ipairs(actual.detail.options) do
+                    if option.next_hex==LAB.coords.neighbor(actual.detail.path[#actual.detail.path],preferred[j],grid) then chosen=option.next_hex end
+                end
+            end
+            choices[#choices+1]=chosen;out.choices=choices
+            actual=LAB.presentGrandCavalryChargeOutcome("Red",out)
+        end
+        assert(actual.ok,actual.reason)
+        assert(actual.result.path.path[1]==enemyHex and #actual.result.actual_zones==4 and actual.result.path.retreat_loss>=1)
+        if finishCode=="DR" then assert(actual.result.rout_guid==e and actual.result.path.allowance.allowance==6)
+        else assert(actual.result.path.retreated_hexes==2 and not actual.result.rout_guid) end
+        assert(labPanelClick("Red",actual.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[e]==actual.result.path.final_hex and ad.ruleUnits[e].state==(finishCode=="DR" and "pgd" or "disorder"))
+        local strength=ad.ruleUnits[e].strength
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending")
+        assert(not LAB.presentGrandCavalryChargePursuit("Blue",pursuit).ok)
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Red",out).duplicate)
+        local entered=LAB.presentGrandCavalryChargeAdvance("Blue",advance);assert(entered.ok,entered.reason)
+        assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==enemyHex and ad.ruleUnits[y].state=="disorder")
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_pursuit_pending")
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+        pursuit.attempt_recall=true;assert(not LAB.presentGrandCavalryChargePursuit("Blue",pursuit).ok);pursuit.attempt_recall=nil
+        assert(not LAB.presentGrandCavalryChargePursuit("Red",pursuit).ok)
+        local chased=LAB.presentGrandCavalryChargePursuit("Blue",pursuit)
+        assert(chased.ok,tostring(chased.reason).." / "..table.concat(actual.result.path.path,","))
+        assert(chased.result.recall=="prohibited_19_16_12" and #chased.result.steps==(finishCode=="DD2" and 1 or 3))
+        assert(chased.result.losses==#chased.result.steps and not chased.result.eliminated_guid)
+        assert(labPanelClick("Blue",chased.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==chased.result.hex and ad.ruleUnits[e].strength==strength-chased.result.losses)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargePursuit("Blue",pursuit).duplicate)
+        assert(p:undoLast().ok and ad.positions[y]==enemyHex and ad.ruleUnits[e].strength==strength)
+        assert(labPanelClick("Blue",chased.action_id.."|option:apply","labBtn1").writeback.ok)
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued"
+            and ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[e].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS actual grand "..finishCode.." defender retreat, vacancy, mandatory pursuit, no recall and group finish")
+    end
+    if finishCode=="AS" or finishCode=="DS" then
+        assert(hit.result.code==finishCode,hit.result.code.." expected "..finishCode)
+        local loser=finishCode=="AS" and y or e
+        local owner=finishCode=="AS" and "Blue" or "Red"
+        local wrong=owner=="Blue" and "Red" or "Blue"
+        local out={id=id,context_reviewed=true,evidence="fictional actual matrix surrender"}
+        local advance={id=id,context_reviewed=true,evidence="fictional verified empty former target",
+            zones={},charge_zone_clear=true,map=ground}
+        local paths={[x]={}}
+        if finishCode=="DS" then paths[y]={} end
+        local regroup={id=id,context_reviewed=true,evidence="fictional each surviving rider decision",paths=paths,
+            zones={},charge_zone_clear=true,map=ground}
+        local markers={[x]=true,[y]=finishCode=="DS"}
+        local fin={id=id,evidence="fictional physical marker choices",marker_flipped=markers}
+        assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+        assert(not LAB.presentGrandCavalryChargeOutcome(wrong,out).ok)
+        local applied=LAB.presentGrandCavalryChargeOutcome(owner,out)
+        assert(applied.ok,applied.reason)
+        assert(labPanelClick(owner,applied.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[loser].strength==0 and ad.positions[loser])
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_surrender_removal_pending")
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok and not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+        assert(not LAB.presentElimination(owner,loser).ok)
+        local original=ad.positions[loser]
+        objects[loser].position={x=-100000,z=-100000,y=1}
+        assert(not LAB.presentElimination(wrong,loser).ok)
+        local remove=LAB.presentElimination(owner,loser)
+        assert(remove.ok,remove.reason)
+        assert(labPanelClick(owner,remove.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[loser].removed and not ad.positions[loser])
+        assert(p:undoLast().ok and ad.positions[loser]==original)
+        objects[loser].position={x=-100000,z=-100000,y=1}
+        assert(labPanelClick(owner,remove.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(onLoad(onSave()).ok)
+        if finishCode=="DS" then
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending")
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+            local entered=LAB.presentGrandCavalryChargeAdvance("Blue",advance)
+            assert(entered.ok and entered.result.pursuit=="target_removed_no_pursuit",entered.reason)
+            assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
+            assert(ad.positions[y]==enemyHex and ad.ruleUnits[y].state=="disorder")
+            assert(p:undoLast().ok and ad.positions[y]==lane(startB,7))
+            assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
+            -- More than 5 MP cannot be spent; the only committed path
+            -- is the one real adjacent forward regroup of the winner.
+            local over={}
+            for i=13,18 do over[#over+1]=lane(startA,i) end
+            paths[x]=over;assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);paths[x]={}
+            paths[y]={lane(startB,9)}
+        else
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending" and not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok)
+            paths[y]={};assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);paths[y]=nil
+        end
+        paths[x]=nil;assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);paths[x]={}
+        local regrouped=LAB.presentGrandCavalryChargeRegroup("Blue",regroup)
+        assert(regrouped.ok,regrouped.reason)
+        assert(regrouped.result.decisions[x].declined and regrouped.result.decisions[x].rules.mp_spent==0)
+        assert(labPanelClick("Blue",regrouped.action_id.."|option:apply","labBtn1").writeback.ok)
+        if finishCode=="DS" then assert(ad.positions[y]==lane(startB,9) and regrouped.result.decisions[y].rules.mp_spent==1) end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        markers[y]=not markers[y];assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok);markers[y]=not markers[y]
+        local ended=LAB.presentGrandCavalryChargeFinish("Blue",fin)
+        assert(ended.ok,ended.reason)
+        assert(labPanelClick("Blue",ended.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued"
+            and ad.ruleUnits[x].charge_flipped and not ad.ruleUnits[x].charge_active)
+        if finishCode=="DS" then
+            assert(ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[y].charge_contact and ad.ruleUnits[y].charge_flipped)
+        else
+            assert(ad.ruleUnits[y].removed and not ad.ruleUnits[y].charge_flipped and not ad.ruleUnits[e].charge_targeted)
+        end
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        assert(p:undoLast().ok and ad.ruleUnits[x].readiness=="ready" and LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        assert(labPanelClick("Blue",ended.action_id.."|option:apply","labBtn1").writeback.ok)
+        print("PASS actual grand "..finishCode.." surrender, physical removal, no fake pursuit, group regroup, readiness and save/undo")
+    end
+    print("PASS grand actual nonfrontal defensive no-fire and subsequent matrix roll without fabricated ordinary action")
+    print("PASS grand resistance after all movement, actual contact flank, -12 grand without cavalry type, save undo and no reroll")
+end
+grandFixture("grand-clear-full-mp",false)
+grandFixture("grand-full-mp-resist-failure",false,nil,true)
+grandFixture("grand-actual-as",false,nil,false,"AS")
+grandFixture("grand-actual-ds",false,nil,false,"DS")
+grandFixture("grand-actual-costly-momentum",false,nil,false,"slowmomentum")
+grandFixture("grand-actual-no-contact",false,nil,false,"no-contact")
+grandFixture("grand-actual-attacker-flinch",false,nil,false,"AD2")
+grandFixture("grand-actual-attacker-rout",false,nil,false,"AR")
+grandFixture("grand-actual-defender-flinch",false,nil,false,"DD2")
+grandFixture("grand-actual-defender-rout",false,nil,false,"DR")
+grandFixture("grand-actual-blank-pass",false,nil,false,"bouncepass")
+grandFixture("grand-actual-blank-fail",false,nil,false,"bouncefail")
+grandFixture("grand-maximum-entering-cost",true)
+grandFixture("grand-proofread-church-block",false,true)
+grandFixture("grand-forced-general-formation",false,"forest")
+grandFixture("grand-officer-redistribution",false,"anchor-church")
+grandFixture("grand-defensive-fire-zero",false,"anchor-church",false,"firezero")
+grandFixture("grand-bypass-actual-stopped-member",false,"bypass-contact")
+grandFixture("grand-bypass-no-legal-alternate",false,"bypass-no-route")
+grandFixture("grand-square-blocked-contact",false,"square-blocked")
+print("PASS grand charge enters verified Forest, pays real 7 MP for entire advancing group, forces checked general facing and ends only that part")
+print("PASS grand charge proofread prohibited Church without road/path stops one part; unknown road flag blocks; other part continues")
+print("PASS grand charge actual drawn MU, special title leader, fixed synchronous line movement beyond five MP, actual contact stops only one part, full remaining movement, highest terrain cost, undo and save")
+
+
+-- Actual mandatory square overrun: the slower original anchor spends
+-- its full 12 MP through two earlier slope costs, leaving the 14-MP
+-- rider exactly two real square-crossing steps. The officer remains in
+-- an adjacent parallel clear lane, never in the occupied enemy hex.
+local function grandSquareCrossing(decision)
+    local id="grand-square-crossing-"..decision
+    local x,y,l,e="sq-rider-a","sq-rider-b","sq-leader","sq-enemy"
+    local startA="012.012";local startB=LAB.coords.neighbor(startA,"NE",grid)
+    local function lane(h,n) for i=1,n do h=LAB.coords.neighbor(h,"SE",grid) end return h end
+    local squareHex=lane(startB,11);local rear=lane(startB,12)
+    local blocked=decision=="blocked-pass" or decision=="blocked-fail"
+    local alternate=LAB.coords.neighbor(lane(startB,10),"NE",grid)
+    local ux,uy,ue=rider(),rider(),target()
+    ux.id=x;ux.hex=startA;ux.cavalry_class="heavy";ux.printed_movement=12
+    uy.id=y;uy.hex=startB;uy.cavalry_class="light";uy.printed_movement=decision=="disorder" and 16 or decision=="zero" and 15 or 14
+    if blocked then uy.printed_melee=1 end
+    if decision=="fatal" then uy.strength=1;uy.points=1;uy.base=1 end
+    ue.id=e;ue.hex=squareHex;ue.formation="square";ue.facing={all_around=true};ue.strength=9;ue.points=9;ue.base=9
+    local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+    local positions={[x]=startA,[y]=startB,[l]=startA,[e]=squareHex}
+    local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits={[x]=ux,[y]=uy,[l]=ul,[e]=ue},
+        validateObjects=false,runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+    local mu=LAB.command.createMU(cmd,{id="square-mu",side="FR",leader={id=l,kind="leader"},
+        members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+    assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
+    local drawn=LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"});assert(drawn.ok,drawn.reason)
+    local ground={terrain=function(h)return {terrain=blocked and (h==rear or h==alternate) and "Church" or "Clear",sub=""}end,crossing=function(from,to)
+        if from==startA and to==lane(startA,1) or from==lane(startA,1) and to==lane(startA,2) then
+            return {known=true,slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+        end
+        return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}
+    end}
+    local req={id=id,mu_id="square-mu",leader=l,leader_stack=x,direction="SE",participants={x,y},
+        keep_readiness={[x]=false,[y]=false},command_state=cmd,context_reviewed=true,evidence="fictional real square crossing",map=ground}
+    local d=LAB.presentGrandCavalryCharge("Blue",req);assert(d.ok,d.reason)
+    assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
+    local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional real square lane",map=ground}
+    for i=1,10 do
+        tick.sequence=i
+        local nextStep=LAB.presentGrandCavalryChargeStep("Blue",tick)
+        assert(nextStep.ok,tostring(nextStep.reason).." / "..tostring(nextStep.detail))
+        assert(labPanelClick("Blue",nextStep.action_id.."|option:apply","labBtn1").writeback.ok)
+    end
+    local st=LAB.grandCavalryChargeStatus(id)
+    assert(st.ok and st.result.progress.remaining[x]==0 and st.result.progress.remaining[y]==(decision=="disorder" and 4 or decision=="zero" and 3 or 2)
+        and not st.result.progress.active[x] and st.result.progress.active[y])
+    if blocked then
+        tick.sequence=11
+        local falseOverrun={id=id,sequence=11,rider=y,target=e,command_state=cmd,context_reviewed=true,
+            evidence="fictional blocked square cannot be overrun",fire=false,map=ground}
+        assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",falseOverrun).ok)
+        local contact=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(contact.ok,contact.reason)
+        assert(labPanelClick("Blue",contact.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==lane(startB,10) and ad.ruleUnits[y].charge_contact and ad.ruleUnits[e].charge_targeted)
+        assert(contact.result.progress.contacts[y].square_blocked and LAB.grandCavalryChargeStatus(id).stage=="grand_melee_pending")
+        local resist={id=id,target=e,dice=decision=="blocked-pass" and 66 or 11,defensive_die=3,context_reviewed=true,
+            evidence="fictional actual blocked square resistance and +6",modifiers={},map=ground}
+        assert(not LAB.presentGrandCavalryChargeResist("Blue",resist).ok)
+        local rr=LAB.presentGrandCavalryChargeResist("Red",resist);assert(rr.ok,rr.reason)
+        local pass=decision=="blocked-pass"
+        assert(rr.result.automatic_square_resistance and rr.result.morale.results[1].total_modifier==-6
+            and rr.result.resistance.passed==pass and rr.result.resistance.firepower_multiplier==(pass and 2 or 1)
+            and rr.result.resistance.state_after=="good")
+        assert(labPanelClick("Red",rr.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[e].state=="good" and ad.ruleUnits[e].formation=="square")
+        local shot={id=id,fire=true,context_reviewed=true,evidence="fictional square actual defensive fire",additional_dice_shift=0,map=ground}
+        for a=1,6 do for b=1,6 do
+            local dice=a*10+b;local v=LAB.fire.resolve({firepower=pass and 18 or 9,defense=8,dice=dice,table=combat})
+            if v.effects and v.effects.losses==0 then shot.dice=dice end
+        end end
+        assert(shot.dice);local fire=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+        assert(fire.ok and fire.result.losses==0 and fire.result.firepower==(pass and 18 or 9),fire.reason)
+        assert(labPanelClick("Red",fire.action_id.."|option:apply","labBtn1").writeback.ok)
+        local melee={id=id,dice=11,context_reviewed=true,evidence="fictional actual square melee",time_of_day="day"}
+        local hit=LAB.presentGrandCavalryChargeMelee("Blue",melee);assert(hit.ok,hit.reason)
+        local factors={}
+        for _,f in ipairs(hit.result.attack.trace.factors) do factors[f.id]=f.factor end
+        assert(hit.result.code=="AS" and factors.target_square==1/3)
+        assert(labPanelClick("Blue",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+        local out={id=id,context_reviewed=true,evidence="fictional actual square AS"}
+        local result=LAB.presentGrandCavalryChargeOutcome("Blue",out);assert(result.ok,result.reason)
+        assert(labPanelClick("Blue",result.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[y].strength==0 and not LAB.presentElimination("Blue",y).ok)
+        objects[y].position={x=-100000,z=-100000,y=1}
+        local removal=LAB.presentElimination("Blue",y);assert(removal.ok)
+        assert(labPanelClick("Blue",removal.action_id.."|option:apply","labBtn1").writeback.ok)
+        local regroup={id=id,context_reviewed=true,evidence="fictional surviving rider declines",paths={[x]={}},zones={},charge_zone_clear=true,map=ground}
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        local fin={id=id,evidence="fictional physical flags",marker_flipped={[x]=true,[y]=false}}
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[e].state=="good"
+            and ad.ruleUnits[e].formation=="square" and not ad.ruleUnits[e].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS actual grand blocked square "..decision.." automatic stand, actual fire, matrix AS and group finish")
+        return
+    end
+    tick.sequence=11;tick.leader_to=lane(startA,11)
+    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted)
+    local react={id=id,sequence=11,rider=y,target=e,command_state=cmd,context_reviewed=true,
+        evidence="fictional actual square defending owner",fire=decision~="decline",map=ground}
+    if react.fire then
+        local value=LAB.title_fire_tables.grandSquareFire(LAB,ad.ruleUnits[e]);assert(value.ok and value.value==9,value.reason)
+        local loss=(decision=="loss" or decision=="fatal" or decision=="disorder") and 1 or 0
+        for a=1,6 do for b=1,6 do
+            local dice=a*10+b
+            local result=LAB.fire.resolve({firepower=4.5,defense=8,dice=dice,table=combat})
+            if result.effects and result.effects.losses==loss then react.dice=dice end
+        end end
+        assert(react.dice)
+    end
+    assert(not LAB.presentGrandCavalryChargeSquareReaction("Blue",react).ok)
+    react.rider=x;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok);react.rider=y
+    react.sequence=12;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok);react.sequence=11
+    local result=LAB.presentGrandCavalryChargeSquareReaction("Red",react);assert(result.ok,result.reason)
+    if react.fire then assert(result.result.power.effective_value==4.5 and result.result.losses==((decision=="loss" or decision=="fatal" or decision=="disorder") and 1 or 0)) end
+    assert(onLoad(onSave()).ok)
+    assert(labPanelClick("Red",result.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.presentGrandCavalryChargeSquareReaction("Red",react).duplicate)
+    if decision=="fatal" then
+        assert(result.result.eliminated_guid==y and ad.ruleUnits[y].strength==0 and ad.positions[y]==lane(startB,10))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_square_removal_pending")
+        local regroup={id=id,context_reviewed=true,evidence="fictional survivor declines",paths={[x]={}},zones={},charge_zone_clear=true,map=ground}
+        local fin={id=id,evidence="fictional removed rider has no flipped marker",marker_flipped={[x]=true,[y]=false}}
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok and not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+        assert(not LAB.presentElimination("Blue",y).ok)
+        objects[y].position={x=-100000,z=-100000,y=1}
+        local removal=LAB.presentElimination("Blue",y);assert(removal.ok,removal.reason)
+        assert(labPanelClick("Blue",removal.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending" and ad.positions[y]==nil)
+        assert(onLoad(onSave()).ok)
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        fin.marker_flipped[y]=true;assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok);fin.marker_flipped[y]=false
+        local f=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(f.ok,f.reason)
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued" and ad.ruleUnits[y].removed)
+        assert(ad.positions[e]==squareHex and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[y].charge_flipped)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        assert(p:undoLast().ok and LAB.grandCavalryChargeStatus(id).stage=="grand_finish_pending")
+        assert(labPanelClick("Blue",f.action_id.."|option:apply","labBtn1").writeback.ok)
+        print("PASS actual grand square fatal first shot, physical removal, no fabricated entry or melee and group finish")
+        return
+    end
+    if decision=="loss" or decision=="disorder" then
+        assert(ad.ruleUnits[y].strength==4 and LAB.grandCavalryChargeStatus(id).stage=="grand_square_morale_pending")
+        assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok)
+        local morale={id=id,sequence=11,dice=decision=="disorder" and 11 or 66,context_reviewed=true,evidence="fictional actual special officer morale",modifiers={}}
+        assert(not LAB.presentGrandCavalryChargeSquareMorale("Red",morale).ok)
+        local checked=LAB.presentGrandCavalryChargeSquareMorale("Blue",morale)
+        assert(checked.ok and checked.result.passed==(decision~="disorder") and checked.result.leader_modifier==14,checked.reason)
+        assert(labPanelClick("Blue",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+        if decision=="disorder" then
+            assert(checked.result.remaining_before_disorder==4 and checked.result.progress.remaining[y]==2 and checked.result.disorder_crossing)
+            assert(ad.ruleUnits[y].state=="disorder" and LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareMorale("Blue",morale).duplicate)
+            assert(p:undoLast().ok and ad.ruleUnits[y].state=="good" and LAB.grandCavalryChargeStatus(id).stage=="grand_square_morale_pending")
+            assert(labPanelClick("Blue",checked.action_id.."|option:apply","labBtn1").writeback.ok)
+        end
+    end
+    assert(ad.positions[y]==lane(startB,10) and ad.positions[e]==squareHex)
+    local blockedMap={terrain=function(h)return {terrain=h==rear and "Church" or "Clear",sub=""}end,crossing=ground.crossing}
+    tick.map=blockedMap
+    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[y].charge_contact)
+    tick.map=ground
+    local entered=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(entered.ok,entered.reason)
+    assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[y]==squareHex and ad.positions[e]==squareHex and ad.positions[l]~=squareHex)
+    assert(not ad.ruleUnits[y].charge_contact and not ad.ruleUnits[e].charge_targeted)
+    assert(entered.result.progress.square_overruns[e].first_window==result.action_id and not entered.result.progress.square_overruns[e].exited)
+    if decision=="disorder" then assert(entered.result.progress.square_overruns[e].disorder_crossing and ad.ruleUnits[y].state=="disorder" and entered.result.progress.remaining[y]==1) end
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeStep("Blue",tick).duplicate)
+    assert(p:undoLast().ok and ad.positions[y]==lane(startB,10) and ad.positions[e]==squareHex)
+    assert(LAB.presentGrandCavalryChargeSquareReaction("Red",react).duplicate)
+    assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
+    -- The only permitted later step is the real square exit. There is
+    -- no second opportunity window for the square in this grand charge.
+    tick.sequence=12;tick.leader_to=nil
+    react.sequence=12;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok)
+    tick.map=blockedMap
+    assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and ad.positions[y]==squareHex)
+    tick.map=ground
+    local exited=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(exited.ok,exited.reason)
+    assert(labPanelClick("Blue",exited.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ad.positions[y]==rear and ad.positions[e]==squareHex
+        and exited.result.progress.square_overruns[e].exited and exited.result.progress.remaining[y]==(decision=="zero" and 1 or 0))
+    if decision=="disorder" then assert(ad.ruleUnits[y].state=="disorder" and exited.result.progress.square_overruns[e].disorder_crossing) end
+    if decision=="zero" then
+        tick.sequence=13;tick.leader_to=lane(startA,12)
+        react.sequence=13;assert(not LAB.presentGrandCavalryChargeSquareReaction("Red",react).ok)
+        local beyond=LAB.presentGrandCavalryChargeStep("Blue",tick);assert(beyond.ok,beyond.reason)
+        assert(labPanelClick("Blue",beyond.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.positions[y]==lane(startB,13) and beyond.result.progress.remaining[y]==0 and ad.positions[e]==squareHex)
+    end
+    local regroup={id=id,context_reviewed=true,evidence="fictional no movement after crossing",paths={[x]={},[y]={}},
+        zones={},charge_zone_clear=true,map=ground}
+    local rg=LAB.presentGrandCavalryChargeRegroup("Blue",regroup);assert(rg.ok,rg.reason)
+    assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+    local fin={id=id,evidence="fictional both charge markers",marker_flipped={[x]=true,[y]=true}}
+    local finish=LAB.presentGrandCavalryChargeFinish("Blue",fin);assert(finish.ok,finish.reason)
+    assert(labPanelClick("Blue",finish.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="fatigued"
+        and ad.ruleUnits[y].readiness=="fatigued" and not ad.ruleUnits[e].charge_targeted)
+    assert(onLoad(onSave()).ok)
+    print("PASS actual grand square "..decision.." first owner window, two physical entries, no fake contact or recall, group finish")
+end
+grandSquareCrossing("decline")
+grandSquareCrossing("zero")
+grandSquareCrossing("loss")
+grandSquareCrossing("blocked-pass")
+grandSquareCrossing("blocked-fail")
+
+grandSquareCrossing("fatal")
+
+grandSquareCrossing("disorder")
+
+
+-- Two real distinct contacts on parallel forward lanes. The second
+-- contact happens later; no resistance may occur while that part moves.
+do
+local function multiGrand(code)
+    local case=code
+    local firezero=code=="firezero"
+    if firezero then code="AS" end
+    local fatal=code:match("%-fatal$")~=nil
+    if fatal then code=code:gsub("%-fatal$","") end
+    local firstCode,secondCode=code:match("^(%w+)%-(%w+)$")
+    firstCode=firstCode or code;secondCode=secondCode or code
+    local mixed=firstCode~=secondCode
+    local id="grand-two-real-targets-"..case
+    local x,y,l,e,f="multi-grand-a","multi-grand-b","multi-grand-leader","multi-grand-first","multi-grand-second"
+    local startA="012.012";local startB=LAB.coords.neighbor(startA,"E",grid)
+    local function lane(h,n) for _=1,n do h=LAB.coords.neighbor(h,"SE",grid) end return h end
+    local aHex,bHex=lane(startA,10),lane(startB,8)
+    local ux,uy=rider(),rider()
+    for _,u in ipairs({ux,uy}) do u.cavalry_class="heavy";u.printed_movement=12;u.printed_melee=code=="DS" and 200 or 1;u.facing={front={"SE","NE"}} end
+    local function printed(c)return c=="DS" and 200 or c=="AD2" and 5 or c=="AR" and 2 or (c=="DR" or c=="DD2") and 20 or 1 end
+    ux.printed_melee=printed(firstCode);uy.printed_melee=printed(secondCode)
+    ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
+    local ue,uf=target(),target()
+    for _,u in ipairs({ue,uf}) do u.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}};u.morale=21 end
+    ue.id=e;ue.hex=aHex;uf.id=f;uf.hex=bHex
+    if firezero then
+        ux.strength=1;ux.points=1;ux.base=1
+        ue.facing={front={"NW","NE"},rear={"SE","SW"},flank={"E","W"}}
+    end
+    if fatal then
+        for _,u in ipairs({ue,uf}) do u.strength=4;u.points=4;u.base=4 end
+    end
+    local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+    local positions={[x]=startA,[y]=startB,[l]=startA,[e]=aHex,[f]=bHex}
+    local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue,[f]=uf}
+    local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+    local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
+        runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+    local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+        setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+    local mu=LAB.command.createMU(cmd,{id="multi-grand-mu",side="FR",leader={id=l,kind="leader"},
+        members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+    assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
+    assert(LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"}).ok)
+    local ground={terrain=function()return {terrain="Clear",sub=""}end,crossing=function()
+        return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0} end}
+    local function confirm(side,res)
+        assert(res.ok,res.reason or "actual grand transaction failed")
+        assert(labPanelClick(side,res.action_id.."|option:apply","labBtn1").writeback.ok)
+    end
+    local declaration=LAB.presentGrandCavalryCharge("Blue",{id=id,mu_id="multi-grand-mu",leader=l,leader_stack=x,direction="SE",
+        participants={x,y},keep_readiness={[x]=false,[y]=false},command_state=cmd,context_reviewed=true,evidence="fictional actual two lanes",map=ground})
+    assert(declaration.ok and #declaration.result.potential_targets==2,declaration.reason);confirm("Blue",declaration)
+    local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional actual synchronized advance",map=ground}
+    local rr={id=id,target=f,dice=66,defensive_die=3,context_reviewed=true,evidence="fictional each genuine defender",modifiers={},map=ground}
+    for i=1,10 do
+        tick.sequence=i
+        local step=LAB.presentGrandCavalryChargeStep("Blue",tick)
+        assert(step.ok,tostring(step.reason).." / "..tostring(step.detail));confirm("Blue",step)
+        if i==8 then
+            assert(ad.ruleUnits[y].charge_contact and not ad.ruleUnits[x].charge_contact)
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_movement")
+            assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok)
+        end
+    end
+    local st=LAB.grandCavalryChargeStatus(id)
+    assert(st.ok and st.multi_contact and st.stage=="grand_melee_pending" and st.current_target==e and #st.contact_groups==2,st.reason)
+    assert(ad.positions[x]==lane(startA,9) and ad.positions[y]==lane(startB,7))
+    assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.target=e
+    assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
+    local r=LAB.presentGrandCavalryChargeResist("Red",rr)
+    assert(r.ok and r.result.target==e and r.result.rider==x and r.result.morale.results[1].total_modifier==(firezero and -12 or -24),r.reason);confirm("Red",r)
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
+    rr.dice=11;assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.dice=66
+    assert(LAB.grandCavalryChargeStatus(id).current_target==f)
+    local shot={id=id,target=e,fire=false,additional_dice_shift=0,context_reviewed=true,evidence="fictional each actual flank",map=ground}
+    assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok)
+    rr.target=f;rr.dice=66
+    local r2=LAB.presentGrandCavalryChargeResist("Red",rr)
+    assert(r2.ok and r2.action_id~=r.action_id and r2.result.target==f and r2.result.rider==y and r2.result.resistance.passed,r2.reason)
+    confirm("Red",r2)
+    assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending" and LAB.grandCavalryChargeStatus(id).current_target==e)
+    shot.target=f;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.target=e
+    assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+    if firezero then
+        assert(r.result.direction=="front" and r.result.resistance.passed)
+        assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok)
+        shot.fire=true
+        for a=1,6 do for b=1,6 do
+            local dice=a*10+b
+            local cell=LAB.fire.resolve({firepower=24,defense=8,dice=dice,table=combat})
+            if cell.effects and cell.effects.losses==1 then shot.dice=dice end
+        end end
+        assert(shot.dice)
+        local killed=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+        assert(killed.ok and killed.result.losses==1 and killed.result.eliminated_guid==x,killed.reason)
+        confirm("Red",killed)
+        local status=LAB.grandCavalryChargeStatus(id)
+        assert(status.ok and status.stage=="grand_defensive_removal_pending" and status.removed_guid==x,status.reason)
+        local otherShot={id=id,target=f,fire=false,additional_dice_shift=0,context_reviewed=true,evidence="fictional actual second flank",map=ground}
+        assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",otherShot).ok)
+        assert(ad.ruleUnits[x].strength==0 and not ad.ruleUnits[x].removed and ad.ruleUnits[e].first_fire_used)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).duplicate)
+        assert(not LAB.presentElimination("Blue",x).ok)
+        objects[x].position={x=-100000,z=-100000,y=1}
+        assert(not LAB.presentElimination("Red",x).ok)
+        confirm("Blue",LAB.presentElimination("Blue",x))
+        status=LAB.grandCavalryChargeStatus(id)
+        assert(status.ok and status.stage=="grand_defensive_fire_pending" and status.current_target==f and status.removed_guids[x],status.reason)
+        assert(onLoad(onSave()).ok)
+        confirm("Red",LAB.presentGrandCavalryChargeDefensiveFire("Red",otherShot))
+        local ms={id=id,target=e,dice=11,time_of_day="day",context_reviewed=true,evidence="fictional second actual melee"}
+        assert(not LAB.presentGrandCavalryChargeMelee("Blue",ms).ok)
+        ms.target=f
+        local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
+        assert(ml.ok and ml.result.code=="AS" and ml.result.rider==y and ml.result.straight_charge_hexes==8,ml.reason)
+        confirm("Blue",ml)
+        local out={id=id,target=f,context_reviewed=true,evidence="fictional actual second surrender"}
+        confirm("Blue",LAB.presentGrandCavalryChargeOutcome("Blue",out))
+        objects[y].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",y))
+        status=LAB.grandCavalryChargeStatus(id)
+        assert(status.ok and status.stage=="grand_regroup_pending" and status.removed_guids[x] and status.removed_guids[y],status.reason)
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",{id=id,paths={},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional actual both removed",map=ground}))
+        local fin={id=id,evidence="fictional actual no remaining markers",marker_flipped={[x]=false,[y]=false}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[e].strength==5 and ad.ruleUnits[f].strength==5
+            and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two distinct targets first actual frontal defensive fire removal, second actual AS and complete")
+        return
+    end
+    local first=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",first)
+    shot.target=f;local second=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",second)
+    assert(second.action_id~=first.action_id and not ad.ruleUnits[e].first_fire_used and not ad.ruleUnits[f].first_fire_used)
+    local ms={id=id,target=e,dice=firstCode=="DS" and 66 or firstCode=="DR" and 55 or firstCode=="DD2" and 15 or 11,time_of_day="day",context_reviewed=true,evidence="fictional independent actual melee"}
+    local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
+    assert(ml.ok and ml.result.code==firstCode and ml.result.straight_charge_hexes==10,ml.reason or (ml.result and ml.result.code));confirm("Blue",ml)
+    ms.target=f;ms.dice=secondCode=="DS" and 66 or secondCode=="DR" and 55 or secondCode=="DD2" and 15 or 11
+    local ml2=LAB.presentGrandCavalryChargeMelee("Blue",ms)
+    assert(ml2.ok and ml2.result.code==secondCode and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
+    local out={id=id,target=e,context_reviewed=true,evidence="fictional actual surrender"}
+    local function defenderRetreat(c)return c=="DR" or c=="DD2" end
+    local function attackerRetreat(c)return c=="AR" or c=="AD2" end
+    if (defenderRetreat(firstCode) or defenderRetreat(secondCode)) then
+        local paths={}
+        local advance={id=id,target=e,context_reviewed=true,evidence="fictional dual actual vacancy",zones={},charge_zone_clear=true,map=retreatMap}
+        local regroup={id=id,context_reviewed=true,evidence="fictional both winners decline regroup",paths={[x]={},[y]={}},zones={},charge_zone_clear=true,map=retreatMap}
+        local fin={id=id,evidence="fictional both actual readiness markers",marker_flipped={[x]=true,[y]=true}}
+        for _,g in ipairs({{e,x,aHex,"SE",firstCode},{f,y,bHex,"NE",secondCode}}) do
+            if g[5]=="AS" or g[5]=="DS" then
+                out.target=g[1]
+                local side=g[5]=="AS" and "Blue" or "Red"
+                local gone=g[5]=="AS" and g[2] or g[1]
+                assert(not LAB.presentGrandCavalryChargeOutcome(side=="Blue" and "Red" or "Blue",out).ok)
+                confirm(side,LAB.presentGrandCavalryChargeOutcome(side,out))
+                assert(LAB.grandCavalryChargeStatus(id).stage=="grand_surrender_removal_pending")
+                assert(not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok)
+                assert(not LAB.presentElimination(side,gone).ok)
+                objects[gone].position={x=-100000,z=-100000,y=1}
+                confirm(side,LAB.presentElimination(side,gone))
+                if g[5]=="AS" then regroup.paths[g[2]]=nil;fin.marker_flipped[g[2]]=false end
+                assert(onLoad(onSave()).ok)
+            else
+            local attacker=attackerRetreat(g[5])
+            local loser=attacker and g[2] or g[1]
+            local side=attacker and "Blue" or "Red"
+            local expectedStart=ad.positions[loser]
+            local rs={id=id,target=g[1],context_reviewed=true,evidence="fictional each actual retreat",choices={},map=retreatMap}
+            assert(not LAB.presentGrandCavalryChargeOutcome(attacker and "Red" or "Blue",rs).ok)
+            assert(not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok)
+            local res=LAB.presentGrandCavalryChargeOutcome(side,rs)
+            for _=1,30 do
+                if res.ok then break end
+                assert(res.detail and res.detail.options and #res.detail.options>0,res.reason)
+                local choices={}
+                for k=2,#res.detail.path do choices[#choices+1]=res.detail.path[k] end
+                local current=res.detail.path[#res.detail.path]
+                local chosen
+                for _,dir in ipairs(attacker and (loser==x and {"W","NW","SW","NE","E","SE"} or {"NW","W","NE","SW","E","SE"}) or {g[4],"E","NE","SE","NW","SW","W"}) do
+                    local h=LAB.coords.neighbor(current,dir,grid)
+                    for _,opt in ipairs(res.detail.options) do if opt.next_hex==h then
+                        local occupied=false;for other,pos in pairs(ad.positions) do if other~=loser and pos==h then occupied=true end end
+                        if not occupied then chosen=h;break end
+                    end end
+                    if chosen then break end
+                end
+                assert(chosen,"actual empty retreat choice")
+                choices[#choices+1]=chosen;rs.choices=choices
+                res=LAB.presentGrandCavalryChargeOutcome(side,rs)
+            end
+            assert(res.ok,res.reason)
+            local zones=0
+            for _,source in ipairs(attacker and {e,f} or {x,y}) do
+                local u=ad.ruleUnits[source]
+                if not u.removed then zones=zones+(u.state=="good" and 2 or u.state=="disorder" and 6 or 0) end
+            end
+            assert(res.result.path.path[1]==expectedStart and #res.result.actual_zones==zones and (attacker or res.result.path.retreat_loss>=1))
+            local routed=g[5]=="DR" or g[5]=="AR"
+            if routed then assert(res.result.rout_guid==loser and res.result.path.allowance.allowance==(attacker and 18 or 6))
+            else assert(not res.result.rout_guid and res.result.path.retreated_hexes==2) end
+            confirm(side,res)
+            paths[g[1]]=res.result.path.path
+            assert(ad.positions[loser]==res.result.path.final_hex and ad.ruleUnits[loser].state==(routed and "pgd" or "disorder"))
+            if routed then assert(ad.ruleUnits[loser].remaining_mp==0) end
+            if attacker then regroup.paths[loser]=nil end
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome(side,rs).duplicate)
+            end
+        end
+        for _,g in ipairs({{e,x,aHex,f,firstCode,secondCode},{f,y,bHex,e,secondCode,firstCode}}) do
+            if g[5]~="AS" and not attackerRetreat(g[5]) then
+            advance.target=g[1]
+            assert(LAB.grandCavalryChargeStatus(id).current_target==g[1] and LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending")
+            assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok)
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+            local survivingWinner=g[6]=="AS" or attackerRetreat(g[6])
+            local count=(g[5]=="DD2" and 6 or 0)+(g[6]=="DD2" and 6 or survivingWinner and 2 or 0)
+            if g[6]=="DD2" or survivingWinner then
+                local badHex=LAB.coords.neighbor(ad.positions[g[4]],survivingWinner and "E" or "W",grid)
+                advance.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+                    terrain=function(h)return {terrain=h==badHex and "Forest" or "Clear",sub=""}end}
+                local blocked=LAB.presentGrandCavalryChargeAdvance("Blue",advance)
+                assert(not blocked.ok and blocked.reason=="grand influence terrain unverified",blocked.reason)
+                advance.map=retreatMap
+            end
+            local otherAlive=not ad.ruleUnits[g[4]].removed
+            local entered=LAB.presentGrandCavalryChargeAdvance("Blue",advance)
+            assert(entered.ok and #entered.result.automatic_zones==count and #entered.result.surviving_influence_sources==(otherAlive and 1 or 0)
+                and (not otherAlive or entered.result.surviving_influence_sources[1]==g[4]),entered.reason)
+            confirm("Blue",entered)
+            assert(ad.positions[g[2]]==g[3] and ad.ruleUnits[g[2]].state=="disorder")
+            if g[5]=="DS" then
+                assert(entered.result.pursuit=="target_removed_no_pursuit")
+                assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok)
+                assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeAdvance("Blue",advance).duplicate)
+            else
+            assert(LAB.grandCavalryChargeStatus(id).stage=="grand_pursuit_pending")
+            advance.attempt_recall=true;assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok);advance.attempt_recall=nil
+            assert(not LAB.presentGrandCavalryChargePursuit("Red",advance).ok)
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+            if survivingWinner then
+                local badHex=LAB.coords.neighbor(ad.positions[g[4]],"E",grid)
+                advance.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+                    terrain=function(h)return {terrain=h==badHex and "Forest" or "Clear",sub=""}end}
+                local blocked=LAB.presentGrandCavalryChargePursuit("Blue",advance)
+                assert(not blocked.ok and blocked.reason=="grand influence terrain unverified",blocked.reason)
+                advance.map=retreatMap
+            end
+            local before=ad.ruleUnits[g[1]].strength
+            local chased=LAB.presentGrandCavalryChargePursuit("Blue",advance)
+            assert(chased.ok,chased.reason)
+            local n=g[5]=="DR" and 3 or 1
+            assert(#chased.result.steps==n and chased.result.losses==n
+                and (fatal and chased.result.eliminated_guid==g[1] or not fatal and not chased.result.eliminated_guid)
+                and #chased.result.surviving_routed_sources==(otherAlive and 1 or 0) and (not otherAlive or chased.result.surviving_routed_sources[1]==g[4])
+                and #chased.result.automatic_zones==count and chased.result.recall=="prohibited_19_16_12")
+            confirm("Blue",chased)
+            assert(ad.positions[g[2]]==paths[g[1]][n+1] and ad.ruleUnits[g[1]].strength==before-n and ad.ruleUnits[g[1]].state==(g[5]=="DR" and "pgd" or "disorder"))
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargePursuit("Blue",advance).duplicate)
+            if fatal then
+                local pending=LAB.grandCavalryChargeStatus(id)
+                assert(pending.ok and pending.stage=="grand_pursuit_removal_pending" and pending.removed_guid==g[1],pending.reason)
+                assert(ad.ruleUnits[g[1]].strength==0 and not ad.ruleUnits[g[1]].removed and not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
+                assert(not LAB.presentGrandCavalryChargeFinish("Blue",fin).ok)
+                assert(not LAB.presentElimination("Red",g[1]).ok)
+                objects[g[1]].position={x=-100000,z=-100000,y=1}
+                assert(not LAB.presentElimination("Blue",g[1]).ok)
+                confirm("Red",LAB.presentElimination("Red",g[1]))
+                assert(ad.ruleUnits[g[1]].removed and ad.positions[g[1]]==nil)
+                local st=LAB.grandCavalryChargeStatus(id)
+                assert(st.ok and st.removed_guids[g[1]],st.reason)
+                assert(onLoad(onSave()).ok)
+            end
+            end
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+        for _,g in ipairs({{x,firstCode},{y,secondCode}}) do
+            if attackerRetreat(g[2]) then
+                regroup.paths[g[1]]={};assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);regroup.paths[g[1]]=nil
+            end
+        end
+        local regrouped=LAB.presentGrandCavalryChargeRegroup("Blue",regroup)
+        assert(regrouped.ok,regrouped.reason)
+        for _,g in ipairs({{x,firstCode},{y,secondCode}}) do
+            if attackerRetreat(g[2]) then assert(regrouped.result.decisions[g[1]].ineligible) end
+        end
+        confirm("Blue",regrouped)
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and (firstCode=="AS" and ad.ruleUnits[x].removed or ad.ruleUnits[x].readiness=="exhausted")
+            and (secondCode=="AS" and ad.ruleUnits[y].removed or ad.ruleUnits[y].readiness=="exhausted") and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted
+            and (not fatal or (ad.ruleUnits[e].removed and ad.ruleUnits[f].removed)))
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand actual defender retreat "..case..", actual advances and mandatory pursuit, all live influence and finish")
+        return
+    end
+    local function retreatCode(c)return c=="AD2" or c=="AR" end
+    if retreatCode(firstCode) and retreatCode(secondCode) then
+        local rg={id=id,paths={},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional both actual defeated riders",map=retreatMap}
+        for _,g in ipairs({{e,x,firstCode},{f,y,secondCode}}) do
+            local rs={id=id,target=g[1],context_reviewed=true,evidence="fictional real retreat for each target",choices={},map=retreatMap}
+            assert(not LAB.presentGrandCavalryChargeOutcome("Red",rs).ok)
+            assert(not LAB.presentGrandCavalryChargeRegroup("Blue",rg).ok)
+            local prev=ad.positions[g[2]]
+            local res=LAB.presentGrandCavalryChargeOutcome("Blue",rs)
+            for _=1,30 do
+                if res.ok then break end
+                assert(res.detail and res.detail.options and #res.detail.options>0,res.reason)
+                local choices={}
+                for k=2,#res.detail.path do choices[#choices+1]=res.detail.path[k] end
+                local current=res.detail.path[#res.detail.path]
+                local chosen
+                -- Prefer retreat along an actual offered lateral lane, avoiding
+                -- the other rider or the leader, not inventing a path.
+                for _,dir in ipairs(g[2]==x and {"W","NW","SW","NE","E","SE"} or {"NW","W","NE","SW","E","SE"}) do
+                    local h=LAB.coords.neighbor(current,dir,grid)
+                    for _,opt in ipairs(res.detail.options) do if opt.next_hex==h then
+                        local occupied=false;for other,pos in pairs(ad.positions) do if other~=g[2] and pos==h then occupied=true end end
+                        if not occupied then chosen=h;break end
+                    end end
+                    if chosen then break end
+                end
+                assert(chosen,"no actual unoccupied retreat choice")
+                choices[#choices+1]=chosen;rs.choices=choices
+                res=LAB.presentGrandCavalryChargeOutcome("Blue",rs)
+            end
+            assert(res.ok,res.reason)
+            assert(res.result.path.path[1]==prev and #res.result.actual_zones==4)
+            if g[3]=="AR" then
+                assert(res.result.rout_guid==g[2] and res.result.path.allowance.allowance==18)
+            else assert(res.result.path.retreated_hexes==2 and not res.result.rout_guid) end
+            confirm("Blue",res)
+            assert(ad.positions[g[2]]==res.result.path.final_hex and ad.ruleUnits[g[2]].strength==5-res.result.path.retreat_loss
+                and ad.ruleUnits[g[2]].state==(g[3]=="AR" and "pgd" or "disorder"))
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Blue",rs).duplicate)
+        end
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
+        rg.paths[x]={};assert(not LAB.presentGrandCavalryChargeRegroup("Blue",rg).ok);rg.paths[x]=nil
+        local regrouped=LAB.presentGrandCavalryChargeRegroup("Blue",rg)
+        assert(regrouped.ok and regrouped.result.decisions[x].ineligible and regrouped.result.decisions[y].ineligible,regrouped.reason)
+        confirm("Blue",regrouped)
+        local fin={id=id,evidence="fictional actual defeated readiness markers",marker_flipped={[x]=true,[y]=true}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].readiness=="exhausted"
+            and ad.ruleUnits[y].readiness=="exhausted" and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand real dual attacker retreat "..code.." both actual enemy influences, each defeated rider cannot regroup")
+        return
+    end
+    if mixed then
+        local winner,loser,wonTarget,liveTarget,winHex= x,y,e,f,aHex
+        if firstCode~="DS" then winner,loser,wonTarget,liveTarget,winHex=y,x,f,e,bHex end
+        local lostCode=firstCode=="DS" and secondCode or firstCode
+        local losingRetreat=retreatCode(lostCode)
+        local adv={id=id,target=wonTarget,context_reviewed=true,evidence="fictional mixed actual winner",zones={},charge_zone_clear=true,map=ground}
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
+        for _,g in ipairs({{e,x,firstCode},{f,y,secondCode}}) do
+            out.target=g[1]
+            if retreatCode(g[3]) then
+                local rs={id=id,target=g[1],context_reviewed=true,evidence="fictional independently defeated rider",choices={},map=retreatMap}
+                local prev=ad.positions[g[2]]
+                assert(not LAB.presentGrandCavalryChargeOutcome("Red",rs).ok)
+                local res=LAB.presentGrandCavalryChargeOutcome("Blue",rs)
+                for _=1,30 do
+                    if res.ok then break end
+                    assert(res.detail and res.detail.options and #res.detail.options>0,res.reason)
+                    local choices={}
+                    for k=2,#res.detail.path do choices[#choices+1]=res.detail.path[k] end
+                    local current=res.detail.path[#res.detail.path]
+                    local chosen
+                    for _,dir in ipairs(g[2]==x and {"W","NW","SW","NE","E","SE"} or {"NW","W","NE","SW","E","SE"}) do
+                        local h=LAB.coords.neighbor(current,dir,grid)
+                        for _,opt in ipairs(res.detail.options) do if opt.next_hex==h then
+                            local occupied=false;for other,pos in pairs(ad.positions) do if other~=g[2] and pos==h then occupied=true end end
+                            if not occupied then chosen=h;break end
+                        end end
+                        if chosen then break end
+                    end
+                    assert(chosen,"no actual unoccupied retreat choice")
+                    choices[#choices+1]=chosen;rs.choices=choices
+                    res=LAB.presentGrandCavalryChargeOutcome("Blue",rs)
+                end
+                assert(res.ok,res.reason)
+                assert(res.result.path.path[1]==prev and #res.result.actual_zones==(g[1]==e and 4 or 2))
+                if g[3]=="AR" then assert(res.result.rout_guid==g[2] and res.result.path.allowance.allowance==18)
+                else assert(res.result.path.retreated_hexes==2 and not res.result.rout_guid) end
+                confirm("Blue",res)
+                assert(ad.positions[g[2]]==res.result.path.final_hex and ad.ruleUnits[g[2]].strength==5-res.result.path.retreat_loss
+                    and ad.ruleUnits[g[2]].state==(g[3]=="AR" and "pgd" or "disorder"))
+                assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Blue",rs).duplicate)
+            else
+                local side=g[3]=="AS" and "Blue" or "Red"
+                local gone=g[3]=="AS" and g[2] or g[1]
+                confirm(side,LAB.presentGrandCavalryChargeOutcome(side,out))
+                objects[gone].position={x=-100000,z=-100000,y=1};confirm(side,LAB.presentElimination(side,gone))
+            end
+        end
+        assert(LAB.grandCavalryChargeStatus(id).current_target==wonTarget)
+        local enemyHex=ad.positions[liveTarget]
+        local badHex=LAB.coords.neighbor(enemyHex,"E",grid)
+        local bad={terrain=function(h) return {terrain=h==badHex and "Forest" or "Clear",sub=""} end,crossing=ground.crossing}
+        adv.map=bad
+        local denied=LAB.presentGrandCavalryChargeAdvance("Blue",adv)
+        assert(not denied.ok and denied.reason=="grand influence terrain unverified",denied.reason)
+        adv.map=ground
+        local real=LAB.presentGrandCavalryChargeAdvance("Blue",adv)
+        assert(real.ok and #real.result.automatic_zones==2 and #real.result.surviving_influence_sources==1
+            and real.result.surviving_influence_sources[1]==liveTarget,real.reason)
+        confirm("Blue",real)
+        assert(ad.positions[winner]==winHex and ad.ruleUnits[winner].state=="disorder")
+        assert(ad.positions[liveTarget]==enemyHex and ad.ruleUnits[liveTarget].strength==5)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeAdvance("Blue",adv).duplicate)
+        local rg={id=id,paths={[winner]={}},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional actual winner declines regroup",map=ground}
+        if losingRetreat then
+            rg.paths[loser]={};assert(not LAB.presentGrandCavalryChargeRegroup("Blue",rg).ok);rg.paths[loser]=nil
+        end
+        local regrouped=LAB.presentGrandCavalryChargeRegroup("Blue",rg)
+        assert(regrouped.ok and (not losingRetreat or regrouped.result.decisions[loser].ineligible),regrouped.reason)
+        confirm("Blue",regrouped)
+        local fin={id=id,evidence="fictional mixed real readiness markers",marker_flipped={[winner]=true,[loser]=losingRetreat}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete"
+            and ((losingRetreat and not ad.ruleUnits[loser].removed and ad.ruleUnits[loser].readiness=="exhausted"
+                and not ad.ruleUnits[loser].charge_active) or (not losingRetreat and ad.ruleUnits[loser].removed))
+            and ad.ruleUnits[wonTarget].removed and ad.ruleUnits[winner].readiness=="exhausted" and not ad.ruleUnits[winner].charge_active
+            and not ad.ruleUnits[liveTarget].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two real mixed "..code.." contacts with actual surviving ordinary defender influence")
+        return
+    end
+    if code=="DS" then
+        local adv={id=id,target=e,context_reviewed=true,evidence="fictional actual distinct winner advance",zones={},charge_zone_clear=true,map=ground}
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
+        assert(not LAB.presentGrandCavalryChargeOutcome("Blue",out).ok)
+        confirm("Red",LAB.presentGrandCavalryChargeOutcome("Red",out))
+        assert(ad.ruleUnits[e].strength==0 and LAB.grandCavalryChargeStatus(id).stage=="grand_surrender_removal_pending")
+        objects[e].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",e))
+        assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok)
+        out.target=f
+        confirm("Red",LAB.presentGrandCavalryChargeOutcome("Red",out))
+        objects[f].position={x=-100000,z=-100000,y=1};confirm("Red",LAB.presentElimination("Red",f))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending" and LAB.grandCavalryChargeStatus(id).current_target==e)
+        adv.target=f;assert(not LAB.presentGrandCavalryChargeAdvance("Blue",adv).ok);adv.target=e
+        local first=LAB.presentGrandCavalryChargeAdvance("Blue",adv);confirm("Blue",first)
+        assert(ad.positions[x]==aHex and ad.ruleUnits[x].state=="disorder" and first.result.pursuit=="target_removed_no_pursuit")
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeAdvance("Blue",adv).duplicate)
+        adv.target=f;local second=LAB.presentGrandCavalryChargeAdvance("Blue",adv);confirm("Blue",second)
+        assert(second.action_id~=first.action_id and ad.positions[y]==bHex and ad.ruleUnits[y].state=="disorder")
+        local rg={id=id,paths={[x]={},[y]={}},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional both winners decline regroup",map=ground}
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",rg))
+        local fin={id=id,evidence="fictional both real readiness markers",marker_flipped={[x]=true,[y]=true}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[e].removed and ad.ruleUnits[f].removed
+            and ad.ruleUnits[x].readiness=="exhausted" and ad.ruleUnits[y].readiness=="exhausted"
+            and not ad.ruleUnits[x].charge_active and not ad.ruleUnits[y].charge_active)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two real parallel contacts, distinct DS removals, two actual advances and both readiness losses")
+        return
+    end
+    assert(not LAB.presentGrandCavalryChargeOutcome("Red",out).ok)
+    confirm("Blue",LAB.presentGrandCavalryChargeOutcome("Blue",out))
+    assert(ad.ruleUnits[x].strength==0 and LAB.grandCavalryChargeStatus(id).stage=="grand_surrender_removal_pending")
+    out.target=f;assert(not LAB.presentGrandCavalryChargeOutcome("Blue",out).ok)
+    assert(not LAB.presentElimination("Blue",x).ok)
+    objects[x].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",x))
+    assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).current_target==f)
+    confirm("Blue",LAB.presentGrandCavalryChargeOutcome("Blue",out))
+    objects[y].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",y))
+    local rg={id=id,paths={},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional both real rider removals",map=ground}
+    local status=LAB.grandCavalryChargeStatus(id)
+    assert(status.ok and status.stage=="grand_regroup_pending" and status.removed_guids[x] and status.removed_guids[y],status.reason)
+    confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",rg))
+    local fin={id=id,evidence="fictional both removed riders",marker_flipped={[x]=false,[y]=false}}
+    confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+    assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[x].removed and ad.ruleUnits[y].removed
+        and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted)
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+    print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
+end
+multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS");multiGrand("AD2-DR");multiGrand("DR-AD2");multiGrand("AD2-DD2");multiGrand("DD2-AD2");multiGrand("AR-DR");multiGrand("DR-AR");multiGrand("AR-DD2");multiGrand("DD2-AR")
+end

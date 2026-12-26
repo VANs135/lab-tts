@@ -230,8 +230,18 @@ function M.recipe(api,panel,spec)
             end
         end
         local validFormation=opportunity and oppFormations[defenseFormation] or formations[defenseFormation]
+        -- 16.2.5.3 bars assault participants from *firing* opportunity shots;
+        -- 16.9.4 permits them to be targets during verified post-assault moves.
+        -- Do not exempt ordinary fire or unbound declarations.
+        local proposal=opportunity and spec.special_proposal_id and panel.ruleReceipts
+            and panel.ruleReceipts[spec.special_proposal_id]
+        local assaultMover=st and proposal and proposal.kind=="assault_advance_proposal" and proposal.used~=true
+            and proposal.guid==t.guid and proposal.result and proposal.result.from==st.hex
+            and proposal.result.opportunity and proposal.result.opportunity.opportunity_fire==true
+            and proposal.position_snapshot and proposal.position_snapshot[t.guid]==st.hex
+            and st.in_assault==true and st.assault_target==false
         if not st or not stateOk or (not opportunity and st.state~="good") or not validFormation
-            or st.in_assault~=false or st.assault_target~=false then
+            or (not assaultMover and (st.in_assault~=false or st.assault_target~=false)) then
             return fail("title_target_state_or_assault_status_missing",t.guid)end
         local terrain=map.terrain(st.hex)
         if type(terrain)~="table"or not terrainCols[terrain.terrain]or (terrain.sub~=nil and terrain.sub~="")then
@@ -352,7 +362,7 @@ function M.recipe(api,panel,spec)
             local die=tens*10+ones
             cells[tostring(die)]=(die==65 or die==66) and {kind="result",code="18.6.1",effects={gun_destroyed=true}} or {kind="blank"}
         end end
-        out.inject.counter_battery={id="18.6.1",version="translated_rule",cells=cells}
+        out.inject.counter_battery={id="18.6.1",version="translated_rule",status="proofread",scope="single_deployed_gun_only",cells=cells}
     end
     return {ok=true,spec=out}
 end
@@ -416,6 +426,50 @@ local function supply(api,panel,guid,gun,decl)
         has_ammo=true,fire_kind="offensive",supply=checked,track_remaining=true})
     if ammo.status~="ok" then return fail("artillery_supply_unresolved",ammo) end
     return {ok=true,source_guid=sourceGuid,supply=checked}
+end
+-- Optional howitzer detachments are three actual deployed batteries.
+-- Long printed fire applies even at medium range; existing supply proof
+-- is checked but the detachment does not spend the battery's ammunition.
+-- 18.15.5: only town/village can ignite. The title's map code
+-- Village includes this category; unknown subterrain requires review.
+function M.howitzerFlammable(api,t)
+    local title=api.title_terrain
+    if type(t)~="table" or (t.sub~=nil and t.sub~="") or not title or not title.hexes or not title.hexes[t.terrain]
+        or title.hexes[t.terrain].column_policy=="undetermined" then return nil end
+    return t.terrain=="Village"
+end
+-- The sole supported occupied scatter formation (ordinary column) has
+-- direction-independent defense. Title data remains the only source.
+function M.howitzerColumnLookups(api,target,terrain)
+    if terrain~="Clear" and terrain~="Village" then return fail("ordinary howitzer column terrain required") end
+    local combat=M.combat(api.table("anxxx.fire_combat"))
+    local defenses=M.defense(api.table("moscowa.fire_defense"))
+    local densities=M.density(api.table("anxxx.fire_roll_mods"),target.strength)
+    if not combat.ok or not defenses.ok or not densities.ok then return fail("proofread howitzer combat lookups required") end
+    local formation,suffix="column",nil
+    if target.state=="disorder" then formation="general";suffix="disorder"
+    elseif target.state~="good" then return fail("occupied howitzer target morale state unresolved") end
+    local defense=api.shooting.fireDefense(defenses,{personnel={"infantry"},formation=formation,row_suffix=suffix,terrain=terrain,facing="front"})
+    local density=api.shooting.density({strength=target.strength},densities)
+    if defense.status~="ok" or density.status~="ok" then return fail("occupied howitzer defense or density unresolved") end
+    return {ok=true,combat=combat,defense=defense.defense,density=density.modifier}
+end
+function M.howitzerParticipant(api,panel,d)
+    local st=panel:unitState(d.guid)
+    if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false
+        or st.assault_target~=false or (st.formation~="line" and st.formation~="column") or st.removed
+        or type(st.nationality)~="string" or type(st.caliber)~="string" or type(st.printed_fire_long)~="number"
+        or type(st.printed_melee)~="number" then return fail("howitzer_detachment_deployed_gun_required",d.guid) end
+    local range=ranges(api.table("anxxx.artillery_fire_range"),st)
+    if not range then return fail("proofread_artillery_range_or_max_missing",d.guid) end
+    local route=panel.adapter.coords.route(st.hex,d.target_hex,panel.adapter.grid)
+    local band=route.ok and api.artillery.band({ranges=range,distance=route.steps})
+    if not band or band.status~="ok" or (band.band~="medium" and band.band~="long") then return fail("howitzer_detachment_target_band_invalid",d.guid) end
+    local ammo=supply(api,panel,d.guid,st,d.supply);if not ammo.ok then return ammo end
+    local derived=api.casualty.derive({id=d.guid,kind="artillery",base=st.base,strength=st.strength,fire=st.printed_fire_long,melee=st.printed_melee})
+    if derived.status~="ok" or type(derived.fire)~="number" or derived.fire<=0 then return fail("howitzer_detachment_long_fire_missing",derived) end
+    return {ok=true,guid=d.guid,hex=st.hex,range=range,distance=route.steps,band=band.band,long_fire=derived.fire,
+        source_guid=ammo.source_guid,supply=ammo.supply}
 end
 function M.artilleryParticipant(api,panel,d)
     local st=panel:unitState(d.guid)
@@ -652,4 +706,28 @@ function M.cavalryDefense(api,unit,terrain)
     if not value or value<=0 then return fail("proofread_cavalry_defense_missing") end
     return {ok=true,defense=value,terrain=terrain.terrain,formation=unit.strength>6 and "column" or "line"}
 end
+-- 12.9.6: one single-counter infantry square, no artillery or other
+-- stack. Use the proofread title's square multiplier and the core
+-- square firing cap/divisor, never the line row or printed fire.
+function M.grandSquareFire(api,unit)
+    local doc=api.table("moscowa.fire_effect")
+    local values=api.table("anxxx.fire_value")
+    if not proof(doc) or not proof(values) or not unit or (unit.arm or unit.kind)~="infantry"
+        or unit.formation~="square" or unit.state~="good" or type(unit.strength)~="number" or unit.strength<3 then
+        return fail("ordinary_grand_square_fire_required")
+    end
+    local r=find(doc,function(row)return row.group==unit.fire_group and row.unit==unit.fire_class end)
+    local raw=r and r.cells and r.cells["方阵"]
+    local mult=type(raw)=="string" and tonumber(raw:match("^x(%d+)$"))
+    local caprow=find(values,function(row)return row.formation=="方阵(12.9.6)"end)
+    local cap,divisor
+    if caprow and type(caprow.value)=="string" then
+        cap=tonumber(caprow.value:match("至多(%d+)点"));divisor=tonumber(caprow.value:match("/(%d+)$"))
+    end
+    if not mult or not cap or not divisor or divisor<=0 then return fail("proofread_square_fire_value_missing") end
+    local points=math.min(cap,unit.strength)
+    local combat=M.combat(api.table("anxxx.fire_combat"));if not combat.ok then return combat end
+    return {ok=true,points=points,multiplier=mult,divisor=divisor,value=points*mult/divisor,combat=combat,rule="12.9.6"}
+end
+
 return M

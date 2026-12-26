@@ -26,6 +26,8 @@ return {
         fire_defense = { "4.29", "4.46", "6.19", "E4.2.9", "E4.1.6", "15.7.1" },
         table = "moscowa.fire_defense",
     },
+    -- 作品表的特殊建筑步兵通用阵型防御行；由通用接入层按本作元数据查表。
+    special_building_defense_row = { group = "步兵", formation = "通用阵型" },
     -- 六列表名（与 tables/db/moscowa.fire_defense.json 的 columns 逐字一致）
     columns = {
         open = "平地",

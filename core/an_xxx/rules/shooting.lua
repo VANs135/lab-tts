@@ -1155,16 +1155,26 @@ local function make(deps)
         -- one combined attack. Only ordinary infantry sources here; title
         -- adapters must check adjacency/LOS and geometry before calling.
         local multi=spec.shooter_sources
+        -- 16.1.1 / 12.6.5: a reviewed assault may combine a complete
+        -- line hex (at most four firing points apportioned to real counters)
+        -- with other infantry hexes. Default 15.4.2 behaviour is unchanged.
+        local lineCombined=spec.assault_line_sources==true
+        if spec.assault_line_sources~=nil and type(spec.assault_line_sources)~="boolean" then
+            return result("invalid","assault_line_sources_must_be_boolean")
+        end
+        if lineCombined and (multi==nil or spec.rule~="16.1.1" or spec.target_band~="short") then
+            return result("invalid","assault_line_sources_require_assault_context")
+        end
         if multi~=nil then
             if type(multi)~="table" or #multi<2 or spec.shooter_unit~=nil or type(multi[1])~="table"
                 or multi[1].hex~=spec.shooter_hex then return result("invalid","combined_shooter_sources_required") end
-            local selected,seenHex,seenUnit={},{},{}
+            local selected,seenHex,seenUnit,byHex={},{},{},{}
             for key in pairs(multi) do if type(key)~="number" or key%1~=0 or key<1 or key>#multi then
                 return result("invalid","combined_shooter_sources_must_be_list")
             end end
             for _,entry in ipairs(multi) do
                 if type(entry)~="table" or not nonEmpty(entry.hex) or not nonEmpty(entry.unit)
-                    or seenHex[entry.hex] or seenUnit[entry.unit] then return result("invalid","combined_source_duplicate_or_invalid") end
+                    or (seenHex[entry.hex] and not lineCombined) or seenUnit[entry.unit] then return result("invalid","combined_source_duplicate_or_invalid") end
                 local at=phase.shooters_by_hex[spec.shooter_side.."@"..entry.hex]
                 local found
                 for _,frozen in ipairs(at or {}) do if frozen.id==entry.unit then found=frozen end end
@@ -1174,7 +1184,33 @@ local function make(deps)
                     return result("missing", "combined_source_not_in_snapshot",
                         { phase_id = phase_id, unit = entry.unit, hex = entry.hex })
                 end
+                if lineCombined and found.kind~="infantry" then return result("invalid","assault_line_sources_require_infantry") end
                 selected[#selected+1]=found;seenUnit[entry.unit]=true;seenHex[entry.hex]=true
+                byHex[entry.hex]=byHex[entry.hex] or {};byHex[entry.hex][#byHex[entry.hex]+1]=found
+            end
+            if lineCombined then
+                local distinct,repeated=0,false
+                for hex,stack in pairs(byHex) do
+                    distinct=distinct+1
+                    if #stack>1 then
+                        repeated=true
+                        local total=0
+                        for _,unit in ipairs(stack) do
+                            local points=unit.firing_points
+                            if unit.formation~="line" or type(points)~="number" or points<=0 or type(unit.strength)~="number" or points>unit.strength then
+                                return result("invalid","assault_line_sources_require_valid_line_points")
+                            end
+                            total=total+points
+                        end
+                        if total>4 then return result("invalid","assault_line_hex_firing_points_exceeded") end
+                        for _,unit in ipairs(phase.shooters_by_hex[spec.shooter_side.."@"..hex]) do
+                            if not seenUnit[unit.id] and (unit.firing_points or unit.strength or 0)>0 then
+                                return result("invalid","assault_line_source_omitted")
+                            end
+                        end
+                    end
+                end
+                if distinct<2 or not repeated then return result("invalid","assault_line_sources_require_mixed_hexes") end
             end
             registry=selected
         end

@@ -334,7 +334,7 @@ return function(dice, night, policy, tts, bundle)
                         local name = type(terrain) == "table" and terrain.terrain or nil
                         -- 只能进入的地形才谈得上被施加影响区域；判不出的格不施加。
                         if name and api.title_movement and api.title_movement.movementValue then
-                            local probe = api.table("moscowa.movement")
+                            local probe = api.table(api.id .. ".movement")
                             local value = probe and api.title_movement.movementValue(probe, name, "infantry")
                             if type(value) == "number" or value == "NP" then
                                 zones[#zones + 1] = { hex = ahead, side = unit.side, arm = arm, guid = guid }
@@ -486,7 +486,7 @@ return function(dice, night, policy, tts, bundle)
         local unit = type(adapter) == "table" and type(adapter.ruleUnits) == "table"
             and adapter.ruleUnits[guid] or nil
         if type(unit) ~= "table" or type(unit.hex) ~= "string" then return nil end
-        local doc = api.table("moscowa.movement")
+        local doc = api.table(api.id .. ".movement")
         if type(doc) ~= "table" then return nil end
         local budget = unit.remaining_mp
         if type(budget) ~= "number" then budget = unit.mp end
@@ -898,7 +898,7 @@ return function(dice, night, policy, tts, bundle)
         if merged.terrainMoveCost == nil then
             merged.terrainMoveCost = function(hex, arm, force_terrain)
                 local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
-                local doc = api.table and api.table("moscowa.movement") or nil
+                local doc = api.table and api.table(api.id .. ".movement") or nil
                 local movement = api.title_movement
                 if not map or type(map.terrain) ~= "function" or type(doc) ~= "table"
                     or type(movement) ~= "table" or type(movement.movementValue) ~= "function" then
@@ -1334,6 +1334,7 @@ return function(dice, night, policy, tts, bundle)
     -- 新增真实 TTS 面板装配（Issue #30）：注入 session/panel/runtime，
     -- 并自动复用当前 adapterInstance 与 rosterState。
     -- 18.5.1 将领事实（title 层数据）：面板用它核对炮兵将领的炮兵加成值。
+    api.leaderFacts = api.title_leader_facts
     function api.setLeaderFacts(facts)
         assert(type(facts) == "table", "leader facts table required")
         api.leaderFacts = facts
@@ -1375,7 +1376,7 @@ return function(dice, night, policy, tts, bundle)
             merged.chitFlow = api.chitFlow
         end
         -- 胜利点数台账（专规 7.0–7.2）：vpLedger 是通用折算模块，victory 是作品层的
-        -- 剧本胜利条件表（titles/*/rules/victory.lua，经 manifest 的 title_victory 打包）。
+        -- 剧本胜利条件表（作品层 rules/victory.lua，经 manifest 的 title_victory 打包）。
         if merged.vpLedger == nil then
             merged.vpLedger = api.vpLedger
         end
@@ -1494,6 +1495,10 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultAdvance(player,spec)
         return api.assaultFlow.presentAdvance(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultGroupPlan(player,spec)
+        return api.assaultFlow.presentGroupPlan(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentAssaultMultiCheck(player,spec)
         return api.assaultFlow.presentMultiCheck(api,api.panelRuntime,player,spec)
     end
@@ -1509,8 +1514,16 @@ return function(dice, night, policy, tts, bundle)
     function api.presentAssaultMultiBlank(player,spec)
         return api.assaultFlow.presentMultiBlank(api,api.panelRuntime,player,spec)
     end
+    function api.presentAssaultGroupResults(player,spec)
+        return api.assaultFlow.presentGroupResults(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentAssaultMultiRetreat(player,spec)
         return api.assaultFlow.presentMultiRetreat(api,api.panelRuntime,player,spec)
+    end
+
+    function api.presentAssaultMultiAdvance(player,spec)
+        return api.assaultFlow.presentMultiAdvance(api,api.panelRuntime,player,spec)
     end
 
     function api.presentAssaultCleanup(player,spec)
@@ -1534,6 +1547,87 @@ return function(dice, night, policy, tts, bundle)
         return api.eliminationFlow.present(api.panelRuntime,player,guid)
     end
 
+    function api.presentGrandCavalryCharge(player,spec)
+        return api.cavalryFlow.declareGrandCharge(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeSquareReaction(player,spec)
+        return api.cavalryFlow.presentGrandChargeSquareReaction(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeSquareMorale(player,spec)
+        return api.cavalryFlow.presentGrandChargeSquareMorale(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeStep(player,spec)
+        return api.cavalryFlow.presentGrandChargeStep(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeResist(player,spec)
+        return api.cavalryFlow.presentGrandChargeResist(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeDefensiveFire(player,spec)
+        return api.cavalryFlow.presentGrandChargeDefensiveFire(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeMelee(player,spec)
+        return api.cavalryFlow.presentGrandChargeMelee(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeOutcome(player,spec)
+        return api.cavalryFlow.presentGrandChargeOutcome(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeBounceMorale(player,spec)
+        return api.cavalryFlow.presentGrandChargeBounceMorale(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeBounceRout(player,spec)
+        return api.cavalryFlow.presentGrandChargeBounceRout(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeAdvance(player,spec)
+        return api.cavalryFlow.presentGrandChargeAdvance(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargePursuit(player,spec)
+        return api.cavalryFlow.presentGrandChargePursuit(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeRegroup(player,spec)
+        return api.cavalryFlow.presentGrandChargeRegroup(api,api.panelRuntime,player,spec)
+    end
+    function api.presentGrandCavalryChargeFinish(player,spec)
+        return api.cavalryFlow.presentGrandChargeFinish(api,api.panelRuntime,player,spec)
+    end
+    function api.grandCavalryChargeStatus(chargeId)
+        return api.cavalryFlow.grandChargeStatus(api,api.panelRuntime,chargeId)
+    end
+    function api.presentFireReorganization(player,spec)
+        return api.fireFlow.presentFireReorganization(api,api.panelRuntime,player,spec)
+    end
+    function api.fireReorganizationStatus(turn)
+        return api.fireFlow.fireReorganizationStatus(api.panelRuntime,turn)
+    end
+    function api.presentFireReorgMorale(player,spec)
+        return api.fireFlow.presentFireReorgMorale(api,api.panelRuntime,player,spec)
+    end
+    function api.presentFireReorgRout(player,spec)
+        return api.fireFlow.presentFireReorgRout(api,api.panelRuntime,player,spec)
+    end
+    function api.presentFireReorgExtinguish(player,spec)
+        return api.fireFlow.presentFireReorgExtinguish(api,api.panelRuntime,player,spec)
+    end
+    function api.presentEmptyFireExtinguish(player,spec)
+        return api.fireFlow.presentEmptyFireExtinguish(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerOccupiedResult(player,spec)
+        return api.fireFlow.presentHowitzerOccupiedResult(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerOccupiedMorale(player,spec)
+        return api.fireFlow.presentHowitzerOccupiedMorale(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerOccupiedRout(player,spec)
+        return api.fireFlow.presentHowitzerOccupiedRout(api,api.panelRuntime,player,spec)
+    end
+    function api.howitzerOccupiedStatus(planId)
+        return api.fireFlow.howitzerOccupiedStatus(api.panelRuntime,planId)
+    end
+    function api.presentHowitzerEmptyResult(player,spec)
+        return api.fireFlow.presentHowitzerEmptyResult(api,api.panelRuntime,player,spec)
+    end
+    function api.presentHowitzerPlan(player,spec)
+        return api.fireFlow.presentHowitzerPlan(api,api.panelRuntime,player,spec)
+    end
     function api.presentCavalryCharge(player,spec)
         return api.cavalryFlow.declareCharge(api,api.panelRuntime,player,spec)
     end
@@ -1558,6 +1652,10 @@ return function(dice, night, policy, tts, bundle)
     function api.presentCavalryBounceMorale(player,spec)
         return api.cavalryFlow.presentBounceMorale(api,api.panelRuntime,player,spec)
     end
+    function api.presentCavalryBounceRout(player,spec)
+        return api.cavalryFlow.presentBounceRout(api,api.panelRuntime,player,spec)
+    end
+
     function api.presentCavalryOutcome(player,spec)
         return api.cavalryFlow.presentOutcome(api,api.panelRuntime,player,spec)
     end
@@ -1578,6 +1676,9 @@ return function(dice, night, policy, tts, bundle)
     end
     function api.presentCavalryComplete(player,spec)
         return api.cavalryFlow.presentComplete(api.cavalry,api.panelRuntime,player,spec)
+    end
+    function api.presentCavalryReaction(player,spec)
+        return api.cavalryFlow.presentReactionDecision(api,api.panelRuntime,player,spec)
     end
 
     -- 炮兵签 / 射击环节：两方各自指定，双方确认后同时结算（8.9「视为同时」+ 15.5）。
@@ -2411,7 +2512,7 @@ return function(dice, night, policy, tts, bundle)
         return api.fireFlow.begin(api.shooting,api.panelRuntime,spec)
     end
     function api.resolveFireAttack(player,shot)
-        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery)
+        return api.fireFlow.attack(api.shooting,api.panelRuntime,player,shot,api.artillery,api.artilleryChain)
     end
     function api.resolveRicochetAttack(player,shot)
         return api.fireFlow.ricochet(api,api.panelRuntime,player,shot)
