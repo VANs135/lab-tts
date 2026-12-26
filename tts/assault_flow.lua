@@ -3448,6 +3448,50 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local op=api.opportunity.check({action="leave",from=from,to=to,zones=reactionZones,mover=mover})
             if op.status~="ok" then return fail("multi-advance opportunity unresolved",op) end
             if facingPatch and (op.opportunity_fire or op.opportunity_reactions) then return fail("momentum turn with opportunity requires separate facing resolver",op) end
+            -- 19.18.2: the two-hex opportunity-charge zone is not a
+            -- normal adjacent influence projection. Derive the supported
+            -- straight one-step contact from the actual board; never add
+            -- a fabricated two-hex ZOI to spec.zones.
+            local oneStepRider,oneStepTo
+            if kind=="entry" and not spec.group_id and #guids==1 then
+                for guid,u in pairs(expected) do
+                    if u.side~=a.side and (u.arm or u.kind)=="cavalry" and u.state=="good"
+                        and u.formation=="line" and u.readiness=="ready" and u.strength>4
+                        and u.charge_active==false and u.charge_contact==false and u.charge_flipped==false
+                        and type(u.facing)=="table" then
+                        local front=u.facing.edges or u.facing.front
+                        if list(front) and #front==2 then
+                            local valid=false
+                            for i,dir in ipairs(dirs) do
+                                local n=dirs[i%6+1]
+                                if (front[1]==dir and front[2]==n) or (front[2]==dir and front[1]==n) then valid=true end
+                            end
+                            if valid then for _,dir in ipairs(front) do
+                                local mid=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                                if mid and panel.adapter.coords.neighbor(mid,dir,panel.adapter.grid)==from then
+                                    if oneStepRider or op.opportunity_fire or op.opportunity_reactions then
+                                        return fail("combined two-hex cavalry opportunity requires separate resolver",guid)
+                                    end
+                                    if not bound(panel,guid,u) then return fail("two-hex cavalry source unbound",guid) end
+                                    for _,occupant in pairs(expected) do if occupant.hex==mid then
+                                        return fail("two-hex cavalry opportunity contact path occupied",guid)
+                                    end end
+                                    local terrain=map.terrain(mid);local edge=terrain and api.move.edgeInfo(map,u.hex,mid)
+                                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                                        or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                                        return fail("two-hex cavalry opportunity contact path unverified",guid)
+                                    end
+                                    oneStepRider,oneStepTo=guid,mid
+                                end
+                            end end
+                        end
+                    end
+                end
+                if oneStepRider then
+                    op.opportunity_reactions=true
+                    op.reaction_sources={{unit={id=oneStepRider},side=expected[oneStepRider].side,arm="cavalry",hex=from}}
+                end
+            end
             local cavalrySide,cavalrySources
             if op.opportunity_reactions then
                 if op.opportunity_fire or #guids~=1 then return fail("combined fire or joined-stack cavalry reaction requires separate resolver",op) end
@@ -3492,7 +3536,8 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 end
                 if not side then return fail("multi-advance opportunity source missing") end
                 local pending={status="pending",from=from,to=to,opportunity=op,reaction_side=side,mover_side=a.side,
-                    mover_guid=guids[1],formation=first.formation,mover_state="disorder",advance_kind=kind,zones=copy(zones)}
+                    mover_guid=guids[1],formation=first.formation,mover_state="disorder",advance_kind=kind,zones=copy(zones),
+                    rider_guid=oneStepRider,rider_to=oneStepTo}
                 local action=panel.session.newAction({id=proposal,step="assault_advance_proposal",side=a.side,
                     options={{id="apply",label="确认拟移动，等候机会反应"}},
                     rule_commit={kind="assault_advance_proposal",guid=guids[1],side=a.side,request=request,result=pending,
