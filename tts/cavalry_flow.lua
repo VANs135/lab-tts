@@ -2026,15 +2026,22 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
             local moves=r.position_moves and r.position_moves[g.rider]
             local path=r.result.path
             local actual=r.result.actual_path
+            -- A fatal bounce patches strength to 0 at the actual prefix end even
+            -- when the rider never moved (13.2.4 surrender / 13.2.7 off-map), so
+            -- the surviving-rider arithmetic only applies when it was not eliminated.
+            local fatal=r.result.eliminated_guid~=nil
+            local moved=riderAfter~=nil and beforeRider~=nil and riderAfter.hex~=beforeRider.hex
             if not r.result.bounce or r.result.retreat_guid~=g.rider or r.result.rout_guid~=nil
-                or not beforeRider or not riderAfter or not moves or not path or path.status~="ok" or path.mode~="bounce"
-                or type(path.path)~="table" or type(actual)~="table" or #actual<2 or #actual>#path.path
+                or not beforeRider or not riderAfter or not path or path.status~="ok" or path.mode~="bounce"
+                or type(path.path)~="table" or type(actual)~="table" or #actual<(fatal and 1 or 2) or #actual>#path.path
                 or path.path[1]~=beforeRider.hex or riderAfter.hex~=r.result.actual_final_hex or actual[#actual]~=riderAfter.hex
-                or moves.from~=beforeRider.hex or moves.to~=riderAfter.hex or type(path.retreat_loss)~="number"
-                or riderAfter.strength~=beforeRider.strength-path.retreat_loss then
+                or type(path.retreat_loss)~="number"
+                or (moved and (not moves or moves.from~=beforeRider.hex or moves.to~=riderAfter.hex))
+                or (not moved and moves~=nil)
+                or (not fatal and (not moves or riderAfter.strength<=0 or riderAfter.strength~=beforeRider.strength-path.retreat_loss)) then
                 return fail("grand multi-contact bounce retreat changed") end
             for i=1,#actual do if actual[i]~=path.path[i] then return fail("grand multi-contact bounce prefix changed") end end
-            if r.result.eliminated_guid then
+            if fatal then
                 if r.result.eliminated_guid~=g.rider or riderAfter.strength~=0 then return fail("grand multi-contact fatal bounce changed") end
                 local yes,why=physical(r,g)
                 if yes==nil then return fail(why) elseif not yes then return status("grand_bounce_removal_pending",g,g.rider) end
@@ -2060,9 +2067,13 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
                     local rmove=ro.position_moves and ro.position_moves[g.rider]
                     if not rb or not ra or not rpath or type(rpath.path)~="table" or type(ra.strength)~="number" then
                         return fail("grand multi-contact bounce rout changed") end
-                    if rpath.path[1]~=rb.hex or ra.hex~=rpath.final_hex
-                        or (ra.hex~=rb.hex and (not rmove or rmove.from~=rb.hex or rmove.to~=ra.hex))
-                        or type(rpath.retreat_loss)~="number" or ra.strength~=rb.strength-rpath.retreat_loss then
+                    local fatal=ro.result.eliminated_guid~=nil
+                    local moved=ra.hex~=rb.hex
+                    if rpath.path[1]~=rb.hex or ra.hex~=ro.result.actual_final_hex
+                        or (moved and (not rmove or rmove.from~=rb.hex or rmove.to~=ra.hex))
+                        or (not moved and rmove~=nil)
+                        or type(rpath.retreat_loss)~="number"
+                        or (not fatal and (not moved or ra.strength<=0 or ra.strength~=rb.strength-rpath.retreat_loss)) then
                         return fail("grand multi-contact bounce rout retreat changed") end
                     if ro.result.eliminated_guid then
                         if ro.result.eliminated_guid~=g.rider or ra.strength~=0 then return fail("grand multi-contact fatal bounce rout changed") end
