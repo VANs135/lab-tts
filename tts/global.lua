@@ -1251,6 +1251,20 @@ return function(dice, night, policy, tts, bundle)
                     mp = def.mp,
                     hex = hex,
                     flipped = flippedOf(guid),
+                    -- 规则字段全部由图包 bootConfig.unitDefs 带来（unit_rules.csv
+                    -- 从 OOB 与核对过的射击效果表派生）；缺什么就留 nil，让规则层
+                    -- 显式报缺，不在这里凭空给默认值。
+                    echelon = def.echelon,
+                    nationality = def.nationality,
+                    old_guard = def.old_guard,
+                    base = def.base,
+                    printed_fire = def.printed_fire,
+                    fire_group = def.fire_group,
+                    fire_class = def.fire_class,
+                    state = def.state,
+                    in_assault = def.in_assault,
+                    assault_target = def.assault_target,
+                    first_fire_used = def.first_fire_used,
                 }
             else
                 skipped = skipped + 1
@@ -1802,6 +1816,20 @@ return function(dice, night, policy, tts, bundle)
     end
 
     api.fireBoardDispatch = nil
+    -- 输入框里的双骰点数：51 / 5,1（每颗 1–6）。只给射击节面板的士气检定用。
+    local function parseDiceInput(input)
+        local raw = tostring(input or ""):gsub("%s+", "")
+        local tens, ones
+        if raw:match("^%d%d$") then
+            tens, ones = tonumber(raw:sub(1, 1)), tonumber(raw:sub(2, 2))
+        elseif raw:match("^%d,%d$") then
+            tens, ones = tonumber(raw:sub(1, 1)), tonumber(raw:sub(3, 3))
+        end
+        if not tens or not ones or tens < 1 or tens > 6 or ones < 1 or ones > 6 then
+            return nil
+        end
+        return tens * 10 + ones
+    end
     function api.firePhaseDispatch(cmd, arg, playerColor, input)
         local panel = api.panelRuntime
         local adapter = api.adapterInstance
@@ -2003,6 +2031,29 @@ return function(dice, night, policy, tts, bundle)
         end
         if cmd == "present" then
             return api.presentFirePhase()
+        end
+        if cmd == "morale" then
+            local eventId = tostring(arg or "")
+            local batch = panel and panel.fireBatch or nil
+            if not batch or batch.stage ~= "applied" then
+                return { ok = false, reason = "fire_losses_not_applied" }
+            end
+            if eventId == "" then
+                return { ok = false, reason = "morale_event_missing" }
+            end
+            local dice = parseDiceInput(input)
+            if not dice then
+                return { ok = false, reason = "dice_input_invalid", hint = "输入框填双骰结果（如 51 或 5,1）" }
+            end
+            -- 面板按钮表示玩家已核对除伤亡与当前混乱/PGD 外的其他修正为零；
+            -- 有额外修正时仍走 LAB.presentFireMorale 手工提交。
+            return api.presentFireMorale(playerColor, {
+                event_id = eventId,
+                dice = dice,
+                context_reviewed = true,
+                evidence = "射击节面板：玩家核对无额外修正",
+                modifiers = {},
+            })
         end
         if cmd == "cancel" then
             return api.cancelFirePhase()

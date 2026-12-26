@@ -219,6 +219,8 @@ function M.recipe(api,panel,spec)
         local arm=st and (st.arm or st.kind)
         local stateOk=st and (st.state=="good" or st.state=="disorder" or st.state=="pgd")
         local defenseFormation=st and st.formation
+        -- 12.8.4：行军队列（道路纵队）不得射击，但作为受击方射击防御同纵队。
+        if defenseFormation=="march_column" then defenseFormation="column" end
         local rowSuffix=nil
         if opportunity and st then
             if st.state=="disorder" or st.state=="pgd" then

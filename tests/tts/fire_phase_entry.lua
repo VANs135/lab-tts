@@ -94,6 +94,14 @@ local function attachFake(asm)
         if cmd == "present" then
             return { ok = true, stage = "presented" }
         end
+        if cmd == "morale" then
+            if tostring(input) ~= "11" then
+                return { ok = false, reason = "dice_input_invalid" }
+            end
+            fake.morale = fake.morale or {}
+            fake.morale[#fake.morale + 1] = arg
+            return { ok = true }
+        end
         return { ok = false, reason = "unknown" }
     end
     return fake
@@ -186,6 +194,50 @@ assertTruthy(called(fake, "present") ~= nil, "统一结算走 present 命令")
 asm.fireBatch.stage = "presented"
 asm:showPhase()
 assertTruthy(rt.lastXml():find("逐项掷骰", 1, true) == nil, "环节进入已落实后不再画掷骰屏")
+
+-- ⑥b 射击后士气检定屏：stage=="applied" 且有未检定必需事件时列按钮，
+--     输入框双骰非法被拒；全部检定完回到阶段条。
+asm.fireBatch = {
+    stage = "applied", id = "fire-live-3",
+    expected = {
+        ["000300"] = { side = "RU", hex = "026.028" },
+        ["000999"] = { side = "RU", hex = "026.029" },
+    },
+    final = { followups = { morale = {
+        { event_id = "ev-1", required = true, check_units = { "000300" } },
+        { event_id = "ev-2", required = true, check_units = { "000999" } },
+    } } },
+    eliminations = { ["000999"] = true },
+}
+asm.units = { ["000300"] = { side = "RU", unitId = "u1" } }
+asm.rosterState = { units = { u1 = { name = "第 3 维斯瓦河团" } } }
+rt.input = nil
+asm.fireBoardNote = nil
+asm:showPhase()
+xml = rt.lastXml()
+assertTruthy(xml:find("战后士气检定", 1, true) ~= nil, "伤亡落实后面板显示战后士气检定屏")
+assertTruthy(xml:find("第 3 维斯瓦河团", 1, true) ~= nil, "士气检定列出受检单位名")
+assertTruthy(findButton(asm, "fire|morale:ev-1") ~= nil, "每个未检定事件给一个检定按钮")
+assertEq(findButton(asm, "fire|morale:ev-2"), nil, "已消灭单位的事件不再列按钮")
+assertEq(findButton(asm, "fire|open"), nil, "士气检定未完成时不显示开新射击节按钮")
+rt.input = "xx"
+local badMorale = asm:onButtonClick("Red", "检定 第 3 维斯瓦河团", findButton(asm, "fire|morale:ev-1"))
+assertEq(badMorale.ok, false, "非法骰点士气检定被拒")
+assertTruthy(tostring(asm.fireBoardNote):find("dice_input_invalid", 1, true) ~= nil, "士气检定失败原因写进面板")
+local lastMorale = fake.calls[#fake.calls]
+assertEq(lastMorale.cmd, "morale", "士气检定走 morale 命令")
+assertEq(lastMorale.arg, "ev-1", "事件号原样传给状态机")
+assertEq(lastMorale.input, "xx", "输入框内容传给状态机")
+rt.input = "11"
+local goodMorale = asm:onButtonClick("Red", "检定 第 3 维斯瓦河团", findButton(asm, "fire|morale:ev-1"))
+assertEq(goodMorale.ok, true, "合法骰点士气检定通过")
+assertEq(asm.fireBoardNote, nil, "成功后清掉失败提示")
+assertEq(fake.morale[1], "ev-1", "士气检定事件号正确")
+-- 模拟确认面板写入结果：该事件已结算，检定屏退场回阶段条。
+asm.fireBatch.moraleSettled = { ["ev-1"] = { event_id = "ev-1", result = {} } }
+asm:showPhase()
+assertTruthy(rt.lastXml():find("战后士气检定", 1, true) == nil, "全部必需士气检定完成后不再画检定屏")
+assertTruthy(findButton(asm, "fire|open") ~= nil, "回阶段条且可重新开射击节")
 
 -- ⑦ 取消：cancel 走状态机并清掉提示，回阶段条。
 asm.fireBatch = { stage = "open", id = "fire-live-2",

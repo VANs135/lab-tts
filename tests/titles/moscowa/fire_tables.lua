@@ -61,6 +61,15 @@ local function install()
     return ad,panel
 end
 local ad,panel=install()
+-- 12.8.4：行军队列（道路纵队）不能射击，但作为受击方射击防御按纵队算。
+ad.ruleUnits[b].formation="march_column"
+local marchSpec={id="march-target",finish_side="FR",
+    map={terrain=function()return {terrain="Clear",sub=""}end},
+    shooters={{guid=a,target_hex=h2,facing="front",direction="front",arc={"front"}}},
+    targets={{guid=b,facing="front"}}}
+local mr=ft.recipe(LAB,panel,marchSpec)
+assert(mr.ok,"12.8.4 march_column 受击应查纵队防御行，实际："..tostring(mr.reason))
+ad.ruleUnits[b].formation="line"
 local spec={id="title-proofread",finish_side="FR",map={terrain=function()return {terrain="Clear",sub=""}end},
     shooters={{guid=a,target_hex=h2,facing="front",direction="front",arc={"front"}},
         {guid=b,target_hex=h1,facing="front",direction="front",arc={"front"}}},
@@ -94,11 +103,16 @@ end
 local ra=request(a,11)
 assert(not LAB.presentFireMorale("Red",ra).ok)
 assert(not LAB.presentFireMorale("Blue",{event_id=ra.event_id,dice=11}).ok)
-local startedMorale=LAB.presentFireMorale("Blue",ra)
+-- 射击节面板入口：输入框双骰 → firePhaseDispatch("morale")，按无额外修正提交。
+local badMorale=LAB.firePhaseDispatch("morale",ra.event_id,"Blue","xx")
+assert(not badMorale.ok and badMorale.reason=="dice_input_invalid","面板非法骰点应被拒")
+local panelRequest={event_id=ra.event_id,dice=11,context_reviewed=true,
+    evidence="射击节面板：玩家核对无额外修正",modifiers={}}
+local startedMorale=LAB.firePhaseDispatch("morale",ra.event_id,"Blue","11")
 assert(startedMorale.ok,startedMorale.reason)
 assert(startedMorale.result.results[1].outcome=="fail")
 assert(ad.ruleUnits[a].state=="good") -- only confirmation writes the result
-assert(LAB.presentFireMorale("Blue",ra).duplicate)
+assert(LAB.presentFireMorale("Blue",panelRequest).duplicate)
 assert(not LAB.presentFireMorale("Blue",request(a,66)).ok)
 local saved=onSave()
 dofile("dist/moscowa/Global.lua")
@@ -114,7 +128,7 @@ failGuid=nil
 assert(panel:retryWriteback().ok)
 assert(ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].strength==4)
 assert(panel.fireBatch.moraleSettled[ra.event_id].result.dice==11)
-assert(LAB.presentFireMorale("Blue",ra).duplicate)
+assert(LAB.presentFireMorale("Blue",panelRequest).duplicate)
 assert(not LAB.presentFireMorale("Blue",request(a,66)).ok)
 assert(panel:undoLast().ok)
 assert(ad.ruleUnits[a].state=="good" and panel.fireBatch.pendingMorale)

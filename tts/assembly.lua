@@ -972,6 +972,52 @@ local function applyRosterStatic(rosterState, snapshot)
 end
 M._rosterStatic = { snapshot = snapshotRosterStatic, apply = applyRosterStatic }
 
+-- 规则静态字段与开局初态（15.5 射击效果分类/印刷射击值/层级/国籍/老近卫/基准兵力）
+-- 属于图包构建数据，不属于存档进度。旧图包/旧存档里的 ruleUnits 快照没有这些键；
+-- 读档时用本次 bootConfig 建出的单位补齐缺失键，存档里已有的一律不动。
+local RULE_STATIC_FIELDS = {
+    "echelon", "nationality", "old_guard", "base", "printed_fire", "fire_group", "fire_class",
+    "state", "in_assault", "assault_target", "first_fire_used",
+}
+local function snapshotRuleStatic(units)
+    local outById, outByGuid = {}, {}
+    if type(units) ~= "table" then return { byId = outById, byGuid = outByGuid } end
+    for guid, unit in pairs(units) do
+        if type(unit) == "table" then
+            local keep = {}
+            for _, field in ipairs(RULE_STATIC_FIELDS) do
+                if unit[field] ~= nil then keep[field] = unit[field] end
+            end
+            keep.unitId = unit.unitId
+            outByGuid[guid] = keep
+            if type(unit.unitId) == "string" and unit.unitId ~= "" then
+                outById[unit.unitId] = keep
+            end
+        end
+    end
+    return { byId = outById, byGuid = outByGuid }
+end
+local function applyRuleStatic(units, snapshot)
+    if type(units) ~= "table" or type(snapshot) ~= "table" then return 0 end
+    local filled = 0
+    for guid, unit in pairs(units) do
+        if type(unit) == "table" then
+            local keep = (snapshot.byGuid and snapshot.byGuid[guid])
+                or (unit.unitId and snapshot.byId and snapshot.byId[unit.unitId])
+            if type(keep) == "table" then
+                for _, field in ipairs(RULE_STATIC_FIELDS) do
+                    if unit[field] == nil and keep[field] ~= nil then
+                        unit[field] = keep[field]
+                        filled = filled + 1
+                    end
+                end
+            end
+        end
+    end
+    return filled
+end
+M._ruleStatic = { snapshot = snapshotRuleStatic, apply = applyRuleStatic }
+
 -- Constructor -------------------------------------------------------------
 
 function M.new(opts)
@@ -1681,6 +1727,10 @@ function M:phaseResult()
         local diceScreen = self:fireDiceResult()
         if diceScreen ~= nil then
             return diceScreen
+        end
+        local followScreen = self:fireFollowupsResult()
+        if followScreen ~= nil then
+            return followScreen
         end
     end
     -- 计分页（专规 7.0–7.2）：玩家自己记，程序只按规则算加权点数与净差。
@@ -3605,6 +3655,70 @@ function M:fireDiceResult()
     }
 end
 
+-- 射击后士气检定屏：同时射击的伤亡落实后，逐项列出待掷骰的必需士气事件。
+-- 输入框填双骰点数，点对应单位的按钮即按「无额外修正」提交检定；
+-- 有额外修正时仍走 LAB.presentFireMorale 手工提交。
+function M:_fireUnitLabel(guid)
+    local st = self.units and self.units[guid]
+    local unitId = st and st.unitId
+    local roster = self.rosterState
+    local info = unitId and roster and type(roster.units) == "table" and roster.units[unitId] or nil
+    local name = type(info) == "table" and info.name or nil
+    if type(name) == "string" and name ~= "" then
+        return name
+    end
+    if type(unitId) == "string" and unitId ~= "" then
+        return unitId
+    end
+    return tostring(guid)
+end
+
+function M:fireFollowupsResult()
+    if not self:_fireEntryReady() then return nil end
+    local batch = self.fireBatch
+    if type(batch) ~= "table" or batch.stage ~= "applied" or type(batch.final) ~= "table" then return nil end
+    local follow = batch.final.followups
+    if type(follow) ~= "table" then return nil end
+    local eliminated = batch.eliminations or {}
+    local pending, settledCount = {}, 0
+    for _, check in ipairs(follow.morale or {}) do
+        local allGone = #(check.check_units or {}) > 0
+        for _, guid in ipairs(check.check_units or {}) do
+            if not eliminated[guid] then allGone = false end
+        end
+        if check.required and not allGone then
+            if batch.moraleSettled and batch.moraleSettled[check.event_id] then
+                settledCount = settledCount + 1
+            else
+                pending[#pending + 1] = check
+            end
+        end
+    end
+    if #pending == 0 then return nil end
+    local notes, buttons = {}, {}
+    notes[#notes + 1] = "在输入框填双骰点数（如 51 或 5,1），点对应单位的按钮；按钮按无额外修正检定，有额外修正请用 LAB.presentFireMorale 提交"
+    for _, check in ipairs(pending) do
+        local top = check.check_units[1]
+        local st = (batch.expected and batch.expected[top]) or (self.units and self.units[top])
+        local side = st and st.side
+        local label = self:_fireUnitLabel(top)
+        notes[#notes + 1] = string.format("%s %s：待掷骰（%s）",
+            self:_fireSideName(side or "?"), label, tostring(check.event_id))
+        buttons[#buttons + 1] = { value = "fire|morale:" .. tostring(check.event_id),
+            label = "检定 " .. label }
+    end
+    if settledCount > 0 then
+        notes[#notes + 1] = string.format("已检定 %d 项", settledCount)
+    end
+    if self.fireBoardNote then notes[#notes + 1] = tostring(self.fireBoardNote) end
+    return {
+        kind = "status", actionId = "firefollowup", title = "射击节（15.5）· 战后士气检定",
+        text = string.format("待检定 %d 项", #pending), notes = notes, buttons = buttons,
+        input = true,
+        panel_height = phasePanelHeight(notes, buttons),
+    }
+end
+
 -- fire| 按钮分发：open / close / confirm:XX / clear:XX / settle / roll:<guid> / present / cancel。
 function M:fireCommand(event)
     local value = tostring(event.value or "")
@@ -3663,6 +3777,18 @@ function M:fireCommand(event)
         end
         self.fireBoardNote = nil
         return refresh()
+    end
+    local moraleEvent = value:match("^fire|morale:(.+)$")
+    if moraleEvent then
+        local input = self:_readInput("labInput")
+        local res = self.fireBoardDispatch("morale", moraleEvent, event.player_color, input)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "士气检定未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        return res
     end
     if value == "fire|present" then
         local res = self.fireBoardDispatch("present", nil, event.player_color)
@@ -4348,6 +4474,8 @@ end
 function M:onLoad(saved)
     -- 读档换的是另一张盘面：姿态标记扫描缓存不能沿用。
     self._postureMarkerCache = nil
+    -- 读档前先记住本次构建（bootConfig）给的规则字段与初态，旧快照缺键时补回去。
+    local freshRuleStatic = snapshotRuleStatic(self.units)
     local data = self:_decodeSave(saved)
     if data == nil then
         return { ok = true, restored = false, reason = "no saved state" }
@@ -4370,6 +4498,7 @@ function M:onLoad(saved)
         if self.adapter and type(self.adapter.onLoad) == "function" then
             local res = self.adapter:onLoad(deepcopy(data))
             if (res==nil or res.ok~=false) and type(self.adapter.ruleUnits)=="table" then
+                applyRuleStatic(self.adapter.ruleUnits, freshRuleStatic)
                 self:_shareRuleUnits(self.adapter.ruleUnits)
             end
             return {
@@ -4393,10 +4522,12 @@ function M:onLoad(saved)
         local ok,combined=pcall(mergeRuleUnits,data.adapter.ruleUnits,data.units or {})
         if not ok then return fail(tostring(combined)) end
         sharedSaved=combined
+        applyRuleStatic(sharedSaved, freshRuleStatic)
     elseif self.sharedRuleUnits then
         return fail("saved panel has no shared rule state")
     end
     self.units = deepcopy(data.units or {})
+    if not sharedSaved then applyRuleStatic(self.units, freshRuleStatic) end
     self.guidByInstance = {}
     self.instanceByGuid = {}
     for guid, st in pairs(self.units) do

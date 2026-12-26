@@ -206,4 +206,77 @@ do
     LAB.bootConfig = nil
 end
 
+-- 旧图包/旧存档的 ruleUnits 没有射击规则字段（echelon/国籍/老近卫/射击效果表分类/
+-- 初态）：读档时按本次 bootConfig 的 unitDefs 补齐缺失键，存档里已有的动态值（兵力/state）不动。
+do
+    LAB.panelRuntime = nil
+    LAB.adapterInstance = nil
+    local rt = {
+        listObjects = function() return list end,
+        position = function(guid) return objects[guid] and objects[guid].position end,
+        getObject = function(guid) return objects[guid] end,
+        place = function() return true end,
+        broadcast = function() end,
+        setXml = function() return { ok = true } end,
+        show = function() return { ok = true } end,
+        hide = function() return { ok = true } end,
+        applyUnit = function() return { ok = true } end,
+        addMarker = function() return { ok = true } end,
+        removeMarker = function() return { ok = true } end,
+    }
+    local rs = { byGuid = { g1 = "inst1" }, instances = { inst1 = { id = "inst1", unitId = "u1" } },
+        units = { u1 = { id = "u1", side = "FR" } } }
+    -- 旧图包：unitDefs 只有基础字段
+    LAB.bootConfig = {
+        adapter = { runtime = rt, validateObjects = false, rosterState = rs },
+        unitDefs = { { id = "u1", side = "FR", kind = "步兵", strength = 6 } },
+        panelOpts = { runtime = rt, sideColors = { FR = "Blue", RU = "Red" } },
+    }
+    LAB.onGlobalEvent("onLoad", "")
+    local oldUnits = LAB.panelRuntime.units
+    yes(oldUnits.g1 ~= nil, "旧图包装配应产出单位")
+    yes(LAB.panelRuntime.runtime == rt, "bootConfig.panelOpts.runtime 应生效")
+    local act = LAB.session.newAction({ id = "rule-backfill", step = "writeback", side = "FR",
+        options = { { id = "accept", label = "确认" } },
+        effects = { units = { { guid = "g1", strength = 4 } } } })
+    local actRes = LAB.panelRuntime:present(act)
+    yes(actRes and actRes.ok, "造旧档：present 应成功 " .. tostring(actRes and (actRes.reason or actRes.message)))
+    yes(LAB.panelRuntime:onButtonClick("Blue", "rule-backfill|option:accept", "labBtn1").ok, "造旧档：确认应成功")
+    local savedOld = LAB.panelRuntime:onSave()
+    -- 新图包：unitDefs 带规则字段与初态
+    LAB.panelRuntime = nil
+    LAB.adapterInstance = nil
+    LAB.bootConfig = {
+        adapter = { runtime = rt, validateObjects = false, rosterState = rs },
+        unitDefs = { { id = "u1", side = "FR", kind = "步兵", strength = 6,
+            echelon = "battalion", nationality = "FR", old_guard = true, base = 6,
+            printed_fire = 8, fire_group = "法国", fire_class = "线列步兵、工兵",
+            state = "good", in_assault = false, assault_target = false, first_fire_used = false } },
+        panelOpts = { runtime = rt, sideColors = { FR = "Blue", RU = "Red" } },
+    }
+    LAB.onGlobalEvent("onLoad", savedOld)
+    local u = LAB.panelRuntime.units.g1
+    eq(u.strength, 4, "旧档动态兵力不被覆盖")
+    eq(u.echelon, "battalion", "旧档缺的 echelon 应补齐")
+    eq(u.nationality, "FR", "旧档缺的 nationality 应补齐")
+    eq(u.old_guard, true, "旧档缺的 old_guard 应补齐")
+    eq(u.base, 6, "旧档缺的 base 应补齐")
+    eq(u.printed_fire, 8, "旧档缺的 printed_fire 应补齐")
+    eq(u.fire_group, "法国", "旧档缺的 fire_group 应补齐")
+    eq(u.fire_class, "线列步兵、工兵", "旧档缺的 fire_class 应补齐")
+    eq(u.state, "good", "旧档缺的 state 应补初态 good")
+    eq(u.in_assault, false, "旧档缺的 in_assault 应补初态 false")
+    eq(u.assault_target, false, "旧档缺的 assault_target 应补初态 false")
+    eq(u.first_fire_used, false, "旧档缺的 first_fire_used 应补初态 false")
+    -- 存档里已有的 state（如中途混乱）不得被初态覆盖
+    LAB.panelRuntime.units.g1.state = "disorder"
+    local savedMid = LAB.panelRuntime:onSave()
+    LAB.panelRuntime = nil
+    LAB.adapterInstance = nil
+    LAB.onGlobalEvent("onLoad", savedMid)
+    eq(LAB.panelRuntime.units.g1.state, "disorder", "存档里的 state 不得被 boot 初态覆盖")
+    eq(LAB.panelRuntime.units.g1.strength, 4, "存档里的兵力仍以存档为准")
+    LAB.bootConfig = nil
+end
+
 print("PASS boot board: 扫盘落格、盘外只记录、rosterState 挂载、重复扫盘重建、无扫盘能力失败、配置即装配、roster 构造")
