@@ -2455,6 +2455,147 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 
+-- 19.7.2: infantry in march column or skirmish may instead attempt to form a
+-- reformed square. All 19.7 limits apply, so the attempt is once per grand
+-- charge per stack and uses the same movement window and nearest-charger LOS
+-- certification. One morale test is made for the stack; distance and road
+-- column modifiers come from the proofread table, and 12.8.5's march-column
+-- morale modifier is applied by the core morale resolver. Multi-hex collapse,
+-- mixed-morale stacks and other morale modifiers still need dedicated
+-- resolvers and are explicitly blocked. PGD locks the roll as a pending
+-- outcome, just like 19.7.1, so it can never be rerolled.
+function M.presentGrandReformedSquare(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number"
+        or spec.sequence%1~=0 or spec.sequence<1 or not token(spec.unit) or type(spec.dice)~="number"
+        or spec.los~=true or not token(spec.los_rider) or spec.context_reviewed~=true
+        or not token(spec.evidence) then
+        return fail("reviewed grand reformed square attempt required")
+    end
+    local d,latest,n=grandLatest(panel,spec.id)
+    if not d then return fail("grand charge declaration required") end
+    local unit=panel:unitState(spec.unit)
+    if not unit or unit.side==d.result.side or panel:resolvePlayerSide(player,{})~=unit.side then
+        return fail("wrong grand reformed square defending player")
+    end
+    local id=grandKey(spec.id,"reformed-square-formation-"..spec.unit)
+    local pendingId=grandKey(spec.id,"square-formation-pgd-"..spec.sequence)
+    local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=unit.hex,
+        mode="reformed_square",dice=spec.dice,los=true,los_rider=spec.los_rider,
+        context_reviewed=true,evidence=spec.evidence}
+    local duplicate=existing(panel,id,request,player,unit.side);if duplicate then return duplicate end
+    duplicate=existing(panel,pendingId,request,player,unit.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then
+        return fail("grand reformed square not pending during movement",status)
+    end
+    local expected=board(panel);local progress=status.result and copy(status.result.progress)
+    if not expected or type(progress)~="table" then return fail("grand reformed square board unavailable") end
+    local target=expected[spec.unit]
+    if not target or (target.arm or target.kind)~="infantry" or target.state~="good"
+        or (target.formation~="march_column" and target.formation~="skirmish") or target.multi_hex
+        or (type(target.cells)=="table" and #target.cells>1) or target.removed
+        or not target.hex or type(target.strength)~="number" or target.strength<=0 then
+        return fail("grand reformed square infantry march column or skirmish required")
+    end
+    if target.morale==nil then return fail("grand reformed square morale value missing") end
+    for _,r in pairs(panel.ruleReceipts) do
+        if type(r)=="table" and r.kind=="grand_square_formation" and r.request
+            and r.request.id==spec.id and r.request.stack_hex==target.hex then
+            return fail("grand square formation already attempted by stack")
+        end
+    end
+    local infantry,totalStrength={},0
+    for other,u in pairs(expected) do
+        if u.hex==target.hex and not u.removed then
+            local arm=u.arm or u.kind
+            if u.side~=target.side then return fail("grand reformed square mixed enemy hex")
+            elseif arm=="infantry" then
+                if u.state~="good" or u.formation~=target.formation or u.multi_hex
+                    or (type(u.cells)=="table" and #u.cells>1) or type(u.strength)~="number" or u.strength<=0 then
+                    return fail("grand reformed square stack infantry state requires resolver",other)
+                end
+                if u.morale~=target.morale then
+                    return fail("grand reformed square mixed morale stack requires resolver",other)
+                end
+                infantry[#infantry+1]=other;totalStrength=totalStrength+u.strength
+            elseif arm=="artillery" then
+                if u.artillery_state=="limbered" or u.formation=="limbered" then
+                    return fail("limbered artillery stacked with square attempt prohibited")
+                end
+            else
+                return fail("grand reformed square leader or stack composition requires resolver",other)
+            end
+        end
+    end
+    if #infantry>1 and target.formation=="march_column" then
+        return fail("grand reformed square road column stack requires resolver")
+    end
+    if totalStrength<3 then return fail("grand reformed square requires three infantry points") end
+    local nearest=nil
+    for guid in pairs(progress.active) do
+        local rider=expected[guid]
+        if rider and not rider.removed and rider.hex then
+            local dist=grandSquareDistance(panel,target.hex,rider.hex)
+            if dist and dist>=1 and dist<=4 and (not nearest or dist<nearest) then
+                nearest=dist
+            end
+        end
+    end
+    if not nearest then return fail("no active grand charge cavalry within four hexes") end
+    local losRider=expected[spec.los_rider]
+    if not losRider or not progress.active[spec.los_rider]
+        or grandSquareDistance(panel,target.hex,losRider.hex)~=nearest then
+        return fail("reviewed square formation LOS rider must be a nearest active charger")
+    end
+    local tableData=api.title_movement.reformedSquareTable and api.title_movement.reformedSquareTable(api)
+    if not tableData then return fail("proofread reformed square table missing") end
+    local stack={}
+    for _,guid in ipairs(infantry) do
+        local u=expected[guid]
+        stack[#stack+1]={id=guid,morale=u.morale,state=u.state,formation=u.formation,
+            road_column_hexes=u.formation=="march_column" and 1 or 0}
+    end
+    local checked=api.opportunity.reformedSquare({event_id="grand_reformed_square:"..spec.id..":"..spec.sequence..":"..spec.unit,
+        cause="reformed_square",distance=nearest,dice=spec.dice,stack=stack,table=tableData})
+    if checked.status~="result" then return fail("grand reformed square morale roll unresolved",checked) end
+    if checked.mixed then return fail("grand reformed square mixed result requires resolver",checked) end
+    local outcome=checked.outcomes[1] and checked.outcomes[1].outcome
+    if outcome~="square" and outcome~="disorder" and outcome~="pgd" then
+        return fail("grand reformed square result unknown",checked)
+    end
+    if outcome=="pgd" then
+        local result={status="pgd_pending",outcome="pgd",mode="reformed_square",pgd=true,progress=copy(progress),
+            checked=checked,formed=false,disordered=false,formation=target.formation,
+            distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence}
+        local receipt={kind="grand_square_formation_pgd",request=request,result=result,expected=expected,
+            position_snapshot=copy(panel.adapter.positions)}
+        local action=panel.session.newAction({id=pendingId,step="grand_square_formation_pgd",side=target.side,
+            options={{id="apply",label="锁定大冲锋方阵 PGD 结果（待溃退处理）"}},rule_commit=receipt,
+            effects={units={},log="大冲锋重整方阵 PGD 待处理 "..spec.id.." / "..spec.unit}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=pendingId,result=copy(result),pgd_pending=true,panel=shown}
+    end
+    local patches={}
+    for _,guid in ipairs(infantry) do
+        if outcome=="square" then
+            patches[#patches+1]={guid=guid,formation="square",facing={all_around=true}}
+        else
+            patches[#patches+1]={guid=guid,state="disorder"}
+        end
+    end
+    local result={status=outcome=="square" and "formed" or "disordered",outcome=outcome,mode="reformed_square",
+        progress=progress,checked=checked,formed=outcome=="square",disordered=outcome=="disorder",
+        formation=target.formation,distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence}
+    local receipt={kind="grand_square_formation",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions)}
+    local label=outcome=="square" and "重整方阵组成" or "重整方阵失败，原地混乱"
+    local action=panel.session.newAction({id=id,step="grand_square_formation",side=target.side,
+        options={{id="apply",label="落实大冲锋重整方阵："..label}},rule_commit=receipt,
+        effects={units=patches,log="大冲锋重整方阵 "..spec.id.." / "..spec.unit.."："..label}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
 -- The defending player makes the first actual square opportunity decision.
 -- A shot uses the verified square value /3, real half opportunity power,
 -- real cavalry defense and combat chart; no caller-provided result.

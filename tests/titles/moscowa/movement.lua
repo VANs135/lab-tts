@@ -82,6 +82,14 @@ assert(sq.cells["俄国"][1][3].kind=="pgd" and sq.cells["俄国"][1][3].from==6
 assert(sq.cells["法国"][4][1].to==64 and sq.cells["法国"][4][2].from==65)
 assert(sq.cells["法国"][4][3]==nil)
 print("PASS squareFormationTable 19.7.1 conversion")
+-- 专规 19.7.2：组成重整方阵表（通用表）转为核心 reformedSquare 结构。
+local rs=m.reformedSquareTable(LAB)
+assert(rs and rs.road_column_per_hex==-1)
+assert(rs.cells[1].modifier==-12 and rs.cells[1].failure=="pgd")
+assert(rs.cells[2].modifier==-9 and rs.cells[2].failure=="disorder")
+assert(rs.cells[3].modifier==-6 and rs.cells[3].failure=="disorder")
+assert(rs.cells[4].modifier==-3 and rs.cells[4].failure=="disorder")
+print("PASS reformedSquareTable 19.7.2 conversion")
 
 
 

@@ -3074,3 +3074,129 @@ do
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareFormation("Red",form).duplicate)
     print("PASS grand square formation: Russian adjacent column forms square with 19.16.5 +6, all stack infantry patched, movement continues")
 end
+do
+    -- 19.7.2: single-hex infantry in skirmish or march column attempts a
+    -- reformed square by one morale test; distance/road/march-column morale
+    -- modifiers come from the proofread table and core; PGD stays locked.
+    local function setupReformed(id,formation,distance,secondMorale,withSecond)
+        local x,y,l,e,e2="rf-rider-a","rf-rider-b","rf-leader","rf-enemy","rf-enemy-2"
+        local startA="022.022"
+        local startB=LAB.coords.neighbor(startA,"E",grid)
+        local dir="SE"
+        local function lane(start,n)
+            local hex=start
+            for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
+            return hex
+        end
+        local enemyHex=lane(startB,distance or 1)
+        local ux,uy=rider(),rider()
+        for _,u in ipairs({ux,uy}) do
+            u.id=nil;u.hex=nil;u.cavalry_class="heavy";u.printed_movement=12
+            u.facing={front={"SE","NE"}}
+        end
+        ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
+        local ue=target();ue.id=e;ue.hex=enemyHex;ue.nationality="俄国";ue.formation=formation
+        ue.facing={front={"NW","SE"},rear={"E","W"},flank={"NE","SW"}}
+        local ue2=target();ue2.id=e2;ue2.hex=enemyHex;ue2.nationality="俄国";ue2.formation=formation
+        ue2.strength=3;ue2.points=3;ue2.base=3
+        if secondMorale then ue2.morale=secondMorale end
+        local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+        local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
+        local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
+        if withSecond~=false then positions[e2]=enemyHex;units[e2]=ue2 end
+        if formation=="march_column" and withSecond~=false then positions[e2]=nil;units[e2]=nil end
+        local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+        local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
+            runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+        local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+            setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+        local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+        local mu=LAB.command.createMU(cmd,{id=id.."-mu",side="FR",leader={id=l,kind="leader"},
+            members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+        assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
+        assert(LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"}).ok)
+        local ground={terrain=function()return {terrain="Clear",sub=""}end,
+            crossing=function()return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}end}
+        local d=LAB.presentGrandCavalryCharge("Blue",{id=id,mu_id=id.."-mu",leader=l,leader_stack=x,direction=dir,
+            participants={x,y},keep_readiness={[x]=false,[y]=false},command_state=cmd,context_reviewed=true,
+            evidence="fictional actual grand charge lanes beside reformed-square infantry",map=ground})
+        assert(d.ok,d.reason)
+        assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
+        return {ad=ad,p=p,ground=ground,x=x,y=y,l=l,e=e,e2=e2}
+    end
+
+    local f=setupReformed("grand-reformed-pgd","skirmish",1)
+    local spec={id="grand-reformed-pgd",sequence=1,unit=f.e,dice=45,los=true,los_rider=f.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron for reformed square"}
+    assert(not LAB.presentGrandCavalryChargeReformedSquare("Blue",spec).ok)
+    local pgd=LAB.presentGrandCavalryChargeReformedSquare("Red",spec)
+    assert(pgd.ok and pgd.pgd_pending and pgd.result.mode=="reformed_square"
+        and pgd.result.status=="pgd_pending" and pgd.result.outcome=="pgd",pgd.reason or tostring(pgd.detail))
+    assert(pgd.result.checked.morale.results[1].total_modifier==-12)
+    assert(f.ad.ruleUnits[f.e].state=="good" and f.ad.ruleUnits[f.e2].state=="good")
+    assert(labPanelClick("Red",pgd.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(spec.id).stage=="grand_square_pgd_pending")
+    spec.dice=66
+    assert(not LAB.presentGrandCavalryChargeReformedSquare("Red",spec).ok,"reformed square PGD must lock the stack")
+    assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(spec.id).stage=="grand_square_pgd_pending")
+    print("PASS grand reformed square: adjacent skirmish PGD locked with distance -12 and survives save")
+
+    local g=setupReformed("grand-reformed-formed","skirmish",1)
+    local form={id="grand-reformed-formed",sequence=1,unit=g.e,dice=66,los=true,los_rider=g.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron for reformed square"}
+    local formed=LAB.presentGrandCavalryChargeReformedSquare("Red",form)
+    assert(formed.ok,formed.reason or tostring(formed.detail))
+    assert(formed.result.mode=="reformed_square" and formed.result.outcome=="square"
+        and formed.result.checked.morale.results[1].total_modifier==-12)
+    assert(labPanelClick("Red",formed.action_id.."|option:apply","labBtn1").writeback.ok)
+    for _,guid in ipairs({g.e,g.e2}) do
+        assert(g.ad.ruleUnits[guid].formation=="square" and g.ad.ruleUnits[guid].state=="good"
+            and type(g.ad.ruleUnits[guid].facing)=="table" and g.ad.ruleUnits[guid].facing.all_around==true)
+    end
+    assert(LAB.grandCavalryChargeStatus(form.id).stage=="grand_movement"
+        and LAB.grandCavalryChargeStatus(form.id).sequence==1)
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeReformedSquare("Red",form).duplicate)
+    local again={id=form.id,sequence=form.sequence,unit=g.e2,dice=45,los=true,los_rider=g.y,
+        context_reviewed=true,evidence=form.evidence}
+    local blocked=LAB.presentGrandCavalryChargeReformedSquare("Red",again)
+    assert(not blocked.ok,"another infantry in the same formed stack cannot attempt a second square")
+    print("PASS grand reformed square: skirmish stack forms square, sequence untouched, one attempt per stack")
+
+    local m=setupReformed("grand-reformed-march","march_column",1)
+    local march={id="grand-reformed-march",sequence=1,unit=m.e,dice=66,los=true,los_rider=m.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron for reformed square"}
+    local mp=LAB.presentGrandCavalryChargeReformedSquare("Red",march)
+    assert(mp.ok and mp.pgd_pending and mp.result.mode=="reformed_square" and mp.result.outcome=="pgd",
+        mp.reason or tostring(mp.detail))
+    assert(mp.result.checked.morale.results[1].total_modifier==-25,"12.8.5 -12, road column -1, adjacent -12")
+    local sources={}
+    for _,item in ipairs(mp.result.checked.morale.results[1].modifiers or {}) do sources[item.source]=item.value end
+    assert(sources.march_column_morale_12_8_5==-12 and sources.reformed_square_road_column==-1
+        and sources.reformed_square_distance==-12)
+    assert(labPanelClick("Red",mp.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(march.id).stage=="grand_square_pgd_pending")
+    print("PASS grand reformed square: march column combines 12.8.5, road-column and distance modifiers")
+
+    local d=setupReformed("grand-reformed-disorder","skirmish",2)
+    local dis={id="grand-reformed-disorder",sequence=1,unit=d.e,dice=45,los=true,los_rider=d.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron for reformed square"}
+    local disorder=LAB.presentGrandCavalryChargeReformedSquare("Red",dis)
+    assert(disorder.ok,disorder.reason or tostring(disorder.detail))
+    assert(disorder.result.mode=="reformed_square" and disorder.result.outcome=="disorder"
+        and disorder.result.checked.morale.results[1].total_modifier==-9)
+    assert(labPanelClick("Red",disorder.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(d.ad.ruleUnits[d.e].state=="disorder" and d.ad.ruleUnits[d.e2].state=="disorder"
+        and d.ad.ruleUnits[d.e].formation=="skirmish")
+    assert(LAB.grandCavalryChargeStatus(dis.id).stage=="grand_movement"
+        and LAB.grandCavalryChargeStatus(dis.id).sequence==1)
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeReformedSquare("Red",dis).duplicate)
+    print("PASS grand reformed square: distance-two disorder leaves formation and does not consume movement sequence")
+
+    local mixed=setupReformed("grand-reformed-mixed","skirmish",1,66)
+    local ms={id="grand-reformed-mixed",sequence=1,unit=mixed.e,dice=66,los=true,los_rider=mixed.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron for reformed square"}
+    local bad=LAB.presentGrandCavalryChargeReformedSquare("Red",ms)
+    assert(not bad.ok and bad.reason=="grand reformed square mixed morale stack requires resolver",tostring(bad.reason))
+    assert(mixed.ad.ruleUnits[mixed.e].formation=="skirmish")
+    print("PASS grand reformed square: mixed-morale stack explicitly blocked before any dice")
+end

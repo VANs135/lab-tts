@@ -652,4 +652,37 @@ function M.squareFormationTable(api)
     return {id=doc.id or "moscowa.square_formation",version=doc.edition or doc.status,cells=cells}
 end
 
+-- 19.7.2：组成重整方阵表（通用通规表 anxxx.reformed_square）转为核心 reformedSquare 结构。
+function M.reformedSquareTable(api)
+    local doc=api and type(api.table)=="function" and api.table("anxxx.reformed_square")
+    if type(doc)~="table" or doc.status~="proofread" or type(doc.rows)~="table" then
+        return nil
+    end
+    local distanceLabel={["邻格"]=1,["2格"]=2,["3格"]=3,["4格"]=4}
+    local failureLabel={["混乱"]="disorder",["PGD（溃败）"]="pgd"}
+    local cells,road={},nil
+    for _,r in ipairs(doc.rows) do
+        if type(r)=="table" and r.table=="dice" then
+            local n=type(r.distance)=="string" and distanceLabel[r.distance] or nil
+            local raw=type(r.modifier)=="string" and r.modifier:match("^([+-]?%d+)$") or nil
+            local modifier=raw and tonumber(raw) or nil
+            local failure=type(r.failure)=="string" and failureLabel[r.failure] or nil
+            if not n or not modifier or not failure or cells[n] then return nil end
+            cells[n]={modifier=modifier,failure=failure}
+        elseif type(r)=="table" and r.table=="modifier" then
+            local raw=r.condition=="道路纵队的单位，每1个布置格" and type(r.modifier)=="string"
+                and r.modifier:match("^([+-]?%d+)$") or nil
+            local modifier=raw and tonumber(raw) or nil
+            if not modifier or road~=nil then return nil end
+            road=modifier
+        else
+            return nil
+        end
+    end
+    for n=1,4 do if not cells[n] then return nil end end
+    if road==nil then return nil end
+    return {id=doc.id or "anxxx.reformed_square",version=doc.edition or doc.status,
+        road_column_per_hex=road,cells=cells}
+end
+
 return M
