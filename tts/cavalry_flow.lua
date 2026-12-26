@@ -1956,7 +1956,7 @@ local function grandMultiScope(panel,id,target)
     if not groups then return nil,why end
     if #groups<2 then return {multi=false,d=d} end
     if not token(target) then return nil,"grand multiple contacts require explicit target ID" end
-    for _,g in ipairs(groups) do if g.target==target then return {multi=true,d=d,group=g} end end
+    for _,g in ipairs(groups) do if g.target==target then return {multi=true,d=d,group=g,groups=groups} end end
     return nil,"grand target is not an actual contact"
 end
 local function grandMultiStatus(panel,id,d,movement,n,groups)
@@ -2017,11 +2017,66 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
         local code=melee.result.code
         local attackerRetreat=code=="AR" or code:match("^AD%d+$")~=nil
         local defenderRetreat=code=="DR" or code:match("^DD%d+$")~=nil
-        if code~="AS" and code~="DS" and not attackerRetreat and not defenderRetreat then return status("grand_multi_outcome_pending",g) end
+        if code~="blank" and code~="AS" and code~="DS" and not attackerRetreat and not defenderRetreat then return status("grand_multi_outcome_pending",g) end
         local r=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
         if not r then return status("grand_apply_results_pending",g) end
         if not consume(r,"grand_charge_outcome",g) or r.result.code~=code then return fail("grand multi-contact outcome chain changed") end
-        if attackerRetreat or defenderRetreat then
+        if code=="blank" then
+            local beforeRider,riderAfter=r.expected[g.rider],snap[g.rider]
+            local moves=r.position_moves and r.position_moves[g.rider]
+            local path=r.result.path
+            local actual=r.result.actual_path
+            if not r.result.bounce or r.result.retreat_guid~=g.rider or r.result.rout_guid~=nil
+                or not beforeRider or not riderAfter or not moves or not path or path.status~="ok" or path.mode~="bounce"
+                or type(path.path)~="table" or type(actual)~="table" or #actual<2 or #actual>#path.path
+                or path.path[1]~=beforeRider.hex or riderAfter.hex~=r.result.actual_final_hex or actual[#actual]~=riderAfter.hex
+                or moves.from~=beforeRider.hex or moves.to~=riderAfter.hex or type(path.retreat_loss)~="number"
+                or riderAfter.strength~=beforeRider.strength-path.retreat_loss then
+                return fail("grand multi-contact bounce retreat changed") end
+            for i=1,#actual do if actual[i]~=path.path[i] then return fail("grand multi-contact bounce prefix changed") end end
+            if r.result.eliminated_guid then
+                if r.result.eliminated_guid~=g.rider or riderAfter.strength~=0 then return fail("grand multi-contact fatal bounce changed") end
+                local yes,why=physical(r,g)
+                if yes==nil then return fail(why) elseif not yes then return status("grand_bounce_removal_pending",g,g.rider) end
+                done[g.target]=true
+            else
+                if riderAfter.strength<=0 or riderAfter.state~="good" then return fail("grand multi-contact bounce rider changed") end
+                local mi=panel.ruleReceipts[grandBattleKey(id,"bounce-morale",g.target,true)]
+                if not mi then return status("grand_bounce_morale_pending",g) end
+                if not consume(mi,"grand_charge_bounce_morale",g) or not mi.result.checked or mi.result.checked.status~="ok" then
+                    return fail("grand multi-contact bounce morale chain changed") end
+                if mi.result.passed then
+                    local st=snap[g.rider]
+                    if not st or st.state~="disorder" or st.strength<=0 then return fail("grand multi-contact bounce disorder changed") end
+                    done[g.target]=true
+                else
+                    local ro=panel.ruleReceipts[grandBattleKey(id,"bounce-rout",g.target,true)]
+                    if not ro then return status("grand_bounce_rout_pending",g) end
+                    if not consume(ro,"grand_charge_bounce_rout",g) or not ro.result.bounce or ro.result.code~="blank"
+                        or ro.result.retreat_guid~=g.rider or ro.result.rout_guid~=g.rider then
+                        return fail("grand multi-contact bounce rout changed") end
+                    local rb,ra=ro.expected[g.rider],snap[g.rider]
+                    local rpath=ro.result.path
+                    local rmove=ro.position_moves and ro.position_moves[g.rider]
+                    if not rb or not ra or not rpath or type(rpath.path)~="table" or type(ra.strength)~="number" then
+                        return fail("grand multi-contact bounce rout changed") end
+                    if rpath.path[1]~=rb.hex or ra.hex~=rpath.final_hex
+                        or (ra.hex~=rb.hex and (not rmove or rmove.from~=rb.hex or rmove.to~=ra.hex))
+                        or type(rpath.retreat_loss)~="number" or ra.strength~=rb.strength-rpath.retreat_loss then
+                        return fail("grand multi-contact bounce rout retreat changed") end
+                    if ro.result.eliminated_guid then
+                        if ro.result.eliminated_guid~=g.rider or ra.strength~=0 then return fail("grand multi-contact fatal bounce rout changed") end
+                        local yes,why=physical(ro,g)
+                        if yes==nil then return fail(why) elseif not yes then return status("grand_bounce_removal_pending",g,g.rider) end
+                        done[g.target]=true
+                    else
+                        if ra.state~="pgd" or ra.formation~="pgd" or ra.strength<=0 or ra.remaining_mp~=0
+                            or type(ra.facing)~="table" or ra.facing.all_around~=true then return fail("grand multi-contact bounce rout rider changed") end
+                        done[g.target]=true
+                    end
+                end
+            end
+        elseif attackerRetreat or defenderRetreat then
             local loser=attackerRetreat and g.rider or g.target
             local before,after=r.expected[loser],snap[loser]
             local moves=r.position_moves and r.position_moves[loser]
@@ -3039,18 +3094,38 @@ end
 -- 19.9.3: an actual blank matrix cell bounces the contacting rider
 -- by one third printed MP, then locks a separate morale result. Only
 -- the actual special officer bonus (19.16.2) is injected.
-local function grandBouncePath(api,panel,spec,melee,rout,moved,morale)
+local function grandBouncePath(api,panel,spec,melee,rout,moved,morale,scope)
     local d=grandLatest(panel,spec.id)
     local expected=board(panel)
     local guid,targetGuid=melee.result.rider,melee.result.target
     local rider,target=expected[guid],expected[targetGuid]
     if not eligibleRider(rider) or not target or not grandCombatant(target) then return fail("grand bounce participants changed") end
-    for other,u in pairs(expected) do if other~=targetGuid and u.side~=rider.side and grandCombatant(u) then
-        return fail("grand bounce unrelated enemy influence requires resolver") end end
+    local multi=scope and scope.multi==true
+    if multi and (not scope.group or scope.group.rider~=guid or scope.group.target~=targetGuid or spec.target~=targetGuid) then
+        return fail("grand multi-contact bounce scope changed") end
+    local enemyList={}
+    for other,u in pairs(expected) do if other~=guid and u.side~=rider.side and grandCombatant(u) then
+        if not multi and other~=targetGuid then return fail("grand bounce unrelated enemy influence requires resolver") end
+        enemyList[#enemyList+1]={id=other,hex=u.hex,kind=u.arm or u.kind,unit=u}
+    end end
+    if multi then
+        local targets={}
+        for _,g in ipairs(scope.groups or {}) do targets[g.target]=true end
+        if not next(targets) then targets[targetGuid]=true end
+        for _,enemy in ipairs(enemyList) do
+            if not targets[enemy.id] then return fail("grand bounce unrelated enemy influence requires resolver") end
+        end
+        if #enemyList<1 or #enemyList>(scope.groups and #scope.groups or 2) then return fail("grand multi-contact bounce enemies changed") end
+    end
+    table.sort(enemyList,function(a,b) return a.id<b.id end)
     local map=spec.map or api.newTitleMap(spec.edge_review)
     if not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return fail("grand bounce verified map required") end
-    local zones,why=grandOrdinaryZones(api,panel,targetGuid,target,map)
-    if not zones then return fail(why) end
+    local zones={}
+    for _,enemy in ipairs(enemyList) do
+        local one,why=grandOrdinaryZones(api,panel,enemy.id,enemy.unit,map)
+        if not one then return fail(why) end
+        for _,zone in ipairs(one) do zones[#zones+1]=zone end
+    end
     local printed=rider.printed_movement
     local rounded=bounceBudget(printed)
     if not rounded or rounded<=0 then return fail("verified grand bounce printed MP required") end
@@ -3065,7 +3140,8 @@ local function grandBouncePath(api,panel,spec,melee,rout,moved,morale)
         mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
     end
     local ctx=api.title_movement.retreatContext(api,map,rider,{cover_ok=rout});if not ctx.ok then return ctx end
-    local enemies={{id=targetGuid,hex=target.hex,kind=target.arm or target.kind}}
+    local enemies={}
+    for _,enemy in ipairs(enemyList) do enemies[#enemies+1]={id=enemy.id,hex=enemy.hex,kind=enemy.kind} end
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
     local function isCover(hex)
         local t=map.terrain(hex);local name=type(t)=="table" and t.terrain or t
@@ -3087,14 +3163,20 @@ local function grandBouncePath(api,panel,spec,melee,rout,moved,morale)
         return fail("grand bounce remaining movement or nearest cover unresolved",planned)
     end
     if cover then
-        local n=distance(finalHex,target.hex)
-        if not n or n<15 or not isCover(finalHex) then return fail("grand actual cover not verified") end
+        local nearest
+        for _,enemy in ipairs(enemyList) do
+            local n=distance(finalHex,enemy.hex)
+            if not n then return fail("grand actual cover not verified") end
+            if not nearest or n<nearest then nearest=n end
+        end
+        if not nearest or nearest<15 or not isCover(finalHex) then return fail("grand actual cover not verified") end
     end
     for index,choice in ipairs(spec.choices) do if planned.path[index+1]~=choice then return fail("grand bounce choice mismatch") end end
     for index=2,#actualPath do
         for other,u in pairs(expected) do if other~=guid and u.hex==actualPath[index] then return fail("grand bounce occupied hex requires resolver",actualPath[index]) end end
     end
-    local id=grandKey(spec.id,rout and "bounce-rout" or "outcome")
+    local id=multi and grandBattleKey(spec.id,rout and "bounce-rout" or "outcome",spec.target,true)
+        or grandKey(spec.id,rout and "bounce-rout" or "outcome")
     local allocation
     if not eliminated then
         allocation=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
@@ -3109,7 +3191,7 @@ local function grandBouncePath(api,panel,spec,melee,rout,moved,morale)
     if rout then patch.state="pgd";patch.formation="pgd";patch.facing={all_around=true};patch.remaining_mp=0 end
     if eliminated then patch.charge_active=false;patch.charge_contact=false end
     local moves={};if finalHex~=rider.hex then moves[guid]={from=rider.hex,to=finalHex} end
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local request={id=spec.id,target=multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
     local receipt={kind=rout and "grand_charge_bounce_rout" or "grand_charge_outcome",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step=receipt.kind,side=rider.side,
@@ -3128,18 +3210,38 @@ local function grandBounceMove(api,panel,player,spec,melee)
     if not status.ok or status.stage~="grand_apply_results_pending" or melee.result.code~="blank" then return fail("actual grand blank melee not pending",status) end
     return grandBouncePath(api,panel,spec,melee,false)
 end
+-- 19.16.8：两处独立接触各自结算；空白结果的骑兵按 19.9.3 弹回，逐目标登记收据。
+local function grandMultiBounceMove(api,panel,player,spec,melee,scope)
+    if not list(spec.choices) then return fail("actual grand bounce choices required") end
+    local d=grandLatest(panel,spec.id)
+    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand bounce player") end
+    local id=grandBattleKey(spec.id,"outcome",spec.target,true)
+    local request={id=spec.id,target=spec.target,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_apply_results_pending" or status.current_target~=spec.target or melee.result.code~="blank" then
+        return fail("actual grand blank melee not pending",status)
+    end
+    return grandBouncePath(api,panel,spec,melee,false,nil,nil,scope)
+end
 function M.presentGrandChargeBounceMorale(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.modifiers) or #spec.modifiers~=0 then return fail("reviewed isolated grand bounce morale without other modifiers required") end
     local d=grandLatest(panel,spec.id)
     if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand bounce morale player") end
-    local key0=grandKey(spec.id,"bounce-morale")
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers={}}
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local multi=scope.multi==true
+    local target=multi and spec.target or nil
+    local key0=multi and grandBattleKey(spec.id,"bounce-morale",target,true) or grandKey(spec.id,"bounce-morale")
+    local request={id=spec.id,target=target,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers={}}
     local duplicate=existing(panel,key0,request,player,d.result.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    local moved=panel.ruleReceipts[grandKey(spec.id,"outcome")]
-    if not status.ok or status.stage~="grand_bounce_morale_pending" or not moved or not moved.result.bounce then return fail("actual grand bounce morale not pending",status) end
+    local moved=panel.ruleReceipts[multi and grandBattleKey(spec.id,"outcome",target,true) or grandKey(spec.id,"outcome")]
+    if not status.ok or status.stage~="grand_bounce_morale_pending" or (multi and status.current_target~=target)
+        or not moved or not moved.result.bounce then return fail("actual grand bounce morale not pending",status) end
     local expected=board(panel);local guid=moved.result.rider;local rider=expected[guid]
+    if multi and scope.group.rider~=guid then return fail("grand multi-contact bounce morale rider changed") end
     local modifier=d.result.leader.morale_check_modifier
     if not eligibleRider(rider) or type(modifier)~="number" or modifier%1~=0 then return fail("grand bounce leader or rider missing") end
     local event=api.morale.newEvent({id=key0,cause="grand_cavalry_bounce"})
@@ -3164,14 +3266,19 @@ function M.presentGrandChargeBounceRout(api,panel,player,spec)
         or not list(spec.choices) then return fail("actual grand bounce rout choices required") end
     local d=grandLatest(panel,spec.id)
     if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand bounce rout player") end
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
-    local duplicate=existing(panel,grandKey(spec.id,"bounce-rout"),request,player,d.result.side);if duplicate then return duplicate end
+    local scope,why=grandMultiScope(panel,spec.id,spec.target)
+    if not scope then return fail(why) end
+    local multi=scope.multi==true
+    local target=multi and spec.target or nil
+    local request={id=spec.id,target=target,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local duplicate=existing(panel,multi and grandBattleKey(spec.id,"bounce-rout",target,true) or grandKey(spec.id,"bounce-rout"),request,player,d.result.side);if duplicate then return duplicate end
+    local melee=panel.ruleReceipts[multi and grandBattleKey(spec.id,"melee",target,true) or grandKey(spec.id,"melee")]
+    local moved=panel.ruleReceipts[multi and grandBattleKey(spec.id,"outcome",target,true) or grandKey(spec.id,"outcome")]
+    local morale=panel.ruleReceipts[multi and grandBattleKey(spec.id,"bounce-morale",target,true) or grandKey(spec.id,"bounce-morale")]
     local status=M.grandChargeStatus(api,panel,spec.id)
-    local melee=panel.ruleReceipts[grandKey(spec.id,"melee")]
-    local moved=panel.ruleReceipts[grandKey(spec.id,"outcome")]
-    local morale=panel.ruleReceipts[grandKey(spec.id,"bounce-morale")]
-    if not status.ok or status.stage~="grand_bounce_rout_pending" or not melee or not moved or not morale then return fail("actual failed grand bounce morale required",status) end
-    return grandBouncePath(api,panel,spec,melee,true,moved,morale)
+    if not status.ok or status.stage~="grand_bounce_rout_pending" or (multi and status.current_target~=target)
+        or not melee or not moved or not morale then return fail("actual failed grand bounce morale required",status) end
+    return grandBouncePath(api,panel,spec,melee,true,moved,morale,multi and scope or nil)
 end
 
 -- Single actual AS/DS cell: losing side applies the real matrix result,
@@ -3186,7 +3293,8 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local melee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",spec.target,scope.multi)]
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
-    if scope.multi and code~="AS" and code~="DS" and code~="AR" and code~="DR" and not code:match("^[AD]D%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
+    if scope.multi and code~="blank" and code~="AS" and code~="DS" and code~="AR" and code~="DR" and not code:match("^[AD]D%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
+    if code=="blank" and scope.multi then return grandMultiBounceMove(api,panel,player,spec,melee,scope) end
     if code=="blank" then return grandBounceMove(api,panel,player,spec,melee) end
     if code=="AR" or code=="DR" or code:match("^[AD]D%d+$") then return grandRetreat(api,panel,player,spec,melee,scope) end
     if code~="AS" and code~="DS" then return fail("grand retreat or bounce result requires dedicated resolver",code) end
@@ -3441,6 +3549,11 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
         end
         if rider and actualOutcome and actualOutcome.result.retreat_guid==guid then
             local bounceRout=panel.ruleReceipts[grandKey(spec.id,"bounce-rout")]
+            if status.multi_contact then
+                for _,g in ipairs(status.contact_groups) do if g.rider==guid then
+                    bounceRout=panel.ruleReceipts[grandBattleKey(spec.id,"bounce-rout",g.target,true)] or bounceRout
+                end end
+            end
             local routed=actualOutcome.result.rout_guid==guid or bounceRout and bounceRout.result.rout_guid==guid
             if spec.paths[guid]~=nil or not rider.charge_active or
                 (routed and rider.state~="pgd") or (not routed and rider.state~="disorder") then return fail("grand defeated rider cannot regroup",guid) end
@@ -3508,6 +3621,7 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
             if status.multi_contact then
                 for _,g in ipairs(status.contact_groups) do if g.rider==guid then
                     actualOutcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",g.target,true)]
+                    bounceRout=panel.ruleReceipts[grandBattleKey(spec.id,"bounce-rout",g.target,true)] or bounceRout
                 end end
             end
             local routed=actualOutcome and actualOutcome.result.rout_guid==guid or bounceRout and bounceRout.result.rout_guid==guid
