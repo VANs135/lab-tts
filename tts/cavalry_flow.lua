@@ -248,8 +248,13 @@ local function opportunityContact(panel,id)
         if not dir then return nil end
         straight=2
     elseif post.hex~=pre.hex or not panel.adapter.coords.adjacent(pre.hex,beforeTarget.hex,panel.adapter.grid) or rec.result.core.move_hexes~=0 then return nil end
-    return {opportunity=true,source_id=id,source=rec,request={id=id,guid=guid,target=target,keep_readiness=false},
+    return {opportunity=true,source_id=id,source=rec,proposal=proposal,request={id=id,guid=guid,target=target,keep_readiness=false},
         result={origin=pre.hex,target_hex=beforeTarget.hex,opportunity_straight=straight},postExpected=rec.postExpected}
+end
+-- 19.18.2：这次真实机会冲锋是否来自多堆共同推进（含两格机会区一格接敌），
+-- 而不是储备入场窗口；两者的自动退路影响来源不同。
+local function fromAdvanceProposal(d)
+    return d.opportunity==true and d.proposal and d.proposal.kind=="assault_advance_proposal" and true or false
 end
 local function charge(panel,id)
     local d=panel.ruleReceipts[key(id,"declare")] or opportunityContact(panel,id)
@@ -762,7 +767,7 @@ function M.presentBounceMove(api,panel,player,spec)
     local automaticRetreatZones
     if d.opportunity and (d.result.opportunity_straight==2 or d.result.opportunity_straight==1) then
         local why
-        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,false,d.result.opportunity_straight==1)
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,false,d.result.opportunity_straight==1 or fromAdvanceProposal(d))
         if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
@@ -815,12 +820,15 @@ function M.presentBounceMorale(api,panel,player,spec)
         local before=moved.expected[d.request.guid]
         local loss=moved.result.path.retreat_loss
         local adjacent=d.result.opportunity_straight==1
+        -- 19.18.2：多堆推进一格接敌后弹回，与相邻接触同样在离格时按 10.5 损兵；
+        -- 储备入场（straight=2 且不是推进提案）无离格损兵。
+        local advanceOneStep=fromAdvanceProposal(d)
         -- 10.5: actual departure from enemy influence costs strength. 17.3.3/4:
         -- the unmodified check is supported only below both half-loss thresholds.
         if #spec.modifiers~=0 or not before or type(loss)~="number" or loss<0
-            or (adjacent and (before.strength~=before.base or rider.strength~=before.strength-loss
+            or ((adjacent or advanceOneStep) and (before.strength~=before.base or rider.strength~=before.strength-loss
                 or rider.strength*2<=rider.base or loss*2>=before.strength))
-            or (not adjacent and (loss~=0 or rider.strength~=rider.base)) then
+            or (not adjacent and not advanceOneStep and (loss~=0 or rider.strength~=rider.base)) then
             return fail("reserve bounce morale other modifiers pending")
         end
         for _,u in pairs(board(panel) or {}) do
@@ -897,7 +905,7 @@ function M.presentBounceRout(api,panel,player,spec)
     local automaticRetreatZones
     if d.opportunity and (d.result.opportunity_straight==2 or d.result.opportunity_straight==1) then
         local why
-        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,false,d.result.opportunity_straight==1)
+        zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,false,d.result.opportunity_straight==1 or fromAdvanceProposal(d))
         if not zones then return why end
         automaticRetreatZones=copy(zones)
     end
@@ -991,9 +999,10 @@ function M.presentOutcome(api,panel,player,spec)
         end
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    local reserveDefender=d.opportunity and d.result.opportunity_straight==2 and (code=="DR" or code:match("^DD%d+$") and not rout)
-    local advanceDefender=d.opportunity and d.result.opportunity_straight==1 and defender and rout
-    local advanceRetreat=d.opportunity and d.result.opportunity_straight==1 and (code=="AR" or code:match("^AD%d+$") and not rout or advanceDefender)
+    local advanceSide=d.result.opportunity_straight==1 or fromAdvanceProposal(d)
+    local reserveDefender=d.opportunity and d.result.opportunity_straight==2 and not fromAdvanceProposal(d) and (code=="DR" or code:match("^DD%d+$") and not rout)
+    local advanceDefender=d.opportunity and advanceSide and defender and rout
+    local advanceRetreat=d.opportunity and advanceSide and (code=="AR" or code:match("^AD%d+$") and not rout or advanceDefender)
     if d.opportunity and d.result.opportunity_straight==2 and (code=="AR" or code:match("^AD%d+$") and not rout or reserveDefender) or advanceRetreat then
         local why
         zones,why=reserveRetreatZones(api,panel,expected,enemies,map,spec,reserveDefender or advanceDefender,advanceRetreat)

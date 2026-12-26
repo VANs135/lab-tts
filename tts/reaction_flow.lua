@@ -537,6 +537,41 @@ function M.presentCasualtyMorale(morale,panel,player,spec)
     if not shown.ok then return shown end
     return {ok=true,result=copy(result),action_id=action.id,panel=shown}
 end
+-- 19.18.2：多堆共同推进时，实际良好 ready 骑兵横队正面直线两格的反应分两种几何：
+-- 相邻直触（骑在攻堆格旁，0 步）或深两格一格接敌（骑→中间格→原攻堆格，1 步）。
+-- 返回 { one_step, start=骑兵接敌后的所在格, origin=骑兵接敌前所在格 }；只认实际决定与棋盘快照。
+local function advanceOpportunityContact(panel, proposal, decision, rider, guid)
+    local original=proposal.expected and proposal.expected[rider]
+    local target=proposal.expected and proposal.expected[guid]
+    if not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
+        or not decision.expected or not decision.expected[rider]
+        or not decision.postExpected or not decision.postExpected[rider]
+        or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot) then
+        return fail("advance opportunity board snapshot changed")
+    end
+    local move=decision.position_moves and decision.position_moves[rider]
+    if proposal.result.rider_to~=nil then
+        if proposal.result.rider_guid~=rider or not move or move.from~=original.hex or move.to~=proposal.result.rider_to
+            or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1
+            or not panel.adapter.coords.adjacent(move.to,target.hex,panel.adapter.grid) then
+            return fail("actual one-step advance contact proof missing")
+        end
+        local straight=false
+        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if panel.adapter.coords.neighbor(move.from,dir,panel.adapter.grid)==move.to
+                and panel.adapter.coords.neighbor(move.to,dir,panel.adapter.grid)==target.hex then straight=true end
+        end
+        if not straight then return fail("actual one-step advance contact route changed") end
+        return {ok=true,one_step=true,start=move.to,origin=original.hex}
+    end
+    if proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
+        or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
+        or decision.postExpected[rider].hex~=original.hex
+        or not panel.adapter.coords.adjacent(original.hex,target.hex,panel.adapter.grid) then
+        return fail("actual adjacent advance opportunity contact proof missing")
+    end
+    return {ok=true,one_step=false,start=original.hex,origin=original.hex}
+end
 -- 19.17／19.18／19.19：反应窗口按反应方各出一份决定收据 <proposal>-decided。
 -- 任一反应冲锋或机会冲锋都会中断原动作（19.17.3／19.18.3），反应移动与放弃不中断。
 -- A completed 19.18 opportunity battle does not turn into a decline.
@@ -634,11 +669,17 @@ function M.completedOpportunityDS(panel,proposalId,guid)
         or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
     local rider=decision.guid
     if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
+    -- 19.18.2：储备一格接敌与多堆推进一格接敌都先核实际决定位移与接敌几何。
+    local contact
     if proposal.kind=="assault_reserve_reaction_proposal" then
         local move=decision.position_moves and decision.position_moves[rider]
         if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
             or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
             or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("reserve opportunity motion proof missing") end
+        contact={one_step=true,start=move.to,origin=proposal.expected[rider].hex}
+    else
+        contact=advanceOpportunityContact(panel,proposal,decision,rider,guid)
+        if not contact.ok then return contact end
     end
     local source=false
     for _,entry in ipairs(op.reaction_sources or {}) do
@@ -678,7 +719,7 @@ function M.completedOpportunityDS(panel,proposalId,guid)
     if not equal(removal.expected[guid],outcome.postExpected[guid]) or not equal(removal.postExpected[guid],actualMover) then return fail("DS removal receipt changed") end
     if not actualRider or actualRider.removed or actualRider.state~="disorder" or actualRider.readiness~="fatigued" or actualRider.charge_active
         or actualRider.hex~=proposal.result.from or panel.adapter.positions[rider]~=actualRider.hex then return fail("DS rider actual state changed") end
-    if not step or step.from~=(proposal.kind=="assault_reserve_reaction_proposal" and decision.postExpected[rider].hex or decision.expected[rider].hex) or step.to~=actualRider.hex or #(advance.consumed_receipts or {})~=0 then return fail("DS actual advance step changed") end
+    if not step or step.from~=decision.postExpected[rider].hex or step.to~=actualRider.hex or #(advance.consumed_receipts or {})~=0 then return fail("DS actual advance step changed") end
     if not equal(outcome.postExpected[rider],advance.expected[rider]) then return fail("DS outcome to advance snapshot changed") end
     if not equal(advance.postExpected[rider],regroup.expected[rider]) then return fail("DS advance to regroup snapshot changed") end
     if not equal(regroup.postExpected[rider],finish.expected[rider]) then return fail("DS regroup to finish snapshot changed") end
@@ -705,22 +746,17 @@ local function completedReserveOpportunityRetreat(panel,proposalId,guid,wantRout
         or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
     local rider=decision.guid
     if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
+    -- 19.18.2：储备一格接敌与多堆推进一格接敌都先核实际决定位移与接敌几何。
+    local contact
     if proposal.kind=="assault_reserve_reaction_proposal" then
         local move=decision.position_moves and decision.position_moves[rider]
         if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
             or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
             or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("reserve opportunity motion proof missing") end
+        contact={one_step=true,start=move.to,origin=proposal.expected[rider].hex}
     else
-        local original=proposal.expected and proposal.expected[rider]
-        local target=proposal.expected and proposal.expected[guid]
-        if not advance or proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
-            or not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
-            or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
-            or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
-            or decision.postExpected[rider].hex~=original.hex
-            or not panel.adapter.coords.adjacent(original.hex,target.hex,panel.adapter.grid) then
-            return fail("actual adjacent advance opportunity contact proof missing")
-        end
+        contact=advanceOpportunityContact(panel,proposal,decision,rider,guid)
+        if not contact.ok then return contact end
     end
     local source=false
     for _,entry in ipairs(op.reaction_sources or {}) do
@@ -834,15 +870,8 @@ local function completedReserveOpportunityDefenderRetreat(panel,proposalId,guid,
     if not decision.expected or not decision.expected[rider] then return fail("opportunity rider snapshot missing") end
     local start=decision.postExpected[rider].hex
     if shared then
-        local original=proposal.expected and proposal.expected[rider]
-        local target=proposal.expected and proposal.expected[guid]
-        if proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
-            or not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
-            or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
-            or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
-            or start~=original.hex or not panel.adapter.coords.adjacent(original.hex,target.hex,panel.adapter.grid) then
-            return fail("actual adjacent advance opportunity contact proof missing")
-        end
+        local contact=advanceOpportunityContact(panel,proposal,decision,rider,guid)
+        if not contact.ok then return contact end
     elseif proposal.result.rider_guid~=rider
         or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
         or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
@@ -1015,22 +1044,17 @@ local function completedOpportunityBounce(panel,proposalId,guid,advance)
         or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
     local rider=decision.guid
     if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
+    -- 19.18.2：储备一格接敌与多堆推进一格接敌都先核实际决定位移与接敌几何。
+    local contact
     if proposal.kind=="assault_reserve_reaction_proposal" then
         local move=decision.position_moves and decision.position_moves[rider]
         if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
             or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
             or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("reserve opportunity motion proof missing") end
+        contact={one_step=true,start=move.to,origin=proposal.expected[rider].hex}
     else
-        local original=proposal.expected and proposal.expected[rider]
-        local target=proposal.expected and proposal.expected[guid]
-        if not advance or proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
-            or not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
-            or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
-            or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
-            or decision.postExpected[rider].hex~=original.hex
-            or not panel.adapter.coords.adjacent(original.hex,target.hex,panel.adapter.grid) then
-            return fail("actual adjacent advance opportunity contact proof missing")
-        end
+        contact=advanceOpportunityContact(panel,proposal,decision,rider,guid)
+        if not contact.ok then return contact end
     end
     local source=false
     for _,entry in ipairs(op.reaction_sources or {}) do

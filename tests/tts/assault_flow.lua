@@ -1123,10 +1123,12 @@ local function defenderLoss(code,three,advance,variant)
                         confirm("Red",done)
                         assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
                         req.interruption=true
-                        local oldZones=req.zones
-                        req.zones={}
-                        assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
-                        req.zones=oldZones
+                        if not oneStep then
+                            local oldZones=req.zones
+                            req.zones={}
+                            assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                            req.zones=oldZones
+                        end
                         local proof=LAB.reactionFlow.completedOpportunityDS(p,proposed.action_id,guid)
                         assert(proof.ok,proof.reason)
                         local canceled=LAB.presentAssaultMultiAdvance("Blue",req)
@@ -1198,7 +1200,7 @@ local function defenderLoss(code,three,advance,variant)
                         if bounce then
                             assert(outcome.ok and #outcome.result.automatic_retreat_zones==12 and outcome.result.budget==5 and outcome.result.path.total_cost==5 and outcome.result.path.retreat_loss==1, outcome.reason or ("bounce zones="..tostring(#outcome.result.automatic_retreat_zones).." budget="..tostring(outcome.result.budget).." cost="..tostring(outcome.result.path.total_cost).." losses="..tostring(outcome.result.path.retreat_loss)))
                             confirm("Red",outcome)
-                            assert(ad.ruleUnits[cavalry].strength==3 and LAB.cavalryChargeStatus(battle).stage=="bounce_morale")
+                            assert(ad.ruleUnits[cavalry].strength==(oneStep and 5 or 3) and LAB.cavalryChargeStatus(battle).stage=="bounce_morale")
                             local checked=LAB.presentCavalryBounceMorale("Red",{id=battle,context_reviewed=true,evidence="fictional actual adjacent bounce morale",dice=ar and 11 or 66,modifiers={}})
                             assert(checked.ok and checked.result.passed==not ar,checked.reason);confirm("Red",checked)
                             if ar then
@@ -1225,10 +1227,12 @@ local function defenderLoss(code,three,advance,variant)
                         local finish=LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional actual AR finish"})
                         assert(finish.ok and finish.result.readiness_already_recorded,finish.reason);confirm("Red",finish)
                         local proof=(bounce and LAB.reactionFlow.completedAdvanceOpportunityBounce or ar and LAB.reactionFlow.completedAdvanceOpportunityAR or LAB.reactionFlow.completedAdvanceOpportunityAD)(p,proposed.action_id,guid)
-                        assert(proof.ok and proof.code==(bounce and "blank" or ar and "AR" or "AD2"),proof.reason)
+                        assert(proof.ok and proof.code==(bounce and "blank" or ar and "AR" or "AD2"),proof.reason or ("unexpected code "..tostring(proof.code)))
                         assert(onLoad(onSave()).ok and not LAB.presentAssaultMultiAdvance("Blue",req).ok)
                         req.interruption=true
-                        local old=req.zones;req.zones={};assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok);req.zones=old
+                        if not oneStep then
+                            local old=req.zones;req.zones={};assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok);req.zones=old
+                        end
                         local stopped=LAB.presentAssaultMultiAdvance("Blue",req)
                         assert(stopped.ok,stopped.reason);confirm("Blue",stopped)
                         assert(stopped.result.progress.interrupted[guid]=="cavalry_stopped" and ad.positions[guid]==firstContact
@@ -1367,6 +1371,13 @@ defenderLoss("DS",false,true,"reaction-cavalry-bouncefail")
 defenderLoss("DS",false,true,"reaction-cavalry-ds")
 defenderLoss("DS",false,true,"reaction-cavalry-dr")
 defenderLoss("DS",false,true,"reaction-cavalry-dd")
+defenderLoss("DS",false,true,"reaction-cavalry-ar-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-ad-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-bouncepass-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-bouncefail-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-ds-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-dr-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-dd-one-step")
 do
     local oldContact,oldOrigin=reserveContact,reserveOrigin
     reserveContact=LAB.coords.neighbor(targetHex,"SW",grid)
