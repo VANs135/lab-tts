@@ -1663,6 +1663,8 @@ grandSquareCrossing("disorder")
 do
 local function multiGrand(code)
     local case=code
+    local firezero=code=="firezero"
+    if firezero then code="AS" end
     local fatal=code:match("%-fatal$")~=nil
     if fatal then code=code:gsub("%-fatal$","") end
     local firstCode,secondCode=code:match("^(%w+)%-(%w+)$")
@@ -1681,6 +1683,10 @@ local function multiGrand(code)
     local ue,uf=target(),target()
     for _,u in ipairs({ue,uf}) do u.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}};u.morale=21 end
     ue.id=e;ue.hex=aHex;uf.id=f;uf.hex=bHex
+    if firezero then
+        ux.strength=1;ux.points=1;ux.base=1
+        ue.facing={front={"NW","NE"},rear={"SE","SW"},flank={"E","W"}}
+    end
     if fatal then
         for _,u in ipairs({ue,uf}) do u.strength=4;u.points=4;u.base=4 end
     end
@@ -1724,7 +1730,7 @@ local function multiGrand(code)
     assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.target=e
     assert(not LAB.presentGrandCavalryChargeResist("Blue",rr).ok)
     local r=LAB.presentGrandCavalryChargeResist("Red",rr)
-    assert(r.ok and r.result.target==e and r.result.rider==x and r.result.morale.results[1].total_modifier==-24,r.reason);confirm("Red",r)
+    assert(r.ok and r.result.target==e and r.result.rider==x and r.result.morale.results[1].total_modifier==(firezero and -12 or -24),r.reason);confirm("Red",r)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeResist("Red",rr).duplicate)
     rr.dice=11;assert(not LAB.presentGrandCavalryChargeResist("Red",rr).ok);rr.dice=66
     assert(LAB.grandCavalryChargeStatus(id).current_target==f)
@@ -1737,6 +1743,53 @@ local function multiGrand(code)
     assert(LAB.grandCavalryChargeStatus(id).stage=="grand_defensive_fire_pending" and LAB.grandCavalryChargeStatus(id).current_target==e)
     shot.target=f;assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok);shot.target=e
     assert(not LAB.presentGrandCavalryChargeDefensiveFire("Blue",shot).ok)
+    if firezero then
+        assert(r.result.direction=="front" and r.result.resistance.passed)
+        assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).ok)
+        shot.fire=true
+        for a=1,6 do for b=1,6 do
+            local dice=a*10+b
+            local cell=LAB.fire.resolve({firepower=24,defense=8,dice=dice,table=combat})
+            if cell.effects and cell.effects.losses==1 then shot.dice=dice end
+        end end
+        assert(shot.dice)
+        local killed=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot)
+        assert(killed.ok and killed.result.losses==1 and killed.result.eliminated_guid==x,killed.reason)
+        confirm("Red",killed)
+        local status=LAB.grandCavalryChargeStatus(id)
+        assert(status.ok and status.stage=="grand_defensive_removal_pending" and status.removed_guid==x,status.reason)
+        local otherShot={id=id,target=f,fire=false,additional_dice_shift=0,context_reviewed=true,evidence="fictional actual second flank",map=ground}
+        assert(not LAB.presentGrandCavalryChargeDefensiveFire("Red",otherShot).ok)
+        assert(ad.ruleUnits[x].strength==0 and not ad.ruleUnits[x].removed and ad.ruleUnits[e].first_fire_used)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeDefensiveFire("Red",shot).duplicate)
+        assert(not LAB.presentElimination("Blue",x).ok)
+        objects[x].position={x=-100000,z=-100000,y=1}
+        assert(not LAB.presentElimination("Red",x).ok)
+        confirm("Blue",LAB.presentElimination("Blue",x))
+        status=LAB.grandCavalryChargeStatus(id)
+        assert(status.ok and status.stage=="grand_defensive_fire_pending" and status.current_target==f and status.removed_guids[x],status.reason)
+        assert(onLoad(onSave()).ok)
+        confirm("Red",LAB.presentGrandCavalryChargeDefensiveFire("Red",otherShot))
+        local ms={id=id,target=e,dice=11,time_of_day="day",context_reviewed=true,evidence="fictional second actual melee"}
+        assert(not LAB.presentGrandCavalryChargeMelee("Blue",ms).ok)
+        ms.target=f
+        local ml=LAB.presentGrandCavalryChargeMelee("Blue",ms)
+        assert(ml.ok and ml.result.code=="AS" and ml.result.rider==y and ml.result.straight_charge_hexes==8,ml.reason)
+        confirm("Blue",ml)
+        local out={id=id,target=f,context_reviewed=true,evidence="fictional actual second surrender"}
+        confirm("Blue",LAB.presentGrandCavalryChargeOutcome("Blue",out))
+        objects[y].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",y))
+        status=LAB.grandCavalryChargeStatus(id)
+        assert(status.ok and status.stage=="grand_regroup_pending" and status.removed_guids[x] and status.removed_guids[y],status.reason)
+        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",{id=id,paths={},zones={},charge_zone_clear=true,context_reviewed=true,evidence="fictional actual both removed",map=ground}))
+        local fin={id=id,evidence="fictional actual no remaining markers",marker_flipped={[x]=false,[y]=false}}
+        confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and ad.ruleUnits[e].strength==5 and ad.ruleUnits[f].strength==5
+            and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
+        print("PASS grand two distinct targets first actual frontal defensive fire removal, second actual AS and complete")
+        return
+    end
     local first=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",first)
     shot.target=f;local second=LAB.presentGrandCavalryChargeDefensiveFire("Red",shot);confirm("Red",second)
     assert(second.action_id~=first.action_id and not ad.ruleUnits[e].first_fire_used and not ad.ruleUnits[f].first_fire_used)
@@ -2031,5 +2084,5 @@ local function multiGrand(code)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
-multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal")
+multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero")
 end
