@@ -117,6 +117,12 @@ local function ordinary(st,verifiedBuilding)
         and type(st.strength)=="number" and st.strength>0 and st.points==st.strength
         and (st.state=="good" or st.state=="disorder") and st.morale~=nil
 end
+-- 4.18 / 16.8.3: open and village-type terrain share the proofread fire
+-- defense column; Forest/Marsh/Church force general order and bar reserves.
+local function ordinaryAssaultTerrain(terrain)
+    if type(terrain)~="table" or (terrain.sub~=nil and terrain.sub~="") then return false end
+    return ({Clear=true,Orchard=true,Cultivated=true,Brush=true,Village=true})[terrain.terrain]==true
+end
 local function specialBuildingDefense(api,defense,terrain)
     local title=api.title_terrain
     local lookup=title and title.special_building_defense_row
@@ -1563,7 +1569,6 @@ function M.presentReserveCommit(api,panel,player,spec)
         return false
     end
     local from,spent,steps=st.hex,0,{}
-    local ordinaryTerrain={Clear=true,Orchard=true,Cultivated=true,Brush=true}
     local joinedOrder,joinedFormation,joinedFacing,arrivedSeq
     local seen={[from]=true}
     for index,to in ipairs(spec.path) do
@@ -1571,11 +1576,12 @@ function M.presentReserveCommit(api,panel,player,spec)
             return fail("reserve path leaves valid front commitment zone",to)
         end
         local terrain=map.terrain(to)
-        if type(terrain)~="table" or not ordinaryTerrain[terrain.terrain] or (terrain.sub~=nil and terrain.sub~="") then
+        if not ordinaryAssaultTerrain(terrain) then
             return fail("reserve path forbidden or special terrain requires dedicated resolver",to)
         end
-        local occupants={}
-        for guid,u in pairs(expected) do if u.hex==to then occupants[#occupants+1]=u end end
+        local occupants,enemyOccupied={},false
+        for guid,u in pairs(expected) do if u.hex==to then occupants[#occupants+1]=u;if u.side~=side then enemyOccupied=true end end end
+        if enemyOccupied then return fail("reserve path crosses enemy occupied hex",to) end
         local arrival=copy(st)
         if #occupants>0 then
             local original=spec.role=="attacker" and d.result.attacker or d.result.defender
@@ -2350,11 +2356,9 @@ function M.presentGroupPlan(api,panel,player,spec)
             if panel.adapter.coords.neighbor(from.hex,dir,panel.adapter.grid)==to.hex then return api.move.edgeRelation(from.facing,dir) end
         end
     end
-    local seen,ids,groups,directions={},{},{},{}
-    local hasJoin=false
+    local seen,ids,groups,directions,attackerDirections={},{},{},{},{}
     for hex,order in pairs(stackOrders) do
         if #order>1 then
-            hasJoin=true
             local top=board[order[1]]
             if top.formation~="column" and top.formation~="line" then return fail("joined formation unsupported") end
             for _,guid in ipairs(order) do
@@ -2363,7 +2367,6 @@ function M.presentGroupPlan(api,panel,player,spec)
             end
         end
     end
-    if #spec.groups<2 and not hasJoin and not d.result.special_building then return fail("single distinct-hex group uses ordinary multi-round resolver") end
     local function verifyWholeStacks(members,role)
         local stacks,seenHex={},{}
         for _,guid in ipairs(members) do
@@ -2398,24 +2401,33 @@ function M.presentGroupPlan(api,panel,player,spec)
             end end
         end
         if special and #ds[1]~=1 then return fail("joined special building defender requires dedicated resolver") end
-        local dir
+        local dirSet,targetDirections={},{}
         for _,stack in ipairs(as) do
             local guid=stack[1]
             if relation(board[guid],board[def])~="front" then return fail("attacker not frontal or adjacent",guid) end
             local reverse=relation(board[def],board[guid])
             if reverse~="front" and reverse~="flank" and reverse~="rear" then return fail("defender contact direction missing",guid) end
-            if #as>1 and reverse~="front" then return fail("mixed-direction combined group requires dedicated resolver") end
-            dir=reverse
-            for _,member in ipairs(stack) do directions[member]="front" end
+            if not dirSet[reverse] then dirSet[reverse]=true;targetDirections[#targetDirections+1]=reverse end
+            for _,member in ipairs(stack) do
+                directions[member]="front"
+                attackerDirections[member]=reverse
+            end
         end
-        for _,member in ipairs(ds[1]) do directions[member]=dir end
-        groups[#groups+1]={id=g.id,attacker=copy(g.attacker),defender=copy(g.defender),target_direction=dir,attacker_stacks=as,defender_stacks=ds,
+        -- 15.7.1: a line under any flank shot uses column fire defense
+        -- even when the same combined attack also comes from front/rear.
+        local defenseFacing=dirSet.flank and "flank" or dirSet.rear and "rear" or "front"
+        for _,member in ipairs(ds[1]) do directions[member]=defenseFacing end
+        local uniform=#targetDirections==1 and targetDirections[1] or nil
+        groups[#groups+1]={id=g.id,attacker=copy(g.attacker),defender=copy(g.defender),
+            target_direction=uniform or defenseFacing,target_directions=targetDirections,
+            defense_facing=defenseFacing,front_contact=dirSet.front==true,attacker_stacks=as,defender_stacks=ds,
             special_building=special or nil,building_terrain=special and d.result.building_terrain or nil}
     end
     for guid in pairs(wanted) do if not seen[guid] then return fail("group plan omitted participant",guid) end end
     local physicalRequired=spec.require_physical_order==true or (panel.adapter.opts and panel.adapter.opts.validateObjects~=false)
     if physicalRequired then local ok,why=verifyPhysicalGroups(panel,stackOrders);if not ok then return fail(why) end end
-    local result={status="ok",groups=groups,participants=participants,directions=directions,stack_orders=stackOrders,physical_order_required=physicalRequired==true,logical_only=not physicalRequired}
+    local result={status="ok",groups=groups,participants=participants,directions=directions,attacker_directions=attackerDirections,
+        stack_orders=stackOrders,physical_order_required=physicalRequired==true,logical_only=not physicalRequired}
     local action=panel.session.newAction({id=id,step="assault_group_plan",side=a.side,
         options={{id="apply",label="确认全部参战堆叠的合法独立近战组"}},
         rule_commit={kind="assault_group_plan",request=request,result=result,expected=board,position_snapshot=copy(panel.adapter.positions)},
@@ -2431,7 +2443,7 @@ local function multiContext(api,panel,player,spec,stage,role)
     local grouped=panel.ruleReceipts[key(spec.id,"group-plan")]
     local plan
     if grouped then
-        plan=copy(grouped.result.participants);plan.groups=copy(grouped.result.groups);plan.directions=copy(grouped.result.directions);plan.stack_orders=copy(grouped.result.stack_orders);plan.states={};plan.special_buildings={}
+        plan=copy(grouped.result.participants);plan.groups=copy(grouped.result.groups);plan.directions=copy(grouped.result.directions);plan.attacker_directions=copy(grouped.result.attacker_directions);plan.stack_orders=copy(grouped.result.stack_orders);plan.states={};plan.special_buildings={}
         for _,g in ipairs(plan.groups) do if g.special_building then plan.special_buildings[g.defender[1]]=g.building_terrain end end
         local fire,fireError=partialGroupedFire(panel,spec.id)
         if fireError then return nil,nil,fireError end
@@ -2536,7 +2548,7 @@ function M.presentMultiFireRoll(api,panel,player,spec)
             local roll=spec.rolls[g.id]
             if type(roll)~="table" then return fail("missing group fire decision",g.id) end
             got[g.id]=true
-            local canFire=spec.role=="attacker" or g.target_direction=="front"
+            local canFire=spec.role=="attacker" or g.front_contact==true or g.target_direction=="front"
             if not canFire then
                 if roll.fire~=false or roll.dice~=nil or roll.target_guid~=nil then return fail("defender with no front contact cannot fire",g.id) end
             else
@@ -2599,10 +2611,11 @@ function M.presentMultiExchange(api,panel,player,spec)
         for _,guid in ipairs(plan[role]) do
             local st=plan.states[guid]
             local terrain=map.terrain(st.hex)
-            local ordinaryGroupTerrain=plan.groups and type(terrain)=="table" and ({Clear=true,Orchard=true,Cultivated=true,Brush=true})[terrain.terrain]
+            local ordinaryGroupTerrain=ordinaryAssaultTerrain(terrain)
             local building=plan.special_buildings and plan.special_buildings[guid]
             local verifiedBuilding=building and type(terrain)=="table" and terrain.terrain==building and st.formation=="general"
-            if (st.state~="good" and not (plan.groups and st.state=="disorder")) or type(terrain)~="table" or (terrain.terrain~="Clear" and not ordinaryGroupTerrain and not verifiedBuilding) or (terrain.sub~=nil and terrain.sub~="") or (building and not verifiedBuilding) then
+            if (st.state~="good" and not (plan.groups and st.state=="disorder")) or type(terrain)~="table" or (terrain.sub~=nil and terrain.sub~="")
+                or (not ordinaryGroupTerrain and not verifiedBuilding) or (building and not verifiedBuilding) then
                 return fail("multi-round special terrain or disorder requires resolver")
             end
             local cu=combatUnit(guid,st,role);if not cu then return fail("multi-round printed combat state missing",guid) end
@@ -2704,7 +2717,17 @@ function M.presentMultiExchange(api,panel,player,spec)
         for _,g in ipairs(plan.groups) do
             local attack,defense={},{}
             local al,dl=0,0
-            for _,guid in ipairs(g.attacker) do attack[#attack+1]=after[guid];al=al+plan.states[guid].strength-after[guid].strength end
+            for _,guid in ipairs(g.attacker) do
+                local unit=copy(after[guid])
+                -- 16.2.7.2 + 16.6.3/4: only a mixed-direction combined group needs
+                -- per-stack sides; uniform groups keep the shared context path.
+                if g.target_directions and #g.target_directions>1 then
+                    local direction=plan.attacker_directions and plan.attacker_directions[guid]
+                    if direction~=nil then unit.target_direction=direction end
+                end
+                attack[#attack+1]=unit
+                al=al+plan.states[guid].strength-after[guid].strength
+            end
             for _,guid in ipairs(g.defender) do defense[#defense+1]=after[guid];dl=dl+plan.states[guid].strength-after[guid].strength end
             exchange.group_modifiers[g.id]=6*(dl-al)
             if g.special_building then

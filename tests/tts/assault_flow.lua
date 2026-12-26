@@ -511,6 +511,8 @@ local firstContact=LAB.coords.neighbor(targetHex,"NW",grid)
 local firstOrigin=LAB.coords.neighbor(firstContact,"NW",grid)
 local reserveContact=LAB.coords.neighbor(targetHex,"W",grid)
 local reserveOrigin=LAB.coords.neighbor(reserveContact,"W",grid)
+local mixedContact=LAB.coords.neighbor(targetHex,"SW",grid)
+local mixedOrigin=LAB.coords.neighbor(mixedContact,"SW",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
 local reactionKillPower=24
 local function setupMulti(ma,weak,more,variant,fatal)
@@ -522,7 +524,9 @@ local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 if pursue then x.points=fatal and 5 or 6;x.strength=x.points;x.base=x.points end
 if ((variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail") or variant=="reaction-cavalry-ds" or variant=="reaction-cavalry-dr" or variant=="reaction-cavalry-dd" or variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit") then x.facing={edge="SE",front={"E","SE","SW"},flank={"NE","W"},rear={"NW"}} end
 local y=unit(uy,"RU",targetHex);y.formation="line";y.facing={front={"NW","W"}}
-local z=unit(uz,"FR",reserveOrigin);z.facing="E"
+if variant=="groups-mixed" then y.facing={edges={"NW","W"},front={"NW","W"},flank={"NE","SW"},rear={"E","SE"}} end
+local zStart=variant=="groups-mixed" and mixedOrigin or reserveOrigin
+local z=unit(uz,"FR",zStart);z.facing=variant=="groups-mixed" and "NE" or "E"
 -- Distinct legitimate frontal hexes separated by one side; the other
 -- attack stack must not project an influence zone on the pursuit path.
 if pursue then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}};z.facing="NE" end
@@ -553,8 +557,8 @@ elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.prin
 if weak and more=="three" then x.printed_fire=1;z.printed_fire=1 end
 if variant=="momentum-kill" or variant=="defender-join" then y.points=2;y.strength=2;y.base=2;x.printed_fire=4;z.printed_fire=4 end
 if variant=="defender-join" then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}} end
-local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(reserveOrigin)}}
-local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=reserveOrigin}
+local multiObjects={[ux]={position=world(firstOrigin)},[uy]={position=world(targetHex)},[uz]={position=world(zStart)}}
+local positions={[ux]=firstOrigin,[uy]=targetHex,[uz]=zStart}
 local units={[ux]=x,[uy]=y,[uz]=z}
 local extra="multi-extra-reserve"
 local groupDef="multi-defender-reserve"
@@ -667,6 +671,11 @@ if more then
 end
 local reserveReq={id=ma,guid=uz,role="attacker",dice=66,context_reviewed=true,evidence="fictional checked reserve",
     charge_zone_clear=true,path={reserveContact},zones={},modifiers={},map=retreatMap,more=more and true or nil}
+if variant=="groups-mixed" then reserveReq.path={mixedContact} end
+if variant=="reserve-village" then
+    reserveReq.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+        terrain=function(hex)return {terrain=hex==reserveContact and "Village" or "Clear",sub=""}end}
+end
 if variant=="reserve-reaction" then
     reserveReq.reserve_reaction=true;reserveReq.charge_zone_clear=nil
     return multiObjects,reserveReq
@@ -692,7 +701,7 @@ if (variant=="join" or variant=="join-line") then
     confirm("Blue",join)
     assert(ad.positions[uz]==firstContact and ad.positions[ux]==firstContact and ad.ruleUnits[uz].formation==ad.ruleUnits[ux].formation)
     assert(LAB.move.edgeRelation(ad.ruleUnits[uz].facing,"SE")==LAB.move.edgeRelation(ad.ruleUnits[ux].facing,"SE"))
-else confirm("Blue",LAB.presentAssaultReserveCommit("Blue",reserveReq));assert(ad.positions[uz]==reserveContact) end
+else local committed=LAB.presentAssaultReserveCommit("Blue",reserveReq);assert(committed.ok,committed.reason);confirm("Blue",committed);assert(ad.positions[uz]==(variant=="groups-mixed" and mixedContact or reserveContact)) end
 if more then
     assert(LAB.assaultStatus(ma).stage=="commit_reserves_attacker")
     local done=LAB.presentAssaultReserveDecline("Blue",{id=ma,role="attacker",decline=true,context_reviewed=true,evidence="fictional no more attacker reserves"})
@@ -711,7 +720,7 @@ if variant=="groups" or variant=="groups-flank" or variant=="groups-rear" or var
     return multiObjects
 else confirm("Red",LAB.presentAssaultReserveDecline("Red",{id=ma,role="defender",decline=true,context_reviewed=true,evidence="fictional no reserve"})) end
 local ms=LAB.assaultStatus(ma)
-if (variant=="join" or variant=="join-line") then assert(ms.ok and ms.stage=="round2_multi_unit_pending",ms.reason);return multiObjects end
+if (variant=="join" or variant=="join-line" or variant=="groups-mixed") then assert(ms.ok and ms.stage=="round2_multi_unit_pending",ms.reason);return multiObjects end
 if more=="pass" then
     assert(ms.ok and ms.stage=="round2_multi_unit_pending" and ms.committed_reserves==2,ms.reason)
     assert(not LAB.presentAssaultCheck("Red",{id=ma,round=2,step="resistance",dice=66}).ok)
@@ -1517,6 +1526,14 @@ interruptedAdvance("reaction-kill")
 print("PASS actual opportunity shot causes PGD retreat or physical zero-strength removal, surviving other attacker advances")
 print("PASS staged collective actual entry, newest displacement, momentum and undo/cleanup")
 print("PASS multi-round defender DD/DR/DS actual physical retreat/removal, both attackers frozen, single advance/cleanup blocked")
+do
+local villageObjects,villageGroup=setupMulti("reserve-village",false,nil,"reserve-village")
+assert(villageGroup and #villageGroup.attacker==2)
+assert(ad.positions[uz]==reserveContact and ad.ruleUnits[uz].in_assault and ad.ruleUnits[uz].state=="good")
+assert(onLoad(onSave()).ok)
+print("PASS 16.8.3 Village reserve path accepted as non-general-order terrain and real second-round exchange")
+end
+
 local mo,mg=setupMulti("reserve-multiple-failed-then-pass",false,"fail")
 assert(mg and #mg.attacker==2 and #mg.defender==1)
 setupMulti("reserve-multiple-pass",false,"pass")
@@ -1721,6 +1738,53 @@ directionalRounds("groups-rear",false)
 directionalRounds("groups-terrain",false)
 directionalRounds("groups",true)
 print("PASS flank/rear actual group facing/fire and exact melee multipliers; worked AD2 disorder rout before DD1, winner only advances")
+-- 16.2.7.2 + 16.6.3 + 15.7.1: one combined group may contain
+-- stacks contacting front and flank; each stack keeps its own melee side.
+do
+local mixedId="groups-mixed-direction"
+setupMulti(mixedId,false,nil,"groups-mixed")
+local mixedPlan=LAB.presentAssaultGroupPlan("Blue",{id=mixedId,context_reviewed=true,evidence="fictional combined front and flank attackers",
+    groups={{id="mixed",attacker={ux,uz},defender={uy}}}})
+assert(mixedPlan.ok,mixedPlan.reason)
+local mg= mixedPlan.result.groups[1]
+assert(mg.target_direction=="flank" and mg.defense_facing=="flank" and mg.front_contact==true and #mg.target_directions==2)
+assert(mixedPlan.result.attacker_directions[ux]=="front" and mixedPlan.result.attacker_directions[uz]=="flank")
+assert(mixedPlan.result.directions[ux]=="front" and mixedPlan.result.directions[uz]=="front" and mixedPlan.result.directions[uy]=="flank")
+confirm("Blue",mixedPlan)
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=mixedId,step="resistance",context_reviewed=true,evidence="fictional mixed group resistance",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=mixedId,step="approach",context_reviewed=true,evidence="fictional mixed group approach",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=mixedId,role="attacker",context_reviewed=true,evidence="fictional mixed group fire",
+    rolls={mixed={fire=true,target_guid=uy,dice=11}}}))
+local mixedDefend=LAB.presentAssaultMultiFireRoll("Red",{id=mixedId,role="defender",context_reviewed=true,evidence="fictional front contact still permits defense fire",
+    rolls={mixed={fire=true,target_guid=ux,dice=11}}})
+assert(mixedDefend.ok,mixedDefend.reason);confirm("Red",mixedDefend)
+local mixedEx=LAB.presentAssaultMultiExchange("Blue",{id=mixedId,context_reviewed=true,evidence="fictional mixed-direction exchange",map=retreatMap})
+assert(mixedEx.ok,mixedEx.reason)
+assert(#mixedEx.result.exchange.results==2,"front+flank combined group has attacker and defender fire")
+local mixedGroup=mixedEx.result.exchange.melee_groups[1]
+local mixedUnits={};for _,u in ipairs(mixedGroup.attacker) do mixedUnits[u.id]=u end
+assert(mixedUnits[ux].target_direction=="front" and mixedUnits[uz].target_direction=="flank")
+confirm("Blue",mixedEx)
+local mixedProbe=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},mixedGroup,{dice=11,dice_modifier=mixedEx.result.exchange.group_modifiers.mixed,defense_shifts=0})
+local mixedTrace={};for _,u in ipairs(mixedProbe.trace.attacker.units) do mixedTrace[u.id]=u end
+assert(mixedTrace[ux].effective==8 and mixedTrace[uz].effective==16 and mixedProbe.trace.attacker.total==24,"each stack keeps its own flank multiplier in one combined total")
+local flankFactor=false;for _,f in ipairs(mixedTrace[uz].modifier_trace.factors) do if f.id=="assault_flank" and f.factor==2 then flankFactor=true end end
+assert(flankFactor,"flank stack carries 16.6.3 factor")
+local mixedBlank
+for t=1,6 do for o=1,6 do
+    local d=t*10+o
+    local c=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},mixedGroup,{dice=d,dice_modifier=mixedEx.result.exchange.group_modifiers.mixed,defense_shifts=0})
+    if c.code=="blank" then mixedBlank=d end
+end end
+assert(mixedBlank,"actual mixed-direction blank cell")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=mixedId,context_reviewed=true,evidence="fictional mixed direction melee",rolls={mixed={dice=mixedBlank,commander_dice_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiBlank("Blue",{id=mixedId,context_reviewed=true,evidence="fictional mixed direction blank"}))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=mixedId}))
+assert(LAB.assaultStatus(mixedId).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault and not ad.ruleUnits[uy].assault_target)
+print("PASS 16.2.7.2 mixed front/flank combined group: one combined melee, per-stack flank multiplier, front defense fire and flank fire defense")
+end
 local dm="joined-defender-stack-momentum"
 local dmObjects=setupMulti(dm,"strong",nil,"defender-join")
 local w="multi-defender-reserve"

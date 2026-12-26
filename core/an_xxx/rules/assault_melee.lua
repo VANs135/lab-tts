@@ -39,6 +39,9 @@ local function sumMelee(stack, casualty, unitModifiers, side, modifier, context)
         combatUnit.lance = derived.lance or unit.lance
         local unitContext = {}
         for key, value in pairs(context or {}) do unitContext[key] = value end
+        -- 16.6.3/16.6.4: mixed-direction combined assault applies each
+        -- stack's own contact side to that stack only.
+        if unit.target_direction ~= nil then unitContext.target_direction = unit.target_direction end
         unitContext.role = side
         unitContext.is_stack_top = index == 1
         if unitContext.short_charge == nil then unitContext.short_charge = unit.short_charge == true end
