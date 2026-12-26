@@ -182,6 +182,22 @@ end
 local function defenderOrdinary(st,verifiedBuilding,multiHex)
     return ordinary(st,verifiedBuilding) or (multiHex==true and multiHexInfantry(st))
 end
+-- 16.2.8 / 16.5.2 / 19.14.7: ordinary infantry may assault a single-counter
+-- cavalry target that could not retreat before assault. It resists
+-- automatically, never fires defensively, fights melee at half value while
+-- resisting in place, and yields no assault momentum (16.9.3.5). Only the
+-- verified line/column fire-defense rows exist for cavalry, and dense
+-- targets (>9 points) keep their dedicated resolver. Declaration still
+-- requires a good target; disorder is only accepted afterwards so the bound
+-- target stays valid once a DD flinch has disordered it (as ordinary targets).
+local function cavalryTarget(st)
+    return st and (st.arm or st.kind)=="cavalry"
+        and (st.formation=="line" or st.formation=="column")
+        and (st.echelon=="battalion" or st.echelon=="regiment")
+        and not st.multi_hex and not st.removed
+        and type(st.strength)=="number" and st.strength>0 and st.strength<=9 and st.points==st.strength
+        and (st.state=="good" or st.state=="disorder") and st.morale~=nil
+end
 -- 4.18 / 16.8.3: open and village-type terrain share the proofread fire
 -- defense column; Forest/Marsh/Church force general order and bar reserves.
 local function ordinaryAssaultTerrain(terrain)
@@ -302,7 +318,8 @@ function M.declare(api,panel,player,spec)
     if multiHexInfantry(attacker) then
         return fail("16.2.7.1 multi-hex attacker split-target assault resolver required")
     end
-    if not ordinary(attacker) or not (special and ordinary(defender,special) or multiDef or ordinary(defender)) or attacker.state~="good" or defender.state~="good"
+    local cavalryDef=not special and not multiDef and not ordinary(defender) and cavalryTarget(defender)
+    if not ordinary(attacker) or not (special and ordinary(defender,special) or multiDef or ordinary(defender) or cavalryDef) or attacker.state~="good" or defender.state~="good"
         or not bound(panel,spec.attacker,attacker) or not (attackerAlone and bound(panel,spec.defender,defender) or special)
         or attacker.in_assault~=false or attacker.assault_target~=false or defender.in_assault~=false or defender.assault_target~=false then
         return fail("ordinary single-counter assault state required")
@@ -330,6 +347,7 @@ function M.declare(api,panel,player,spec)
     local result={status="declared",assault_id=spec.id,attacker=spec.attacker,defender=spec.defender,
         target_hex=defender.hex,approach_distance=nearest,special_building=special or nil,building_terrain=buildingTerrain,
         multi_hex_defender=multiDef or nil,defender_cells=multiDef and copy(defender.cells) or nil,
+        cavalry_target=cavalryDef or nil,
         defender_stack=(special and #defenderStack>1) and copy(defenderStack) or nil}
     local expected={[spec.attacker]=attacker}
     local effects={{guid=spec.attacker,in_assault=true}}
@@ -463,8 +481,10 @@ local function declaration(panel,id,api)
         end
         local staged=flag=="in_assault" and panel.ruleReceipts[key(id,"multi-advance-plan")]
         local positioned=st and ((staged or groupAdvancing[guid]) and panel.adapter.positions[guid]==st.hex or assaultBound(panel,id,guid,st))
-        return defenderOrdinary(st,flag=="assault_target" and d.result.special_building or flag=="in_assault" and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))] and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))].result.special_building,
-            flag=="assault_target" and d.result.multi_hex_defender) and st[flag]==true and positioned
+        local verifiedSpecial=flag=="assault_target" and d.result.special_building or flag=="in_assault" and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))] and panel.ruleReceipts[roundKey(id,"advance",phaseRound(panel,id))].result.special_building
+        local targetShaped=defenderOrdinary(st,verifiedSpecial,flag=="assault_target" and d.result.multi_hex_defender)
+            or (flag=="assault_target" and d.result.cavalry_target==true and cavalryTarget(st))
+        return targetShaped and st[flag]==true and positioned
     end
     if not valid(d.result.attacker,a,"in_assault") or not valid(d.result.defender,b,"assault_target")
         or (not applied and not (fire and fire.dead[d.result.defender]) and b.hex~=d.result.target_hex) then
@@ -1504,12 +1524,14 @@ function M.presentCheck(api,panel,player,spec)
         end
         mods.british_prussian_column=a.formation=="column" and (st.assault_style=="british" or st.assault_style=="prussian")
         mods.target_higher_terrain=spec.target_higher_terrain
-        mods.target_infantry_lt2_no_artillery_assault_strength_ge4=b.strength<2 and a.strength>=4
-        mods.target_infantry_ge4_assault_strength_lt2=b.strength>=4 and a.strength<2
+        local infantryTarget=(b.arm or b.kind)=="infantry"
+        mods.target_infantry_lt2_no_artillery_assault_strength_ge4=infantryTarget and b.strength<2 and a.strength>=4
+        mods.target_infantry_ge4_assault_strength_lt2=infantryTarget and b.strength>=4 and a.strength<2
     else
         if spec.target_facing~="front" and spec.target_facing~="flank" and spec.target_facing~="rear" then return fail("defender relative facing required") end
-        mods.target_infantry_lt2_no_artillery_assault_strength_gt4=b.strength<2 and a.strength>4
-        mods.target_infantry_ge4_assault_strength_lt2=b.strength>=4 and a.strength<2
+        local infantryTarget=(b.arm or b.kind)=="infantry"
+        mods.target_infantry_lt2_no_artillery_assault_strength_gt4=infantryTarget and b.strength<2 and a.strength>4
+        mods.target_infantry_ge4_assault_strength_lt2=infantryTarget and b.strength>=4 and a.strength<2
         mods.target_not_line_or_kgl_huzzah=b.formation~="line"
         mods.target_flank_assault=spec.target_facing=="flank";mods.target_rear_assault=spec.target_facing=="rear"
         mods.assaulting_hexes=1;mods.defending_hexes=d.result.multi_hex_defender and #d.result.defender_cells or 1
@@ -1518,7 +1540,8 @@ function M.presentCheck(api,panel,player,spec)
             suppress=not prior.result.passed
         end
     end
-    if not attackerCheck and d.result.special_building then suppress=true end -- 16.5.4 auto-resist; roll only doubles fire/shift
+    local automaticResist=not attackerCheck and (d.result.special_building==true or d.result.cavalry_target==true)
+    if automaticResist then suppress=true end -- 16.5.4 / 16.2.8 auto-resist; roll only doubles fire/shift
     local fn=attackerCheck and api.assaultCombat.approachCheck or api.assaultCombat.resistanceCheck
     local checked=fn({event_id=id,dice=spec.dice,stack={{id=guid,morale=st.morale,state=st.state}},
         modifiers=mods,suppress_state_on_failure=suppress})
@@ -1532,7 +1555,7 @@ function M.presentCheck(api,panel,player,spec)
         shift=die==6 and 2 or die>=4 and 1 or 0
     end
     local result={status="ok",checked=checked,passed=pass,defensive_shift=shift,suppressed=suppress,
-        fire_multiplier=pass and 2 or 1,automatic_resist=not attackerCheck and d.result.special_building or nil}
+        fire_multiplier=pass and 2 or 1,automatic_resist=automaticResist or nil}
     local receipt={kind="assault_check",request=request,result=result,
         expected={[d.result.attacker]=a,[d.result.defender]=b}}
     local action=panel.session.newAction({id=id,step="assault_"..spec.step,side=st.side,
@@ -1561,7 +1584,8 @@ function M.presentFireRoll(api,panel,player,spec)
     if not status.ok or status.multi_unit or status.round~=round or status.stage~="fire_exchange" then return fail("assault fire exchange not pending") end
     if a.state~="good" or b.state~="good" then return fail("disorder fire defense/value adapter required") end
     local resistance=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
-    local eligible=spec.role=="attacker" or resistance.request.target_facing=="front"
+    -- 16.2.8: a cavalry target never fires defensively in the exchange.
+    local eligible=spec.role=="attacker" or (resistance.request.target_facing=="front" and d.result.cavalry_target~=true)
     if eligible~=spec.fire then return fail("assault fire eligibility mismatch") end
     if spec.fire then
         local die=spec.dice
@@ -1581,16 +1605,30 @@ function M.presentFireRoll(api,panel,player,spec)
     if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
-local function combatUnit(guid,st,role)
-    if type(st.printed_fire)~="number" or st.printed_fire<=0 or type(st.printed_melee)~="number" or st.printed_melee<=0
+local function combatUnit(guid,st,role,kind)
+    kind=kind or "infantry"
+    -- A cavalry target never fires in the exchange (16.2.8), so its printed
+    -- fire value may be absent; infantry attackers still need one.
+    if kind=="infantry" and (type(st.printed_fire)~="number" or st.printed_fire<=0) then return nil end
+    if type(st.printed_melee)~="number" or st.printed_melee<=0
         or type(st.base)~="number" or st.base<st.strength then return nil end
     -- 16.2.7.4: all occupied cells of a multi-hex counter participate and are
     -- merged into the single assault calculation.
     local cellCount=type(st.cells)=="table" and #st.cells>1 and #st.cells or 1
-    return {id=guid,kind="infantry",side=role,hex=st.hex,formation=st.formation,facing="front",arc={"front"},direction="front",
+    local unit={id=guid,kind=kind,side=role,hex=st.hex,formation=st.formation,facing="front",arc={"front"},direction="front",
         fire_row=guid,strength=st.strength,base=st.base,echelon=st.echelon,morale=st.morale,state=st.state,
         fire=st.printed_fire,melee=st.printed_melee,first_fire_used=st.first_fire_used,in_assault=true,
         deployed_hexes=cellCount,participating_hexes=cellCount}
+    if kind=="cavalry" then
+        -- 16.2.8 / 19.14.7: the target did not counter-charge; it resists in
+        -- place at half melee. A title without a lance column means no lance.
+        unit.readiness=st.readiness
+        unit.printed_movement=st.printed_movement or st.printed_mp or st.movement
+        unit.lance=st.lance~=nil and st.lance or "-"
+        unit.cavalry_class=st.cavalry_class
+        if role=="defender" then unit.resisted_in_place=true end
+    end
+    return unit
 end
 function M.presentExchange(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true
@@ -1620,7 +1658,10 @@ function M.presentExchange(api,panel,player,spec)
     for _,role in ipairs({"attacker","defender"}) do
         if not rolls[role] or not equal(rolls[role].postExpected or rolls[role].expected,expected) then return fail("both unchanged assault fire roll receipts required") end
     end
+    local cavalryDef=d.result.cavalry_target==true
+    local defenderArm=cavalryDef and "cavalry" or "infantry"
     local lookup=copy(expected)
+    if cavalryDef then lookup[d.result.defender]=nil end -- 16.2.8: a cavalry target never fires in the exchange
     if d.result.special_building then for _,guid in ipairs(defenderUnitGuids) do lookup[guid].formation="column" end end -- general infantry uses original printed fire (12.7.3)
     local tables=api.title_fire_tables.assaultLookups(api,lookup)
     if not tables.ok then return tables end
@@ -1631,6 +1672,12 @@ function M.presentExchange(api,panel,player,spec)
     local defenderTotal=0
     for _,guid in ipairs(defenderUnitGuids) do defenderTotal=defenderTotal+expected[guid].strength end
     if a.strength>9 or defenderTotal>9 or b.strength>9 then return fail("dense assault requires special fire defense") end
+    if cavalryDef then
+        -- The defender is excluded from fire values, so rank density by the
+        -- largest counter taking part in the exchange (both are <=9 here).
+        density=api.title_fire_tables.density(api.table("anxxx.fire_roll_mods"),math.max(a.strength,defenderTotal))
+        if not density.ok then return density end
+    end
     local map=spec.map or api.newTitleMap()
     if not map or type(map.terrain)~="function" then return fail("assault map unavailable") end
     local resistance=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
@@ -1641,14 +1688,16 @@ function M.presentExchange(api,panel,player,spec)
     local shooters,targets,attacks,live={},{},{},{}
     local defenderUnits={}
     for _,guid in ipairs(defenderUnitGuids) do
-        local st=expected[guid];local unit=combatUnit(guid,st,"defender")
+        local st=expected[guid];local unit=combatUnit(guid,st,"defender",defenderArm)
         if not unit then return fail("printed assault combat values required",guid) end
         defenderUnits[#defenderUnits+1]=unit
     end
     for index,side in ipairs(sides) do
         local st=side.state
         local terrain=map.terrain(st.hex)
-        local row=defense.rows["infantry|"..st.formation]
+        local arm=side.role=="defender" and defenderArm or "infantry"
+        local targetArm=side.role=="attacker" and defenderArm or "infantry"
+        local row=defense.rows[arm.."|"..st.formation]
         if type(terrain)~="table" or type(terrain.terrain)~="string" or (terrain.sub~=nil and terrain.sub~="") or not row
             or not row.cells[terrain.terrain.."|"..side.facing] then return fail("ordinary assault terrain defense missing") end
         local unit=side.role=="defender" and copy(defenderUnits[1]) or combatUnit(side.guid,st,side.role)
@@ -1656,7 +1705,7 @@ function M.presentExchange(api,panel,player,spec)
         live[index]=unit
         local targetStack={}
         for _,member in ipairs(side.role=="defender" and defenderUnits or {unit}) do targetStack[#targetStack+1]=member end
-        targets[#targets+1]={hex=st.hex,side=side.role,personnel={"infantry"},formation=st.formation,
+        targets[#targets+1]={hex=st.hex,side=side.role,personnel={targetArm},formation=st.formation,
             terrain=terrain.terrain,facing=side.facing,strength=side.role=="defender" and defenderTotal or st.strength,stack=targetStack}
         if rolls[side.role].result.fire then
             local v=tables.values[side.guid]
@@ -1672,7 +1721,7 @@ function M.presentExchange(api,panel,player,spec)
             local other=sides[3-index]
             attacks[#attacks+1]={shooter_hex=st.hex,shooter_side=side.role,shooter_unit=side.guid,
                 target_hex=other.state.hex,target_side=other.role,dice=rolls[side.role].result.dice,
-                target_kind="infantry",target_band="short",event_id=id.."|"..side.role,rule="16.1.1"}
+                target_kind=targetArm,target_band="short",event_id=id.."|"..side.role,rule="16.1.1"}
         end
     end
     local exchange=api.assaultCombat.fireExchange({phase_id=id,shooters=shooters,targets=targets,attacks=attacks,
@@ -1703,7 +1752,7 @@ function M.presentExchange(api,panel,player,spec)
                 local patch={guid=guid,strength=n}
                 if guid==side.guid and rolls[side.role].result.fire then patch.first_fire_used=true end
                 patches[#patches+1]=patch
-                local unit=combatUnit(guid,st,"defender")
+                local unit=combatUnit(guid,st,"defender",defenderArm)
                 if not unit then return fail("printed assault combat values required",guid) end
                 if d.result.special_building then
                     local pts=math.min(remaining,n);unit.strength=pts;unit.actual_strength=n;unit.special_building_points=pts;remaining=remaining-pts
@@ -2104,7 +2153,8 @@ function M.presentResult(api,panel,player,spec)
     local expected=positionSnapshot(panel)
     if not expected then return fail("complete board occupancy required") end
     local pathPlan
-    local group={id="ordinary",attacker={combatUnit(d.result.attacker,a,"attacker")},defender={combatUnit(d.result.defender,b,"defender")}}
+    local group={id="ordinary",attacker={combatUnit(d.result.attacker,a,"attacker")},
+        defender={combatUnit(d.result.defender,b,"defender",d.result.cavalry_target and "cavalry" or "infantry")}}
     if not group.attacker[1] or not group.defender[1] then return fail("printed combat data missing") end
     if multi then
         for i=2,#multi.attacker do
@@ -2573,8 +2623,8 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         moves[d.result.attacker]={from=a.hex,to=to}
         progress.visited[a.hex]=true;progress.visited[to]=true
         if initial then progress.entered=true else progress.steps=progress.steps+1 end
-        if influence(to) or not initial and progress.steps>=progress.spaces or d.result.special_building then progress.complete=true end
-        if d.result.special_building then progress.no_momentum_reason="16.9.3.4" end
+        if influence(to) or not initial and progress.steps>=progress.spaces or d.result.special_building or d.result.cavalry_target then progress.complete=true end
+        if d.result.special_building then progress.no_momentum_reason="16.9.3.4" elseif d.result.cavalry_target then progress.no_momentum_reason="16.9.3.5" end
         label=initial and "实际进入火力腾空格（保持状态）" or "实际全灭后自由方向冲力"
     end
     local result={status="ok",progress=progress,fire_vacancy=true,rule="16.9/16.9.3.2"}
@@ -2663,11 +2713,11 @@ function M.presentAdvance(api,panel,player,spec)
         for die=tonumber(x),tonumber(y) do if chart[die]~=nil then return fail("momentum table overlap") end;chart[die]=n end
     end
     for die=1,6 do if chart[die]==nil then return fail("momentum table incomplete") end end
-    local needMomentum=not d.result.special_building and not influence(initial.to)
+    local needMomentum=not d.result.special_building and not d.result.cavalry_target and not influence(initial.to)
     if needMomentum and chart[spec.momentum_die]==nil then return fail("momentum die required") end
-    if not needMomentum and spec.momentum_die~=nil then return fail("momentum not allowed in enemy influence zone") end
+    if not needMomentum and spec.momentum_die~=nil then return fail("momentum not allowed here (enemy influence zone, special building or cavalry target)") end
     local currentHex=a.hex
-    local defender=not surrendered and combatUnit(d.result.defender,b,"defender") or nil
+    local defender=not surrendered and combatUnit(d.result.defender,b,"defender",d.result.cavalry_target and "cavalry" or "infantry") or nil
     if not surrendered and not defender then return fail("defender combat state missing") end
     local retreatStack=defender and {defender} or {}
     local function unsupported()return {status="missing",reason="special advance or opportunity resolver required"}end
@@ -2771,6 +2821,9 @@ function M.presentAdvance(api,panel,player,spec)
         -- 12.7 exception: newly disordered units do not convert to general on entry.
         -- 16.9 still marks them disorder before advancing, and 16.9.3.4 bars momentum.
         result.no_momentum_reason="16.9.3.4";result.formation_basis="12.7 disordered exception"
+    elseif d.result.cavalry_target then
+        -- 16.9.3.5: no assault momentum after assaulting cavalry.
+        result.no_momentum_reason="16.9.3.5"
     end
     if defender then patches[#patches+1]={guid=d.result.defender,strength=defender.strength} end
     local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,

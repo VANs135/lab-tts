@@ -3897,4 +3897,134 @@ assert(not split.ok and tostring(split.reason):find("16.2.7.1",1,true),split.rea
 print("PASS 16.2.7.4 multi-hex defender: all cells front-checked and merged into one assault; 16.2.7.1 attacker split-target explicit fail-closed")
 end
 run()
+
+-- 16.2.8 / 16.5.2 / 19.14.7 / 16.9.3.5: ordinary infantry assaults one
+-- single-counter cavalry target that could not retreat before assault.
+-- The target resists automatically (a failed roll gives no shift and no
+-- disorder), never fires defensively, fights melee at half value while
+-- resisting in place, and gains no assault momentum when the attacker advances.
+local function run()
+local id="cavalry-target-1628"
+local x,y="cav-attacker","cav-target"
+local function installCav()
+    local atk=unit(x,"FR",firstContact);atk.formation="column";atk.facing="SE";atk.printed_melee=8
+    local cav={id=y,arm="cavalry",side="RU",hex=targetHex,formation="line",facing="NW",state="good",
+        nationality="俄罗斯",readiness="ready",cavalry_class="light",printed_movement=14,printed_melee=20,
+        strength=5,points=5,base=5,echelon="regiment",morale=33,lance="-",
+        in_assault=false,assault_target=false,charge_flipped=false,charge_active=false,charge_contact=false}
+    local o={[x]={position=world(firstContact)},[y]={position=world(targetHex)}}
+    ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[x]=firstContact,[y]=targetHex},
+        ruleUnits={[x]=atk,[y]=cav},validateObjects=false,
+        runtime={getObject=function(guid)return o[guid]end,place=function(guid,w)o[guid].position=w;return true end}})
+    p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
+        applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
+        show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+end
+local function decl(key) return {id=key,attacker=x,defender=y,context_reviewed=true,evidence="fictional single cavalry target"} end
+installCav()
+-- Only a single good line/column cavalry counter of 1-9 points is a legal target.
+ad.ruleUnits[y].formation="general"
+assert(not LAB.presentAssaultDeclaration("Blue",decl(id)).ok)
+ad.ruleUnits[y].formation="line";ad.ruleUnits[y].points=10;ad.ruleUnits[y].strength=10;ad.ruleUnits[y].base=10
+assert(not LAB.presentAssaultDeclaration("Blue",decl(id)).ok)
+-- A failed automatic resistance roll never disorders the target and yields no shift.
+local auto="cavalry-target-1628-auto"
+ad.ruleUnits[y].points=5;ad.ruleUnits[y].strength=5;ad.ruleUnits[y].base=5
+local autoDecl=LAB.presentAssaultDeclaration("Blue",decl(auto))
+assert(autoDecl.ok and autoDecl.result.cavalry_target==true,autoDecl.reason)
+confirm("Blue",autoDecl)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(auto,"approach",66)))
+assert(LAB.assaultStatus(auto).stage=="resistance")
+local autoFail=LAB.presentAssaultCheck("Red",request(auto,"resistance",11))
+assert(autoFail.ok and not autoFail.result.passed and autoFail.result.automatic_resist==true and autoFail.result.defensive_shift==0,autoFail.reason)
+confirm("Red",autoFail)
+assert(ad.ruleUnits[y].state=="good" and LAB.assaultStatus(auto).stage=="fire_exchange")
+installCav()
+local declared=LAB.presentAssaultDeclaration("Blue",decl(id))
+assert(declared.ok,declared.reason)
+assert(declared.result.cavalry_target==true and declared.result.special_building==nil and declared.result.multi_hex_defender==nil)
+confirm("Blue",declared)
+local st0=LAB.assaultStatus(id);assert(st0.ok and (st0.stage=="approach" or st0.stage=="approach_movement"),st0.reason or st0.stage)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+assert(LAB.assaultStatus(id).stage=="resistance")
+local res=LAB.presentAssaultCheck("Red",request(id,"resistance",66))
+assert(res.ok and res.result.passed and res.result.automatic_resist==true and res.result.defensive_shift==2,res.reason)
+confirm("Red",res)
+assert(LAB.assaultStatus(id).stage=="fire_exchange")
+local noFire=LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=11})
+assert(not noFire.ok and tostring(noFire.reason):find("fire eligibility",1,true),noFire.reason)
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=false}))
+local cavDefense=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense")).rows["cavalry|line"].cells["Clear|front"].defense
+local cavLossDie
+for i=1,6 do for j=1,6 do
+    local roll=i*10+j
+    local cell=LAB.fire.resolve({firepower=16,defense=cavDefense,dice=roll,table=combat})
+    if cell.effects and cell.effects.losses==1 then cavLossDie=roll end
+end end
+assert(cavLossDie,"cavalry line defense cell must allow one hit at 16 firepower")
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=cavLossDie}))
+local ex=LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional cavalry target exchange",additional_dice_shift=0,
+    map={terrain=function()return {terrain="Clear",sub=""}end}})
+assert(ex.ok,ex.reason)
+-- attacker_losses = casualties from the attacker's fire (on the cavalry target);
+-- defender_losses = casualties from the defender's fire (none: no defensize fire).
+assert(ex.result.exchange.attacker_losses==1 and ex.result.exchange.defender_losses==0,
+    tostring(ex.result.exchange.attacker_losses).."/"..tostring(ex.result.exchange.defender_losses))
+local group=ex.result.exchange.melee_groups[1]
+assert(group.defender[1].kind=="cavalry" and group.defender[1].resisted_in_place==true and group.defender[1].strength==4)
+assert(group.attacker[1].kind=="infantry" and group.attacker[1].strength==4)
+confirm("Blue",ex)
+assert(ad.ruleUnits[y].points==4 and ad.ruleUnits[x].points==4 and ad.ruleUnits[x].strength==4)
+assert(LAB.assaultStatus(id).stage=="melee" and LAB.assaultStatus(id).defensive_shift==2)
+-- One defender casualty from the attacker's fire adds +6 to the melee die.
+assert(LAB.assaultStatus(id).melee_modifier==6,tostring(LAB.assaultStatus(id).melee_modifier))
+local flinchDie
+for tens=1,6 do for ones=1,6 do
+    local die=tens*10+ones
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{dice=die,dice_modifier=6,defense_shifts=2})
+    if r.status=="ok" and type(r.code)=="string" and r.code:match("^DD[1-9]%d*$") then flinchDie=flinchDie or die end
+end end
+assert(flinchDie,"proofread table must include a defender flinch with two shifts")
+local melee=LAB.presentAssaultMelee("Blue",{id=id,dice=flinchDie,context_reviewed=true,evidence="fictional cavalry target melee",commander_dice_modifier=0})
+assert(melee.ok,melee.reason)
+local trace=melee.result.table_result.trace
+assert(trace.attacker.total==8 and trace.defender.total==8,tostring(trace.attacker.total).."/"..tostring(trace.defender.total))
+confirm("Blue",melee)
+assert(LAB.assaultStatus(id).stage=="apply_results")
+local beforeResult=ad.ruleUnits[y].strength
+local rs={id=id,context_reviewed=true,evidence="fictional cavalry target flinch",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    assert(wr.detail and wr.detail.options and #wr.detail.options>0,wr.reason)
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+assert(wr.ok,wr.reason)
+confirm("Red",wr)
+assert(ad.ruleUnits[y].hex==wr.result.path.final_hex and ad.ruleUnits[y].state=="disorder")
+assert(ad.ruleUnits[y].strength==beforeResult-(wr.result.path.retreat_loss or 0))
+assert(LAB.assaultStatus(id).stage=="post_advance",tostring(LAB.assaultStatus(id).stage).." code="..tostring(wr.result.code))
+local adv={id=id,context_reviewed=true,evidence="fictional cavalry target initial advance without momentum",zones={},charge_zone_clear=true,map=retreatMap}
+local withDie={id=id,context_reviewed=true,evidence="fictional cavalry target illegal momentum",zones={},charge_zone_clear=true,map=retreatMap,momentum_die=1}
+local denied=LAB.presentAssaultAdvance("Blue",withDie)
+assert(not denied.ok and tostring(denied.reason):find("momentum not allowed",1,true),tostring(denied.reason))
+local moving=LAB.presentAssaultAdvance("Blue",adv)
+assert(moving.ok,moving.reason)
+assert(moving.result.no_momentum_reason=="16.9.3.5",tostring(moving.result.no_momentum_reason))
+assert(#(moving.result.applied.momentum or {})==0)
+confirm("Blue",moving)
+assert(ad.positions[x]==targetHex and ad.ruleUnits[x].hex==targetHex and ad.ruleUnits[x].state=="disorder")
+assert(LAB.assaultStatus(id).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[x].in_assault and not ad.ruleUnits[y].assault_target)
+print("PASS 16.2.8 cavalry target: auto-resist without disorder on failure, no defensive fire, half melee while resisting in place, no assault momentum on advance")
+end
+run()
 end
