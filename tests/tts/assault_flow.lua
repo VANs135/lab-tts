@@ -566,6 +566,8 @@ elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     x.facing={edge="SE",front={"E","SE","SW"}};z.facing={edge="SE",front={"E","SE","SW"}}
 end
+local combinedKill=variant=="combined-kill"
+if combinedKill then variant="reaction-kill" end
 if variant=="reaction-kill" then x.points=2;x.strength=2;x.base=2 end
 if weak=="strong" or weak=="strong-ds" then x.printed_melee=40;z.printed_melee=40;y.printed_melee=weak=="strong-ds" and 8 or 16
 elseif weak then x.printed_melee=more=="three" and 1 or 2;z.printed_melee=x.printed_melee;y.printed_melee=16 end
@@ -627,6 +629,35 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
     -- 19.9.3 + 10.5：弹回离格损兵恰好把最后 1 点兵力耗尽，实体退场且不再士气检定。
     if fatal==true and (variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-ar") then units[src].strength=1;units[src].points=1;units[src].base=1 end
     multiObjects[src]={position=world(h)}
+end
+if combinedKill then
+    local h=LAB.coords.neighbor(firstContact,"E",grid)
+    local u=unit("interrupted-horse","RU",h);u.arm="cavalry";u.formation="line";u.facing="W";u.cavalry_class="light";u.readiness="ready"
+    u.charge_active=false;u.charge_contact=false;u.charge_flipped=false;u.printed_movement=14
+    units[u.id]=u;positions[u.id]=h;multiObjects[u.id]={position=world(h)}
+end
+if type(fatal)=="table" and fatal.compound then
+    local h=LAB.coords.neighbor(firstContact,"E",grid)
+    positions["combined-guard"]=h
+    local guard=unit("combined-guard","RU",h);guard.facing="W"
+    units[guard.id]=guard;multiObjects[guard.id]={position=world(h)}
+end
+if variant=="combined" then
+    local function source(id,dir,cav,far)
+        local h=LAB.coords.neighbor(firstContact,dir,grid)
+        if far then h=LAB.coords.neighbor(h,dir,grid) end
+        local u=unit(id,"RU",h);u.facing="SW"
+        if cav then
+            u.arm="cavalry";u.formation="line";u.readiness="ready";u.cavalry_class="light"
+            u.charge_active=false;u.charge_contact=false;u.charge_flipped=false;u.printed_movement=14
+            u.strength=6;u.base=6;u.points=6;u.echelon="regiment";u.lance="-";u.nationality="俄罗斯"
+            u.facing=far and {front={"W","NW"},edges={"W","NW"}} or "E"
+        end
+        units[id]=u;positions[id]=h;multiObjects[id]={position=world(h)}
+    end
+    source("combined-shot","NE")
+    source("combined-near","W",true)
+    source("combined-far","E",true,true)
 end
 if variant=="reserve-reaction" then
     if reserveBattleDD then z.points=type(fatal)=="number" and fatal or 6;z.strength=z.points;z.base=z.points end
@@ -945,11 +976,13 @@ print("PASS multi-round AR/AS both independent PGD paths or both actual surrende
 -- when the target retreats; shared advance remains a strict pending gate.
 local function defenderLoss(code,three,advance,variant)
     local id="multi-defender-"..code..(three and "-three" or "")..(advance and "-advance" or "")..(variant and "-"..variant or "")
+    local compoundCharge=variant=="combined-charge"
+    if compoundCharge then variant="reaction-cavalry-charge-one-step" end
     local fatal=variant and variant:match("%-fatal$")~=nil
     if fatal then variant=variant:gsub("%-fatal$","") end
     local oneStep=variant and variant:match("%-one%-step$")~=nil
     if oneStep then variant=variant:gsub("%-one%-step$","") end
-    local objects,group=setupMulti(id,"strong",three and "three" or nil,variant,oneStep and {one_step_advance=true} or fatal)
+    local objects,group=setupMulti(id,"strong",three and "three" or nil,variant,oneStep and {one_step_advance=true,compound=compoundCharge} or fatal)
     local extra="multi-extra-reserve"
     local die
     for t=1,6 do for o=1,6 do
@@ -1006,14 +1039,63 @@ local function defenderLoss(code,three,advance,variant)
         local req={id=id,sequence=0,order=order,context_reviewed=true,evidence="fictional coordinated advance",zones={},charge_zone_clear=true,map=retreatMap}
         if variant=="reaction" then req.zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="infantry"}} end
         if variant=="reaction-cavalry" or ((variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail") or variant=="reaction-cavalry-ds" or variant=="reaction-cavalry-dr" or variant=="reaction-cavalry-dd" or variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit") or variant=="reaction-cavalry-failed" then req.zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="cavalry"}} end
+        if variant=="combined" then req.zones={
+            {unit={id="combined-shot"},side="RU",hex=firstContact,arm="infantry"},
+            {unit={id="combined-near"},side="RU",hex=firstContact,arm="cavalry"}} end
         if oneStep then req.zones={} end -- the actual two-hex charge zone is not a normal ZOI
+        if compoundCharge then req.zones={{unit={id="combined-guard"},side="RU",hex=firstContact,arm="infantry"}} end
         assert(not LAB.presentAssaultMultiAdvance("Red",req).ok)
         local plan=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",plan)
         for _,guid in ipairs(order) do assert(ad.ruleUnits[guid].state=="disorder") end
         for index,guid in ipairs(order) do
             req.sequence=index
+            if variant=="combined" and index==1 then
+                req.reaction_order={"combined-near","combined-near"}
+                assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                req.reaction_order={"combined-near","absent"}
+                assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                req.reaction_order={"combined-near","combined-far"}
+            end
             local proposed=LAB.presentAssaultMultiAdvance("Blue",req);assert(proposed.ok,proposed.reason);confirm("Blue",proposed)
-            if variant=="reaction" and index==1 then
+            if compoundCharge and index==1 then
+                assert(proposed.result.window_count==2 and proposed.result.opportunity.opportunity_fire)
+                confirm("Red",LAB.presentOpportunityDecline("Red"))
+                proposed=LAB.presentAssaultMultiAdvance("Blue",req)
+                confirm("Blue",proposed)
+                assert(proposed.result.window_index==2 and onLoad(onSave()).ok)
+            end
+            if variant=="combined" and index==1 then
+                assert(proposed.result.window_count==3 and proposed.result.opportunity.opportunity_fire)
+                local shot=LAB.presentOpportunityFire("Red",{shooters={{guid="combined-shot",target_facing="flank"}},
+                    dice=11,context_reviewed=true,evidence="single combined shot",additional_dice_shift=0,decline_others=true,map=retreatMap})
+                confirm("Red",shot)
+                local previous=shot
+                req.reaction_order={"combined-far","combined-near"}
+                assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok)
+                req.reaction_order={"combined-near","combined-far"}
+                for i,rider in ipairs(req.reaction_order) do
+                    local nextWindow=LAB.presentAssaultMultiAdvance("Blue",req)
+                    confirm("Blue",nextWindow)
+                    assert(nextWindow.result.active_rider==rider and nextWindow.result.window_index==i+1)
+                    assert(p.ruleReceipts[previous.action_id].used and not p:undoLast().ok)
+                    assert(ad.positions[guid]==firstContact and onLoad(onSave()).ok)
+                    local decision={proposal=nextWindow.action_id,guid=req.reaction_order[3-i],
+                        decision="decline",context_reviewed=true,evidence="one decision per stack"}
+                    assert(not LAB.presentCavalryReaction("Red",decision).ok)
+                    decision.guid=rider
+                    if i==1 then
+                        decision.decision="opportunity_charge";decision.depth=1;decision.voluntary=true;decision.adjacent_intent=false
+                        decision.rider_charging=false;decision.target_square_attempt=false;decision.target_reform_attempt=false;decision.target_retreating=false
+                        decision.dice=11;decision.modifiers={}
+                        decision.move={adjacent_before=true,adjacent_after=true,move_hexes=0}
+                    end
+                    previous=LAB.presentCavalryReaction("Red",decision);confirm("Red",previous)
+                    if i==1 then assert(previous.result.core.reason=="morale_failed") end
+                end
+                confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
+                assert(p.ruleReceipts[previous.action_id].used and not p:undoLast().ok)
+                print("PASS #98 one fire then two cavalry windows with distinct locked decisions")
+            elseif variant=="reaction" and index==1 then
                 assert(proposed.result.status=="pending" and ad.positions[guid]==firstContact)
                 assert(not LAB.presentOpportunityDecline("Blue").ok)
                 local shot=LAB.presentOpportunityFire("Red",{shooters={{guid="multi-advance-reaction",target_facing="flank"}},
@@ -1397,6 +1479,7 @@ local function defenderLoss(code,three,advance,variant)
             end
             assert(ad.positions[guid]==targetHex)
             local dup=LAB.presentAssaultMultiAdvance("Blue",req);assert(dup.duplicate,dup.reason)
+            req.reaction_order=nil
             assert(onLoad(onSave()).ok)
         end
         for n=#order,variant=="legal" and #order+1 or 2,-1 do
@@ -1453,6 +1536,8 @@ defenderLoss("DS",true)
 defenderLoss("DD2",false,true)
 defenderLoss("DS",true,true)
 defenderLoss("DS",false,true,"legal")
+defenderLoss("DS",false,true,"combined")
+defenderLoss("DS",false,true,"combined-charge")
 defenderLoss("DS",false,true,"reaction")
 defenderLoss("DS",false,true,"reaction-cavalry")
 defenderLoss("DS",false,true,"reaction-cavalry-failed")
@@ -1490,7 +1575,8 @@ end
 defenderLoss("DS",false,true,"free")
 defenderLoss("DD2",false,true,"momentum-kill")
 local function interruptedAdvance(variant)
-    if variant=="reaction-kill" then
+    local combined=variant=="combined-kill"
+    if variant=="reaction-kill" or combined then
         local def=LAB.shooting.fireDefense(LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense")),
             {personnel={"infantry"},formation="general",terrain="Clear",facing="flank",row_suffix="disorder"})
         local den=LAB.shooting.density({strength=2},LAB.title_fire_tables.density(LAB.table("anxxx.fire_roll_mods"),2))
@@ -1510,9 +1596,14 @@ local function interruptedAdvance(variant)
     local id="multi-defender-DS-"..variant
     local req={id=id,sequence=0,order={ux,uz},context_reviewed=true,evidence="fictional actual interrupted advance",
         zones={{unit={id="multi-advance-reaction"},side="RU",hex=firstContact,arm="infantry"}},charge_zone_clear=true,map=retreatMap}
+    if combined then
+        variant="reaction-kill"
+        req.zones[2]={unit={id="interrupted-horse"},side="RU",hex=firstContact,arm="cavalry"}
+    end
     confirm("Blue",LAB.presentAssaultMultiAdvance("Blue",req))
     req.sequence=1
     local proposal=LAB.presentAssaultMultiAdvance("Blue",req);assert(proposal.ok and proposal.result.status=="pending",proposal.reason);confirm("Blue",proposal)
+    if combined then assert(proposal.result.window_count==2) end
     local defense=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense"))
     local densTable=LAB.title_fire_tables.density(LAB.table("anxxx.fire_roll_mods"),ad.ruleUnits[ux].strength)
     local den=LAB.shooting.density({strength=ad.ruleUnits[ux].strength},densTable)
@@ -1556,6 +1647,9 @@ local function interruptedAdvance(variant)
     assert(stop.ok,stop.reason);confirm("Blue",stop)
     assert(p.ruleReceipts[shot.action_id].used)
     if variant=="reaction-kill" then
+        if combined then
+            assert(not LAB.presentCavalryReaction("Red",{proposal=proposal.action_id,guid="interrupted-horse",decision="decline",context_reviewed=true,evidence="too late"}).ok)
+        end
         assert(LAB.assaultStatus(id).stage=="surrender_removal" and ad.positions[ux]==firstContact)
         assert(not LAB.presentElimination("Blue",ux).ok)
         objects[ux].position={x=-100000,z=-100000,y=1};confirm("Blue",LAB.presentElimination("Blue",ux))
@@ -1572,6 +1666,7 @@ local function interruptedAdvance(variant)
     confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
     assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
 end
+interruptedAdvance("combined-kill")
 interruptedAdvance("reaction-rout")
 interruptedAdvance("reaction-kill")
 print("PASS actual opportunity shot causes PGD retreat or physical zero-strength removal, surviving other attacker advances")
