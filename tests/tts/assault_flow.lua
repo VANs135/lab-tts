@@ -2769,6 +2769,12 @@ local function run(decision)
             context_reviewed=true,evidence="fictional actual one-step opportunity melee"})
         assert(melee.ok and melee.result.code==(decision=="dr" and "DR" or decision=="dd" and "DD2" or decision=="ds" and "DS" or decision=="ad" and "AD2" or decision=="ar" and "AR" or (decision=="bouncepass" or decision=="bouncefail") and "blank" or "AS") and melee.result.straight_charge_hexes==2 and melee.result.opportunity_source==battle,
             melee.reason or melee.result.code);confirm("Red",melee)
+        if decision=="ad" or decision=="ar" then
+            -- 近战已确认、outcome 收据尚未产生：状态查询必须返回结构化阶段而不是 Lua 异常。
+            local mid=LAB.assaultStatus(id)
+            assert(mid.ok and mid.stage=="reserve_reaction_contact_pending" and mid.reserve_reaction.stage=="contact_pending",
+                tostring(mid.reason or mid.stage))
+        end
         if decision=="dd" or decision=="dr" then
             local dr=decision=="dr"
             local code=dr and "DR" or "DD2"

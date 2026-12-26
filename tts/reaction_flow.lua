@@ -774,7 +774,6 @@ local function completedReserveOpportunityRetreat(panel,proposalId,guid,wantRout
     local distance=type(code)=="string" and tonumber(code:match("^AD(%d+)$"))
     local rout=code=="AR"
     if wantRout~=rout or not rout and (not distance or distance<=0) then return fail("reserve retreat outcome type mismatch") end
-    local lethal=outcome.result.retreat_eliminated==true
     if not resist or resist.kind~="cavalry_charge_resist" or not fire or fire.kind~="cavalry_defensive_fire"
         or not melee or melee.kind~="cavalry_charge_melee" or melee.result.opportunity_source~=decisionId
         or not outcome or outcome.kind~="cavalry_charge_outcome"
@@ -784,6 +783,7 @@ local function completedReserveOpportunityRetreat(panel,proposalId,guid,wantRout
             or (finish.result.readiness_already_recorded==true and finish.result.opportunity_source==decisionId)) then
         return fail("actual reserve opportunity AD retreat and finish required")
     end
+    local lethal=outcome.result.retreat_eliminated==true
     if lethal then
         -- 10.5 + 19.17/19.18.3：败退离格损兵归零，实体退场后再完成收据；无后续退移或集结。
         local removal=panel.ruleReceipts["eliminate-"..rider]
