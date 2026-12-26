@@ -961,6 +961,11 @@ local function defenderLoss(code,three,advance,variant)
                 assert(onLoad(onSave()).ok)
                 local resumed=LAB.presentAssaultMultiAdvance("Blue",req);assert(resumed.ok,resumed.reason);confirm("Blue",resumed)
                 assert(p.ruleReceipts[shot.action_id].used,"opportunity receipt must be consumed")
+                -- #98：消费了机会反应凭证的推进步不可撤销；被消费的收据不得还原成可再次消费。
+                local cursor,held=ad.positions[guid],p.ruleReceipts[resumed.action_id]
+                local denied=p:undoLast()
+                assert(not denied.ok and denied.reason=="advance step already consumed opportunity receipts; cannot undo",denied.reason)
+                assert(p.ruleReceipts[shot.action_id].used and p.ruleReceipts[resumed.action_id]==held and ad.positions[guid]==cursor)
             elseif (variant=="reaction-cavalry" or ((variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail") or variant=="reaction-cavalry-ds" or variant=="reaction-cavalry-dr" or variant=="reaction-cavalry-dd" or variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit") or variant=="reaction-cavalry-failed") and index==1 then
                 assert(proposed.result.status=="pending" and proposed.result.opportunity.opportunity_reactions and not proposed.result.opportunity.opportunity_fire)
                 assert(proposed.result.opportunity.reaction_proposals[1]==proposed.action_id.."-RU")
@@ -1127,6 +1132,9 @@ local function defenderLoss(code,three,advance,variant)
                         local canceled=LAB.presentAssaultMultiAdvance("Blue",req)
                         assert(canceled.ok,canceled.reason);confirm("Blue",canceled)
                         assert(canceled.result.progress.interrupted[guid]=="eliminated" and p.ruleReceipts[declined.action_id].used)
+                        local deniedCanceled=p:undoLast()
+                        assert(not deniedCanceled.ok and deniedCanceled.reason=="advance step already consumed opportunity receipts; cannot undo",deniedCanceled.reason)
+                        assert(p.ruleReceipts[declined.action_id].used and p.ruleReceipts[canceled.action_id] and ad.ruleUnits[guid].removed==true and ad.positions[guid]==nil)
                         local zones=canceled.result.progress.cavalry_ds_interruptions[guid].revised_zones
                         assert(#zones==6,"disordered DS actual six sides")
                         local lateral

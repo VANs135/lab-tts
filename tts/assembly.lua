@@ -4644,6 +4644,10 @@ function M:undoLast()
     local active=self.current and self.current.action
     if active and active.rule_commit and not active.decision then return fail("finish pending rule decision before undo") end
     local commit=before.action and before.action.rule_commit
+    -- #98：已消费机会反应凭证的多堆推进步不可撤销，避免把已用掉的收据还原成可再次消费。
+    if commit and commit.kind=="assault_multi_advance_step" and type(commit.consumed_receipts)=="table" and #commit.consumed_receipts>0 then
+        return fail("advance step already consumed opportunity receipts; cannot undo")
+    end
     if commit and self.ruleReceipts[before.action.id] and self.ruleReceipts[before.action.id].used then
         return fail("movement already used this reaction; cannot undo receipt")
     end
