@@ -529,6 +529,7 @@ if threeGroup then y.points=1;y.strength=1;y.base=1;y.morale=11 end
 if variant=="groups-mixed" then y.facing={edges={"NW","W"},front={"NW","W"},flank={"NE","SW"},rear={"E","SE"}} end
 local zStart=variant=="groups-mixed" and mixedOrigin or reserveOrigin
 local z=unit(uz,"FR",zStart);z.facing=variant=="groups-mixed" and "NE" or "E"
+if march then x.printed_movement=march;z.printed_movement=march end
 -- Distinct legitimate frontal hexes separated by one side; the other
 -- attack stack must not project an influence zone on the pursuit path.
 if pursue then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}};z.facing="NE" end
@@ -561,7 +562,6 @@ if lethalMover then x.points=2;x.strength=2;x.base=2 end
 if (variant=="join" or variant=="join-line") then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     z.facing={edge="E",front={"NE","E","SE"}}
-    if march then x.printed_movement=march;z.printed_movement=march end
     if variant=="join-line" then x.formation="line";x.facing={edges={"E","SE"},front={"E","SE"}} end
 elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
@@ -4297,6 +4297,72 @@ assert(LAB.assaultStatus(id).stage=="cleanup")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
 assert(LAB.assaultStatus(id).stage=="complete")
 print("PASS round-2 group rout stops at 13.2.6 fifteen-hex distance with remaining MP, full-MP rout unchanged, save/undo and cleanup")
+end
+run()
+end
+
+-- 13.2.6 through the ordinary non-group multi-round retreat entry
+-- (presentMultiRetreat): a routed stack with enough PGD movement stops once
+-- every enemy is at least 15 hexes away even with MP left; a stack without
+-- that allowance still ends on mp_exhausted. Same receipt/undo/save path.
+do
+local function run()
+local id="multi-attacker-rout-distance-15"
+local objects,group=setupMulti(id,true,"three",nil,nil,12)
+local extra="multi-extra-reserve"
+local extraContact=ad.positions[extra]
+local die
+for h=1,6 do for l=1,6 do local d=h*10+l
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{
+        dice=d,dice_modifier=LAB.assaultStatus(id).melee_modifier,defense_shifts=0})
+    if r.code=="AR" then die=d end
+end end
+assert(die,"actual AR cell for multi-stack rout")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,dice=die,context_reviewed=true,
+    evidence="fictional recorded multi-stack attacker rout",commander_dice_modifier=0}))
+local x,z,e=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength,ad.ruleUnits[extra].strength
+local zones={{unit={id=uy},side="RU",arm="infantry",hex=firstContact},
+    {unit={id=uy},side="RU",arm="infantry",hex=reserveContact},
+    {unit={id=uy},side="RU",arm="infantry",hex=extraContact}}
+local req={id=id,context_reviewed=true,evidence="fictional verified 13.2.6 multi-stack rout to fifteen hexes",
+    choices={[ux]={},[uz]={},[extra]={}},zones=zones,harassment_clear=true,map=retreatMap}
+assert(not LAB.presentAssaultMultiRetreat("Red",req).ok)
+local function distToTarget(h) local r=LAB.coords.route(h,targetHex,grid);return r.ok and r.steps or -1 end
+local result=LAB.presentAssaultMultiRetreat("Blue",req)
+for i=1,140 do
+    if result.ok then break end
+    local detail=result.detail
+    assert(detail and detail.guid and detail.options and #detail.options>0,result.reason)
+    local choices0={}
+    for k=2,#detail.path do choices0[#choices0+1]=detail.path[k] end
+    local pick,best=nil,-1
+    for _,opt in ipairs(detail.options) do local dd=distToTarget(opt.next_hex);if dd>best then pick=opt.next_hex;best=dd end end
+    assert(pick,detail.guid)
+    choices0[#choices0+1]=pick;req.choices[detail.guid]=choices0
+    result=LAB.presentAssaultMultiRetreat("Blue",req)
+end
+assert(result.ok,result.reason)
+local vx=result.result.paths[ux]
+assert(vx.ended=="distance_15",tostring(vx.ended))
+assert(vx.final_distance and vx.final_distance>=15,tostring(vx.final_distance))
+assert(vx.allowance and vx.allowance.allowance==18 and vx.total_cost+vx.remaining_mp==18,tostring(vx.allowance and vx.allowance.allowance))
+assert(vx.retreated_hexes>=1 and vx.remaining_mp>0 and vx.cover_reached==false)
+local vz=result.result.paths[uz]
+assert(vz.ended=="distance_15",tostring(vz.ended))
+local ve=result.result.paths[extra]
+assert(ve.ended=="mp_exhausted" and ve.total_cost==6 and ve.remaining_mp==0,tostring(ve.ended).."/"..tostring(ve.total_cost))
+confirm("Blue",result)
+assert(ad.positions[ux]==vx.final_hex and ad.positions[uz]==vz.final_hex and ad.positions[extra]==ve.final_hex)
+assert(ad.ruleUnits[ux].strength==x-1 and ad.ruleUnits[uz].strength==z-1 and ad.ruleUnits[extra].strength==e-1)
+assert(ad.ruleUnits[ux].state=="pgd" and ad.ruleUnits[uz].state=="pgd" and ad.ruleUnits[extra].state=="pgd")
+assert(LAB.presentAssaultMultiRetreat("Blue",req).duplicate)
+assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==reserveContact and ad.positions[extra]==extraContact)
+confirm("Blue",result)
+assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault
+    and not ad.ruleUnits[extra].in_assault and not ad.ruleUnits[uy].assault_target)
+print("PASS multi-round non-group rout stops at 13.2.6 fifteen-hex distance with remaining MP, mp_exhausted unchanged, duplicate/undo/save and cleanup")
 end
 run()
 end
