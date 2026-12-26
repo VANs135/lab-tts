@@ -515,7 +515,7 @@ local mixedContact=LAB.coords.neighbor(targetHex,"SW",grid)
 local mixedOrigin=LAB.coords.neighbor(mixedContact,"SW",grid)
 local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
 local reactionKillPower=24
-local function setupMulti(ma,weak,more,variant,fatal)
+local function setupMulti(ma,weak,more,variant,fatal,march)
 local reserveBattleDD=variant=="reserve-reaction-dd"
 local threeGroup=variant=="groups-three"
 local reserveBattleDS=variant=="reserve-reaction-ds" or reserveBattleDD
@@ -561,6 +561,7 @@ if lethalMover then x.points=2;x.strength=2;x.base=2 end
 if (variant=="join" or variant=="join-line") then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
     z.facing={edge="E",front={"NE","E","SE"}}
+    if march then x.printed_movement=march;z.printed_movement=march end
     if variant=="join-line" then x.formation="line";x.facing={edges={"E","SE"},front={"E","SE"}} end
 elseif variant=="legal" then
     x.points=2;x.strength=2;x.base=2;z.points=2;z.strength=2;z.base=2
@@ -4120,6 +4121,182 @@ assert(LAB.assaultStatus(id).stage=="cleanup")
 confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
 assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[x].in_assault and not ad.ruleUnits[y].assault_target)
 print("PASS 16.2.8 cavalry target: auto-resist without disorder on failure, no defensive fire, half melee while resisting in place, no assault momentum on advance")
+end
+run()
+end
+
+-- 16.7.1 / 16.6: first-round melee against a verified cohex special-building
+-- defender stack. DD# never flinches: every counter of the joined stack is
+-- disordered in place. DS surrenders the whole stack and each counter needs
+-- its own physical elimination receipt before cleanup/advance.
+do
+local function run(wanted)
+    local id="joined-church-first-round-"..wanted
+    local ax,dy,db="cj1-attacker","cj1-defender","cj1-defender-bottom"
+    local atk=unit(ax,"FR",firstContact)
+    atk.facing={edge="SE",front={"E","SE","SW"}};atk.points=2;atk.strength=2;atk.base=2
+    atk.printed_fire=8;atk.printed_melee=80
+    local vy=unit(dy,"RU",targetHex)
+    vy.points=6;vy.strength=6;vy.base=6;vy.printed_melee=16;vy.printed_fire=8;vy.formation="general"
+    vy.facing={edge="W",front={"SW","W","NW","NE","SE"},rear={"E"}}
+    local vb=unit(db,"RU",targetHex)
+    vb.points=2;vb.strength=2;vb.base=2;vb.printed_melee=16;vb.printed_fire=1;vb.formation="general"
+    vb.facing={edge="W",front={"SW","W","NW","NE","SE"},rear={"E"}}
+    local o={[ax]={position=world(firstContact)},[dy]={position=world(targetHex)},[db]={position=world(targetHex)}}
+    local cmap={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
+        terrain=function(h)return {terrain=h==targetHex and "Church" or "Clear",sub=""}end}
+    ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[ax]=firstContact,[dy]=targetHex,[db]=targetHex},
+        ruleUnits={[ax]=atk,[dy]=vy,[db]=vb},validateObjects=false,
+        runtime={getObject=function(guid)return o[guid]end,place=function(guid,pt)o[guid].position=pt;return true end}})
+    p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
+        show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local decl={id=id,attacker=ax,defender=dy,context_reviewed=true,evidence="fictional first-round joined Church defenders",
+        special_building_reviewed=true,map=cmap,defender_stack={dy,db},defender_stack_reviewed=true,defender_stack_evidence="fictional top dy, bottom db"}
+    local declared=LAB.presentAssaultDeclaration("Blue",decl)
+    assert(declared.ok,declared.reason)
+    assert(declared.result.defender_stack[1]==dy and declared.result.defender_stack[2]==db)
+    confirm("Blue",declared)
+    assert(ad.ruleUnits[dy].assault_target and ad.ruleUnits[db].assault_target)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(id,"approach",66)))
+    local resisted=LAB.presentAssaultCheck("Red",request(id,"resistance",11))
+    assert(resisted.ok and resisted.result.automatic_resist and not resisted.result.passed and resisted.result.defensive_shift==0,resisted.reason)
+    confirm("Red",resisted)
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=id,role="attacker",fire=true,dice=11}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=id,role="defender",fire=true,dice=11}))
+    local ex=LAB.presentAssaultFireExchange("Blue",{id=id,context_reviewed=true,evidence="fictional first-round Church exchange",additional_dice_shift=0,map=cmap})
+    assert(ex.ok,ex.reason);confirm("Blue",ex)
+    local g=ex.result.exchange.melee_groups[1]
+    assert(g.special_building==true and #g.attacker==1 and #g.defender==2 and g.defender[1].id==dy and g.defender[2].id==db)
+    local status=LAB.assaultStatus(id)
+    local die
+    for a1=1,6 do for b1=1,6 do local d1=a1*10+b1
+        local c=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},g,{dice=d1,dice_modifier=status.melee_modifier,defense_shifts=status.defensive_shift})
+        if c.status=="ok" and c.code==wanted then die=d1 end
+    end end
+    assert(die,"actual joined first-round Church "..wanted)
+    local melee=LAB.presentAssaultMelee("Blue",{id=id,dice=die,context_reviewed=true,evidence="fictional Church melee "..wanted,commander_dice_modifier=0})
+    assert(melee.ok and melee.result.code==wanted,melee.reason or tostring(melee.result and melee.result.code))
+    confirm("Blue",melee)
+    assert(LAB.assaultStatus(id).stage=="apply_results")
+    local applied=LAB.presentAssaultResult("Red",{id=id,context_reviewed=true,evidence="fictional joined Church defender "..wanted})
+    assert(applied.ok,applied.reason)
+    if wanted=="DS" then
+        assert(applied.result.surrender_guid==dy and applied.result.surrender_order[1]==dy and applied.result.surrender_order[2]==db)
+        assert(applied.result.surrender_guids[dy] and applied.result.surrender_guids[db])
+    else
+        assert(applied.result.special_building_no_flinch==true and applied.result.rout_guid==nil)
+    end
+    confirm("Red",applied)
+    if wanted=="DS" then
+        assert(ad.ruleUnits[dy].strength==0 and ad.ruleUnits[db].strength==0 and ad.ruleUnits[dy].points==0 and ad.ruleUnits[db].points==0)
+        assert(not ad.ruleUnits[dy].assault_target and not ad.ruleUnits[db].assault_target)
+        local s1=LAB.assaultStatus(id)
+        assert(s1.stage=="surrender_removal" and s1.guid==dy and #s1.guids==2,s1.stage)
+        assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        -- Removing only the top counter is not enough: the stack still blocks cleanup.
+        o[dy].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",dy))
+        local s2=LAB.assaultStatus(id)
+        assert(s2.stage=="surrender_removal" and s2.guid==db,s2.stage)
+        assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+        o[db].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",db))
+        assert(ad.ruleUnits[dy].removed and ad.ruleUnits[db].removed)
+        assert(LAB.assaultStatus(id).stage=="post_advance",LAB.assaultStatus(id).stage)
+        local denied=LAB.presentAssaultAdvance("Blue",{id=id,context_reviewed=true,evidence="fictional Church momentum",zones={},charge_zone_clear=true,momentum_die=3,map=cmap})
+        assert(not denied.ok and tostring(denied.reason):find("momentum not allowed",1,true),denied.reason)
+        local adv=LAB.presentAssaultAdvance("Blue",{id=id,context_reviewed=true,evidence="fictional Church advance after surrender",zones={},charge_zone_clear=true,map=cmap})
+        assert(adv.ok,adv.reason)
+        assert(adv.result.no_momentum_reason=="16.9.3.4",tostring(adv.result.no_momentum_reason))
+        confirm("Blue",adv)
+        assert(ad.positions[ax]==targetHex and ad.ruleUnits[ax].hex==targetHex and ad.ruleUnits[ax].state=="disorder")
+    else
+        assert(ad.positions[dy]==targetHex and ad.positions[db]==targetHex)
+        assert(ad.ruleUnits[dy].state=="disorder" and ad.ruleUnits[db].state=="disorder")
+        assert(ad.ruleUnits[dy].strength==6 and ad.ruleUnits[db].strength==2)
+        assert(ad.ruleUnits[dy].assault_target and ad.ruleUnits[db].assault_target)
+    end
+    assert(LAB.assaultStatus(id).stage=="cleanup",LAB.assaultStatus(id).stage)
+    assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
+    confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+    assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[ax].in_assault
+        and not ad.ruleUnits[dy].assault_target and not ad.ruleUnits[db].assault_target)
+end
+run("DD1")
+run("DS")
+print("PASS first-round joined special-building defenders: DD no-flinch disorders the whole stack; DS surrenders every counter with per-counter removal receipts and no-momentum advance")
+end
+
+-- 13.2.6: round-2 group rout continues until every enemy is at least 15 hexes
+-- away (or cover is reached). Remaining MP after the 15-hex distance is no
+-- longer a blocker; a normal full-MP rout without reaching 15 still works.
+do
+local function run()
+local id="joined-attacker-rout-distance-15"
+local objects=setupMulti(id,true,"three","join",nil,12)
+local extra="multi-extra-reserve"
+local extraContact=ad.positions[extra]
+confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional joined rout to fifteen hexes",
+    groups={{id="combined",attacker={ux,uz,extra},defender={uy}}}}))
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional defender check",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional top checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[extra]={dice=66,general_morale_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional two tops",
+    rolls={combined={fire=true,target_guid=uy,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional defender fire",
+    rolls={combined={fire=true,target_guid=ux,dice=11}}}))
+local exch=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional combined exchange",map=retreatMap})
+confirm("Blue",exch)
+local die
+for h=1,6 do for l=1,6 do local d=h*10+l
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},exch.result.exchange.melee_groups[1],{
+        dice=d,dice_modifier=exch.result.exchange.group_modifiers.combined,defense_shifts=0})
+    if r.code=="AR" then die=d end
+end end
+assert(die,"actual AR cell for joined rout")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional recorded attacker rout",
+    rolls={combined={dice=die,commander_dice_modifier=0}}}))
+local x,z,e=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength,ad.ruleUnits[extra].strength
+local choices={[ux]={},[extra]={}}
+local zones={{unit={id=uy},side="RU",arm="infantry",hex=firstContact},{unit={id=uy},side="RU",arm="infantry",hex=extraContact}}
+local req={id=id,role="attacker",context_reviewed=true,evidence="fictional verified 13.2.6 rout to fifteen hexes",choices=choices,
+    zones=zones,harassment_clear=true,map=retreatMap}
+assert(not LAB.presentAssaultGroupResults("Red",req).ok)
+local function distToTarget(h) local r=LAB.coords.route(h,targetHex,grid);return r.ok and r.steps or -1 end
+local result=LAB.presentAssaultGroupResults("Blue",req)
+for i=1,40 do
+    if result.ok then break end
+    local detail=result.detail
+    assert(detail and detail.guid and detail.options and #detail.options>0,result.reason)
+    local choices0={}
+    for k=2,#detail.path do choices0[#choices0+1]=detail.path[k] end
+    local pick,best=nil,-1
+    for _,opt in ipairs(detail.options) do local dd=distToTarget(opt.next_hex);if dd>best then pick=opt.next_hex;best=dd end end
+    assert(pick,detail.guid)
+    choices0[#choices0+1]=pick;req.choices[detail.guid]=choices0
+    result=LAB.presentAssaultGroupResults("Blue",req)
+end
+assert(result.ok,result.reason)
+local vx=result.result.paths[ux].verified
+assert(vx.ended=="distance_15",tostring(vx.ended))
+assert(vx.final_distance and vx.final_distance>=15,tostring(vx.final_distance))
+assert(vx.retreated_hexes>=1 and vx.remaining_mp>0,tostring(vx.retreated_hexes).."/"..tostring(vx.remaining_mp))
+assert(vx.allowance and vx.allowance.allowance==18 and vx.total_cost+vx.remaining_mp==18,tostring(vx.allowance and vx.allowance.allowance))
+assert(vx.cover_reached==false)
+local vex=result.result.paths[extra].verified
+assert(vex.ended=="mp_exhausted" and vex.total_cost==6 and vex.remaining_mp==0,tostring(vex.ended).."/"..tostring(vex.total_cost))
+confirm("Blue",result)
+assert(ad.positions[ux]==vx.final_hex and ad.positions[uz]==vx.final_hex and ad.positions[extra]==vex.final_hex)
+assert(ad.ruleUnits[ux].strength==x-1 and ad.ruleUnits[uz].strength==z and ad.ruleUnits[extra].strength==e-1)
+assert(ad.ruleUnits[ux].state=="pgd" and ad.ruleUnits[uz].state=="pgd" and ad.ruleUnits[extra].state=="pgd")
+assert(p:undoLast().ok and ad.positions[ux]==firstContact and ad.positions[uz]==firstContact and ad.positions[extra]==extraContact)
+confirm("Blue",result)
+assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="group_defender_results")
+confirm("Red",LAB.presentAssaultGroupResults("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional no defender loss",
+    choices={},zones={},harassment_clear=true,map=retreatMap}))
+assert(LAB.assaultStatus(id).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+assert(LAB.assaultStatus(id).stage=="complete")
+print("PASS round-2 group rout stops at 13.2.6 fifteen-hex distance with remaining MP, full-MP rout unchanged, save/undo and cleanup")
 end
 run()
 end
