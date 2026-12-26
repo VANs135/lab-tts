@@ -2275,6 +2275,146 @@ local function grandSquareInfo(api,panel,d,latest,map,guid,morale)
     return {rider=guid,target=target,from=rider.hex,hex=hex,rear=rear,entry_cost=entry.cost,exit_cost=exit.cost,capacity=cap.max_points}
 end
 
+-- 19.7 / 19.16.5: an infantry stack in line or column may attempt to form
+-- square once per grand charge while an active charging cavalry unit is within
+-- four hexes. The defender certifies LOS; the +6 grand-charge modifier is
+-- applied once and any reviewed table-bottom modifiers are added explicitly.
+-- A PGD result needs the immediate rout/pursuit resolver and stays pending.
+local function grandSquareDistance(panel,from,to)
+    if from==to then return 0 end
+    local seen={[from]=0};local queue={from};local head=1
+    while head<=#queue do
+        local h=queue[head];head=head+1;local d=seen[h]
+        if d<4 then
+            for _,side in ipairs({"NE","E","SE","SW","W","NW"}) do
+                local n=panel.adapter.coords.neighbor(h,side,panel.adapter.grid)
+                if n and not seen[n] then
+                    seen[n]=d+1
+                    if n==to then return d+1 end
+                    queue[#queue+1]=n
+                end
+            end
+        end
+    end
+    return nil
+end
+local function grandSquareNationality(raw)
+    if raw=="法国" or raw=="法兰西" or raw=="FR" then return "法国" end
+    if raw=="俄国" or raw=="俄罗斯" or raw=="RU" then return "俄国" end
+    return nil
+end
+function M.presentGrandSquareFormation(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number"
+        or spec.sequence%1~=0 or spec.sequence<1 or not token(spec.unit) or type(spec.dice)~="number"
+        or spec.los~=true or not token(spec.los_rider) or spec.context_reviewed~=true
+        or not token(spec.evidence) or spec.modifiers~=nil and not list(spec.modifiers) then
+        return fail("reviewed grand square formation attempt required")
+    end
+    local d,latest,n=grandLatest(panel,spec.id)
+    if not d then return fail("grand charge declaration required") end
+    local unit=panel:unitState(spec.unit)
+    if not unit or unit.side==d.result.side or panel:resolvePlayerSide(player,{})~=unit.side then
+        return fail("wrong grand square defending player")
+    end
+    local modifiers={}
+    for _,m in ipairs(spec.modifiers or {}) do
+        if type(m)~="table" or not token(m.source) or m.source=="grand_charge_19_16_5"
+            or type(m.value)~="number" or m.value%1~=0 then
+            return fail("reviewed grand square formation modifiers required")
+        end
+        modifiers[#modifiers+1]={source=m.source,value=m.value}
+    end
+    local id=grandKey(spec.id,"step-"..spec.sequence)
+    local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=unit.hex,
+        dice=spec.dice,los=true,los_rider=spec.los_rider,modifiers=copy(modifiers),
+        context_reviewed=true,evidence=spec.evidence}
+    local duplicate=existing(panel,id,request,player,unit.side);if duplicate then return duplicate end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then
+        return fail("grand square formation not pending during movement",status)
+    end
+    local expected=board(panel);local progress=copy(latest.result.progress)
+    if not expected then return fail("grand square formation board unavailable") end
+    local target=expected[spec.unit]
+    if not target or (target.arm or target.kind)~="infantry" or target.state~="good"
+        or (target.formation~="line" and target.formation~="column") or target.multi_hex
+        or target.removed or type(target.strength)~="number" or target.strength<=0 then
+        return fail("grand square formation infantry line or column required")
+    end
+    for _,r in pairs(panel.ruleReceipts) do
+        if type(r)=="table" and r.kind=="grand_square_formation" and r.request
+            and r.request.id==spec.id and r.request.stack_hex==target.hex then
+            return fail("grand square formation already attempted by stack")
+        end
+    end
+    local infantry,totalStrength={},0
+    for other,u in pairs(expected) do
+        if u.hex==target.hex and not u.removed then
+            local arm=u.arm or u.kind
+            if u.side~=target.side then return fail("grand square formation mixed enemy hex")
+            elseif arm=="infantry" then
+                if u.state~="good" or (u.formation~="line" and u.formation~="column") or u.multi_hex then
+                    return fail("grand square formation stack infantry state requires resolver",other)
+                end
+                infantry[#infantry+1]=other;totalStrength=totalStrength+(type(u.strength)=="number" and u.strength or 0)
+            elseif arm=="artillery" then
+                if u.artillery_state=="limbered" or u.formation=="limbered" then
+                    return fail("limbered artillery stacked with square attempt prohibited")
+                end
+            elseif arm~="leader" and arm~="general" then
+                return fail("grand square formation stack composition requires resolver",other)
+            end
+        end
+    end
+    if totalStrength<3 then return fail("grand square formation requires three infantry points") end
+    local nearest=nil
+    for guid in pairs(progress.active) do
+        local rider=expected[guid]
+        if rider and not rider.removed and rider.hex then
+            local dist=grandSquareDistance(panel,target.hex,rider.hex)
+            if dist and dist>=1 and dist<=4 and (not nearest or dist<nearest) then
+                nearest=dist
+            end
+        end
+    end
+    if not nearest then return fail("no active grand charge cavalry within four hexes") end
+    local losRider=expected[spec.los_rider]
+    if not losRider or not progress.active[spec.los_rider]
+        or grandSquareDistance(panel,target.hex,losRider.hex)~=nearest then
+        return fail("reviewed square formation LOS rider must be a nearest active charger")
+    end
+    local nationality=grandSquareNationality(target.nationality)
+    if not nationality then return fail("grand square formation nationality missing or unsupported") end
+    local tableData=api.title_movement.squareFormationTable and api.title_movement.squareFormationTable(api)
+    if not tableData then return fail("proofread square formation table missing") end
+    local shift=6
+    for _,m in ipairs(modifiers) do shift=shift+m.value end
+    local checked=api.opportunity.squareTable({nationality=nationality,distance=nearest,dice=spec.dice,
+        dice_shift=shift,table=tableData})
+    if checked.status~="result" then return fail("grand square formation roll unresolved",checked) end
+    if checked.outcome=="pgd" then return fail("grand square formation PGD rout requires separate resolver",checked) end
+    local patches={}
+    for _,guid in ipairs(infantry) do
+        if checked.outcome=="square" then
+            patches[#patches+1]={guid=guid,formation="square",facing={all_around=true}}
+        else
+            patches[#patches+1]={guid=guid,state="disorder"}
+        end
+    end
+    local result={status=checked.outcome=="square" and "formed" or "disordered",outcome=checked.outcome,
+        progress=progress,checked=checked,dice_shift=shift,modifiers=modifiers,formed=checked.formed,
+        disordered=checked.disordered,nationality=nationality,distance=nearest,los_rider=spec.los_rider,
+        stack=copy(infantry),evidence=spec.evidence}
+    local receipt={kind="grand_square_formation",request=request,result=result,expected=expected,
+        position_snapshot=copy(panel.adapter.positions)}
+    local label=checked.outcome=="square" and "方阵结成" or "方阵结成失败，原地混乱"
+    local action=panel.session.newAction({id=id,step="grand_square_formation",side=target.side,
+        options={{id="apply",label="落实大冲锋方阵结成："..label}},rule_commit=receipt,
+        effects={units=patches,log="大冲锋方阵结成 "..spec.id.." / "..spec.unit.."："..label}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=id,result=copy(result),panel=shown}
+end
+
 -- The defending player makes the first actual square opportunity decision.
 -- A shot uses the verified square value /3, real half opportunity power,
 -- real cavalry defense and combat chart; no caller-provided result.

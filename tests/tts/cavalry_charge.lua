@@ -2961,3 +2961,98 @@ do
     assert(ad.positions[a]==h0 and not ad.ruleUnits[a].charge_contact and not ad.ruleUnits[b].charge_targeted)
     print("PASS ordinary charge steep-slope contact rejected")
 end
+do
+    -- 19.7 / 19.16.5: defender declared a grand-square attempt during the
+    -- grand charge movement window. One stack attempt; PGD stays pending.
+    local function setupSquare(id)
+        local x,y,l,e,e2="sq-rider-a","sq-rider-b","sq-leader","sq-enemy","sq-enemy-2"
+        local startA="022.022"
+        local startB=LAB.coords.neighbor(startA,"E",grid)
+        local dir="SE"
+        local function lane(start,n)
+            local hex=start
+            for i=1,n do hex=LAB.coords.neighbor(hex,dir,grid) end
+            return hex
+        end
+        local enemyHex=lane(startB,1)
+        local ux,uy=rider(),rider()
+        for _,u in ipairs({ux,uy}) do
+            u.id=nil;u.hex=nil;u.cavalry_class="heavy";u.printed_movement=12
+            u.facing={front={"SE","NE"}}
+        end
+        ux.id=x;ux.hex=startA;uy.id=y;uy.hex=startB
+        local ue=target();ue.id=e;ue.hex=enemyHex;ue.nationality="俄国"
+        ue.facing={front={"NW","SE"},rear={"E","W"},flank={"NE","SW"}}
+        local ue2=target();ue2.id=e2;ue2.hex=enemyHex;ue2.nationality="俄国";ue2.strength=3;ue2.points=3;ue2.base=3
+        local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+        local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex,[e2]=enemyHex}
+        local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue,[e2]=ue2}
+        local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
+        local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
+            runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
+        local p=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={applyUnit=function()return {ok=true}end,
+            setXml=function()return {ok=true}end,show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+        local cmd=LAB.command.newState({cp={FR=1,RU=0}})
+        local mu=LAB.command.createMU(cmd,{id="sq-mu",side="FR",leader={id=l,kind="leader"},
+            members={{id=x,kind="cavalry",in_command=true},{id=y,kind="cavalry",in_command=true},{id=l,kind="leader"}},require_all_members_command=true})
+        assert(mu.ok,mu.reason);cmd.phase="movement";cmd.phase_index=2
+        assert(LAB.command.takeChit(cmd,{chit_id=mu.chit.id,side="FR"}).ok)
+        local ground={terrain=function()return {terrain="Clear",sub=""}end,
+            crossing=function()return {known=true,slope=0,river=0,stream=0,bridge=0,ferry=0,road=0,path=0}end}
+        local d=LAB.presentGrandCavalryCharge("Blue",{id=id,mu_id="sq-mu",leader=l,leader_stack=x,direction=dir,
+            participants={x,y},keep_readiness={[x]=false,[y]=false},command_state=cmd,context_reviewed=true,
+            evidence="fictional actual grand charge lanes beside an infantry stack",map=ground})
+        assert(d.ok,d.reason)
+        assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
+        return {ad=ad,p=p,ground=ground,x=x,y=y,l=l,e=e,e2=e2,startA=startA,startB=startB}
+    end
+
+    local f=setupSquare("grand-square-disorder")
+    local spec={id="grand-square-disorder",sequence=1,unit=f.e,dice=45,los=true,los_rider=f.y,
+        context_reviewed=true,evidence="fictional clear LOS to nearest charging squadron",modifiers={}}
+    assert(not LAB.presentGrandCavalryChargeSquareFormation("Blue",spec).ok)
+    spec.los_rider=f.x
+    local bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok and bad.reason=="reviewed square formation LOS rider must be a nearest active charger",bad.reason)
+    spec.los_rider=f.y;spec.modifiers={{source="grand_charge_19_16_5",value=6}}
+    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok and bad.reason=="reviewed grand square formation modifiers required",bad.reason)
+    spec.modifiers={}
+    spec.dice=56
+    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok and bad.reason=="grand square formation PGD rout requires separate resolver",tostring(bad.reason))
+    assert(f.ad.ruleUnits[f.e].state=="good" and f.ad.ruleUnits[f.e2].state=="good")
+    spec.sequence=2
+    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok and bad.reason=="grand square formation not pending during movement",bad.reason)
+    spec.sequence=1;spec.dice=45
+    local disorder=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(disorder.ok,disorder.reason or tostring(disorder.detail))
+    assert(disorder.result.outcome=="disorder" and disorder.result.dice_shift==6 and disorder.result.distance==1
+        and disorder.result.nationality=="俄国")
+    assert(labPanelClick("Red",disorder.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(f.ad.ruleUnits[f.e].state=="disorder" and f.ad.ruleUnits[f.e2].state=="disorder"
+        and f.ad.ruleUnits[f.e].formation=="line")
+    assert(LAB.grandCavalryChargeStatus(spec.id).stage=="grand_movement")
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareFormation("Red",spec).duplicate)
+    spec.sequence=2;spec.dice=22
+    bad=LAB.presentGrandCavalryChargeSquareFormation("Red",spec)
+    assert(not bad.ok,tostring(bad.reason))
+    print("PASS grand square formation: +6 shift, nearest LOS rider, duplicate modifier rejection, PGD pending, stack-wide disorder, save replay")
+
+    local g=setupSquare("grand-square-formed")
+    local form={id="grand-square-formed",sequence=1,unit=g.e,dice=25,los=true,los_rider=g.y,
+        context_reviewed=true,evidence="fictional clear LOS square roll with title modifier",modifiers={}}
+    local formed=LAB.presentGrandCavalryChargeSquareFormation("Red",form)
+    assert(formed.ok,formed.reason or tostring(formed.detail))
+    assert(formed.result.outcome=="square" and formed.result.checked.range.to==36
+        and formed.result.checked.trace.modified_dice==35)
+    assert(labPanelClick("Red",formed.action_id.."|option:apply","labBtn1").writeback.ok)
+    for _,guid in ipairs({g.e,g.e2}) do
+        assert(g.ad.ruleUnits[guid].formation=="square" and g.ad.ruleUnits[guid].state=="good"
+            and type(g.ad.ruleUnits[guid].facing)=="table" and g.ad.ruleUnits[guid].facing.all_around==true)
+    end
+    assert(LAB.grandCavalryChargeStatus(form.id).stage=="grand_movement")
+    assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareFormation("Red",form).duplicate)
+    print("PASS grand square formation: Russian adjacent column forms square with 19.16.5 +6, all stack infantry patched, movement continues")
+end

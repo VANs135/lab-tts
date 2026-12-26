@@ -618,4 +618,38 @@ function M.grandSquareCapacity(api)
     return {ok=true,max_points=x,rule="12.9.5"}
 end
 
+-- 19.7.1 / 19.16.5 square formation chart converted from the proofread
+-- title table into the injected cells shape used by core opportunity.
+function M.squareFormationTable(api)
+    local doc=api and type(api.table)=="function" and api.table("moscowa.square_formation")
+    if type(doc)~="table" or doc.status~="proofread" or type(doc.rows)~="table" then
+        return nil
+    end
+    local distanceLabel={["临格"]=1,["2格"]=2,["3格"]=3,["4格"]=4}
+    local columns={{"形成方阵","square"},{"混乱","disorder"},{"大混乱","pgd"}}
+    local cells={}
+    for _,r in ipairs(doc.rows) do
+        if type(r)=="table" and r.table=="square_dice" then
+            local n=type(r.distance)=="string" and distanceLabel[r.distance] or nil
+            local nat=type(r.nationality)=="string" and r.nationality or nil
+            if not n or not nat or cells[nat] and cells[nat][n] then return nil end
+            local ranges={}
+            for _,col in ipairs(columns) do
+                local raw=r[col[1]]
+                if type(raw)=="string" and raw~="-" and raw~="" then
+                    local a,b=raw:match("^(%d+)%-(%d+)$")
+                    if not a then a=raw:match("^(%d+)$");b=a end
+                    a,b=tonumber(a),tonumber(b)
+                    if not a or not b then return nil end
+                    ranges[#ranges+1]={kind=col[2],from=a,to=b}
+                end
+            end
+            if #ranges==0 then return nil end
+            cells[nat]=cells[nat] or {};cells[nat][n]=ranges
+        end
+    end
+    if not cells["法国"] or not cells["俄国"] then return nil end
+    return {id=doc.id or "moscowa.square_formation",version=doc.edition or doc.status,cells=cells}
+end
+
 return M

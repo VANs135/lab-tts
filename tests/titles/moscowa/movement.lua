@@ -74,6 +74,14 @@ local gentleCharge={known=true,side="E",slope=1,uphill=true,downhill=false,river
 local gentleCost=m.chargeStep(LAB,{crossing=function()return gentleCharge end,terrain=function()return {terrain="Clear"} end},cav,"101.101","102.101")
 assert(gentleCost.ok and gentleCost.cost==2, "骑兵上常规坡冲锋为 1+1=2 MP，得到 "..tostring(gentleCost.cost or gentleCost.reason))
 print("PASS chargeStep 4.47 steep slope forbidden, gentle slope cost")
+-- 专规 19.7.1 / 19.16.5：方阵组建表由经校对的专表转换为核心 cells 结构。
+local sq=m.squareFormationTable(LAB)
+assert(sq and sq.cells["法国"] and sq.cells["俄国"])
+assert(sq.cells["俄国"][1][1].kind=="square" and sq.cells["俄国"][1][1].to==36)
+assert(sq.cells["俄国"][1][3].kind=="pgd" and sq.cells["俄国"][1][3].from==61)
+assert(sq.cells["法国"][4][1].to==64 and sq.cells["法国"][4][2].from==65)
+assert(sq.cells["法国"][4][3]==nil)
+print("PASS squareFormationTable 19.7.1 conversion")
 
 
 

@@ -1553,6 +1553,9 @@ return function(dice, night, policy, tts, bundle)
     function api.presentGrandCavalryChargeSquareReaction(player,spec)
         return api.cavalryFlow.presentGrandChargeSquareReaction(api,api.panelRuntime,player,spec)
     end
+    function api.presentGrandCavalryChargeSquareFormation(player,spec)
+        return api.cavalryFlow.presentGrandSquareFormation(api,api.panelRuntime,player,spec)
+    end
     function api.presentGrandCavalryChargeSquareMorale(player,spec)
         return api.cavalryFlow.presentGrandChargeSquareMorale(api,api.panelRuntime,player,spec)
     end
