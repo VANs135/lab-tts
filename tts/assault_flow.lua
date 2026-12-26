@@ -3516,8 +3516,19 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if record.result.opportunity.opportunity_reactions then
                     -- #92 owns eligibility and the decision receipt. Never
                     -- let a different cavalry unit stand in for the source.
-                    local decided=panel.ruleReceipts[proposal.."-"..tostring(cavalrySide).."-decided"]
-                    if not decided or not cavalrySources[decided.guid] then return fail("cavalry decision must be from actual opportunity source") end
+                    local decided=panel.ruleReceipts[proposal.."-"..tostring(record.result.reaction_side).."-decided"]
+                    if record.result.rider_to then
+                        -- A successful real one-step contact changes the
+                        -- board and rider readiness, so the original
+                        -- two-hex geometry must not be recomputed as a
+                        -- fresh decision. Only the locked source can stop
+                        -- the attempted entry; a decline must still match
+                        -- the unchanged actual geometry.
+                        if not decided or decided.guid~=record.result.rider_guid
+                            or decided.kind~="cavalry_reaction_decision" then return fail("cavalry decision must be from actual opportunity source") end
+                        if not res.resolution.allow_move then return fail("cavalry contact interrupts advance; actual combat resolution pending",res) end
+                        if oneStepRider~=record.result.rider_guid or oneStepTo~=record.result.rider_to then return fail("two-hex declined opportunity geometry changed") end
+                    elseif not decided or not cavalrySources or not cavalrySources[decided.guid] then return fail("cavalry decision must be from actual opportunity source") end
                     if not res.resolution.allow_move then return fail("cavalry contact interrupts advance; actual combat resolution pending",res) end
                     if decided.decision~="decline" then return fail("cavalry reaction movement requires updated verified influence before advancing",res) end
                     if not equal(record.position_snapshot,panel.adapter.positions) then return fail("declined cavalry reaction changed positions") end
