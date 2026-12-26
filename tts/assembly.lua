@@ -3162,8 +3162,9 @@ function M:_runOp(op)
             return type(st)=="table" and (st.multi_hex==true
                 or (type(st.cells)=="table" and #st.cells>1))
         end
-        -- 收拢多格阵型时即使锚点格不变，也要把算子吸回单格格心并清掉跨格记录。
-        local collapsing=multiHexState(op.before) and not multiHexState(op.after)
+        -- 收拢多格阵型时即使锚点格不变，也要把算子吸回单格格心并清掉跨格记录；
+        -- 消灭转换走 checkElimination/forgetEliminatedPosition，绝不能把盘外算子搬回盘面。
+        local collapsing=op.after.removed~=true and multiHexState(op.before) and not multiHexState(op.after)
         local relocating=op.before.hex~=op.after.hex or collapsing
         if op.returnAmmo then
             if not self.adapter or self.adapter.positions[op.guid]~=nil then return fail("caisson return origin changed") end

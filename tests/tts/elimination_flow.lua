@@ -88,3 +88,36 @@ objects[b].position=off
 assert(labPanelClick("Red",click,"labBtn1").writeback.ok)
 assert(ad.positions[b]==nil and ad.ruleUnits[b].removed)
 print("PASS elimination of zero-strength counter after actual fire event, physical location validation, no fake morale/shift, retry, save and undo")
+
+-- Multi-hex units eliminated with a collapse patch (fire displacement / assault
+-- retreat elimination) must follow elimination only; the multi-hex collapse
+-- relocation path must not pull the off-board counter back onto the map.
+do
+    local m="elim-multi"
+    local hm="012.012"
+    local extra=LAB.coords.neighbor(hm,"SE",grid)
+    local off={x=-100000,z=-100000,y=1}
+    local placed=0
+    local objects2={[m]={position=off}}
+    local mu={id=m,arm="infantry",side="RU",hex=hm,formation="line",facing="SE",state="good",
+        points=3,strength=3,base=3,echelon="battalion",morale=33,first_fire_used=false,
+        cells={hm,extra},multi_hex=true,deployed_hexes=2}
+    local ad2=LAB.installAdapter({grid=grid,anchors=anchors,positions={[m]=hm},ruleUnits={[m]=mu},validateObjects=false,
+        runtime={getObject=function(guid)return objects2[guid]end,
+            place=function(guid,w)placed=placed+1;objects2[guid].position=w;return true end}})
+    local p2=LAB.installPanel({strictPlayers=true,playerSides={Blue="FR",Red="RU"},runtime={
+        applyUnit=function()return {ok=true}end,setXml=function()return {ok=true}end,
+        show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
+    local action=LAB.session.newAction({id="elimination-multi-collapse",step="elimination",side="RU",
+        options={{id="apply",label="确认多格单位消灭并等待实体移除"}},
+        effects={units={{guid=m,strength=0,removed=true,cells={hm},multi_hex=false}},
+            log="多格单位零兵力移除"}})
+    assert(p2:present(action).ok)
+    local applied=labPanelClick("Red",action.id.."|option:apply","labBtn1")
+    assert(applied.ok and applied.writeback.ok,tostring(applied.reason))
+    assert(placed==0,"multi-hex elimination must not place the off-board counter back")
+    assert(objects2[m].position==off,"eliminated multi-hex counter stays off board")
+    assert(ad2.ruleUnits[m].removed==true and ad2.positions[m]==nil and ad2:stackAt(hm).count==0,
+        "eliminated multi-hex unit keeps removal state and clears board stack")
+end
+print("PASS multi-hex elimination with collapse patch stays off board")
