@@ -2964,7 +2964,7 @@ end
 do
     -- 19.7 / 19.16.5: defender declared a grand-square attempt during the
     -- grand charge movement window. One stack attempt; PGD stays pending.
-    local function setupSquare(id)
+    local function setupSquare(id,multi)
         local x,y,l,e,e2="sq-rider-a","sq-rider-b","sq-leader","sq-enemy","sq-enemy-2"
         local startA="022.022"
         local startB=LAB.coords.neighbor(startA,"E",grid)
@@ -2984,9 +2984,15 @@ do
         local ue=target();ue.id=e;ue.hex=enemyHex;ue.nationality="俄国"
         ue.facing={front={"NW","SE"},rear={"E","W"},flank={"NE","SW"}}
         local ue2=target();ue2.id=e2;ue2.hex=enemyHex;ue2.nationality="俄国";ue2.strength=3;ue2.points=3;ue2.base=3
+        local extra
+        if multi then
+            extra=LAB.coords.neighbor(enemyHex,"SE",grid)
+            ue.cells={enemyHex,extra};ue.multi_hex=true;ue.deployed_hexes=2
+        end
         local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
-        local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex,[e2]=enemyHex}
-        local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue,[e2]=ue2}
+        local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
+        local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
+        if not multi then positions[e2]=enemyHex;units[e2]=ue2 end
         local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
         local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
             runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
@@ -3004,7 +3010,7 @@ do
             evidence="fictional actual grand charge lanes beside an infantry stack",map=ground})
         assert(d.ok,d.reason)
         assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
-        return {ad=ad,p=p,ground=ground,x=x,y=y,l=l,e=e,e2=e2,startA=startA,startB=startB}
+        return {ad=ad,p=p,ground=ground,x=x,y=y,l=l,e=e,e2=e2,startA=startA,startB=startB,enemyHex=enemyHex,extra=extra}
     end
 
     local f=setupSquare("grand-square-disorder")
@@ -3073,12 +3079,80 @@ do
         and LAB.grandCavalryChargeStatus(form.id).sequence==1)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareFormation("Red",form).duplicate)
     print("PASS grand square formation: Russian adjacent column forms square with 19.16.5 +6, all stack infantry patched, movement continues")
+
+    local mq=setupSquare("grand-square-multi-formed",true)
+    local multiSpec={id="grand-square-multi-formed",sequence=1,unit=mq.e,dice=25,los=true,los_rider=mq.y,
+        context_reviewed=true,evidence="fictional multi-hex line square attempt with chosen collapse hex",modifiers={}}
+    local missing=LAB.presentGrandCavalryChargeSquareFormation("Red",multiSpec)
+    assert(not missing.ok and missing.reason=="grand square formation multi-hex collapse hex required",missing.reason)
+    local invalidSpec={id=multiSpec.id,sequence=1,unit=mq.e,dice=25,los=true,los_rider=mq.y,
+        collapse_hex="999.999",context_reviewed=true,evidence=multiSpec.evidence,modifiers={}}
+    local invalid=LAB.presentGrandCavalryChargeSquareFormation("Red",invalidSpec)
+    assert(not invalid.ok and invalid.reason=="grand square formation collapse hex must be an occupied hex",invalid.reason)
+    local multiForm={id=multiSpec.id,sequence=1,unit=mq.e,dice=25,los=true,los_rider=mq.y,
+        collapse_hex=mq.extra,context_reviewed=true,evidence=multiSpec.evidence,modifiers={}}
+    local mformed=LAB.presentGrandCavalryChargeSquareFormation("Red",multiForm)
+    assert(mformed.ok,mformed.reason or tostring(mformed.detail))
+    assert(mformed.result.outcome=="square" and mformed.result.multi_hex==true
+        and mformed.result.collapse_hex==mq.extra and #mformed.result.occupied_hexes==2
+        and mformed.result.occupied_hexes[1]==mq.enemyHex and mformed.result.occupied_hexes[2]==mq.extra,
+        tostring(mformed.reason))
+    assert(mq.ad.ruleUnits[mq.e].hex==mq.enemyHex and mq.ad.ruleUnits[mq.e].multi_hex==true)
+    assert(labPanelClick("Red",mformed.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(mq.ad.positions[mq.e]==mq.extra and mq.ad.ruleUnits[mq.e].hex==mq.extra
+        and (type(mq.ad.ruleUnits[mq.e].cells)~="table" or #mq.ad.ruleUnits[mq.e].cells<=1)
+        and mq.ad.ruleUnits[mq.e].multi_hex==false and mq.ad.ruleUnits[mq.e].formation=="square"
+        and mq.ad.ruleUnits[mq.e].state=="good")
+    assert(LAB.grandCavalryChargeStatus(multiForm.id).stage=="grand_movement"
+        and LAB.grandCavalryChargeStatus(multiForm.id).sequence==1)
+    local loaded=onLoad(onSave())
+    assert(loaded.ok,loaded.reason or tostring(loaded.detail))
+    local dup=LAB.presentGrandCavalryChargeSquareFormation("Red",multiForm)
+    assert(dup.duplicate,dup.reason or tostring(dup.detail))
+    print("PASS grand square formation: multi-hex line collapses to chosen occupied hex, physical move and save replay")
+
+    local ma=setupSquare("grand-square-multi-anchor",true)
+    ma.ad.spans={[ma.e]={a=ma.enemyHex,b=ma.extra,side="SE",cells={ma.enemyHex,ma.extra}}}
+    local anchorSpec={id="grand-square-multi-anchor",sequence=1,unit=ma.e,dice=25,los=true,los_rider=ma.y,
+        collapse_hex=ma.enemyHex,context_reviewed=true,evidence="fictional multi-hex line collapses to anchor hex",modifiers={}}
+    local anchor=LAB.presentGrandCavalryChargeSquareFormation("Red",anchorSpec)
+    assert(anchor.ok and anchor.result.outcome=="square" and anchor.result.collapse_hex==ma.enemyHex,
+        anchor.reason or tostring(anchor.detail))
+    assert(labPanelClick("Red",anchor.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(ma.ad.positions[ma.e]==ma.enemyHex and ma.ad.ruleUnits[ma.e].hex==ma.enemyHex
+        and (type(ma.ad.ruleUnits[ma.e].cells)~="table" or #ma.ad.ruleUnits[ma.e].cells<=1)
+        and ma.ad.ruleUnits[ma.e].multi_hex==false and ma.ad.ruleUnits[ma.e].formation=="square"
+        and ma.ad.spans[ma.e]==nil)
+    assert(LAB.grandCavalryChargeStatus(anchorSpec.id).stage=="grand_movement")
+    print("PASS grand square formation: multi-hex line collapses to anchor hex, clears span without hex change")
+
+    local mf=setupSquare("grand-square-multi-disorder",true)
+    local multiDis={id="grand-square-multi-disorder",sequence=1,unit=mf.e,dice=45,los=true,los_rider=mf.y,
+        context_reviewed=true,evidence="fictional multi-hex line square failure stays in place",modifiers={}}
+    local mdis=LAB.presentGrandCavalryChargeSquareFormation("Red",multiDis)
+    assert(mdis.ok and mdis.result.outcome=="disorder" and mdis.result.multi_hex==true
+        and mdis.result.collapse_hex==nil,mdis.reason or tostring(mdis.detail))
+    assert(labPanelClick("Red",mdis.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(mf.ad.ruleUnits[mf.e].state=="disorder" and mf.ad.ruleUnits[mf.e].hex==mf.enemyHex
+        and #mf.ad.ruleUnits[mf.e].cells==2 and mf.ad.ruleUnits[mf.e].multi_hex==true
+        and mf.ad.ruleUnits[mf.e].formation=="line")
+    print("PASS grand square formation: multi-hex disorder stays in place without collapse")
+
+    local mp=setupSquare("grand-square-multi-pgd",true)
+    local multiPgd={id="grand-square-multi-pgd",sequence=1,unit=mp.e,dice=56,los=true,los_rider=mp.y,
+        context_reviewed=true,evidence="fictional multi-hex line square PGD locks without pre-dice collapse",modifiers={}}
+    local mpending=LAB.presentGrandCavalryChargeSquareFormation("Red",multiPgd)
+    assert(mpending.ok and mpending.pgd_pending and mpending.result.multi_hex==true
+        and #mpending.result.occupied_hexes==2,mpending.reason or tostring(mpending.detail))
+    assert(labPanelClick("Red",mpending.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(multiPgd.id).stage=="grand_square_pgd_pending")
+    print("PASS grand square formation: multi-hex PGD locks without requiring a pre-roll collapse hex")
 end
 do
     -- 19.7.2: single-hex infantry in skirmish or march column attempts a
     -- reformed square by one morale test; distance/road/march-column morale
     -- modifiers come from the proofread table and core; PGD stays locked.
-    local function setupReformed(id,formation,distance,secondMorale,withSecond)
+    local function setupReformed(id,formation,distance,secondMorale,withSecond,multiCells)
         local x,y,l,e,e2="rf-rider-a","rf-rider-b","rf-leader","rf-enemy","rf-enemy-2"
         local startA="022.022"
         local startB=LAB.coords.neighbor(startA,"E",grid)
@@ -3100,11 +3174,22 @@ do
         local ue2=target();ue2.id=e2;ue2.hex=enemyHex;ue2.nationality="俄国";ue2.formation=formation
         ue2.strength=3;ue2.points=3;ue2.base=3
         if secondMorale then ue2.morale=secondMorale end
+        local extra
+        if multiCells and multiCells>1 then
+            local cells={enemyHex};local hex=enemyHex
+            for i=2,multiCells do
+                hex=LAB.coords.neighbor(hex,"SE",grid)
+                cells[#cells+1]=hex
+            end
+            extra=cells[2]
+            ue.cells=cells;ue.multi_hex=true;ue.deployed_hexes=#cells
+        end
         local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
+        local second=withSecond~=false and not (multiCells and multiCells>1)
         local positions={[x]=startA,[y]=startB,[l]=startA,[e]=enemyHex}
         local units={[x]=ux,[y]=uy,[l]=ul,[e]=ue}
-        if withSecond~=false then positions[e2]=enemyHex;units[e2]=ue2 end
-        if formation=="march_column" and withSecond~=false then positions[e2]=nil;units[e2]=nil end
+        if second then positions[e2]=enemyHex;units[e2]=ue2 end
+        if formation=="march_column" and second then positions[e2]=nil;units[e2]=nil end
         local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
         local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions=positions,ruleUnits=units,validateObjects=false,
             runtime={getObject=function(guid)return objects[guid]end,place=function(guid,w)objects[guid].position=w;return true end}})
@@ -3122,7 +3207,7 @@ do
             evidence="fictional actual grand charge lanes beside reformed-square infantry",map=ground})
         assert(d.ok,d.reason)
         assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
-        return {ad=ad,p=p,ground=ground,x=x,y=y,l=l,e=e,e2=e2}
+        return {ad=ad,p=p,ground=ground,x=x,y=y,l=l,e=e,e2=e2,enemyHex=enemyHex,extra=extra}
     end
 
     local f=setupReformed("grand-reformed-pgd","skirmish",1)
@@ -3199,4 +3284,71 @@ do
     assert(not bad.ok and bad.reason=="grand reformed square mixed morale stack requires resolver",tostring(bad.reason))
     assert(mixed.ad.ruleUnits[mixed.e].formation=="skirmish")
     print("PASS grand reformed square: mixed-morale stack explicitly blocked before any dice")
+
+    local mm=setupReformed("grand-reformed-march-multi-pgd","march_column",1,nil,nil,2)
+    local mmPg={id="grand-reformed-march-multi-pgd",sequence=1,unit=mm.e,dice=66,los=true,los_rider=mm.y,
+        context_reviewed=true,evidence="fictional two-hex march column adjacent reformed-square PGD"}
+    local mmp=LAB.presentGrandCavalryChargeReformedSquare("Red",mmPg)
+    assert(mmp.ok and mmp.pgd_pending and mmp.result.outcome=="pgd"
+        and mmp.result.multi_hex==true and #mmp.result.occupied_hexes==2,
+        mmp.reason or tostring(mmp.detail))
+    assert(mmp.result.checked.morale.results[1].total_modifier==-26,
+        "12.8.5 -12, two road-column hexes -2, adjacent -12")
+    local mmSources={}
+    for _,item in ipairs(mmp.result.checked.morale.results[1].modifiers or {}) do mmSources[item.source]=item.value end
+    assert(mmSources.march_column_morale_12_8_5==-12 and mmSources.reformed_square_road_column==-2
+        and mmSources.reformed_square_distance==-12)
+    assert(labPanelClick("Red",mmp.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(LAB.grandCavalryChargeStatus(mmPg.id).stage=="grand_square_pgd_pending")
+    print("PASS grand reformed square: two-hex road column applies road modifier per occupied hex and locks PGD")
+
+    local mc=setupReformed("grand-reformed-march-multi-formed","march_column",4,nil,nil,2)
+    local mcSpec={id="grand-reformed-march-multi-formed",sequence=1,unit=mc.e,dice=66,los=true,los_rider=mc.y,
+        context_reviewed=true,evidence="fictional two-hex march column distance-four reformed square"}
+    local mcMissing=LAB.presentGrandCavalryChargeReformedSquare("Red",mcSpec)
+    assert(not mcMissing.ok and mcMissing.reason=="grand reformed square multi-hex collapse hex required",mcMissing.reason)
+    local mcForm={id=mcSpec.id,sequence=1,unit=mc.e,dice=66,los=true,los_rider=mc.y,
+        collapse_hex=mc.extra,context_reviewed=true,evidence=mcSpec.evidence}
+    local mcformed=LAB.presentGrandCavalryChargeReformedSquare("Red",mcForm)
+    assert(mcformed.ok,mcformed.reason or tostring(mcformed.detail))
+    assert(mcformed.result.mode=="reformed_square" and mcformed.result.outcome=="square"
+        and mcformed.result.checked.morale.results[1].total_modifier==-17
+        and mcformed.result.multi_hex==true and mcformed.result.collapse_hex==mc.extra,
+        tostring(mcformed.reason))
+    local mcSources={}
+    for _,item in ipairs(mcformed.result.checked.morale.results[1].modifiers or {}) do mcSources[item.source]=item.value end
+    assert(mcSources.march_column_morale_12_8_5==-12 and mcSources.reformed_square_road_column==-2
+        and mcSources.reformed_square_distance==-3)
+    assert(labPanelClick("Red",mcformed.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(mc.ad.positions[mc.e]==mc.extra and mc.ad.ruleUnits[mc.e].hex==mc.extra
+        and (type(mc.ad.ruleUnits[mc.e].cells)~="table" or #mc.ad.ruleUnits[mc.e].cells<=1)
+        and mc.ad.ruleUnits[mc.e].multi_hex==false and mc.ad.ruleUnits[mc.e].formation=="square"
+        and mc.ad.ruleUnits[mc.e].state=="good")
+    assert(LAB.grandCavalryChargeStatus(mcForm.id).stage=="grand_movement"
+        and LAB.grandCavalryChargeStatus(mcForm.id).sequence==1)
+    local mcLoaded=onLoad(onSave())
+    assert(mcLoaded.ok,mcLoaded.reason or tostring(mcLoaded.detail))
+    local mcDup=LAB.presentGrandCavalryChargeReformedSquare("Red",mcForm)
+    assert(mcDup.duplicate,mcDup.reason or tostring(mcDup.detail))
+    print("PASS grand reformed square: two-hex march column forms square, collapses to chosen occupied hex, save replay")
+
+    local md=setupReformed("grand-reformed-march-multi-disorder","march_column",2,nil,nil,2)
+    local mdSpec={id="grand-reformed-march-multi-disorder",sequence=1,unit=md.e,dice=66,los=true,los_rider=md.y,
+        context_reviewed=true,evidence="fictional two-hex march column distance-two disorder"}
+    local mdDis=LAB.presentGrandCavalryChargeReformedSquare("Red",mdSpec)
+    assert(mdDis.ok and mdDis.result.outcome=="disorder" and mdDis.result.multi_hex==true
+        and mdDis.result.collapse_hex==nil and mdDis.result.checked.morale.results[1].total_modifier==-23,
+        mdDis.reason or tostring(mdDis.detail))
+    assert(labPanelClick("Red",mdDis.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(md.ad.ruleUnits[md.e].state=="disorder" and md.ad.ruleUnits[md.e].hex==md.enemyHex
+        and #md.ad.ruleUnits[md.e].cells==2 and md.ad.ruleUnits[md.e].multi_hex==true
+        and md.ad.ruleUnits[md.e].formation=="march_column")
+    print("PASS grand reformed square: two-hex march column disorder stays in place without collapse")
+
+    local sk=setupReformed("grand-reformed-skirmish-multi","skirmish",1,nil,false,2)
+    local skSpec={id="grand-reformed-skirmish-multi",sequence=1,unit=sk.e,dice=66,los=true,los_rider=sk.y,
+        context_reviewed=true,evidence="fictional multi-hex skirmish rejected before dice"}
+    local skBad=LAB.presentGrandCavalryChargeReformedSquare("Red",skSpec)
+    assert(not skBad.ok and skBad.reason=="grand reformed square skirmish multi-hex state requires resolver",tostring(skBad.reason))
+    print("PASS grand reformed square: multi-hex skirmish explicitly blocked before any dice")
 end

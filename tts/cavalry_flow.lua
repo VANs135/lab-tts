@@ -2324,6 +2324,58 @@ local function grandSquareDistance(panel,from,to)
     end
     return nil
 end
+local function grandSquareCells(unit)
+    local cells,seen={},{}
+    if type(unit.cells)=="table" and #unit.cells>0 then
+        for _,h in ipairs(unit.cells) do
+            if token(h) and not seen[h] then seen[h]=true;cells[#cells+1]=h end
+        end
+    end
+    if token(unit.hex) and not seen[unit.hex] then cells[#cells+1]=unit.hex end
+    return cells
+end
+local function grandSquareMulti(unit)
+    local cells=grandSquareCells(unit)
+    return unit.multi_hex==true or #cells>1,cells
+end
+local function grandSquareUnitDistance(panel,unit,otherHex)
+    local best
+    for _,hex in ipairs(grandSquareCells(unit)) do
+        local d=grandSquareDistance(panel,hex,otherHex)
+        if d and (not best or d<best) then best=d end
+    end
+    return best
+end
+local function grandSquareCollapseHex(unit,cells,multi,requested)
+    if requested~=nil and not token(requested) then return nil,"grand square formation collapse hex invalid" end
+    local member=requested and cells and #cells>1
+    if member then
+        member=false
+        for _,h in ipairs(cells) do if h==requested then member=true;break end end
+    end
+    if requested~=nil and not multi then
+        if requested~=unit.hex then return nil,"grand square formation collapse hex must be an occupied hex" end
+        return unit.hex
+    end
+    if multi and #cells<2 then return nil,"grand square formation multi-hex occupied cells missing" end
+    if requested~=nil and not member then return nil,"grand square formation collapse hex must be an occupied hex" end
+    if multi then return requested end
+    return unit.hex
+end
+local function grandSquareSharedCell(expected,unitGuid,targetCells)
+    local target=expected[unitGuid]
+    for other,u in pairs(expected) do
+        if other~=unitGuid and not u.removed then
+            local ucells=grandSquareCells(u)
+            for _,th in ipairs(targetCells) do
+                if th~=target.hex or u.hex~=th then
+                    for _,h in ipairs(ucells) do if h==th then return other end end
+                end
+            end
+        end
+    end
+    return nil
+end
 local function grandSquareNationality(raw)
     if raw=="法国" or raw=="法兰西" or raw=="FR" then return "法国" end
     if raw=="俄国" or raw=="俄罗斯" or raw=="RU" then return "俄国" end
@@ -2333,7 +2385,8 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number"
         or spec.sequence%1~=0 or spec.sequence<1 or not token(spec.unit) or type(spec.dice)~="number"
         or spec.los~=true or not token(spec.los_rider) or spec.context_reviewed~=true
-        or not token(spec.evidence) or spec.modifiers~=nil and not list(spec.modifiers) then
+        or not token(spec.evidence) or spec.modifiers~=nil and not list(spec.modifiers)
+        or spec.collapse_hex~=nil and not token(spec.collapse_hex) then
         return fail("reviewed grand square formation attempt required")
     end
     local d,latest,n=grandLatest(panel,spec.id)
@@ -2353,8 +2406,14 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     end
     local id=grandKey(spec.id,"square-formation-"..spec.unit)
     local pendingId=grandKey(spec.id,"square-formation-pgd-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=unit.hex,
-        dice=spec.dice,los=true,los_rider=spec.los_rider,modifiers=copy(modifiers),
+    local prior=panel.ruleReceipts[id] or panel.ruleReceipts[pendingId]
+    local stackHex=unit.hex
+    if type(prior)=="table" and type(prior.request)=="table" and prior.request.id==spec.id
+        and prior.request.unit==spec.unit and token(prior.request.stack_hex) then
+        stackHex=prior.request.stack_hex
+    end
+    local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=stackHex,
+        collapse_hex=spec.collapse_hex,dice=spec.dice,los=true,los_rider=spec.los_rider,modifiers=copy(modifiers),
         context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,unit.side);if duplicate then return duplicate end
     duplicate=existing(panel,pendingId,request,player,unit.side);if duplicate then return duplicate end
@@ -2366,10 +2425,15 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     if not expected or type(progress)~="table" then return fail("grand square formation board unavailable") end
     local target=expected[spec.unit]
     if not target or (target.arm or target.kind)~="infantry" or target.state~="good"
-        or (target.formation~="line" and target.formation~="column") or target.multi_hex
+        or (target.formation~="line" and target.formation~="column")
         or target.removed or type(target.strength)~="number" or target.strength<=0 then
         return fail("grand square formation infantry line or column required")
     end
+    local targetMulti,targetCells=grandSquareMulti(target)
+    local collapseHex,why=grandSquareCollapseHex(target,targetCells,targetMulti,spec.collapse_hex)
+    if why then return fail(why) end
+    local shared=grandSquareSharedCell(expected,spec.unit,targetCells)
+    if shared then return fail("grand square formation shared occupied hex requires resolver",shared) end
     for _,r in pairs(panel.ruleReceipts) do
         if type(r)=="table" and r.kind=="grand_square_formation" and r.request
             and r.request.id==spec.id and r.request.stack_hex==target.hex then
@@ -2382,7 +2446,9 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
             local arm=u.arm or u.kind
             if u.side~=target.side then return fail("grand square formation mixed enemy hex")
             elseif arm=="infantry" then
-                if u.state~="good" or (u.formation~="line" and u.formation~="column") or u.multi_hex then
+                local otherMulti=u.multi_hex or (type(u.cells)=="table" and #u.cells>1)
+                if u.state~="good" or (u.formation~="line" and u.formation~="column")
+                    or (other~=spec.unit and otherMulti) then
                     return fail("grand square formation stack infantry state requires resolver",other)
                 end
                 infantry[#infantry+1]=other;totalStrength=totalStrength+(type(u.strength)=="number" and u.strength or 0)
@@ -2395,12 +2461,15 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
             end
         end
     end
+    if targetMulti and #infantry>1 then
+        return fail("grand square formation multi-hex stack requires resolver")
+    end
     if totalStrength<3 then return fail("grand square formation requires three infantry points") end
     local nearest=nil
     for guid in pairs(progress.active) do
         local rider=expected[guid]
         if rider and not rider.removed and rider.hex then
-            local dist=grandSquareDistance(panel,target.hex,rider.hex)
+            local dist=grandSquareUnitDistance(panel,target,rider.hex)
             if dist and dist>=1 and dist<=4 and (not nearest or dist<nearest) then
                 nearest=dist
             end
@@ -2409,7 +2478,7 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     if not nearest then return fail("no active grand charge cavalry within four hexes") end
     local losRider=expected[spec.los_rider]
     if not losRider or not progress.active[spec.los_rider]
-        or grandSquareDistance(panel,target.hex,losRider.hex)~=nearest then
+        or grandSquareUnitDistance(panel,target,losRider.hex)~=nearest then
         return fail("reviewed square formation LOS rider must be a nearest active charger")
     end
     local nationality=grandSquareNationality(target.nationality)
@@ -2424,7 +2493,8 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     if checked.outcome=="pgd" then
         local result={status="pgd_pending",outcome="pgd",pgd=true,progress=copy(progress),checked=checked,
             dice_shift=shift,modifiers=copy(modifiers),formed=false,disordered=false,nationality=nationality,
-            distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence}
+            distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence,
+            occupied_hexes=copy(targetCells),multi_hex=targetMulti}
         local receipt={kind="grand_square_formation_pgd",request=request,result=result,expected=expected,
             position_snapshot=copy(panel.adapter.positions)}
         local action=panel.session.newAction({id=pendingId,step="grand_square_formation_pgd",side=target.side,
@@ -2433,10 +2503,17 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
         local shown=panel:present(action);if not shown.ok then return shown end
         return {ok=true,action_id=pendingId,result=copy(result),pgd_pending=true,panel=shown}
     end
+    if checked.outcome=="square" and targetMulti and not collapseHex then
+        return fail("grand square formation multi-hex collapse hex required")
+    end
     local patches={}
     for _,guid in ipairs(infantry) do
         if checked.outcome=="square" then
-            patches[#patches+1]={guid=guid,formation="square",facing={all_around=true}}
+            local patch={guid=guid,formation="square",facing={all_around=true}}
+            if guid==spec.unit and targetMulti then
+                patch.hex=collapseHex;patch.cells={collapseHex};patch.multi_hex=false
+            end
+            patches[#patches+1]=patch
         else
             patches[#patches+1]={guid=guid,state="disorder"}
         end
@@ -2444,9 +2521,13 @@ function M.presentGrandSquareFormation(api,panel,player,spec)
     local result={status=checked.outcome=="square" and "formed" or "disordered",outcome=checked.outcome,
         progress=progress,checked=checked,dice_shift=shift,modifiers=modifiers,formed=checked.formed,
         disordered=checked.disordered,nationality=nationality,distance=nearest,los_rider=spec.los_rider,
-        stack=copy(infantry),evidence=spec.evidence}
+        stack=copy(infantry),evidence=spec.evidence,occupied_hexes=copy(targetCells),multi_hex=targetMulti,
+        collapse_hex=checked.outcome=="square" and targetMulti and collapseHex or nil}
     local receipt={kind="grand_square_formation",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
+    if checked.outcome=="square" and targetMulti and collapseHex~=target.hex then
+        receipt.position_moves={[spec.unit]={from=target.hex,to=collapseHex}}
+    end
     local label=checked.outcome=="square" and "方阵结成" or "方阵结成失败，原地混乱"
     local action=panel.session.newAction({id=id,step="grand_square_formation",side=target.side,
         options={{id="apply",label="落实大冲锋方阵结成："..label}},rule_commit=receipt,
@@ -2460,15 +2541,17 @@ end
 -- charge per stack and uses the same movement window and nearest-charger LOS
 -- certification. One morale test is made for the stack; distance and road
 -- column modifiers come from the proofread table, and 12.8.5's march-column
--- morale modifier is applied by the core morale resolver. Multi-hex collapse,
--- mixed-morale stacks and other morale modifiers still need dedicated
--- resolvers and are explicitly blocked. PGD locks the roll as a pending
--- outcome, just like 19.7.1, so it can never be rerolled.
+-- morale modifier is applied by the core morale resolver. A single infantry
+-- unit occupying multiple hexes collapses into any chosen occupied hex on a
+-- successful formation (the table note); multi-hex stacks, mixed-morale stacks
+-- and other morale modifiers still need dedicated resolvers and are explicitly
+-- blocked. PGD locks the roll as a pending outcome, just like 19.7.1, so it can
+-- never be rerolled.
 function M.presentGrandReformedSquare(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number"
         or spec.sequence%1~=0 or spec.sequence<1 or not token(spec.unit) or type(spec.dice)~="number"
         or spec.los~=true or not token(spec.los_rider) or spec.context_reviewed~=true
-        or not token(spec.evidence) then
+        or not token(spec.evidence) or spec.collapse_hex~=nil and not token(spec.collapse_hex) then
         return fail("reviewed grand reformed square attempt required")
     end
     local d,latest,n=grandLatest(panel,spec.id)
@@ -2479,8 +2562,14 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
     end
     local id=grandKey(spec.id,"reformed-square-formation-"..spec.unit)
     local pendingId=grandKey(spec.id,"square-formation-pgd-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=unit.hex,
-        mode="reformed_square",dice=spec.dice,los=true,los_rider=spec.los_rider,
+    local prior=panel.ruleReceipts[id] or panel.ruleReceipts[pendingId]
+    local stackHex=unit.hex
+    if type(prior)=="table" and type(prior.request)=="table" and prior.request.id==spec.id
+        and prior.request.unit==spec.unit and token(prior.request.stack_hex) then
+        stackHex=prior.request.stack_hex
+    end
+    local request={id=spec.id,sequence=spec.sequence,unit=spec.unit,stack_hex=stackHex,
+        mode="reformed_square",collapse_hex=spec.collapse_hex,dice=spec.dice,los=true,los_rider=spec.los_rider,
         context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,unit.side);if duplicate then return duplicate end
     duplicate=existing(panel,pendingId,request,player,unit.side);if duplicate then return duplicate end
@@ -2492,11 +2581,18 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
     if not expected or type(progress)~="table" then return fail("grand reformed square board unavailable") end
     local target=expected[spec.unit]
     if not target or (target.arm or target.kind)~="infantry" or target.state~="good"
-        or (target.formation~="march_column" and target.formation~="skirmish") or target.multi_hex
-        or (type(target.cells)=="table" and #target.cells>1) or target.removed
-        or not target.hex or type(target.strength)~="number" or target.strength<=0 then
+        or (target.formation~="march_column" and target.formation~="skirmish")
+        or target.removed or not target.hex or type(target.strength)~="number" or target.strength<=0 then
         return fail("grand reformed square infantry march column or skirmish required")
     end
+    local targetMulti,targetCells=grandSquareMulti(target)
+    if target.formation=="skirmish" and targetMulti then
+        return fail("grand reformed square skirmish multi-hex state requires resolver")
+    end
+    local collapseHex,why=grandSquareCollapseHex(target,targetCells,targetMulti,spec.collapse_hex)
+    if why then return fail(why) end
+    local shared=grandSquareSharedCell(expected,spec.unit,targetCells)
+    if shared then return fail("grand reformed square shared occupied hex requires resolver",shared) end
     if target.morale==nil then return fail("grand reformed square morale value missing") end
     for _,r in pairs(panel.ruleReceipts) do
         if type(r)=="table" and r.kind=="grand_square_formation" and r.request
@@ -2510,8 +2606,10 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
             local arm=u.arm or u.kind
             if u.side~=target.side then return fail("grand reformed square mixed enemy hex")
             elseif arm=="infantry" then
-                if u.state~="good" or u.formation~=target.formation or u.multi_hex
-                    or (type(u.cells)=="table" and #u.cells>1) or type(u.strength)~="number" or u.strength<=0 then
+                local otherMulti=u.multi_hex or (type(u.cells)=="table" and #u.cells>1)
+                if u.state~="good" or u.formation~=target.formation
+                    or (other~=spec.unit and otherMulti)
+                    or type(u.strength)~="number" or u.strength<=0 then
                     return fail("grand reformed square stack infantry state requires resolver",other)
                 end
                 if u.morale~=target.morale then
@@ -2527,6 +2625,9 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
             end
         end
     end
+    if targetMulti and #infantry>1 then
+        return fail("grand reformed square multi-hex stack requires resolver")
+    end
     if #infantry>1 and target.formation=="march_column" then
         return fail("grand reformed square road column stack requires resolver")
     end
@@ -2535,7 +2636,7 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
     for guid in pairs(progress.active) do
         local rider=expected[guid]
         if rider and not rider.removed and rider.hex then
-            local dist=grandSquareDistance(panel,target.hex,rider.hex)
+            local dist=grandSquareUnitDistance(panel,target,rider.hex)
             if dist and dist>=1 and dist<=4 and (not nearest or dist<nearest) then
                 nearest=dist
             end
@@ -2544,7 +2645,7 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
     if not nearest then return fail("no active grand charge cavalry within four hexes") end
     local losRider=expected[spec.los_rider]
     if not losRider or not progress.active[spec.los_rider]
-        or grandSquareDistance(panel,target.hex,losRider.hex)~=nearest then
+        or grandSquareUnitDistance(panel,target,losRider.hex)~=nearest then
         return fail("reviewed square formation LOS rider must be a nearest active charger")
     end
     local tableData=api.title_movement.reformedSquareTable and api.title_movement.reformedSquareTable(api)
@@ -2553,7 +2654,7 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
     for _,guid in ipairs(infantry) do
         local u=expected[guid]
         stack[#stack+1]={id=guid,morale=u.morale,state=u.state,formation=u.formation,
-            road_column_hexes=u.formation=="march_column" and 1 or 0}
+            road_column_hexes=u.formation=="march_column" and #grandSquareCells(u) or 0}
     end
     local checked=api.opportunity.reformedSquare({event_id="grand_reformed_square:"..spec.id..":"..spec.sequence..":"..spec.unit,
         cause="reformed_square",distance=nearest,dice=spec.dice,stack=stack,table=tableData})
@@ -2566,7 +2667,8 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
     if outcome=="pgd" then
         local result={status="pgd_pending",outcome="pgd",mode="reformed_square",pgd=true,progress=copy(progress),
             checked=checked,formed=false,disordered=false,formation=target.formation,
-            distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence}
+            distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence,
+            occupied_hexes=copy(targetCells),multi_hex=targetMulti}
         local receipt={kind="grand_square_formation_pgd",request=request,result=result,expected=expected,
             position_snapshot=copy(panel.adapter.positions)}
         local action=panel.session.newAction({id=pendingId,step="grand_square_formation_pgd",side=target.side,
@@ -2575,19 +2677,31 @@ function M.presentGrandReformedSquare(api,panel,player,spec)
         local shown=panel:present(action);if not shown.ok then return shown end
         return {ok=true,action_id=pendingId,result=copy(result),pgd_pending=true,panel=shown}
     end
+    if outcome=="square" and targetMulti and not collapseHex then
+        return fail("grand reformed square multi-hex collapse hex required")
+    end
     local patches={}
     for _,guid in ipairs(infantry) do
         if outcome=="square" then
-            patches[#patches+1]={guid=guid,formation="square",facing={all_around=true}}
+            local patch={guid=guid,formation="square",facing={all_around=true}}
+            if guid==spec.unit and targetMulti then
+                patch.hex=collapseHex;patch.cells={collapseHex};patch.multi_hex=false
+            end
+            patches[#patches+1]=patch
         else
             patches[#patches+1]={guid=guid,state="disorder"}
         end
     end
     local result={status=outcome=="square" and "formed" or "disordered",outcome=outcome,mode="reformed_square",
         progress=progress,checked=checked,formed=outcome=="square",disordered=outcome=="disorder",
-        formation=target.formation,distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),evidence=spec.evidence}
+        formation=target.formation,distance=nearest,los_rider=spec.los_rider,stack=copy(infantry),
+        evidence=spec.evidence,occupied_hexes=copy(targetCells),multi_hex=targetMulti,
+        collapse_hex=outcome=="square" and targetMulti and collapseHex or nil}
     local receipt={kind="grand_square_formation",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
+    if outcome=="square" and targetMulti and collapseHex~=target.hex then
+        receipt.position_moves={[spec.unit]={from=target.hex,to=collapseHex}}
+    end
     local label=outcome=="square" and "重整方阵组成" or "重整方阵失败，原地混乱"
     local action=panel.session.newAction({id=id,step="grand_square_formation",side=target.side,
         options={{id="apply",label="落实大冲锋重整方阵："..label}},rule_commit=receipt,
