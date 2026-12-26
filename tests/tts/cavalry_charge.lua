@@ -1801,6 +1801,7 @@ local function multiGrand(code)
     assert(ml2.ok and ml2.result.code==secondCode and ml2.result.straight_charge_hexes==8,ml2.reason or (ml2.result and ml2.result.code));confirm("Blue",ml2)
     local out={id=id,target=e,context_reviewed=true,evidence="fictional actual surrender"}
     local function defenderRetreat(c)return c=="DR" or c=="DD2" end
+    local function attackerRetreat(c)return c=="AR" or c=="AD2" end
     if (defenderRetreat(firstCode) or defenderRetreat(secondCode)) then
         local paths={}
         local advance={id=id,target=e,context_reviewed=true,evidence="fictional dual actual vacancy",zones={},charge_zone_clear=true,map=retreatMap}
@@ -1821,51 +1822,61 @@ local function multiGrand(code)
                 if g[5]=="AS" then regroup.paths[g[2]]=nil;fin.marker_flipped[g[2]]=false end
                 assert(onLoad(onSave()).ok)
             else
-            local rs={id=id,target=g[1],context_reviewed=true,evidence="fictional each actual defender rout",choices={},map=retreatMap}
-            assert(not LAB.presentGrandCavalryChargeOutcome("Blue",rs).ok)
+            local attacker=attackerRetreat(g[5])
+            local loser=attacker and g[2] or g[1]
+            local side=attacker and "Blue" or "Red"
+            local expectedStart=ad.positions[loser]
+            local rs={id=id,target=g[1],context_reviewed=true,evidence="fictional each actual retreat",choices={},map=retreatMap}
+            assert(not LAB.presentGrandCavalryChargeOutcome(attacker and "Red" or "Blue",rs).ok)
             assert(not LAB.presentGrandCavalryChargeAdvance("Blue",advance).ok)
-            local res=LAB.presentGrandCavalryChargeOutcome("Red",rs)
-            for _=1,16 do
+            local res=LAB.presentGrandCavalryChargeOutcome(side,rs)
+            for _=1,30 do
                 if res.ok then break end
                 assert(res.detail and res.detail.options and #res.detail.options>0,res.reason)
                 local choices={}
                 for k=2,#res.detail.path do choices[#choices+1]=res.detail.path[k] end
                 local current=res.detail.path[#res.detail.path]
                 local chosen
-                for _,dir in ipairs({g[4],"E","NE","SE","NW","SW","W"}) do
+                for _,dir in ipairs(attacker and (loser==x and {"W","NW","SW","NE","E","SE"} or {"NW","W","NE","SW","E","SE"}) or {g[4],"E","NE","SE","NW","SW","W"}) do
                     local h=LAB.coords.neighbor(current,dir,grid)
                     for _,opt in ipairs(res.detail.options) do if opt.next_hex==h then
-                        local occupied=false;for other,pos in pairs(ad.positions) do if other~=g[1] and pos==h then occupied=true end end
+                        local occupied=false;for other,pos in pairs(ad.positions) do if other~=loser and pos==h then occupied=true end end
                         if not occupied then chosen=h;break end
                     end end
                     if chosen then break end
                 end
                 assert(chosen,"actual empty retreat choice")
                 choices[#choices+1]=chosen;rs.choices=choices
-                res=LAB.presentGrandCavalryChargeOutcome("Red",rs)
+                res=LAB.presentGrandCavalryChargeOutcome(side,rs)
             end
             assert(res.ok,res.reason)
-            local zones=(ad.ruleUnits[x].removed or ad.ruleUnits[y].removed) and 2 or 4
-            assert(res.result.path.path[1]==g[3] and #res.result.actual_zones==zones and res.result.path.retreat_loss>=1)
-            local dr=g[5]=="DR"
-            if dr then assert(res.result.rout_guid==g[1] and res.result.path.allowance.allowance==6)
+            local zones=0
+            for _,source in ipairs(attacker and {e,f} or {x,y}) do
+                local u=ad.ruleUnits[source]
+                if not u.removed then zones=zones+(u.state=="good" and 2 or u.state=="disorder" and 6 or 0) end
+            end
+            assert(res.result.path.path[1]==expectedStart and #res.result.actual_zones==zones and (attacker or res.result.path.retreat_loss>=1))
+            local routed=g[5]=="DR" or g[5]=="AR"
+            if routed then assert(res.result.rout_guid==loser and res.result.path.allowance.allowance==(attacker and 18 or 6))
             else assert(not res.result.rout_guid and res.result.path.retreated_hexes==2) end
-            confirm("Red",res)
+            confirm(side,res)
             paths[g[1]]=res.result.path.path
-            assert(ad.positions[g[1]]==res.result.path.final_hex and ad.ruleUnits[g[1]].state==(dr and "pgd" or "disorder"))
-            if dr then assert(ad.ruleUnits[g[1]].remaining_mp==0) end
-            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome("Red",rs).duplicate)
+            assert(ad.positions[loser]==res.result.path.final_hex and ad.ruleUnits[loser].state==(routed and "pgd" or "disorder"))
+            if routed then assert(ad.ruleUnits[loser].remaining_mp==0) end
+            if attacker then regroup.paths[loser]=nil end
+            assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeOutcome(side,rs).duplicate)
             end
         end
         for _,g in ipairs({{e,x,aHex,f,firstCode,secondCode},{f,y,bHex,e,secondCode,firstCode}}) do
-            if g[5]~="AS" then
+            if g[5]~="AS" and not attackerRetreat(g[5]) then
             advance.target=g[1]
             assert(LAB.grandCavalryChargeStatus(id).current_target==g[1] and LAB.grandCavalryChargeStatus(id).stage=="grand_advance_pending")
             assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok)
             assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
-            local count=(g[5]=="DD2" and 6 or 0)+(g[6]=="DD2" and 6 or g[6]=="AS" and 2 or 0)
-            if g[6]=="DD2" or g[6]=="AS" then
-                local badHex=LAB.coords.neighbor(ad.positions[g[4]],g[6]=="AS" and "E" or "W",grid)
+            local survivingWinner=g[6]=="AS" or attackerRetreat(g[6])
+            local count=(g[5]=="DD2" and 6 or 0)+(g[6]=="DD2" and 6 or survivingWinner and 2 or 0)
+            if g[6]=="DD2" or survivingWinner then
+                local badHex=LAB.coords.neighbor(ad.positions[g[4]],survivingWinner and "E" or "W",grid)
                 advance.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
                     terrain=function(h)return {terrain=h==badHex and "Forest" or "Clear",sub=""}end}
                 local blocked=LAB.presentGrandCavalryChargeAdvance("Blue",advance)
@@ -1887,7 +1898,7 @@ local function multiGrand(code)
             advance.attempt_recall=true;assert(not LAB.presentGrandCavalryChargePursuit("Blue",advance).ok);advance.attempt_recall=nil
             assert(not LAB.presentGrandCavalryChargePursuit("Red",advance).ok)
             assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok)
-            if g[6]=="AS" then
+            if survivingWinner then
                 local badHex=LAB.coords.neighbor(ad.positions[g[4]],"E",grid)
                 advance.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
                     terrain=function(h)return {terrain=h==badHex and "Forest" or "Clear",sub=""}end}
@@ -1924,7 +1935,17 @@ local function multiGrand(code)
             end
         end
         assert(LAB.grandCavalryChargeStatus(id).stage=="grand_regroup_pending")
-        confirm("Blue",LAB.presentGrandCavalryChargeRegroup("Blue",regroup))
+        for _,g in ipairs({{x,firstCode},{y,secondCode}}) do
+            if attackerRetreat(g[2]) then
+                regroup.paths[g[1]]={};assert(not LAB.presentGrandCavalryChargeRegroup("Blue",regroup).ok);regroup.paths[g[1]]=nil
+            end
+        end
+        local regrouped=LAB.presentGrandCavalryChargeRegroup("Blue",regroup)
+        assert(regrouped.ok,regrouped.reason)
+        for _,g in ipairs({{x,firstCode},{y,secondCode}}) do
+            if attackerRetreat(g[2]) then assert(regrouped.result.decisions[g[1]].ineligible) end
+        end
+        confirm("Blue",regrouped)
         confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",fin))
         assert(LAB.grandCavalryChargeStatus(id).stage=="complete" and (firstCode=="AS" and ad.ruleUnits[x].removed or ad.ruleUnits[x].readiness=="exhausted")
             and (secondCode=="AS" and ad.ruleUnits[y].removed or ad.ruleUnits[y].readiness=="exhausted") and not ad.ruleUnits[e].charge_targeted and not ad.ruleUnits[f].charge_targeted
@@ -2116,5 +2137,5 @@ local function multiGrand(code)
     assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeFinish("Blue",fin).duplicate)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
-multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS")
+multiGrand("AS");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS");multiGrand("AD2-DR");multiGrand("DR-AD2");multiGrand("AD2-DD2");multiGrand("DD2-AD2");multiGrand("AR-DR");multiGrand("DR-AR");multiGrand("AR-DD2");multiGrand("DD2-AR")
 end

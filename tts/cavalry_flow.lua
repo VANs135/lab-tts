@@ -2909,7 +2909,28 @@ local function grandRetreat(api,panel,player,spec,melee,scope)
             local source=attacker and g.target or g.rider
             local u=expected[source]
             if u and grandCombatant(u) then
-                if (u.arm or u.kind)~=(attacker and "infantry" or "cavalry") or (u.state~="good" and u.state~="disorder") then
+                if (u.arm or u.kind)~=(attacker and "infantry" or "cavalry") then
+                    return fail("grand multi-contact ordinary enemy retreat context required",source)
+                end
+                if u.state=="pgd" then
+                    -- The other engagement may already have routed this real
+                    -- enemy. Keep its real position in the retreat-distance
+                    -- calculation, but only a consumed and corroborated rout
+                    -- receipt can authorize its zero influence.
+                    local previous=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",g.target,true)]
+                    local previousCode=previous and previous.result.code
+                    local correctCode=previousCode and (attacker
+                        and (previousCode=="DR" or previousCode:match("^DD%d+$"))
+                        or not attacker and (previousCode=="AR" or previousCode:match("^AD%d+$")))
+                    if source==(attacker and targetGuid or riderGuid) or not previous or previous.kind~="grand_charge_outcome"
+                        or not correctCode or previous.result.retreat_guid~=source or previous.result.rout_guid~=source
+                        or not previous.result.path or previous.result.path.final_hex~=u.hex
+                        or panel.adapter.positions[source]~=u.hex or not previous.postExpected
+                        or not equal(previous.postExpected[source],u) or u.formation~="pgd" or u.remaining_mp~=0
+                        or type(u.facing)~="table" or u.facing.all_around~=true then
+                        return fail("grand multi-contact actual routed enemy receipt required",source)
+                    end
+                elseif u.state~="good" and u.state~="disorder" then
                     return fail("grand multi-contact ordinary enemy retreat context required",source)
                 end
                 sources[#sources+1]=source
