@@ -556,12 +556,19 @@ end
 local function groupedFirePrefix(gid)return "group-fire-advance-"..#gid..":"..gid.."-" end
 local function vacancySurvivorsAttackerLoss(melee)
     if not melee or melee.kind~="assault_group_melee" or #melee.result.outcomes==0 then return false end
-    for _,r in ipairs(melee.result.outcomes) do if r.code~="AS" and r.code~="AR" and not r.code:match("^AD[1-9]%d*$") then return false end end
-    return true
+    local found=false
+    for _,r in ipairs(melee.result.outcomes) do
+        if r.code~="blank" then
+            if r.code~="AS" and r.code~="AR" and not r.code:match("^AD[1-9]%d*$") then return false end
+            found=true
+        end
+    end
+    return found
 end
 -- Independent ordinary defender defeats with no other living enemy
 -- combat unit can use normal winner advances. Surviving DD targets
 -- project actual six-sided disorder influence; routed units do not.
+-- Unchanged blank groups coexist with a real defender-loss group.
 local function vacancySurvivorsDefenderLoss(panel,id,melee)
     if not melee or melee.kind~="assault_group_melee" or #melee.result.outcomes==0 then return false end
     local gp=panel.ruleReceipts[key(id,"group-plan")]
@@ -575,16 +582,21 @@ local function vacancySurvivorsDefenderLoss(panel,id,melee)
         side=a.side
         defenders[g.defender[1]]=b.strength>0
     end
-    local seen={}
+    local seen,found={},false
     for _,r in ipairs(melee.result.outcomes) do
-        if (r.code~="DS" and r.code~="DR" and not r.code:match("^DD[1-9]%d*$")) or #r.group.defender~=1 or not defenders[r.group.defender[1].id] or seen[r.group.defender[1].id] then return false end
-        seen[r.group.defender[1].id]=true
+        local def=r.group and r.group.defender
+        if not def or #def~=1 or not defenders[def[1].id] or seen[def[1].id] then return false end
+        seen[def[1].id]=true
+        if r.code~="blank" then
+            if r.code~="DS" and r.code~="DR" and not r.code:match("^DD[1-9]%d*$") then return false end
+            found=true
+        end
     end
     for guid,u in pairs(ex.postExpected) do
         local arm=u.arm or u.kind
         if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength~=0 and not seen[guid] then return false end
     end
-    return true
+    return found
 end
 local function pendingGroupAdvanceReaction(api,panel,id,g,sequence,expected)
     local proposalId=key(id,groupedFirePrefix(g.id)..sequence).."-proposal"
@@ -611,9 +623,7 @@ local function pendingGroupAdvanceReaction(api,panel,id,g,sequence,expected)
         if not chain then return nil,why end
         return chain,nil
     end
-    if not res.resolution or res.resolution.allow_move==false then
-        return nil,"group fire vacancy pending reaction interrupted"
-    end
+    if not res.resolution then return nil,"group fire vacancy pending reaction missing" end
     local chain,why=specialReactionChain(panel,proposalId,res.ids,expected,false)
     if not chain then return nil,why end
     return chain,nil
@@ -659,11 +669,15 @@ local function groupedFireVacancy(api,panel,id)
                 or #r.group.attacker~=1 or #r.group.defender~=1 or r.group.attacker[1].id~=g.attacker[1]
                 or r.group.defender[1].id~=g.defender[1] then return fail("group fire vacancy surviving melee identity changed") end
             if losses then
-                if r.code=="AS" then surrender[g.attacker[1]]=true else retreat[g.attacker[1]]=r.code end
+                if r.code~="blank" then
+                    if r.code=="AS" then surrender[g.attacker[1]]=true else retreat[g.attacker[1]]=r.code end
+                end
             end
             if wins then
-                if r.code=="DS" then surrender[g.defender[1]]=true else retreat[g.defender[1]]=r.code end
-                winning[#winning+1]=g
+                if r.code~="blank" then
+                    if r.code=="DS" then surrender[g.defender[1]]=true else retreat[g.defender[1]]=r.code end
+                    winning[#winning+1]=g
+                end
             end
             liveGroups[r.group.id]=nil
         end
@@ -844,6 +858,7 @@ local function groupedFireVacancy(api,panel,id)
         end
     end
     local current,sequence,progress
+    local canceledRemoval={}
     for _,g in ipairs(groups) do
         local n,previous=0,nil
         local prefix=groupedFirePrefix(g.id)
@@ -870,6 +885,24 @@ local function groupedFireVacancy(api,panel,id)
                 return fail("group fire vacancy advance receipt chain invalid",g.id)
             end
             expected=copy(r.postExpected);previous=r;n=n+1
+            if r.result.cancelled then
+                local uid=g.attacker[1]
+                local st=expected[uid]
+                if not st or st.strength~=0 then return fail("group fire vacancy canceled attacker state invalid",g.id) end
+                local now=panel:unitState(uid)
+                local gone=panel.ruleReceipts["eliminate-"..uid]
+                if now and now.removed then
+                    if not gone or gone.kind~="elimination" or panel.adapter.positions[uid]~=nil
+                        or not equal(gone.expected[uid],st) or not equal(gone.postExpected[uid],now) then
+                        return fail("group fire vacancy canceled attacker removal missing",uid)
+                    end
+                    expected[uid]=nil
+                elseif gone or not now or not equal(now,st) or panel.adapter.positions[uid]~=st.hex then
+                    return fail("group fire vacancy canceled attacker changed",uid)
+                else
+                    canceledRemoval[#canceledRemoval+1]=uid
+                end
+            end
             if n>20 then return fail("group fire vacancy sequence too long") end
         end
         if not current and (not previous or previous.result.progress.complete~=true) then
@@ -885,6 +918,7 @@ local function groupedFireVacancy(api,panel,id)
         local ok,why=verifyPhysicalGroups(panel,gp.result.stack_orders)
         if not ok then return fail(why) end
     end
+    for _,uid in ipairs(canceledRemoval) do pending[#pending+1]=uid end
     table.sort(pending)
     return {ok=true,assault_id=id,round=2,stage=#pending>0 and "fire_elimination_removal" or current and "post_advance" or "cleanup",
         guid=pending[1],guids=pending,terminal_fire=true,fire_vacancy=true,multi_unit=true,multi_group=true,
@@ -2024,6 +2058,43 @@ end
 -- Unsupported opportunity/terrain/stack paths fail closed, never issue DS.
 -- Actual DD disorder has all six front sides (12.11.1/10.1).
 -- Scope is the already verified ordinary defender-loss subset only.
+local function vacancyGoodEnemyZones(api,panel,guid,u,map)
+    local dirs={"E","SE","SW","W","NW","NE"}
+    local fronts={}
+    if u.formation=="column" then
+        local center=type(u.facing)=="string" and u.facing or type(u.facing)=="table" and (u.facing.edge or u.facing.front_edge)
+        for i,dir in ipairs(dirs) do if dir==center then
+            fronts={[dirs[(i+4)%6+1]]=true,[dir]=true,[dirs[i%6+1]]=true}
+        end end
+        if next(fronts)==nil then return nil,"partial vacancy missing column facing" end
+        if type(u.facing)=="table" and u.facing.front then for _,dir in ipairs(dirs) do
+            if (api.move.edgeRelation(u.facing,dir)=="front")~=(fronts[dir]==true) then return nil,"partial vacancy conflicting column facing" end
+        end end
+    elseif u.formation=="line" then
+        local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
+        if not list(front) or #front~=2 then return nil,"partial vacancy missing line facing" end
+        for i,dir in ipairs(dirs) do
+            local second=dirs[i%6+1]
+            if (front[1]==dir and front[2]==second) or (front[2]==dir and front[1]==second) then fronts={[dir]=true,[second]=true} end
+        end
+        if next(fronts)==nil then return nil,"partial vacancy invalid line facing" end
+        for _,dir in ipairs(dirs) do
+            if (api.move.edgeRelation(u.facing,dir)=="front")~=(fronts[dir]==true) then return nil,"partial vacancy conflicting line facing" end
+        end
+    end
+    local zones={}
+    for dir in pairs(fronts) do
+        local hex=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+        if hex then
+            local terrain=map and map.terrain(hex)
+            local edge=terrain and api.move.edgeInfo(map,u.hex,hex)
+            if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) or not edge or edge.slope~=0
+                or edge.river~=0 or edge.stream~=0 then return nil,"partial vacancy live influence edge unverified" end
+            zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=hex}
+        end
+    end
+    return zones
+end
 local function vacancyDefenderAdvanceZones(api,panel,id,expected,side,map)
     local defeat=panel.ruleReceipts[key(id,"group-results-defender")]
     if not defeat or defeat.kind~="assault_group_results" then return nil,"partial vacancy defender result missing" end
@@ -2031,26 +2102,33 @@ local function vacancyDefenderAdvanceZones(api,panel,id,expected,side,map)
     for guid,u in pairs(expected) do
         local arm=u.arm or u.kind
         if u.side~=side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and u.strength>0 then
-            if not defeat.result.paths[guid] then return nil,"partial vacancy enemy aftermath unverified" end
-            if defeat.result.routed_guids[guid] then
-                if u.state~="pgd" or u.formation~="pgd" or type(u.facing)~="table" or not u.facing.all_around or u.remaining_mp~=0 then
-                    return nil,"partial vacancy routed enemy changed"
-                end
-            else
-                if not ordinary(u) or u.state~="disorder" then return nil,"partial vacancy disordered enemy changed" end
-                for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
-                    local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
-                    if h then
-                        local terrain=map.terrain(h);local edge=api.move.edgeInfo(map,u.hex,h)
-                        if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) then
-                            return nil,"partial vacancy DD influence edge unverified"
+            if defeat.result.paths[guid] then
+                if defeat.result.routed_guids[guid] then
+                    if u.state~="pgd" or u.formation~="pgd" or type(u.facing)~="table" or not u.facing.all_around or u.remaining_mp~=0 then
+                        return nil,"partial vacancy routed enemy changed"
+                    end
+                else
+                    if not ordinary(u) or u.state~="disorder" then return nil,"partial vacancy disordered enemy changed" end
+                    for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+                        local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                        if h then
+                            local terrain=map.terrain(h);local edge=api.move.edgeInfo(map,u.hex,h)
+                            if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) then
+                                return nil,"partial vacancy DD influence edge unverified"
+                            end
+                            if not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                                return nil,"partial vacancy DD influence edge unverified"
+                            end
+                            zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
                         end
-                        if not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
-                            return nil,"partial vacancy DD influence edge unverified"
-                        end
-                        zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
                     end
                 end
+            elseif ordinary(u) and u.state=="good" and u.assault_target==true then
+                local goodZones,why=vacancyGoodEnemyZones(api,panel,guid,u,map)
+                if not goodZones then return nil,why end
+                for _,z in ipairs(goodZones) do zones[#zones+1]=z end
+            else
+                return nil,"partial vacancy enemy aftermath unverified"
             end
         end
     end
@@ -2077,7 +2155,10 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_facing=copy(spec.momentum_facing)}
     local prior=existing(panel,id,request,a.side,player);if prior then return prior end
     if not status.ok or status.stage~="post_advance" or status.next_sequence~=spec.sequence or (status.multi_group and status.current_group~=spec.group_id) then return fail("fire advance step not pending",status) end
-    if d.result.special_building or not ordinary(a) or not bound(panel,d.result.attacker,a) then return fail("fire vacancy special formation resolver required") end
+    local pendingProposal=panel.ruleReceipts[id.."-proposal"]
+    local fatalReaction=pendingProposal and pendingProposal.kind=="assault_advance_proposal" and pendingProposal.used~=true
+        and pendingProposal.guid==d.result.attacker and type(a.strength)=="number" and a.strength==0 and not a.removed
+    if d.result.special_building or (not ordinary(a) and not fatalReaction) or not bound(panel,d.result.attacker,a) then return fail("fire vacancy special formation resolver required") end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("fire advance influence source invalid") end
     local progress=copy(status.progress or {entered=false,steps=0,visited={}})
@@ -2219,18 +2300,40 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
                 local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
                     special={proposal_id=proposalId,record=record}})
                 if not res.ok then return fail("fire vacancy opportunity resolution pending",res) end
-                if not res.resolution or res.resolution.allow_move==false then
-                    return fail("fire vacancy opportunity interrupted; dedicated resolver pending",res)
+                if not res.resolution then return fail("fire vacancy opportunity resolution pending",res) end
+                local post=positionSnapshot(panel);if not post then return fail("fire vacancy post-reaction board missing") end
+                if res.resolution.allow_move==false then
+                    -- 16.9/16.9.4: opportunity fire can eliminate the advancing
+                    -- unit before it enters the vacant hex. Close this group's
+                    -- advance without moving so the next group or cleanup can
+                    -- proceed; physical removal remains an elimination action.
+                    consumed=copy(res.ids or {})
+                    reactionProposalId=proposalId
+                    if api.reactionFlow.consume then api.reactionFlow.consume(panel,consumed) end
+                    local canceled=copy(progress)
+                    canceled.complete=true
+                    canceled.cancelled=res.resolution.cancelled or "target_eliminated"
+                    local result={status="cancelled",progress=canceled,fire_vacancy=true,cancelled=true,rule="16.9/16.9.4"}
+                    local receipt={kind="assault_fire_vacancy_advance",request=request,result=result,expected=post,
+                        position_snapshot=copy(panel.adapter.positions),position_moves={}}
+                    if consumed and #consumed>0 then
+                        receipt.consumed_receipts=copy(consumed);receipt.reaction_proposal_id=reactionProposalId
+                    end
+                    local action=panel.session.newAction({id=id,step="assault_fire_vacancy_advance",side=a.side,
+                        options={{id="apply",label="确认推进因机会射击取消"}},rule_commit=receipt,
+                        effects={log="火力腾空推进因机会射击取消 "..d.result.attacker}})
+                    local shown=panel:present(action);if not shown.ok then return shown end
+                    return {ok=true,action_id=id,result=copy(result),panel=shown}
+                end
+                local refreshed=panel:unitState(d.result.attacker)
+                if not refreshed or refreshed.removed==true or refreshed.hex~=a.hex or type(refreshed.strength)~="number"
+                    or refreshed.strength<=0 or not ordinary(refreshed) then
+                    return fail("fire vacancy opportunity changed mover; dedicated resolver pending")
                 end
                 consumed=copy(res.ids or {})
                 reactionProposalId=proposalId
                 if api.reactionFlow.consume then api.reactionFlow.consume(panel,consumed) end
-                expected=positionSnapshot(panel);if not expected then return fail("fire vacancy post-reaction board missing") end
-                local refreshed=panel:unitState(d.result.attacker)
-                if not refreshed or refreshed.removed==true or refreshed.hex~=a.hex or type(refreshed.strength)~="number"
-                    or refreshed.strength<=0 or refreshed.state~="good" or not ordinary(refreshed) then
-                    return fail("fire vacancy opportunity changed mover; dedicated resolver pending")
-                end
+                expected=post
                 a=refreshed
             else
                 if spec.propose_opportunity~=true then return fail("fire vacancy opportunity proposal required",op) end
@@ -3616,7 +3719,12 @@ function M.presentMultiAdvance(api,panel,player,spec)
             local proposal=id.."-proposal"
             local record=panel.ruleReceipts[proposal]
             local mover={id=guids[1],side=a.side,kind="infantry",state="disorder",formation=first.formation}
-            local reactionZones={};for _,z in ipairs(zones) do if not dsSources[z.unit.id] and not adSources[z.unit.id] then reactionZones[#reactionZones+1]=z end end
+            local reactionZones={};for _,z in ipairs(zones) do
+                local src=expected[z.unit.id]
+                if not dsSources[z.unit.id] and not adSources[z.unit.id] and not (src and (src.in_assault==true or src.assault_target==true)) then
+                    reactionZones[#reactionZones+1]=z
+                end
+            end
             local op=api.opportunity.check({action="leave",from=from,to=to,zones=reactionZones,mover=mover})
             if op.status~="ok" then return fail("multi-advance opportunity unresolved",op) end
             if facingPatch and (op.opportunity_fire or op.opportunity_reactions) then return fail("momentum turn with opportunity requires separate facing resolver",op) end
