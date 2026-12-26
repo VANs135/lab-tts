@@ -52,6 +52,30 @@ local function finite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
 end
 
+-- 脚本代掷（15.5）用 math.random(1,6) 掷双骰。TTS 的 Lua 不保证给随机数生成器自动播种，
+-- 不显式播种的话读档后骰序会一直重复（每次加载都是同一串点数）。模块每次加载（读档也会
+-- 重新执行脚本）用「时间 + 时钟 + 表地址熵」播一次种；测试注入 self.fireRollDice 不受影响。
+local function seedDiceRandom()
+    local seed = nil
+    local ok, value = pcall(function()
+        local addr = tonumber(tostring({}):match("0x(%x+)") or "", 16) or 0
+        local clock = tonumber(os.clock()) or 0
+        local now = tonumber(os.time and os.time() or 0) or 0
+        return (math.floor(now % 2147483647) * 131 + math.floor(clock * 1000) + addr % 1000003) % 2147483647
+    end)
+    if ok and type(value) == "number" then
+        seed = value
+    end
+    if seed == nil then
+        seed = 123456789
+    end
+    if seed <= 0 then
+        seed = seed + 2147483646
+    end
+    pcall(math.randomseed, seed)
+end
+seedDiceRandom()
+
 -- 键按字符串形式升序：和旧实现（table.sort + 比较器里 tostring）结果完全一致。
 -- 两次实测（TTS 里 1MB 存档）显示，比较器里现算 tostring 的插入排序在
 -- 上千键的表（rosterState.byGuid 1237 键）上是 O(n²)，占了 encode 的大半时间，
@@ -1096,6 +1120,8 @@ function M.new(opts)
     -- 射击节（15.5）实机入口：指定屏是否开着（会话态，不入存档）与最近一次操作失败原因。
     self.fireBoardOpen = nil
     self.fireBoardNote = nil
+    -- 战后位移方向选择屏（13.2.4）：同样是会话态，读档后从收尾屏再点一次即可。
+    self.fireDisplaceChoice = nil
     self.fireHistory = {}
     self.ruleReceipts = {}
     self.current = nil
@@ -1724,6 +1750,10 @@ function M:phaseResult()
         end
     end
     if self:_fireEntryReady() then
+        local displaceScreen = self:fireDisplaceChoiceResult()
+        if displaceScreen ~= nil then
+            return displaceScreen
+        end
         local diceScreen = self:fireDiceResult()
         if diceScreen ~= nil then
             return diceScreen
@@ -3529,7 +3559,8 @@ end
 -- 射击节（15.5）实机入口 -------------------------------------------------------
 -- 界面画在常驻阶段条这一屏里（fire_board 状态机在 tts/global.lua）：
 --   点「射击节（15.5）」→ 点己方算子选射手、点敌方堆叠指定 → 双方确认 → 同时结算
---   → 逐项掷骰（输入框填双骰点数）→ 统一结算伤亡/士气 → 落实。
+--   → 脚本代掷逐发骰并统一结算/落实（逐项掷骰屏只在自动这一步没跑通时兜底）
+--   → 战后收尾屏：必需士气检定按钮同样由脚本代掷，只剩零兵力移除/弹药车撤回要动手。
 
 function M:_fireEntryReady()
     return type(self.fireBoardDispatch) == "function"
@@ -3631,7 +3662,7 @@ function M:fireDiceResult()
     local pending, total = self:firePendingShots()
     pending = pending or {}
     local notes, buttons = {}, {}
-    notes[#notes + 1] = "在输入框填双骰点数（如 51 或 5,1），再点对应射手的按钮（15.5）"
+    notes[#notes + 1] = "自动掷骰停在本环节：可在输入框手填双骰点数（如 51 或 5,1），再点对应射手的按钮（15.5）"
     for _, item in ipairs(pending) do
         notes[#notes + 1] = string.format("%s %s → %s", self:_fireSideName(item.side),
             tostring(item.guid), tostring(item.target_hex))
@@ -3655,9 +3686,6 @@ function M:fireDiceResult()
     }
 end
 
--- 射击后士气检定屏：同时射击的伤亡落实后，逐项列出待掷骰的必需士气事件。
--- 输入框填双骰点数，点对应单位的按钮即按「无额外修正」提交检定；
--- 有额外修正时仍走 LAB.presentFireMorale 手工提交。
 function M:_fireUnitLabel(guid)
     local st = self.units and self.units[guid]
     local unitId = st and st.unitId
@@ -3671,6 +3699,67 @@ function M:_fireUnitLabel(guid)
         return unitId
     end
     return tostring(guid)
+end
+
+-- 射击节收尾屏：同时射击的伤亡落实后，逐项列出 outstanding() 还拦着的待办——
+-- ① 必需士气事件（点按钮由脚本代掷双骰，按「无额外修正」检定）；② 零兵力待移除
+-- （把算子拖到盘外后点按钮）；③ 弹药耗尽的完整弹药车待撤回炮连栏（18.14.1，同样先拖到盘外）；
+-- ④ 整堆士气部分通过/部分失败产生的位移待办（20.1.1，暂无面板入口，只列出来说明卡在哪）。
+-- 全部清掉后本屏退场，阶段条恢复「射击节（15.5）」可开新环节。
+-- 20.1.1 战后位移（11.1.5 / 13.2.4）：按本批次找已登记的拟位移提案（11.1.5.1 机会反应）。
+function M:_fireDisplaceProposal(eventId, guid)
+    local batch = self.fireBatch
+    if type(batch) ~= "table" then return nil, nil end
+    for id, record in pairs(self.ruleReceipts or {}) do
+        if type(record) == "table" and record.kind == "fire_displacement_proposal"
+            and record.fire_batch_id == batch.id and record.event_id == eventId
+            and record.guid == guid then
+            return id, record
+        end
+    end
+    return nil, nil
+end
+
+-- 战后位移方向选择屏（13.2.4）：多个候选目的格时由玩家点一格，再走同一条位移链路。
+-- 会话态（self.fireDisplaceChoice）不入存档：读档后从收尾屏再点一次「位移」即可。
+function M:fireDisplaceChoiceResult()
+    local choice = self.fireDisplaceChoice
+    if type(choice) ~= "table" then return nil end
+    local batch = self.fireBatch
+    if type(batch) ~= "table" or batch.stage ~= "applied" then
+        self.fireDisplaceChoice = nil
+        return nil
+    end
+    local st = (batch.postExpected and batch.postExpected[choice.guid])
+        or (batch.expected and batch.expected[choice.guid])
+        or (self.units and self.units[choice.guid])
+        or {}
+    local notes, buttons = {}, {}
+    notes[#notes + 1] = string.format("%s %s：按 13.2.4 撤退优先级选目的格（位移一格，保持朝向与阵型）",
+        self:_fireSideName(st.side or "?"), self:_fireUnitLabel(choice.guid))
+    for _, option in ipairs(choice.options or {}) do
+        local hex = type(option) == "table" and tostring(option.next_hex or "") or ""
+        if hex ~= "" then
+            local detail = {}
+            if option.cost ~= nil then detail[#detail + 1] = "代价 " .. tostring(option.cost) end
+            if option.next_dist ~= nil then detail[#detail + 1] = "离敌 " .. tostring(option.next_dist) .. " 格" end
+            if option.farther then detail[#detail + 1] = "更远" end
+            notes[#notes + 1] = "可选 " .. hex
+                .. (#detail > 0 and ("（" .. table.concat(detail, "，") .. "）") or "")
+            buttons[#buttons + 1] = {
+                value = "fire|displace_to:" .. tostring(choice.event_id) .. "|" .. tostring(choice.guid) .. "|" .. hex,
+                label = "位移至 " .. hex,
+            }
+        end
+    end
+    if self.fireBoardNote then notes[#notes + 1] = tostring(self.fireBoardNote) end
+    buttons[#buttons + 1] = { value = "fire|displace_back", label = "返回" }
+    return {
+        kind = "status", actionId = "firefollowup", title = "射击节（15.5）· 战后位移方向",
+        text = string.format("待位移 %s：选方向", self:_fireUnitLabel(choice.guid)),
+        notes = notes, buttons = buttons,
+        panel_height = phasePanelHeight(notes, buttons),
+    }
 end
 
 function M:fireFollowupsResult()
@@ -3694,32 +3783,321 @@ function M:fireFollowupsResult()
             end
         end
     end
-    if #pending == 0 then return nil end
-    local notes, buttons = {}, {}
-    notes[#notes + 1] = "在输入框填双骰点数（如 51 或 5,1），点对应单位的按钮；按钮按无额外修正检定，有额外修正请用 LAB.presentFireMorale 提交"
-    for _, check in ipairs(pending) do
-        local top = check.check_units[1]
-        local st = (batch.expected and batch.expected[top]) or (self.units and self.units[top])
-        local side = st and st.side
-        local label = self:_fireUnitLabel(top)
-        notes[#notes + 1] = string.format("%s %s：待掷骰（%s）",
-            self:_fireSideName(side or "?"), label, tostring(check.event_id))
-        buttons[#buttons + 1] = { value = "fire|morale:" .. tostring(check.event_id),
-            label = "检定 " .. label }
+    -- 零兵力待移除：伤亡落实后 strength 归零的单位，必须把实体算子拖到盘外再确认移除。
+    local elimPending = {}
+    for _, guid in ipairs(batch.final.elimination_required or {}) do
+        if not eliminated[guid] then elimPending[#elimPending + 1] = guid end
     end
-    if settledCount > 0 then
-        notes[#notes + 1] = string.format("已检定 %d 项", settledCount)
+    -- 弹药耗尽的完整弹药车待撤回炮连栏（18.14.1）：同样先把算子拖到盘外，再确认。
+    local retirePending = {}
+    for _, guid in ipairs(batch.final.ammo_exhausted or {}) do
+        local st = batch.expected and batch.expected[guid]
+        if st and (st.arm or st.kind) == "caisson"
+            and not (batch.ammoRetired and batch.ammoRetired[guid]) then
+            retirePending[#retirePending + 1] = guid
+        end
+    end
+    if #pending == 0 and #elimPending == 0 and #retirePending == 0 then
+        -- 20.1.1：整堆士气检定部分通过/部分失败 → 失败单位按 11.1.5 / 13.2.4 位移一格。
+        -- 面板入口：本屏点「位移」由 firePhaseDispatch("displace") 按盘面影响区域推进；
+        -- 离开影响区域（11.1.5.1）时先提出拟位移，防守方在本屏放弃机会反应（10.1.3）
+        -- 或自行提交机会射击；未登记 displacements 前 outstanding() 会一直拦着下一环节。
+        local displacePending = {}
+        for _, record in pairs(batch.moraleSettled or {}) do
+            for _, guid in ipairs((record.result and record.result.displace) or {}) do
+                local done = batch.displacements and batch.displacements[record.event_id]
+                    and batch.displacements[record.event_id][guid]
+                if not done then
+                    displacePending[#displacePending + 1] = { event_id = record.event_id, guid = guid }
+                end
+            end
+        end
+        if #displacePending == 0 then return nil end
+        table.sort(displacePending, function(a, b)
+            if a.event_id ~= b.event_id then return tostring(a.event_id) < tostring(b.event_id) end
+            return tostring(a.guid) < tostring(b.guid)
+        end)
+        local function displacedState(guid)
+            return (batch.postExpected and batch.postExpected[guid])
+                or (batch.expected and batch.expected[guid])
+                or (self.units and self.units[guid])
+                or {}
+        end
+        local dNotes, dBtns = {}, {}
+        dNotes[#dNotes + 1] = "战后位移（20.1.1 整堆士气部分通过/部分失败）：点单位按钮，按 11.1.5 / 13.2.4 位移一格（保持朝向与阵型）；离开敌方影响区域时按 11.1.5.1 交防守方决定"
+        for _, item in ipairs(displacePending) do
+            local st = displacedState(item.guid)
+            local label = self:_fireUnitLabel(item.guid)
+            local sideName = self:_fireSideName(st.side or "?")
+            local proposalId, proposal = self:_fireDisplaceProposal(item.event_id, item.guid)
+            local declined = proposalId and self.ruleReceipts[proposalId:gsub("%-proposal$", "-decline")] or nil
+            if proposal and proposal.used ~= true and not declined then
+                local result = type(proposal.result) == "table" and proposal.result or {}
+                local reactionSide = result.reaction_side
+                local reactionName = self:_fireSideName(reactionSide or "?")
+                dNotes[#dNotes + 1] = string.format("%s %s：拟位移至 %s，等待%s决定机会反应（11.1.5.1 / 10.1.3）",
+                    sideName, label, tostring(result.to or "?"), reactionName)
+                dBtns[#dBtns + 1] = {
+                    value = "fire|displace_decline:" .. tostring(item.event_id) .. "|" .. tostring(item.guid),
+                    label = reactionName .. "放弃机会反应 " .. label,
+                }
+            elseif declined then
+                dNotes[#dNotes + 1] = string.format("%s %s：机会反应已放弃，再点「位移」完成位移（%s）",
+                    sideName, label, tostring(item.event_id))
+                dBtns[#dBtns + 1] = {
+                    value = "fire|displace:" .. tostring(item.event_id) .. "|" .. tostring(item.guid),
+                    label = "位移 " .. label,
+                }
+            else
+                dNotes[#dNotes + 1] = string.format("%s %s：待位移（%s）",
+                    sideName, label, tostring(item.event_id))
+                dBtns[#dBtns + 1] = {
+                    value = "fire|displace:" .. tostring(item.event_id) .. "|" .. tostring(item.guid),
+                    label = "位移 " .. label,
+                }
+            end
+        end
+        if self.fireBoardNote then dNotes[#dNotes + 1] = tostring(self.fireBoardNote) end
+        dBtns[#dBtns + 1] = { value = "turn|undo", label = "撤销上一步" }
+        return {
+            kind = "status", actionId = "firefollowup", title = "射击节（15.5）· 战后收尾",
+            text = string.format("待位移 %d 项", #displacePending), notes = dNotes, buttons = dBtns,
+            panel_height = phasePanelHeight(dNotes, dBtns),
+        }
+    end
+    local function followState(guid)
+        return (batch.postExpected and batch.postExpected[guid])
+            or (batch.expected and batch.expected[guid])
+            or (self.units and self.units[guid])
+            or {}
+    end
+    local notes, buttons = {}, {}
+    if #pending > 0 then
+        notes[#notes + 1] = "点对应单位的按钮：脚本代掷双骰，按无额外修正检定；有额外修正请用 LAB.presentFireMorale 提交"
+        for _, check in ipairs(pending) do
+            local top = check.check_units[1]
+            local st = followState(top)
+            local label = self:_fireUnitLabel(top)
+            notes[#notes + 1] = string.format("%s %s：待掷骰（%s）",
+                self:_fireSideName(st.side or "?"), label, tostring(check.event_id))
+            buttons[#buttons + 1] = { value = "fire|morale:" .. tostring(check.event_id),
+                label = "检定 " .. label }
+        end
+        if settledCount > 0 then
+            notes[#notes + 1] = string.format("已检定 %d 项", settledCount)
+        end
+    end
+    if #elimPending > 0 then
+        notes[#notes + 1] = "零兵力移除：先把算子拖到盘外，再点对应按钮确认移除（不销毁实体）"
+        for _, guid in ipairs(elimPending) do
+            local st = followState(guid)
+            local label = self:_fireUnitLabel(guid)
+            notes[#notes + 1] = string.format("%s %s：兵力 0，待移除", self:_fireSideName(st.side or "?"), label)
+            buttons[#buttons + 1] = { value = "fire|eliminate:" .. guid, label = "移除 " .. label }
+        end
+    end
+    if #retirePending > 0 then
+        notes[#notes + 1] = "弹药耗尽：把完整弹药车拖到本方炮连栏（盘外），再点对应按钮撤回（18.14.1）"
+        for _, guid in ipairs(retirePending) do
+            local st = followState(guid)
+            local label = self:_fireUnitLabel(guid)
+            notes[#notes + 1] = string.format("%s %s：弹药耗尽，待撤回炮连栏", self:_fireSideName(st.side or "?"), label)
+            buttons[#buttons + 1] = { value = "fire|retire_caisson:" .. guid, label = "撤回 " .. label }
+        end
     end
     if self.fireBoardNote then notes[#notes + 1] = tostring(self.fireBoardNote) end
+    local parts = {}
+    if #pending > 0 then parts[#parts + 1] = string.format("待检定 %d 项", #pending) end
+    if #elimPending > 0 then parts[#parts + 1] = string.format("待移除 %d 个", #elimPending) end
+    if #retirePending > 0 then parts[#parts + 1] = string.format("待撤回弹药车 %d 辆", #retirePending) end
     return {
-        kind = "status", actionId = "firefollowup", title = "射击节（15.5）· 战后士气检定",
-        text = string.format("待检定 %d 项", #pending), notes = notes, buttons = buttons,
-        input = true,
+        kind = "status", actionId = "firefollowup", title = "射击节（15.5）· 战后收尾",
+        text = table.concat(parts, " · "), notes = notes, buttons = buttons,
         panel_height = phasePanelHeight(notes, buttons),
     }
 end
 
--- fire| 按钮分发：open / close / confirm:XX / clear:XX / settle / roll:<guid> / present / cancel。
+-- 射击节脚本代掷（15.5）--------------------------------------------------------
+--
+-- 口径（2026-12-26）：双方玩家各自指定射击并确认后，自「同时结算」起骰子全由脚本
+-- 代掷，一路把射击相关检定跑完——逐发双骰 → 统一结算伤亡/弹药/首发 → 自动落实 →
+-- 逐个必需战后士气事件代掷并落实。只剩两类要玩家在盘面动手的收尾（零兵力移除、
+-- 弹药耗尽弹药车撤回）留在收尾屏；任何一步没通过就停下并把原因写回面板，剩下的
+-- 仍可按原手填屏兜底继续（不吞错）。
+
+-- 代掷双骰：默认 math.random(1,6) 两颗；测试可用 self.fireRollDice(context) 注入
+-- 51 / "51" / {tens,ones}。context 标明这一掷是什么（"shot:<guid>" / "morale:<event>"）。
+function M:_fireRollDice(context)
+    local value
+    if type(self.fireRollDice) == "function" then
+        value = self.fireRollDice(context)
+    else
+        value = { math.random(1, 6), math.random(1, 6) }
+    end
+    local tens, ones
+    if type(value) == "table" then
+        tens, ones = tonumber(value[1] or value.tens), tonumber(value[2] or value.ones)
+    elseif type(value) == "number" then
+        tens, ones = math.floor(value / 10), value % 10
+    elseif type(value) == "string" then
+        local raw = value:gsub("%s+", "")
+        if raw:match("^%d,%d$") then
+            tens, ones = tonumber(raw:sub(1, 1)), tonumber(raw:sub(3, 3))
+        elseif raw:match("^%d%d$") then
+            tens, ones = tonumber(raw:sub(1, 1)), tonumber(raw:sub(2, 2))
+        end
+    end
+    if not tens or not ones or tens < 1 or tens > 6 or ones < 1 or ones > 6 then
+        return nil
+    end
+    return math.floor(tens), math.floor(ones)
+end
+
+-- 收尾屏待掷骰的必需士气事件（与 fireFollowupsResult 同一口径）：跳过已消灭单位的
+-- 事件和已结算的事件，按 follow.morale 原序取第一个。
+function M:_nextPendingFireMorale()
+    local batch = self.fireBatch
+    if type(batch) ~= "table" or batch.stage ~= "applied" or type(batch.final) ~= "table" then return nil end
+    local follow = batch.final.followups
+    if type(follow) ~= "table" then return nil end
+    local eliminated = batch.eliminations or {}
+    for _, check in ipairs(follow.morale or {}) do
+        local allGone = #(check.check_units or {}) > 0
+        for _, guid in ipairs(check.check_units or {}) do
+            if not eliminated[guid] then allGone = false end
+        end
+        if check.required and not allGone
+                and not (batch.moraleSettled and batch.moraleSettled[check.event_id]) then
+            return check
+        end
+    end
+    return nil
+end
+
+-- 把当前挂着的射击节动作落实并收屏：走玩家点击同一条 onButtonClick 链路（快照校验、
+-- 写回、撤销记录都照旧），所以脚本落实和手点落实的账完全一致。返回 true 或失败原因串。
+function M:_fireAutoSettleCurrent()
+    local subject, kind = self:_currentSubject()
+    if kind ~= "action" or type(subject) ~= "table" then
+        return "no_fire_action_pending"
+    end
+    local color = self:colorForSide(subject.side)
+    local applied = self:onButtonClick(color, tostring(subject.id) .. "|option:apply")
+    if type(applied) ~= "table" or not applied.ok then
+        return "apply:" .. tostring(applied and applied.reason or "unknown")
+    end
+    if self.pendingWriteback and not self.pendingWriteback.complete then
+        return "writeback:" .. tostring(applied.writeback and applied.writeback.reason or "unknown")
+    end
+    local acked = self:onButtonClick(color, tostring(subject.id) .. "|ack:ack")
+    if type(acked) ~= "table" or not acked.ok then
+        return "ack:" .. tostring(acked and acked.reason or "unknown")
+    end
+    return true
+end
+
+-- 战后士气检定的一句摘要（方、单位名、骰点、结果）；找不到事件时退回只写骰点。
+function M:_fireMoraleLine(eventId, text, result)
+    local batch = self.fireBatch
+    local check = nil
+    for _, item in ipairs((batch and batch.final and batch.final.followups
+        and batch.final.followups.morale) or {}) do
+        if item.event_id == eventId then check = item break end
+    end
+    local top = check and check.check_units and check.check_units[1] or nil
+    local state = (top and ((batch.postExpected and batch.postExpected[top])
+        or (batch.expected and batch.expected[top])
+        or (self.units and self.units[top]))) or {}
+    local line = string.format("%s %s 战后士气：骰 %s",
+        self:_fireSideName(state.side or "FR"), top and self:_fireUnitLabel(top) or tostring(eventId), tostring(text))
+    local outcome = type(result) == "table" and type(result.results) == "table" and result.results[1] or nil
+    if type(outcome) == "table" then
+        line = line .. "（" .. tostring(outcome.outcome or "?")
+        if outcome.next_state then line = line .. "→" .. tostring(outcome.next_state) end
+        line = line .. "）"
+    end
+    return line
+end
+
+-- 同时结算后的全自动结算：逐发掷骰 → 统一结算 → 自动落实 → 逐个必需士气事件代掷并落实。
+-- 成功返回 {ok=true, lines={...}, text="…"}；失败返回 {ok=false, reason=…} 并停在失败
+-- 时所在的那一步（已掷的骰与已落实的结果都保留在批次与撤销栈里）。
+function M:_fireAutoResolve(actorColor)
+    local batch = self.fireBatch
+    if type(batch) ~= "table" or batch.stage ~= "open" then
+        return fail("no_open_fire_phase")
+    end
+    local lines = {}
+    -- ① 逐发射击骰：每个待掷骰射手/炮组一颗双骰（15.5）。
+    for _ = 1, 256 do
+        local pending = self:firePendingShots()
+        if not pending or #pending == 0 then break end
+        local item = pending[1]
+        local side = item.side or "FR"
+        local color = self:colorForSide(side) or actorColor
+        local tens, ones = self:_fireRollDice("shot:" .. tostring(item.guid))
+        if not tens then return fail("dice_roll_failed", { step = "roll", guid = item.guid, lines = lines }) end
+        local text = tostring(tens) .. tostring(ones)
+        local res = self.fireBoardDispatch("roll", item.guid, color, text)
+        if type(res) ~= "table" or not res.ok then
+            return fail("roll:" .. tostring(res and res.reason or "unknown"),
+                { step = "roll", guid = item.guid, lines = lines })
+        end
+        local info = type(res.result) == "table" and res.result or {}
+        local effects = type(info.effects) == "table" and info.effects or {}
+        local line = string.format("%s %s → %s：骰 %s", self:_fireSideName(side),
+            self:_fireUnitLabel(item.guid), tostring(item.target_hex), text)
+        if type(info.firepower) == "number" and type(info.defense) == "number" then
+            line = line .. string.format("（火力 %d : 防御 %d", math.floor(info.firepower), math.floor(info.defense))
+            if type(effects.losses) == "number" then
+                line = line .. "，损失 " .. tostring(effects.losses)
+            end
+            line = line .. "）"
+        end
+        lines[#lines + 1] = line
+    end
+    -- ② 统一结算：发出伤亡/弹药/首发的落实动作并立刻落实。
+    local presented = self.fireBoardDispatch("present", nil, actorColor)
+    if type(presented) ~= "table" or not presented.ok then
+        return fail("present:" .. tostring(presented and presented.reason or "unknown"), { step = "present", lines = lines })
+    end
+    local settled = self:_fireAutoSettleCurrent()
+    if settled ~= true then
+        return fail(tostring(settled), { step = "apply", lines = lines })
+    end
+    -- ③ 逐个必需战后士气事件：脚本代掷双骰，按面板口径（无额外修正）检定并落实。
+    for _ = 1, 256 do
+        local check = self:_nextPendingFireMorale()
+        if not check then break end
+        local top = check.check_units[1]
+        local state = (batch.postExpected and batch.postExpected[top])
+            or (batch.expected and batch.expected[top])
+            or (self.units and self.units[top]) or {}
+        local side = state.side or "FR"
+        local color = self:colorForSide(side) or actorColor
+        local tens, ones = self:_fireRollDice("morale:" .. tostring(check.event_id))
+        if not tens then
+            return fail("dice_roll_failed", { step = "morale", event_id = check.event_id, lines = lines })
+        end
+        local text = tostring(tens) .. tostring(ones)
+        local res = self.fireBoardDispatch("morale", check.event_id, color, text)
+        if type(res) ~= "table" or not res.ok then
+            return fail("morale:" .. tostring(res and res.reason or "unknown"),
+                { step = "morale", event_id = check.event_id, lines = lines })
+        end
+        local line = self:_fireMoraleLine(check.event_id, text, res.result)
+        lines[#lines + 1] = line
+        local done = self:_fireAutoSettleCurrent()
+        if done ~= true then
+            return fail(tostring(done), { step = "morale_apply", event_id = check.event_id, lines = lines })
+        end
+    end
+    local text = "射击节（15.5）自动结算：" .. (#lines > 0 and table.concat(lines, "；") or "本环节无射击")
+    return { ok = true, lines = lines, text = text }
+end
+
+-- fire| 按钮分发：open / close / confirm:XX / clear:XX / settle / roll:<guid> / present / cancel
+-- 以及收尾屏上的 morale:<event> / eliminate:<guid> / retire_caisson:<guid>。
 function M:fireCommand(event)
     local value = tostring(event.value or "")
     if not self:_fireEntryReady() then return fail("fire phase entry not enabled") end
@@ -3734,6 +4112,7 @@ function M:fireCommand(event)
         if type(self.fireBatch) == "table" and self.fireBatch.stage == "open" then
             -- 已有进行中的射击环节：直接显示掷骰屏。
             self.fireBoardOpen = nil
+            self.fireDisplaceChoice = nil
             return refresh()
         end
         local opened = self.fireBoardDispatch("board_open", nil, event.player_color)
@@ -3742,6 +4121,7 @@ function M:fireCommand(event)
         end
         self.fireBoardOpen = true
         self.fireBoardNote = nil
+        self.fireDisplaceChoice = nil
         self:_log("fire.board_open", { by = event.player_color })
         self:_broadcast("射击节（15.5）：点己方算子选射手，再点敌方堆叠指定目标")
         return refresh()
@@ -3762,9 +4142,20 @@ function M:fireCommand(event)
         end
         self.fireBoardOpen = nil
         self.fireBoardNote = nil
+        self.fireDisplaceChoice = nil
         self:_log("fire.board_settle", { id = res.id or res.phase_id or res.batch or nil })
-        self:_broadcast("射击节（15.5）：双方已确认，逐项掷骰并在输入框填骰点")
-        return refresh()
+        -- 双方已确认：脚本代掷射击骰并把射击相关检定一路跑完；没跑完就停在失败那一步，
+        -- 原因写回面板（剩余待办仍可按手填屏兜底继续）。
+        local auto = self:_fireAutoResolve(event.player_color)
+        if type(auto) ~= "table" or not auto.ok then
+            local reason = tostring(auto and auto.reason or "unknown")
+            self.fireBoardNote = "自动结算未完成：" .. reason
+            self:_broadcast("射击节（15.5）：自动结算未完成（" .. reason .. "），可在面板按提示继续")
+            return fail(self.fireBoardNote, { panel = self:showPhase(), auto = auto })
+        end
+        self.fireBoardNote = nil
+        self:_broadcast(auto.text)
+        return { ok = true, status = "ok", auto = auto, panel = self:showPhase() }
     end
     local rollGuid = value:match("^fire|roll:(.+)$")
     if rollGuid then
@@ -3780,15 +4171,28 @@ function M:fireCommand(event)
     end
     local moraleEvent = value:match("^fire|morale:(.+)$")
     if moraleEvent then
-        local input = self:_readInput("labInput")
-        local res = self.fireBoardDispatch("morale", moraleEvent, event.player_color, input)
+        -- 收尾屏上的士气检定按钮：脚本代掷双骰（不再让玩家从输入框填点数）。
+        local tens, ones = self:_fireRollDice("morale:" .. moraleEvent)
+        if not tens then
+            self.fireBoardNote = "士气检定未通过：dice_roll_failed"
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        local res = self.fireBoardDispatch("morale", moraleEvent, event.player_color, tostring(tens) .. tostring(ones))
         if type(res) ~= "table" or not res.ok then
             local reason = tostring(res and res.reason or "unknown")
             self.fireBoardNote = "士气检定未通过：" .. reason
             return fail(self.fireBoardNote, { panel = self:showPhase() })
         end
+        -- 掷完直接落实并收屏，和自动链路一致，玩家不用再点「落实/知道了」。
+        local applied = self:_fireAutoSettleCurrent()
+        if applied ~= true then
+            self.fireBoardNote = "士气检定未通过：" .. tostring(applied)
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
         self.fireBoardNote = nil
-        return res
+        local line = self:_fireMoraleLine(moraleEvent, tostring(tens) .. tostring(ones), res.result)
+        self:_broadcast("射击节（15.5）" .. line)
+        return { ok = true, status = "ok", morale = res.result, line = line, panel = self:showPhase() }
     end
     if value == "fire|present" then
         local res = self.fireBoardDispatch("present", nil, event.player_color)
@@ -3800,9 +4204,100 @@ function M:fireCommand(event)
         self.fireBoardNote = nil
         return res
     end
+    local eliminateGuid = value:match("^fire|eliminate:(.+)$")
+    if eliminateGuid then
+        local res = self.fireBoardDispatch("eliminate", eliminateGuid, event.player_color)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "零兵力移除未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        return res
+    end
+    local retireGuid = value:match("^fire|retire_caisson:(.+)$")
+    if retireGuid then
+        local res = self.fireBoardDispatch("caisson_retire", retireGuid, event.player_color)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "弹药车撤回未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        return res
+    end
+    if value == "fire|displace_back" then
+        -- 位移方向选择屏的「返回」：回到收尾屏（没有改动任何状态）。
+        self.fireDisplaceChoice = nil
+        self.fireBoardNote = nil
+        return refresh()
+    end
+    local displaceToRaw = value:match("^fire|displace_to:(.+)$")
+    local displaceRaw = (not displaceToRaw) and value:match("^fire|displace:(.+)$") or nil
+    if displaceRaw or displaceToRaw then
+        -- 收尾屏的战后位移（20.1.1 / 11.1.5 / 13.2.4）：事件号里可能带 "|"，
+        -- 所以一律从右往左拆字段：displace_to 多一段目的格（从右剥），余下都是 event_id|guid。
+        local remainder, cmd, to = displaceRaw, "displace", nil
+        if displaceToRaw then
+            local rest, hex = displaceToRaw:match("^(.*)|([^|]+)$")
+            remainder, cmd, to = rest, "displace_to", hex
+        end
+        local eventId, guid = nil, nil
+        if remainder then
+            eventId, guid = remainder:match("^(.*)|([^|]+)$")
+        end
+        if not eventId or eventId == "" or not guid or guid == "" then
+            self.fireBoardNote = "位移未通过：displacement_target_invalid"
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireDisplaceChoice = nil
+        local res = self.fireBoardDispatch(cmd, eventId .. "|" .. guid, event.player_color, to)
+        if type(res) == "table" and res.ok then
+            self.fireBoardNote = nil
+            return res
+        end
+        local reason = tostring(res and res.reason or "unknown")
+        local detail = type(res) == "table" and type(res.detail) == "table" and res.detail or res
+        if (reason == "retreat_choice_required" or reason == "invalid_retreat_choice")
+            and type(detail) == "table" and type(detail.options) == "table" and #detail.options > 0 then
+            -- 多个候选目的格（13.2.4）：出方向选择屏，选完再交同一条位移链路。
+            local options = {}
+            for _, option in ipairs(detail.options) do
+                if type(option) == "table" and type(option.next_hex) == "string" then
+                    options[#options + 1] = option
+                end
+            end
+            if #options > 0 then
+                self.fireBoardNote = nil
+                self.fireDisplaceChoice = { event_id = eventId, guid = guid, options = options }
+                return { ok = false, status = "retreat_choice", reason = reason, panel = self:showPhase() }
+            end
+        end
+        self.fireBoardNote = "位移未通过：" .. reason
+        self:_broadcast("射击节（15.5）位移未通过：" .. reason)
+        return fail(self.fireBoardNote, { panel = self:showPhase() })
+    end
+    local displaceDeclineRaw = value:match("^fire|displace_decline:(.+)$")
+    if displaceDeclineRaw then
+        local eventId, guid = displaceDeclineRaw:match("^(.*)|([^|]+)$")
+        if not eventId or eventId == "" or not guid or guid == "" then
+            self.fireBoardNote = "放弃机会反应未通过：displacement_target_invalid"
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        local res = self.fireBoardDispatch("displace_decline", eventId .. "|" .. guid, event.player_color)
+        if type(res) ~= "table" or not res.ok then
+            local reason = tostring(res and res.reason or "unknown")
+            self.fireBoardNote = "放弃机会反应未通过：" .. reason
+            return fail(self.fireBoardNote, { panel = self:showPhase() })
+        end
+        self.fireBoardNote = nil
+        self:_broadcast("射击节（15.5）：防守方放弃本次位移触发的机会反应（11.1.5.1 / 10.1.3）")
+        return res
+    end
     if value == "fire|cancel" then
         self.fireBoardDispatch("cancel")
         self.fireBoardNote = nil
+        self.fireDisplaceChoice = nil
         self:_broadcast("射击节（15.5）：已取消本环节")
         return refresh()
     end
@@ -4544,6 +5039,8 @@ function M:onLoad(saved)
     self.undoStack = deepcopy(data.undoStack or {})
     self.pendingWriteback = deepcopy(data.pendingWriteback)
     self.fireBatch = deepcopy(data.fireBatch)
+    -- 位移方向选择屏是会话态：读档后从收尾屏再点一次「位移」即可重新进入。
+    self.fireDisplaceChoice = nil
     self.fireHistory = deepcopy(data.fireHistory or {})
     self.ruleReceipts = deepcopy(data.ruleReceipts or {})
     local adapterLoaded = false

@@ -74,6 +74,7 @@ assert(not LAB.resolveFireAttack("Blue",other).ok)
 local shown=LAB.presentFirePhase()
 assert(shown.ok and shown.ammo_spent[w]==1 and shown.ammo_exhausted[1]==w,shown.reason)
 assert(ad.ruleUnits[w].ammo==1)
+assert(LAB.firePhaseDispatch("caisson_retire", w, "Blue").reason=="fire_losses_not_applied") -- 伤亡未落实前收尾命令被拒
 local click="fire-artillery-one|option:apply"
 failGuid=w
 local failed=labPanelClick("Blue",click,"labBtn1")
@@ -97,7 +98,8 @@ assert(not LAB.presentCaissonRetirement("Blue",retire).ok)
 objects[w].position=off
 assert(ad:onDrop("Blue",w,off).kind=="caisson_retirement_pending")
 assert(not LAB.presentCaissonRetirement("Red",retire).ok)
-local removal=LAB.presentCaissonRetirement("Blue",retire)
+assert(not LAB.firePhaseDispatch("caisson_retire", w, "Red").ok) -- 收尾屏命令同守本方玩家
+local removal=LAB.firePhaseDispatch("caisson_retire", w, "Blue")
 assert(removal.ok,removal.reason)
 assert(labPanelClick("Blue",removal.action_id.."|option:apply","labBtn1").writeback.ok)
 assert(ad.positions[w]==nil and ad.ruleUnits[w].removed and ad.ruleUnits[w].ammo_status=="battery_box")

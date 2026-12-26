@@ -47,13 +47,15 @@ assert(shown.ok and shown.losses==5,shown.reason)
 assert(labPanelClick("Blue","fire-elimination-fire|option:apply","labBtn1").writeback.ok)
 assert(ad.ruleUnits[b].points==0 and ad.positions[b]==h2)
 assert(not LAB.presentElimination("Red",b).ok) -- still on board
+assert(not LAB.firePhaseDispatch("eliminate", b, "Red").ok) -- 收尾屏命令同样要求先拖到盘外
 assert(not ad:declareMove("RU",{id="dead",guid=b,side="RU"}).ok)
 local nextSpec={id="next",finish_side="FR",shooters={{}},targets={{}},inject={}}
 assert(LAB.beginFirePhase(nextSpec).reason=="fire_followups_pending")
 objects[b].position=off
 assert(ad:onDrop("RU",b,off).kind=="elimination_pending")
 assert(not LAB.presentElimination("Blue",b).ok)
-local start=LAB.presentElimination("Red",b)
+assert(not LAB.firePhaseDispatch("eliminate", b, "Blue").ok) -- 不是本方玩家
+local start=LAB.firePhaseDispatch("eliminate", b, "Red")
 assert(start.ok,start.reason)
 local click=start.action_id.."|option:apply"
 assert(not labPanelClick("Blue",click,"labBtn1").ok)

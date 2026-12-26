@@ -2055,6 +2055,122 @@ return function(dice, night, policy, tts, bundle)
                 modifiers = {},
             })
         end
+        if cmd == "eliminate" then
+            local guid = tostring(arg or "")
+            local batch = panel and panel.fireBatch or nil
+            if not batch or batch.stage ~= "applied" then
+                return { ok = false, reason = "fire_losses_not_applied" }
+            end
+            if guid == "" then
+                return { ok = false, reason = "elimination_guid_missing" }
+            end
+            -- 收尾屏按钮：实体算子须已被玩家拖到盘外（presentElimination 自己再校验一次）。
+            return api.presentElimination(playerColor, guid)
+        end
+        if cmd == "caisson_retire" then
+            local guid = tostring(arg or "")
+            local batch = panel and panel.fireBatch or nil
+            if not batch or batch.stage ~= "applied" then
+                return { ok = false, reason = "fire_losses_not_applied" }
+            end
+            if guid == "" then
+                return { ok = false, reason = "caisson_guid_missing" }
+            end
+            -- 收尾屏按钮：完整耗尽的弹药车已被玩家拖到本方炮连栏（盘外）。
+            return api.presentCaissonRetirement(playerColor, {
+                guid = guid,
+                battery_box_verified = true,
+                evidence = "射击节面板：完整耗尽弹药车退至炮连栏（18.14.1）",
+            })
+        end
+        if cmd == "displace" or cmd == "displace_to" then
+            -- 收尾屏的战后位移（20.1.1 整堆士气部分通过/部分失败 → 11.1.5 / 13.2.4 位移一格）：
+            -- 影响区域按盘面自动算（与本层拾起移动同一口径 api.boardZones），方向多选时由
+            -- 上层给 displace_to 指定目的格（第 4 个参数 input）；撞上 11.1.5.1 机会反应时
+            -- 自动提出拟位移，交防守方在收尾屏放弃（displace_decline）或自行机会射击。
+            if not panel or not adapter or type(adapter.positions) ~= "table" then
+                return { ok = false, reason = "adapter_missing" }
+            end
+            local batch = panel.fireBatch
+            if type(batch) ~= "table" or batch.stage ~= "applied" then
+                return { ok = false, reason = "fire_losses_not_applied" }
+            end
+            local raw = tostring(arg or "")
+            local eventId, guid = raw:match("^(.*)|([^|]+)$")
+            if not eventId or eventId == "" or not guid or guid == "" then
+                return { ok = false, reason = "displacement_target_invalid" }
+            end
+            local map = api.ensureTitleMap and api.ensureTitleMap("raw") or nil
+            if not map or type(map.terrain) ~= "function" then
+                return { ok = false, reason = "title_map_missing" }
+            end
+            local st = panel:unitState(guid)
+            if type(st) ~= "table" then
+                return { ok = false, reason = "displacement_unit_missing" }
+            end
+            local rawZones = api.boardZones(adapter, st.side, map)
+            -- 只留盘面上有位置的对象（fireFlow.displace 的 zones 要与盘面占用逐一核对）。
+            local onBoard = {}
+            for otherGuid in pairs(adapter.positions) do onBoard[otherGuid] = true end
+            local zones = {}
+            for _, zone in ipairs(rawZones) do
+                if onBoard[zone.guid] then zones[#zones + 1] = zone end
+            end
+            -- 影响区域源按 guid 排序：拟位移提案要求前后两次提交的 zones 完全一致，
+            -- 而 pairs 的遍历顺序在读档重建表之后不保证不变。
+            table.sort(zones, function(a, b)
+                local ga, gb = tostring(a.guid), tostring(b.guid)
+                if ga ~= gb then return ga < gb end
+                return tostring(a.hex) < tostring(b.hex)
+            end)
+            local to = nil
+            if cmd == "displace_to" then
+                to = tostring(input or "")
+                if to == "" then
+                    return { ok = false, reason = "displacement_destination_missing" }
+                end
+            end
+            -- 已提出拟位移（等防守方对机会反应表态）时，目的地一律沿提案登记值原样重交，
+            -- 否则 fireFlow.displace 的请求一致性校验会判 displacement_proposal_conflict。
+            local proposal = nil
+            for _, rec in pairs(panel.ruleReceipts or {}) do
+                if rec.kind == "fire_displacement_proposal" and rec.fire_batch_id == batch.id
+                    and rec.event_id == eventId and rec.guid == guid then
+                    proposal = rec
+                end
+            end
+            if proposal and type(proposal.request) == "table" then
+                to = proposal.request.to
+            end
+            local spec = {
+                event_id = eventId, guid = guid, to = to, map = map, zones = zones,
+                context_reviewed = true, charge_zone_clear = true,
+                evidence = "射击节面板：20.1.1 整堆士气部分通过/部分失败，按 11.1.5 / 13.2.4 位移一格",
+            }
+            local res = api.presentFireDisplacement(playerColor, spec)
+            -- 第一次撞上影响区域（11.1.5.1）：按规则提出拟位移等防守方决定（10.1.3）。
+            if type(res) == "table" and not res.ok
+                and res.reason == "displacement_opportunity_resolution_pending"
+                and not proposal and type(res.detail) == "table" and res.detail.status == "ok"
+                and (res.detail.opportunity_fire or res.detail.opportunity_reactions) then
+                spec.propose_opportunity = true
+                res = api.presentFireDisplacement(playerColor, spec)
+            end
+            return res
+        end
+        if cmd == "displace_decline" then
+            if not panel then return { ok = false, reason = "panel_missing" } end
+            local raw = tostring(arg or "")
+            local eventId, guid = raw:match("^(.*)|([^|]+)$")
+            if not eventId or eventId == "" or not guid or guid == "" then
+                return { ok = false, reason = "displacement_target_invalid" }
+            end
+            -- 收尾屏按钮：只有拟位移的对方玩家可以放弃这次机会反应（10.1.3）。
+            return api.presentFireDisplacementDecline(playerColor, {
+                event_id = eventId, guid = guid, decline = true,
+                evidence = "射击节面板：防守方明确放弃本次位移触发的机会反应（11.1.5.1 / 10.1.3）",
+            })
+        end
         if cmd == "cancel" then
             return api.cancelFirePhase()
         end
