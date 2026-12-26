@@ -17,6 +17,40 @@ local function fail(reason,detail)return {ok=false,reason=reason,detail=detail}e
 local function token(v)return type(v)=="string" and v~="" and not v:find("|",1,true)end
 local function key(id,step)return "assault-"..#id..":"..id..":"..step end
 local function roundKey(id,step,round)return key(id,round==2 and "r2-"..step or step) end
+local function specialReactionChain(panel,proposalId,ids,startExpected,requireUsed)
+    local seen={}
+    local decision,casualty
+    for _,rid in ipairs(ids or {}) do
+        if rid~=proposalId then
+            if type(rid)~="string" or seen[rid] then return nil,"special reaction receipt list invalid" end
+            seen[rid]=true
+            local rr=panel.ruleReceipts[rid]
+            if not rr or rr.special_proposal_id~=proposalId or (requireUsed and rr.used~=true) then
+                return nil,"special reaction receipt missing or unused"
+            end
+            if rr.kind=="opportunity_casualty_morale" then
+                if casualty then return nil,"special reaction duplicate morale receipt" end
+                casualty=rr
+            elseif rr.kind=="opportunity_shot" or rr.kind=="opportunity_decline" then
+                if decision then return nil,"special reaction duplicate decision receipt" end
+                decision=rr
+            else
+                return nil,"special reaction unexpected receipt kind"
+            end
+        end
+    end
+    if not decision then return nil,"special reaction decision missing" end
+    local chain=copy(startExpected)
+    if not equal(decision.expected,chain) then return nil,"special reaction decision board changed" end
+    chain=copy(decision.postExpected or decision.expected)
+    if casualty then
+        if decision.kind~="opportunity_shot" or not equal(casualty.expected,chain) then
+            return nil,"special reaction morale board changed"
+        end
+        chain=copy(casualty.postExpected or casualty.expected)
+    end
+    return chain
+end
 -- An optional multi-reserve decision consists of independently locked
 -- attempts followed by an explicit close of that side's remaining choices.
 local function reserveAttempts(panel,id,role)
@@ -552,7 +586,39 @@ local function vacancySurvivorsDefenderLoss(panel,id,melee)
     end
     return true
 end
-local function groupedFireVacancy(panel,id)
+local function pendingGroupAdvanceReaction(api,panel,id,g,sequence,expected)
+    local proposalId=key(id,groupedFirePrefix(g.id)..sequence).."-proposal"
+    local proposal=panel.ruleReceipts[proposalId]
+    if not proposal then return nil,nil end
+    if proposal.kind~="assault_advance_proposal" or proposal.used==true
+        or type(proposal.expected)~="table" or not equal(proposal.expected,expected)
+        or type(proposal.result)~="table" or type(proposal.result.opportunity)~="table"
+        or not token(proposal.guid) then
+        return nil,"group fire vacancy pending proposal invalid"
+    end
+    local step={actionId=proposalId,step=1,guid=proposal.guid,from=proposal.result.from,to=proposal.result.to,side=proposal.side}
+    local res=api.reactionFlow.receipt(panel,step,{opportunity=proposal.result.opportunity,morale_checks={},
+        special={proposal_id=proposalId,record=proposal}})
+    if not res.ok then
+        -- A shot applies before its casualty morale check: fold the confirmed
+        -- reaction/partial morale board so status stays readable while pending.
+        local ids={proposalId}
+        for rid,rr in pairs(panel.ruleReceipts) do
+            if type(rr)=="table" and rid~=proposalId and rr.special_proposal_id==proposalId then ids[#ids+1]=rid end
+        end
+        if #ids==1 then return nil,nil end
+        local chain,why=specialReactionChain(panel,proposalId,ids,expected,false)
+        if not chain then return nil,why end
+        return chain,nil
+    end
+    if not res.resolution or res.resolution.allow_move==false then
+        return nil,"group fire vacancy pending reaction interrupted"
+    end
+    local chain,why=specialReactionChain(panel,proposalId,res.ids,expected,false)
+    if not chain then return nil,why end
+    return chain,nil
+end
+local function groupedFireVacancy(api,panel,id)
     if phaseRound(panel,id)~=2 then return nil end
     local gp=panel.ruleReceipts[key(id,"group-plan")]
     local ex=panel.ruleReceipts[roundKey(id,"fire-exchange",2)]
@@ -785,13 +851,31 @@ local function groupedFireVacancy(panel,id)
             local r=panel.ruleReceipts[key(id,prefix..n)]
             if #pending>0 or current or (previous and previous.result.progress.complete)
                 or r.kind~="assault_fire_vacancy_advance" or not r.request or r.request.id~=id or r.request.group_id~=g.id
-                or r.request.sequence~=n or not r.result or not r.result.progress or not r.postExpected or not equal(r.expected,expected) then
+                or r.request.sequence~=n or not r.result or not r.result.progress or not r.postExpected then
+                return fail("group fire vacancy advance receipt chain invalid",g.id)
+            end
+            if r.reaction_proposal_id or (r.consumed_receipts and #r.consumed_receipts>0) then
+                local proposalId=r.reaction_proposal_id
+                local proposal=token(proposalId) and panel.ruleReceipts[proposalId]
+                if not proposal or proposal.kind~="assault_advance_proposal" or proposal.used~=true
+                    or not equal(proposal.expected,expected)
+                    or type(r.consumed_receipts)~="table" or #r.consumed_receipts==0
+                    or r.consumed_receipts[1]~=proposalId then
+                    return fail("group fire vacancy opportunity proposal chain invalid",g.id)
+                end
+                local chain,why=specialReactionChain(panel,proposalId,r.consumed_receipts,expected,true)
+                if not chain then return fail(why or "group fire vacancy opportunity receipt chain invalid",g.id) end
+                if not equal(chain,r.expected) then return fail("group fire vacancy opportunity board chain invalid",g.id) end
+            elseif not equal(r.expected,expected) then
                 return fail("group fire vacancy advance receipt chain invalid",g.id)
             end
             expected=copy(r.postExpected);previous=r;n=n+1
             if n>20 then return fail("group fire vacancy sequence too long") end
         end
         if not current and (not previous or previous.result.progress.complete~=true) then
+            local folded,why=pendingGroupAdvanceReaction(api,panel,id,g,n,expected)
+            if why then return fail(why,g.id) end
+            if folded then expected=copy(folded) end
             current=g.id;sequence=n;progress=previous and copy(previous.result.progress) or nil
         end
     end
@@ -811,7 +895,7 @@ function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
-    local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(panel,id)
+    local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(api,panel,id)
     if terminal then return terminal end
     local reserveProposal,reserveId,reserveError=pendingReserveReaction(panel,id)
     if reserveError then return reserveError end
@@ -1958,8 +2042,10 @@ local function vacancyDefenderAdvanceZones(api,panel,id,expected,side,map)
                     local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
                     if h then
                         local terrain=map.terrain(h);local edge=api.move.edgeInfo(map,u.hex,h)
-                        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
-                            or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                        if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) then
+                            return nil,"partial vacancy DD influence edge unverified"
+                        end
+                        if not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
                             return nil,"partial vacancy DD influence edge unverified"
                         end
                         zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
@@ -2037,7 +2123,7 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
                     if hex and (hex==a.hex or hex==spec.to) then
                         local terrain=map and map.terrain(hex)
                         local edge=terrain and api.move.edgeInfo(map,u.hex,hex)
-                        if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub and terrain.sub~="") or not edge or edge.slope~=0
+                        if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) or not edge or edge.slope~=0
                             or edge.river~=0 or edge.stream~=0 then return fail("partial vacancy live influence edge unverified",guid) end
                         zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=hex}
                     end
@@ -2046,7 +2132,8 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         end
     end
     local function influence(hex) for _,z in ipairs(zones) do if z.hex==hex then return true end end return false end
-    local patches,moves={},{}
+    local patches,moves={},{ }
+    local consumed,reactionProposalId=nil,nil
     local label
     if progress.entered and influence(a.hex) then
         if spec.to~=nil or spec.momentum_die~=nil or spec.momentum_facing~=nil then return fail("fire advance reached enemy influence") end
@@ -2076,7 +2163,7 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         if not initial and (not progress.die or progress.steps>=progress.spaces) then return fail("fire advance momentum budget exhausted") end
         for guid,st in pairs(expected) do if guid~=d.result.attacker and st.hex==to then return fail("occupied fire vacancy advance requires stack resolver",guid) end end
         local terrain=map and map.terrain(to)
-        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~="" then return fail("fire vacancy advance currently requires verified ordinary clear terrain") end
+        if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) then return fail("fire vacancy advance currently requires verified ordinary assault terrain") end
         local ctx=api.title_movement.retreatContext(api,map,a);if not ctx.ok then return ctx end
         local edge=api.move.edgeInfo(ctx.map,a.hex,to)
         if not edge then return fail("fire advance edge unverified") end
@@ -2104,9 +2191,69 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         elseif spec.momentum_facing~=nil then return fail("unnecessary momentum facing change") end
         local cost=api.move.stepCost({map=ctx.map,chart=ctx.chart,unit=mover,from=a.hex,to=to,voluntary=false})
         if cost.status~="ok" then return fail("fire vacancy edge unavailable",cost) end
-        local op=api.opportunity.check({action="leave",from=a.hex,to=to,zones=zones,
+        -- 16.2.5.3: assault units and their targets may not opportunity fire.
+        -- Their influence still stops momentum (16.9.3), but it is not a
+        -- source for the opportunity-fire window.
+        local fireZones={}
+        for _,z in ipairs(zones) do
+            local zg=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
+            local zu=type(zg)=="string" and expected[zg] or nil
+            if not (zu and (zu.in_assault==true or zu.assault_target==true)) then fireZones[#fireZones+1]=z end
+        end
+        local op=api.opportunity.check({action="leave",from=a.hex,to=to,zones=fireZones,
             mover={id=d.result.attacker,side=a.side,kind="infantry",state=a.state,formation=a.formation}})
-        if op.status~="ok" or op.opportunity_fire or op.opportunity_reactions then return fail("fire vacancy opportunity resolver pending",op) end
+        if op.status~="ok" then return fail("fire vacancy opportunity unresolved",op) end
+        if op.opportunity_reactions then return fail("fire vacancy opportunity reaction resolver pending",op) end
+        if op.opportunity_fire then
+            local proposalId=id.."-proposal"
+            local record=panel.ruleReceipts[proposalId]
+            if record then
+                if record.kind~="assault_advance_proposal" or record.guid~=d.result.attacker or record.side~=a.side
+                    or type(record.result)~="table" or record.result.from~=a.hex or record.result.to~=to
+                    or not equal(record.request,request)
+                    or type(record.result.opportunity)~="table" or record.result.opportunity.opportunity_fire~=true
+                    or record.result.opportunity.opportunity_reactions then
+                    return fail("fire vacancy opportunity proposal conflict")
+                end
+                local step={actionId=proposalId,step=1,guid=d.result.attacker,from=a.hex,to=to,side=a.side}
+                local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
+                    special={proposal_id=proposalId,record=record}})
+                if not res.ok then return fail("fire vacancy opportunity resolution pending",res) end
+                if not res.resolution or res.resolution.allow_move==false then
+                    return fail("fire vacancy opportunity interrupted; dedicated resolver pending",res)
+                end
+                consumed=copy(res.ids or {})
+                reactionProposalId=proposalId
+                if api.reactionFlow.consume then api.reactionFlow.consume(panel,consumed) end
+                expected=positionSnapshot(panel);if not expected then return fail("fire vacancy post-reaction board missing") end
+                local refreshed=panel:unitState(d.result.attacker)
+                if not refreshed or refreshed.removed==true or refreshed.hex~=a.hex or type(refreshed.strength)~="number"
+                    or refreshed.strength<=0 or refreshed.state~="good" or not ordinary(refreshed) then
+                    return fail("fire vacancy opportunity changed mover; dedicated resolver pending")
+                end
+                a=refreshed
+            else
+                if spec.propose_opportunity~=true then return fail("fire vacancy opportunity proposal required",op) end
+                local side
+                for _,source in ipairs(op.fire_sources or {}) do
+                    if not token(source.side) or source.side==a.side or (side and source.side~=side) then
+                        return fail("fire vacancy multi-side opportunity requires resolver",op)
+                    end
+                    side=source.side
+                end
+                if not side then return fail("fire vacancy opportunity source missing",op) end
+                local pending={status="pending",from=a.hex,to=to,opportunity=copy(op),reaction_side=side,
+                    mover_side=a.side,mover_guid=d.result.attacker,formation=a.formation,mover_state=a.state,
+                    advance_kind="fire_vacancy",zones=copy(zones)}
+                local action=panel.session.newAction({id=proposalId,step="assault_advance_proposal",side=a.side,
+                    options={{id="apply",label="确认拟进入火力腾空格，等候机会反应"}},
+                    rule_commit={kind="assault_advance_proposal",guid=d.result.attacker,side=a.side,request=request,
+                        result=pending,expected=expected,position_snapshot=copy(panel.adapter.positions)},
+                    effects={log="拟进入火力腾空格 "..to.."，等候敌方机会反应"}})
+                local shown=panel:present(action);if not shown.ok then return shown end
+                return {ok=true,action_id=proposalId,result=copy(pending),panel=shown}
+            end
+        end
         patches[1]={guid=d.result.attacker,hex=to};if facing then patches[1].facing=facing end
         moves[d.result.attacker]={from=a.hex,to=to}
         progress.visited[a.hex]=true;progress.visited[to]=true
@@ -2116,6 +2263,7 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
     end
     local result={status="ok",progress=progress,fire_vacancy=true,rule="16.9/16.9.3.2"}
     local receipt={kind="assault_fire_vacancy_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    if consumed and #consumed>0 then receipt.consumed_receipts=copy(consumed);receipt.reaction_proposal_id=reactionProposalId end
     local action=panel.session.newAction({id=id,step="assault_fire_vacancy_advance",side=a.side,options={{id="apply",label=label}},
         rule_commit=receipt,effects={units=patches,log=label}})
     local shown=panel:present(action);if not shown.ok then return shown end
@@ -2126,7 +2274,7 @@ function M.presentAdvance(api,panel,player,spec)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed post-assault advance context required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local terminal=round==1 and terminalOrdinaryFire(panel,spec.id) or round==2 and groupedFireVacancy(panel,spec.id)
+    local terminal=round==1 and terminalOrdinaryFire(panel,spec.id) or round==2 and groupedFireVacancy(api,panel,spec.id)
     if terminal then
         if not terminal.ok then return terminal end
         if terminal.fire_vacancy then return presentFireVacancyAdvance(api,panel,player,spec,terminal) end
@@ -2868,7 +3016,7 @@ local function vacancyRetreatZones(api,panel,expected,side,map)
                     local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
                     if h then
                         local terrain=map.terrain(h);local edge=api.move.edgeInfo(map,u.hex,h)
-                        if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                        if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain)
                             or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then return nil,"partial vacancy retreat influence edge unverified" end
                         zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
                     end
@@ -3342,9 +3490,9 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if hex then
                     local terrain=map.exists(hex) and map.terrain(hex)
                     local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
-                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                    if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain)
                         or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
-                        return fail("AD rider influence requires verified clear flat sides")
+                        return fail("AD rider influence requires verified ordinary flat sides")
                     end
                     refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
                 end
@@ -3369,9 +3517,9 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 if hex then
                     local terrain=map.exists(hex) and map.terrain(hex)
                     local edge=terrain and api.move.edgeInfo(map,rider.hex,hex)
-                    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+                    if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain)
                         or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
-                        return fail("DS rider influence requires verified clear flat sides")
+                        return fail("DS rider influence requires verified ordinary flat sides")
                     end
                     refreshed[#refreshed+1]={unit={id=proof.rider},side=rider.side,arm="cavalry",hex=hex}
                 end
