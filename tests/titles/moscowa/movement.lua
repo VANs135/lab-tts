@@ -66,6 +66,12 @@ assert(spanCost.ok and spanCost.cost==2, "两格横队骑兵冲锋每格 2 MP，
 local singleCost=m.chargeStep(LAB,chargeMap,cav,"101.101","102.101")
 assert(singleCost.ok and singleCost.cost==1, "单格横队骑兵冲锋仍是 1 MP")
 print("PASS chargeStep line surcharge")
+do
+    local cap=m.grandLineCapacity(LAB,{terrain=function()return {terrain="Clear"} end},"101.101")
+    assert(cap.ok and cap.max_points==18)
+    assert(not m.grandLineCapacity(LAB,{terrain=function()return {terrain="Unreviewed"} end},"101.101").ok)
+    print("PASS grand line capacity follows title stacking table and rejects unknown terrain")
+end
 -- 专规 4.47：骑兵冲锋不得跨陡坡；普通坡仍按斜坡费用放行。
 local steepCharge={known=true,side="E",slope=2,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0}
 local steepCost=m.chargeStep(LAB,{crossing=function()return steepCharge end,terrain=function()return {terrain="Clear"} end},cav,"101.101","102.101")

@@ -731,6 +731,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
     local x,y,l,e="grand-rider-a","grand-rider-b","grand-leader","grand-enemy"
     local startA="012.012"
     local startB=LAB.coords.neighbor(startA,barrier=="square-blocked" and "W" or (barrier=="bypass-contact" or barrier=="bypass-no-route") and "NW" or "E",grid)
+    if finishCode=="sharedStack" then startB=startA end
     local dir="SE"
     local function lane(start,n)
         local hex=start
@@ -762,6 +763,9 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         for _,u in ipairs({ux,uy,ue}) do u.facing={front={"SE","SW"},rear={"NW","NE"},flank={"E","W"}} end
         ux.printed_melee=200;uy.printed_melee=100
         if finishCode=="shared-AS" or finishCode=="shared-AR" then ux.printed_melee=1;uy.printed_melee=1 end
+        if finishCode=="sharedDisplace" then
+            for _,u in ipairs({ux,uy}) do u.strength=10;u.points=10;u.base=10 end
+        end
         if finishCode=="sharedFront" then
             ue.facing={front={"NW","NE"},rear={"SE","SW"},flank={"W","E"}}
             ux.strength=1;ux.points=1;ux.base=1
@@ -800,7 +804,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
     cmd.units_moved[x]=true;assert(not LAB.presentGrandCavalryCharge("Blue",req).ok);cmd.units_moved[x]=nil
     local d=LAB.presentGrandCavalryCharge("Blue",req)
     assert(d.ok and d.result.zone_mp==12 and d.result.leader.morale_check_modifier==14 and d.result.leader.cavalry_melee_modifier==0,d.reason)
-    assert(#d.result.potential_targets==1 and d.result.potential_targets[1].target==e)
+    assert(#d.result.potential_targets==(finishCode=="sharedStack" and 2 or 1) and d.result.potential_targets[1].target==e)
     assert(labPanelClick("Blue",d.action_id.."|option:apply","labBtn1").writeback.ok)
     assert(ad.ruleUnits[x].charge_active and ad.ruleUnits[y].charge_active and not ad.ruleUnits[e].charge_targeted)
     assert(not ad:declareMove("Blue",{id="grand-not-normal",guid=x,side="FR"}).ok)
@@ -818,7 +822,7 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         tick.shared_contacts=nil
         for seq=1,8 do
             tick.sequence=seq
-            if seq==8 then tick.shared_contacts={[y]=e} end
+            if seq==8 and finishCode~="sharedStack" then tick.shared_contacts={[y]=e} end
             apply("Blue",LAB.presentGrandCavalryChargeStep("Blue",tick))
         end
         assert(onLoad(onSave()).ok and ad.ruleUnits[x].charge_contact and ad.ruleUnits[y].charge_contact)
@@ -951,14 +955,17 @@ local function grandFixture(id,slope,barrier,failResistance,finishCode)
         end
         assert(melee.result.code=="DS",melee.result.code)
         local values=melee.result.contributions
-        assert(values[x].straight==8 and values[y].straight==1 and values[x].momentum and not values[y].momentum)
+        assert(values[x].straight==8 and values[y].straight==(finishCode=="sharedStack" and 8 or 1) and values[x].momentum and values[y].momentum==(finishCode=="sharedStack"))
         apply("Red",LAB.presentGrandCavalryChargeOutcome("Red",r))
         objects[e].position={x=-100000,z=-100000,y=1}
         apply("Red",LAB.presentElimination("Red",e))
         r.zones={};r.charge_zone_clear=true
         local advance=LAB.presentGrandCavalryChargeAdvance("Blue",r)
         apply("Blue",advance)
-        assert(ad.positions[x]==enemyHex and ad.positions[y]==enemyHex)
+        assert(ad.positions[x]==enemyHex and ad.positions[y]==(finishCode=="sharedDisplace" and lane(startB,7) or enemyHex))
+        if finishCode=="sharedDisplace" then
+            assert(advance.result.displaced[y].to==lane(startB,7) and ad.ruleUnits[y].state=="disorder")
+        end
         assert(p:undoLast().ok and ad.positions[x]==lane(startA,7) and ad.positions[y]==lane(startB,7))
         apply("Blue",advance)
         r.paths={[x]={},[y]={}}
@@ -1684,6 +1691,8 @@ end
 for _,code in ipairs({"blank","DD2","DR","AD2","AR"}) do grandFixture("shared-"..code,false,nil,false,"shared-"..code) end
 grandFixture("shared-front",false,nil,false,"sharedFront")
 grandFixture("shared-as",false,nil,false,"shared-AS")
+grandFixture("shared-stack",false,nil,false,"sharedStack")
+grandFixture("shared-displace",false,nil,false,"sharedDisplace")
 grandFixture("shared-test",false,nil,false,"shared")
 grandFixture("react-fail",false,nil,false,"counter-fail")
 grandFixture("react-test",false,nil,false,"counter")
@@ -1717,7 +1726,9 @@ print("PASS grand charge actual drawn MU, special title leader, fixed synchronou
 -- rider exactly two real square-crossing steps. The officer remains in
 -- an adjacent parallel clear lane, never in the occupied enemy hex.
 local function grandSquareCrossing(decision)
-    local overflow=decision=="capacity" or decision=="capacity-fail"
+    local pgd=decision=="capacity-pgd"
+    if pgd then decision="disorder" end
+    local overflow=pgd or decision=="capacity" or decision=="capacity-fail"
     local parallel=decision=="parallel" or decision=="parallel-fatal"
     local fatal=decision=="fatal" or decision=="parallel-fatal"
     local id="grand-square-crossing-"..decision
@@ -1733,7 +1744,7 @@ local function grandSquareCrossing(decision)
     if blocked then uy.printed_melee=1 end
     if fatal then uy.strength=1;uy.points=1;uy.base=1 end
     ue.id=e;ue.hex=squareHex;ue.formation="square";ue.facing={all_around=true};ue.strength=9;ue.points=9;ue.base=9
-    if overflow then ue.strength=14;ue.points=14;ue.base=14 end
+    if pgd then ue.strength=15;ue.points=15;ue.base=15 elseif overflow then ue.strength=14;ue.points=14;ue.base=14 end
     local ul={id=l,unitId="mos-FR-5ca077f0a9fc",arm="general",side="FR",hex=startA,state="good",strength=0,points=0}
     local positions={[x]=startA,[y]=startB,[l]=startA,[e]=squareHex}
     local objects={};for guid,h in pairs(positions) do objects[guid]={position=world(h)} end
@@ -1821,7 +1832,7 @@ local function grandSquareCrossing(decision)
     tick.sequence=11;tick.leader_to=lane(startA,11)
     assert(not LAB.presentGrandCavalryChargeStep("Blue",tick).ok and not ad.ruleUnits[e].charge_targeted)
     local react={id=id,sequence=11,rider=y,target=e,command_state=cmd,context_reviewed=true,
-        evidence="fictional actual square defending owner",fire=not overflow and decision~="decline",map=ground}
+        evidence="fictional actual square defending owner",fire=(pgd or not overflow) and decision~="decline",map=ground}
     if react.fire then
         local value=LAB.title_fire_tables.grandSquareFire(LAB,ad.ruleUnits[e]);assert(value.ok and value.value==9,value.reason)
         local loss=(decision=="loss" or fatal or decision=="disorder") and 1 or 0
@@ -1939,6 +1950,37 @@ local function grandSquareCrossing(decision)
     assert(labPanelClick("Blue",entered.action_id.."|option:apply","labBtn1").writeback.ok)
     -- The only permitted later step is the real square exit. There is
     -- no second opportunity window for the square in this grand charge.
+    if pgd then
+        assert(LAB.grandCavalryChargeStatus(id).stage=="grand_capacity_rout_pending")
+        local q={id=id,sequence=12,choices={},map=retreatMap,context_reviewed=true,evidence="second failed check"}
+        assert(not LAB.presentGrandCavalryChargeSquareRout("Red",q).ok)
+        local r=LAB.presentGrandCavalryChargeSquareRout("Blue",q)
+        for i=1,28 do
+            if r.ok then break end
+            assert(r.detail and r.detail.options,r.reason)
+            local path=r.detail.path;q.choices={}
+            for j=2,#path do q.choices[#q.choices+1]=path[j] end
+            local chosen=r.detail.options[1].next_hex
+            for _,o in ipairs(r.detail.options) do
+                if o.next_hex==LAB.coords.neighbor(path[#path],"NW",grid) then chosen=o.next_hex end
+            end
+            q.choices[#q.choices+1]=chosen
+            r=LAB.presentGrandCavalryChargeSquareRout("Blue",q)
+        end
+        assert(r.ok,r.reason)
+        assert(labPanelClick("Blue",r.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(ad.ruleUnits[y].state=="pgd" and ad.positions[y]==r.result.path.final_hex and ad.positions[y]~=squareHex)
+        assert(onLoad(onSave()).ok and LAB.presentGrandCavalryChargeSquareRout("Blue",q).duplicate)
+        q.paths={[x]={}};q.zones={};q.charge_zone_clear=true
+        local rg=LAB.presentGrandCavalryChargeRegroup("Blue",q);assert(rg.ok,rg.reason)
+        assert(labPanelClick("Blue",rg.action_id.."|option:apply","labBtn1").writeback.ok)
+        q.marker_flipped={[x]=true,[y]=true}
+        local done=LAB.presentGrandCavalryChargeFinish("Blue",q);assert(done.ok,done.reason)
+        assert(labPanelClick("Blue",done.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(LAB.grandCavalryChargeStatus(id).stage=="complete")
+        print("PASS capacity second failure, actual rout and no regroup")
+        return
+    end
     if overflow then
         assert(entered.result.capacity.total==19 and entered.result.capacity.limit==18)
         local state=decision=="capacity" and "good" or "disorder"
@@ -1982,6 +2024,7 @@ grandSquareCrossing("capacity")
 grandSquareCrossing("capacity-fail")
 grandSquareCrossing("parallel-fatal")
 grandSquareCrossing("decline")
+grandSquareCrossing("capacity-pgd")
 grandSquareCrossing("parallel")
 grandSquareCrossing("zero")
 grandSquareCrossing("loss")
@@ -1998,6 +2041,8 @@ grandSquareCrossing("disorder")
 do
 local function multiGrand(code)
     local case=code
+    local oblique=code=="oblique"
+    if oblique then case="counter" end
     local firezero=code=="firezero"
     if firezero then code="AS" end
     local fatal=code:match("%-fatal$")~=nil
@@ -2019,9 +2064,11 @@ local function multiGrand(code)
     for _,u in ipairs({ue,uf}) do u.facing={front={"E","NE"},rear={"W","SW"},flank={"NW","SE"}};u.morale=21 end
     ue.id=e;ue.hex=aHex;uf.id=f;uf.hex=bHex
     if case=="counter" then
+        if oblique then bHex=LAB.coords.neighbor(bHex,"E",grid) end
         uf=rider();uf.side="RU";uf.id=f;uf.hex=bHex;uf.printed_melee=200
         uf.facing={front={"NW","NE"},rear={"SE","SW"},flank={"W","E"}}
     end
+    if oblique then uf.facing={front={"W","NW"},rear={"E","SE"},flank={"NE","SW"}} end
     if firezero then
         ux.strength=1;ux.points=1;ux.base=1
         ue.facing={front={"NW","NE"},rear={"SE","SW"},flank={"E","W"}}
@@ -2067,7 +2114,7 @@ local function multiGrand(code)
     end
     local declaration=LAB.presentGrandCavalryCharge("Blue",{id=id,mu_id="multi-grand-mu",leader=l,leader_stack=x,direction="SE",
         participants=triple and {x,y,z} or {x,y},keep_readiness={[x]=false,[y]=false,[z]=triple and true or nil},command_state=cmd,context_reviewed=true,evidence="fictional actual two lanes",map=ground})
-    assert(declaration.ok and #declaration.result.potential_targets==2,declaration.reason);confirm("Blue",declaration)
+    assert(declaration.ok and #declaration.result.potential_targets==(oblique and 1 or 2),declaration.reason);confirm("Blue",declaration)
     local tick={id=id,sequence=1,command_state=cmd,zones={},context_reviewed=true,evidence="fictional actual synchronized advance",map=ground}
     local rr={id=id,target=f,dice=66,defensive_die=3,context_reviewed=true,evidence="fictional each genuine defender",modifiers={},map=ground}
     if triple then
@@ -2157,7 +2204,7 @@ local function multiGrand(code)
     end
     for i=1,10 do
         tick.sequence=i
-        if case=="counter" and i==4 then
+        if case=="counter" and i==(oblique and 5 or 4) then
             confirm("Red",LAB.presentGrandCavalryReaction("Red",{id=id,enemy=f,rider=y,sequence=i,attempt=true,dice=66,
                 command_state=cmd,map=ground,context_reviewed=true,evidence="second lane reaction"}))
         end
@@ -2172,7 +2219,9 @@ local function multiGrand(code)
     local st=LAB.grandCavalryChargeStatus(id)
     assert(st.ok and st.multi_contact and st.stage=="grand_melee_pending" and st.current_target==e and #st.contact_groups==2,st.reason)
     if case=="counter" then
-        assert(ad.positions[y]==lane(startB,5) and ad.positions[f]==lane(startB,6))
+        local meet=lane(startB,oblique and 6 or 5)
+        assert(ad.positions[y]==meet and ad.positions[f]==(oblique and LAB.coords.neighbor(meet,"E",grid) or lane(startB,6)))
+        if oblique then assert(LAB.move.edgeRelation(ad.ruleUnits[y].facing,"E")=="front") end
         rr.target=e;confirm("Red",LAB.presentGrandCavalryChargeResist("Red",rr))
         rr.target=f;rr.dice=nil;rr.defensive_die=nil
         confirm("Red",LAB.presentGrandCavalryChargeResist("Red",rr))
@@ -2198,7 +2247,7 @@ local function multiGrand(code)
         rr.marker_flipped={[x]=false,[y]=false}
         confirm("Blue",LAB.presentGrandCavalryChargeFinish("Blue",rr))
         assert(onLoad(onSave()).ok and LAB.grandCavalryChargeStatus(id).stage=="complete")
-        assert(ad.positions[f]==lane(startB,5) and ad.ruleUnits[f].readiness=="fatigued" and not ad.ruleUnits[e].charge_targeted)
+        assert(ad.positions[f]==meet and ad.ruleUnits[f].readiness=="fatigued" and not ad.ruleUnits[e].charge_targeted)
         print("PASS two battles, one intercepted, actual opposing attacks and forced advance")
         return
     end
@@ -2614,7 +2663,7 @@ local function multiGrand(code)
     print("PASS grand two real parallel contacts, independently ordered resistance/fire/melee, two actual AS removals and group finish")
 end
 multiGrand("triple");multiGrand("tripleAS");multiGrand("tripleBlank")
-multiGrand("AS");multiGrand("counter");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS");multiGrand("AD2-DR");multiGrand("DR-AD2");multiGrand("AD2-DD2");multiGrand("DD2-AD2");multiGrand("AR-DR");multiGrand("DR-AR");multiGrand("AR-DD2");multiGrand("DD2-AR")
+multiGrand("AS");multiGrand("counter");multiGrand("oblique");multiGrand("DS");multiGrand("AS-DS");multiGrand("DS-AS");multiGrand("AD2");multiGrand("AD2-AR");multiGrand("AD2-DS");multiGrand("DS-AD2");multiGrand("AR-DS");multiGrand("DS-AR");multiGrand("DR");multiGrand("DD2");multiGrand("DR-DD2");multiGrand("DD2-DR");multiGrand("DR-fatal");multiGrand("firezero");multiGrand("AS-DR");multiGrand("DR-AS");multiGrand("AS-DD2");multiGrand("DD2-AS");multiGrand("DS-DR");multiGrand("DR-DS");multiGrand("DS-DD2");multiGrand("DD2-DS");multiGrand("AD2-DR");multiGrand("DR-AD2");multiGrand("AD2-DD2");multiGrand("DD2-AD2");multiGrand("AR-DR");multiGrand("DR-AR");multiGrand("AR-DD2");multiGrand("DD2-AR")
 end
 
 -- #97 19.16.8：两处独立接触（先空白弹回，第二个接触可为空白、DS 或 AS）。
