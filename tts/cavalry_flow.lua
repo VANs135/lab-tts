@@ -1937,14 +1937,18 @@ function M.declareGrandCharge(api,panel,player,spec)
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
 -- Separate actual contact pairs, ordered by the declared MU roster.
--- A shared target still requires a dedicated combined-combat resolver.
+-- 19.16.8: group by actual defender, preserving declared order within each battle.
 local function grandContactGroups(d,movement)
     local groups,seen={},{}
     for _,guid in ipairs(d.request.participants) do
         local c=movement.result.progress.contacts[guid]
         if c then
-            if seen[c.target] then return nil,"grand shared target requires combined resolver" end
-            seen[c.target]=true;groups[#groups+1]={rider=guid,target=c.target}
+            local g=seen[c.target]
+            if not g then
+                g={rider=guid,target=c.target,riders={}}
+                groups[#groups+1]=g;seen[c.target]=g
+            end
+            g.riders[#g.riders+1]=guid
         end
     end
     return groups
@@ -1957,7 +1961,15 @@ local function grandMultiScope(panel,id,target)
     if not d then return nil,"grand charge declaration required" end
     local groups,why=grandContactGroups(d,movement)
     if not groups then return nil,why end
-    if #groups<2 then return {multi=false,d=d} end
+    if #groups<2 then
+        local g=groups[1]
+        local fire=panel.ruleReceipts[grandKey(id,"defensive-fire")]
+        if g and #g.riders>1 and fire and fire.result.eliminated_guid==g.rider then
+            table.remove(g.riders,1)
+            g.rider=g.riders[1]
+        end
+        return {multi=false,d=d,group=g}
+    end
     if not token(target) then return nil,"grand multiple contacts require explicit target ID" end
     for _,g in ipairs(groups) do if g.target==target then return {multi=true,d=d,group=g,groups=groups} end end
     return nil,"grand target is not an actual contact"
@@ -2107,27 +2119,32 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
                 or (not r.result.rout_guid and path.retreated_hexes~=tonumber(code:match("^[AD]D(%d+)$"))) then
                 return fail("grand multi-contact actual retreat changed") end
             done[g.target]=true
-            if defenderRetreat then victories[#victories+1]=g end
+            if defenderRetreat~=(melee.result.reaction==true) then victories[#victories+1]=g end
         else
             local yes,why=physical(r,g)
             if yes==nil then return fail(why) elseif not yes then return status("grand_surrender_removal_pending",g,r.result.eliminated_guid) end
-            if code=="DS" then victories[#victories+1]=g end
+            if (code=="DS")~=(melee.result.reaction==true) then victories[#victories+1]=g end
         end
     end end
     -- All real outcomes and removals precede winner movement, so another
     -- defeated target cannot supply a false surviving influence source.
     for _,g in ipairs(victories) do
         local outcome=panel.ruleReceipts[grandBattleKey(id,"outcome",g.target,true)]
-        local surrender=outcome.result.code=="DS"
+        local contact=progress.contacts[g.rider]
+        local cavalry=contact.reaction or contact.cavalry
+        local winner=contact.reaction and g.target or g.rider
+        local loser=contact.reaction and g.rider or g.target
+        local surrender=outcome.result.code==(contact.reaction and "AS" or "DS")
         local r=panel.ruleReceipts[grandBattleKey(id,"advance",g.target,true)]
         if not r then return status("grand_advance_pending",g) end
-        if not consume(r,"grand_charge_advance",g) or r.result.pursuit~=(surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending")
-            or not r.position_moves or not r.position_moves[g.rider]
-            or r.position_moves[g.rider].from~=movement.postExpected[g.rider].hex
-            or r.position_moves[g.rider].to~=movement.postExpected[g.target].hex
-            or not snap[g.rider] or snap[g.rider].state~="disorder"
-            or snap[g.rider].hex~=movement.postExpected[g.target].hex then return fail("grand multi-contact advance changed") end
-        if not surrender then
+        if not consume(r,"grand_charge_advance",g) or r.result.pursuit~=(cavalry and "cavalry_no_pursuit"
+            or surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending")
+            or not r.position_moves or not r.position_moves[winner]
+            or r.position_moves[winner].from~=movement.postExpected[winner].hex
+            or r.position_moves[winner].to~=movement.postExpected[loser].hex
+            or not snap[winner] or snap[winner].state~="disorder"
+            or snap[winner].hex~=movement.postExpected[loser].hex then return fail("grand multi-contact advance changed") end
+        if not surrender and not cavalry then
             local p=panel.ruleReceipts[grandBattleKey(id,"pursuit",g.target,true)]
             if not p then return status("grand_pursuit_pending",g) end
             if not consume(p,"grand_charge_pursuit",g) or p.result.recall~="prohibited_19_16_12"
@@ -2164,6 +2181,54 @@ local function grandMultiStatus(panel,id,d,movement,n,groups)
     latest=finish;snap=copy(finish.postExpected)
     return status("complete")
 end
+-- Blank results involve every participating cavalry stack, including
+-- the opposing rider in a cavalry battle. Freeze influence at melee time
+-- for simultaneous bounces, then resolve checks and routs from live data.
+local function jointKey(id,step,guid)
+    return grandKey(id,step..":"..#guid..":"..guid)
+end
+local function jointBounceStatus(panel,id,d,melee,n)
+    local latest=melee
+    local snap=copy(melee.postExpected)
+    local removed,failed={},{}
+    local function status(stage,guid)
+        if not equal(snap,board(panel)) then return fail("joint bounce board changed") end
+        return {ok=true,joint=true,stage=stage,current_rider=guid,sequence=n,participants=copy(d.request.participants),
+            removed_guids=copy(removed),result=copy(latest.result)}
+    end
+    for _,step in ipairs({"outcome","bounce-morale","bounce-rout"}) do
+        for _,guid in ipairs(melee.result.bounce_order) do
+            if not removed[guid] and (step~="bounce-rout" or failed[guid]) then
+                local rec=panel.ruleReceipts[jointKey(id,step,guid)]
+                if not rec then
+                    return status(step=="outcome" and "grand_apply_results_pending" or
+                        step=="bounce-morale" and "grand_bounce_morale_pending" or "grand_bounce_rout_pending",guid)
+                end
+                if not equal(snap,rec.expected) or rec.result.rider~=guid or not rec.postExpected
+                    or not equal(melee.result.progress,rec.result.progress) then return fail("joint bounce receipt changed") end
+                snap=copy(rec.postExpected);latest=rec
+                if step=="bounce-morale" then failed[guid]=not rec.result.passed end
+                if rec.result.eliminated_guid then
+                    local gone=panel.ruleReceipts["eliminate-"..guid]
+                    if not gone then return status("grand_bounce_removal_pending",guid) end
+                    if gone.kind~="elimination" or gone.guid~=guid or not equal(gone.expected[guid],snap[guid])
+                        or not equal(gone.postExpected[guid],panel:unitState(guid)) or panel.adapter.positions[guid] then
+                        return fail("joint bounce removal changed")
+                    end
+                    removed[guid]=true;snap[guid]=nil
+                end
+            end
+        end
+    end
+    for _,step in ipairs({"regroup","finish"}) do
+        local rec=panel.ruleReceipts[grandKey(id,step)]
+        if not rec then return status("grand_"..step.."_pending") end
+        if not equal(snap,rec.expected) or not rec.postExpected then return fail("joint closeout changed") end
+        snap=rec.postExpected;latest=rec
+    end
+    return status("complete")
+end
+
 function M.grandChargeStatus(api,panel,id)
     if not panel or not token(id) then return fail("grand charge ID required") end
     local d,latest,n=grandLatest(panel,id)
@@ -2179,6 +2244,7 @@ function M.grandChargeStatus(api,panel,id)
     local resistance=panel.ruleReceipts[grandKey(id,"resist")]
     local fired=panel.ruleReceipts[grandKey(id,"defensive-fire")]
     local melee=panel.ruleReceipts[grandKey(id,"melee")]
+    if melee and melee.result.bounce_order then return jointBounceStatus(panel,id,d,melee,n) end
     local outcome=panel.ruleReceipts[grandKey(id,"outcome")]
     local advance=panel.ruleReceipts[grandKey(id,"advance")]
     local pursuit=panel.ruleReceipts[grandKey(id,"pursuit")]
@@ -2191,8 +2257,21 @@ function M.grandChargeStatus(api,panel,id)
     local snap=copy(latest.postExpected or latest.expected)
     local removed=false
     local source=(bounceRout and bounceRout.result.eliminated_guid and bounceRout) or (pursuit and pursuit.result.eliminated_guid and pursuit) or outcome or (fired and fired.result.eliminated_guid and fired) or (pendingSquare and pendingSquare.result.eliminated_guid and pendingSquare)
+    -- A first shot may have removed one rider several synchronous steps ago.
+    local prior=latest.result.progress.square_casualty
+    if prior then
+        local first=panel.ruleReceipts[grandKey(id,"square-window-"..prior.sequence)]
+        local removal=panel.ruleReceipts["eliminate-"..prior.guid]
+        if not first or first.result.eliminated_guid~=prior.guid or not removal or removal.kind~="elimination"
+            or removal.guid~=prior.guid or not equal(removal.expected[prior.guid],first.postExpected[prior.guid])
+            or not equal(removal.postExpected[prior.guid],panel:unitState(prior.guid))
+            or panel.adapter.positions[prior.guid]~=nil then return fail("grand square prior removal changed") end
+    end
+    if melee and source==fired then source=nil end
     local loser=source and source.result.eliminated_guid
-    if loser then
+    local removedLanes=copy(latest.result.progress.flank_removed or {})
+    removed=loser~=nil
+    for _,loser in ipairs(source and source.result.eliminated_guids or {loser}) do
         local st=panel:unitState(loser)
         local removal=panel.ruleReceipts["eliminate-"..loser]
         if st and st.removed then
@@ -2201,13 +2280,30 @@ function M.grandChargeStatus(api,panel,id)
                 or not equal(removal.postExpected[loser],st) or panel.adapter.positions[loser]~=nil then
                 return fail("grand charge physical removal receipt missing")
             end
-            snap[loser]=nil;removed=true
-        elseif removal or (advance and source~=pursuit) or regroup or finish then return fail("grand charge removal snapshot changed") end
+            snap[loser]=nil;removedLanes[loser]=true
+        elseif removal or (advance and source~=pursuit) or regroup or finish then return fail("grand charge removal snapshot changed")
+        else removed=false end
+    end
+    local survivor=false
+    if fired and fired.result.eliminated_guid then
+        local dead=fired.result.eliminated_guid
+        for guid,contact in pairs(fired.result.progress.contacts) do
+            if guid~=dead and contact.target==fired.result.target then survivor=true end
+        end
+        if survivor and (source==fired and removed or melee) then
+            local gone=panel.ruleReceipts["eliminate-"..dead]
+            if not gone or gone.kind~="elimination" or gone.guid~=dead
+                or not equal(gone.expected[dead],fired.postExpected[dead])
+                or not equal(gone.postExpected[dead],panel:unitState(dead)) or panel.adapter.positions[dead] then
+                return fail("shared fire removal changed")
+            end
+            removedLanes[dead]=true
+        end
     end
     if not squarePgd then
         local formations={}
         for _,r in pairs(panel.ruleReceipts) do
-            if type(r)=="table" and r.kind=="grand_square_formation" and r.request and r.request.id==id
+            if type(r)=="table" and (r.kind=="grand_square_formation" or r.kind=="grand_square_flank") and r.request and r.request.id==id
                 and r.request.sequence==n and r.expected and r.postExpected then
                 formations[#formations+1]=r
             end
@@ -2226,13 +2322,29 @@ function M.grandChargeStatus(api,panel,id)
             for i=1,#formations do if not used[i] then return fail("grand square formation chain changed") end end
         end
     end
+    local flankPending=false
+    if prior then removedLanes[prior.guid]=true end
+    for _,guid in ipairs(d.request.participants) do
+        local r=panel.ruleReceipts[grandKey(id,"square-window-"..n..":flank:"..guid)]
+        if r and r.result.eliminated_guid==guid then
+            local receipt=panel.ruleReceipts["eliminate-"..guid]
+            if receipt then
+                if receipt.kind~="elimination" or receipt.guid~=guid
+                    or not equal(receipt.expected[guid],r.postExpected[guid])
+                    or not equal(receipt.postExpected[guid],panel:unitState(guid))
+                    or panel.adapter.positions[guid]~=nil then return fail("parallel square removal changed") end
+                snap[guid]=nil;removedLanes[guid]=true
+            else flankPending=true end
+        end
+    end
     if not now or not equal(now,snap) then return fail("grand charge board changed; real reaction resolver required") end
     local stage
     if finish then stage="complete"
     elseif regroup then stage="grand_finish_pending"
+    elseif flankPending then stage="grand_square_removal_pending"
     elseif squarePgd then stage="grand_square_pgd_pending"
     elseif pendingSquare then
-        stage=pendingSquare.result.eliminated_guid and (removed and "grand_regroup_pending" or "grand_square_removal_pending")
+        stage=pendingSquare.result.eliminated_guid and (removed and grandStage(pendingSquare.result.progress) or "grand_square_removal_pending")
             or pendingSquare.result.morale_required and (not squareMorale and "grand_square_morale_pending"
                 or not squareMorale.result.passed and not squareMorale.result.disorder_crossing and "grand_square_disorder_pending" or "grand_movement")
             or "grand_movement"
@@ -2241,21 +2353,22 @@ function M.grandChargeStatus(api,panel,id)
     elseif outcome and outcome.result.bounce then
         stage=outcome.result.eliminated_guid and (removed and "grand_regroup_pending" or "grand_bounce_removal_pending") or "grand_bounce_morale_pending"
     elseif pursuit then stage=pursuit.result.eliminated_guid and not removed and "grand_pursuit_removal_pending" or "grand_regroup_pending"
-    elseif advance then stage=outcome.result.retreat_guid and "grand_pursuit_pending" or "grand_regroup_pending"
+    elseif advance then stage=outcome.result.retreat_guid and not melee.result.cavalry and "grand_pursuit_pending" or "grand_regroup_pending"
     elseif outcome and outcome.result.retreat_guid and not outcome.result.eliminated_guid then
-        stage=outcome.result.retreat_guid==outcome.result.target and "grand_advance_pending" or "grand_regroup_pending"
+        stage=((outcome.result.retreat_guid==outcome.result.target)~=(melee.result.reaction==true)) and "grand_advance_pending" or "grand_regroup_pending"
+    elseif source==fired and survivor and removed then stage="grand_melee_roll_pending"
     elseif source then
         if not removed then stage=outcome and "grand_surrender_removal_pending" or "grand_defensive_removal_pending"
-        elseif outcome and outcome.result.code=="DS" then stage="grand_advance_pending"
+        elseif outcome and (outcome.result.code=="DS")~=(melee.result.reaction==true) then stage="grand_advance_pending"
         else stage="grand_regroup_pending" end
     else
         stage=melee and "grand_apply_results_pending" or fired and "grand_melee_roll_pending" or
             resistance and "grand_defensive_fire_pending" or grandStage(latest.result.progress)
     end
-    return {ok=true,stage=stage,sequence=n,result=copy(latest.result),participants=copy(d.request.participants),removed_guid=removed and loser or nil}
+    return {ok=true,stage=stage,sequence=n,result=copy(latest.result),participants=copy(d.request.participants),removed_guid=removed and loser or nil,
+        removed_guids=next(removedLanes) and removedLanes or nil}
 end
--- 19.16.6.2 initial supported shape: one remaining advancing
--- rider, single enemy square, clear approach/exit, no other enemies.
+-- 19.16.6.2: one crossing lane and parallel movers, single enemy square.
 -- Real need for both steps and ordinary combined capacity checked before
 -- a firing window is shown. A leader may not cross with the rider.
 local function grandSquareInfo(api,panel,d,latest,map,guid,morale)
@@ -2263,9 +2376,7 @@ local function grandSquareInfo(api,panel,d,latest,map,guid,morale)
     local disorder=morale and morale.result.disorder_crossing and morale.result.window.rider==guid
     local progress=disorder and morale.result.progress or latest.result.progress
     if not expected or not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return nil,"grand square verified map required" end
-    local active=0
-    for _ in pairs(progress.active) do active=active+1 end
-    if active~=1 or not progress.active[guid] then return nil,"grand square crossing with other active riders pending" end
+    if not progress.active[guid] then return nil,"grand square rider inactive" end
     local rider=expected[guid]
     if not eligibleRider(rider,disorder) or disorder and rider.state~="disorder" or rider.multi_hex or not rider.charge_active or rider.charge_contact then return nil,"grand square rider changed" end
     local hex=panel.adapter.coords.neighbor(rider.hex,d.request.direction,panel.adapter.grid)
@@ -2292,7 +2403,7 @@ local function grandSquareInfo(api,panel,d,latest,map,guid,morale)
     local exit=api.title_movement.chargeStep(api,map,rider,hex,rear)
     if not entry.ok or not exit.ok or entry.cost+exit.cost>progress.remaining[guid] then return nil,"grand square actual two-step costs unresolved" end
     local cap=api.title_movement.grandSquareCapacity(api)
-    if not cap.ok or rider.strength+expected[target].strength>cap.max_points then return nil,"grand square combined stack morale requires resolver" end
+    if not cap.ok then return nil,"grand square capacity unverified" end
     local leader=expected[d.request.leader]
     if not leader or leader.hex==rider.hex or leader.hex==hex or leader.hex==rear
         or not panel.adapter.coords.adjacent(rider.hex,leader.hex,panel.adapter.grid) then return nil,"grand square separate leader location required" end
@@ -2721,16 +2832,38 @@ function M.presentGrandChargeSquareReaction(api,panel,player,spec)
     if not d then return fail("grand charge declaration required") end
     local target=panel:unitState(spec.target)
     if not target or panel:resolvePlayerSide(player,{})~=target.side or target.side==d.result.side then return fail("wrong grand square defending player") end
-    local key0=grandKey(spec.id,"square-window-"..spec.sequence)
+    local flank=spec.parallel==true
+    local key0=grandKey(spec.id,"square-window-"..spec.sequence..(flank and ":flank:"..spec.rider or ""))
     local request={id=spec.id,sequence=spec.sequence,rider=spec.rider,target=spec.target,fire=spec.fire,dice=spec.dice,
         context_reviewed=true,evidence=spec.evidence}
+    if flank then request.parallel=true;request.morale_dice=spec.morale_dice end
     local duplicate=existing(panel,key0,request,player,target.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then return fail("grand square window not pending",status) end
     local activation=grandActivation(api,spec.command_state,d.request.activation.mu_id,d.result.side,d.request.participants,d.request.leader)
     if not equal(activation,d.request.activation) then return fail("grand square active MU changed") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
-    local window,why=grandSquareInfo(api,panel,d,latest,map,spec.rider)
+    local window,why
+    if flank then
+        local first=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n)]
+        local prior=latest.result.progress.square_overruns or {}
+        local casualty=latest.result.progress.square_casualty
+        local crossing=first and first.result.window or prior[spec.target] or casualty
+        local st=panel:unitState(spec.rider)
+        if not crossing or crossing.target~=spec.target or crossing.rider==spec.rider
+            or not latest.result.progress.active[spec.rider] or not eligibleRider(st)
+            or target.formation~="square" or not panel.adapter.coords.adjacent(st.hex,target.hex,panel.adapter.grid)
+            then return fail("parallel square opportunity not available") end
+        local to=panel.adapter.coords.neighbor(st.hex,d.request.direction,panel.adapter.grid)
+        if not to or to==target.hex then return fail("parallel square movement missing") end
+        local entry=api.title_movement.grandChargeEntry(api,map,st,st.hex,to)
+        if not entry.ok or entry.blocked or entry.cost>latest.result.progress.remaining[spec.rider] then
+            return fail("parallel square movement not verified")
+        end
+        window={rider=spec.rider,target=spec.target,from=st.hex,to=to}
+    else
+        window,why=grandSquareInfo(api,panel,d,latest,map,spec.rider)
+    end
     if not window or window.target~=spec.target then return fail(why or "grand square target changed") end
     local expected=board(panel);local rider=expected[spec.rider]
     local result={status="declined",progress=copy(latest.result.progress),window=window,remaining=rider.strength,morale_required=false,losses=0}
@@ -2756,15 +2889,28 @@ function M.presentGrandChargeSquareReaction(api,panel,player,spec)
         patches={{guid=spec.rider,strength=remaining},{guid=spec.target,first_fire_used=true}}
         if remaining==0 then
             patches[1].charge_active=false;patches[1].charge_contact=false
-            -- The first square shot eliminated the sole still-moving rider.
+            -- Other lanes resume after physical removal.
             -- No entry or melee is possible; require its actual removal.
             result.progress.active[spec.rider]=nil
             result.progress.stopped[spec.rider]="square_opportunity_eliminated"
         end
     elseif spec.dice~=nil then return fail("grand square owner decline must not roll") end
-    local receipt={kind="grand_square_window",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
+    if flank and result.morale_required then
+        local event=api.morale.newEvent({id=key0,cause="grand_square_opportunity_fire"})
+        local modifier=d.result.leader.morale_check_modifier
+        if type(modifier)~="number" or not api.morale.addReason(event,{unit=spec.rider,
+            source="special_grand_leader_19_16_2",value=modifier}).ok then return fail("grand leader morale modifier unresolved") end
+        local check=api.morale.resolve(event,{dice=spec.morale_dice,stack={{id=spec.rider,morale=rider.morale,state=rider.state}}})
+        if check.status~="ok" then return fail("parallel square casualty morale roll required") end
+        result.morale=check
+        if check.results[1].outcome~="pass" then
+            patches[1].state="disorder"
+            result.disorder=true
+        end
+    end
+    local receipt={kind=flank and "grand_square_flank" or "grand_square_window",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=key0,step="grand_square_window",side=target.side,
-        options={{id="apply",label=spec.fire and "落实方阵首次机会射击" or "确认方阵放弃首次机会射击"}},
+        options={{id="apply",label=spec.fire and "落实方阵机会射击" or "确认方阵放弃机会射击"}},
         rule_commit=receipt,effects={units=patches,log="大冲锋方阵首次机会 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=key0,result=copy(result),panel=shown}
@@ -2809,11 +2955,108 @@ function M.presentGrandChargeSquareMorale(api,panel,player,spec)
     return {ok=true,action_id=key0,result=copy(result),panel=shown}
 end
 
+-- 19.16.7 / 19.17.2. A successful countercharge joins the synchronous
+-- movement ledger. The defender never supplies MP, a result or a destination.
+local function grandReactionPlan(api,panel,d,progress,map,units,enemy,guid)
+    local src,rider=units[enemy],units[guid]
+    if not src or not rider or not progress.active[guid] or src.side==rider.side or not single(panel,enemy,src)
+        or src.state~="good" or src.charge_flipped or src.charge_active or src.charge_contact or src.charge_targeted
+        or src.in_assault or src.multi_hex or not map or (src.arm or src.kind)~="cavalry" then return nil,"grand reaction participants unavailable" end
+    local coords,grid=panel.adapter.coords,panel.adapter.grid
+    local distance=coords.route(src.hex,rider.hex,grid)
+    if not distance.ok or distance.steps<2 then return nil,"grand reaction needs space" end
+    for other in pairs(progress.active) do
+        local otherDistance=coords.route(src.hex,units[other].hex,grid)
+        if not otherDistance.ok or otherDistance.steps<distance.steps then return nil,"nearest charging part must accept" end
+    end
+    local gap=distance.steps-1
+    local path={rider.hex}
+    for k=1,distance.steps do
+        path[k+1]=coords.neighbor(path[k],d.request.direction,grid)
+        if not path[k+1] then return nil,"grand reaction path off board" end
+        if k<=gap then
+            for name,u in pairs(units) do if u.hex==path[k+1] then return nil,"grand reaction path occupied" end end
+        end
+    end
+    if path[#path]~=src.hex or actualContactDirection(api,panel,src,{hex=path[#path-1]})~="front" then
+        return nil,"grand reaction needs verified opposing fronts"
+    end
+    local count=math.floor(gap/2)
+    local mp,cost=0,0
+    local counter,forward={},{}
+    for i=1,count do
+        local a,b=path[#path-i+1],path[#path-i]
+        local edge=api.title_movement.chargeStep(api,map,src,a,b)
+        if not edge.ok then return nil,"grand reaction path unverified" end
+        mp=mp+edge.cost;counter[i]=b
+    end
+    for i=1,gap-count do
+        local edge=api.title_movement.chargeStep(api,map,rider,path[i],path[i+1])
+        if not edge.ok then return nil,"grand accepting path unverified" end
+        cost=cost+edge.cost;forward[i]=path[i+1]
+    end
+    local contact=api.title_movement.chargeStep(api,map,src,counter[count] or src.hex,forward[#forward])
+    if not contact.ok or cost>progress.remaining[guid] then return nil,"grand reaction contact unreachable" end
+    local rule=api.cavalry.reactionCharge({rider=normalized(enemy,src),
+        trigger={kind="charge_move",mover=normalized(guid,rider),zone={hex=rider.hex,depth=distance.steps}},
+        contact=false,participant=false,attempt_key=enemy,attempts={},target_reaction_taken=false,
+        meeting={distance=gap,rider_moves=count,charger_moves=gap-count,rider_mp=mp,rider_zone_clear=true,
+            charger_zone_clear=true,forbidden_terrain_clear=true,stacking_clear=true,both_fronts=true}})
+    if rule.status~="ok" then return nil,rule.reason end
+    return {enemy=enemy,rider=guid,counter=counter,forward=forward,entry_cost=contact.cost,rule=rule,index=1}
+end
+
+local function grandReactionKey(id,n,enemy)
+    return grandKey(id,"reaction-"..n..":"..enemy)
+end
+
+function M.presentGrandReaction(api,panel,player,spec)
+    if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.enemy) or not token(spec.rider)
+        or type(spec.sequence)~="number" or type(spec.attempt)~="boolean" or spec.context_reviewed~=true
+        or not token(spec.evidence) then return fail("grand reaction decision required") end
+    local d,latest,n=grandLatest(panel,spec.id)
+    local enemy=panel:unitState(spec.enemy)
+    if not d or not enemy or panel:resolvePlayerSide(player,{})~=enemy.side or enemy.side==d.result.side then
+        return fail("wrong grand reaction side")
+    end
+    local request={id=spec.id,sequence=spec.sequence,enemy=spec.enemy,rider=spec.rider,
+        attempt=spec.attempt,dice=spec.dice,evidence=spec.evidence}
+    local key0=grandReactionKey(spec.id,spec.sequence,spec.enemy)
+    local dup=existing(panel,key0,request,player,enemy.side);if dup then return dup end
+    local status=M.grandChargeStatus(api,panel,spec.id)
+    if not status.ok or status.stage~="grand_movement" or n~=spec.sequence then return fail("grand reaction window closed") end
+    local progress=latest.result.progress
+    if (progress.countercharges or {})[spec.enemy] then return fail("grand reaction attempt already spent") end
+    local activation=grandActivation(api,spec.command_state,d.request.activation.mu_id,d.result.side,d.request.participants,d.request.leader)
+    if not equal(activation,d.request.activation) then return fail("grand reaction MU changed") end
+    local expected=board(panel)
+    local plan,why=grandReactionPlan(api,panel,d,progress,spec.map or api.newTitleMap(spec.edge_review),expected,spec.enemy,spec.rider)
+    if not plan then return fail(why) end
+    local result={attempt=spec.attempt,plan=plan,passed=false}
+    if spec.attempt then
+        for other in pairs(expected) do
+            local rec=panel.ruleReceipts[grandReactionKey(spec.id,n,other)]
+            local prev=rec and rec.result or (progress.countercharges or {})[other]
+            if prev and prev.passed and prev.plan.rider==spec.rider then return fail("grand rider already intercepted") end
+        end
+        local event=api.morale.newEvent({id=key0,cause="reaction_charge"})
+        local checked=api.morale.resolve(event,{dice=spec.dice,stack={{id=spec.enemy,morale=enemy.morale,state=enemy.state}}})
+        if checked.status~="ok" then return fail("grand reaction morale required",checked) end
+        result.checked=checked;result.passed=checked.results[1].outcome=="pass"
+    elseif spec.dice~=nil then return fail("declined reaction must not roll") end
+    local receipt={kind="grand_reaction",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
+    local action=panel.session.newAction({id=key0,step="grand_reaction",side=enemy.side,rule_commit=receipt,
+        options={{id="apply",label=result.passed and "落实反应冲锋" or "继续大冲锋"}},effects={units={},log="反应冲锋 "..spec.enemy}})
+    local shown=panel:present(action);if not shown.ok then return shown end
+    return {ok=true,action_id=key0,result=copy(result),panel=shown}
+end
+
 function M.presentGrandChargeStep(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.sequence)~="number" or spec.sequence%1~=0 or spec.sequence<1
         or spec.context_reviewed~=true or not token(spec.evidence) or not list(spec.zones)
         or spec.general_facing~=nil and type(spec.general_facing)~="table"
         or spec.leader_to~=nil and not token(spec.leader_to)
+        or spec.shared_contacts~=nil and type(spec.shared_contacts)~="table"
         or spec.bypass~=nil and type(spec.bypass)~="table" then return fail("reviewed grand charge step required") end
     local d,latest,n=grandLatest(panel,spec.id)
     if not d then return fail("grand charge declaration required") end
@@ -2822,7 +3065,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local activation=grandActivation(api,spec.command_state,d.request.activation.mu_id,side,d.request.participants,d.request.leader)
     if not equal(activation,d.request.activation) then return fail("grand charge active MU changed") end
     local id=grandKey(spec.id,"step-"..spec.sequence)
-    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),leader_to=spec.leader_to,bypass=copy(spec.bypass or {}),context_reviewed=true,evidence=spec.evidence}
+    local request={id=spec.id,sequence=spec.sequence,activation=activation,zones=copy(spec.zones),general_facing=copy(spec.general_facing or {}),leader_to=spec.leader_to,bypass=copy(spec.bypass or {}),shared_contacts=copy(spec.shared_contacts),capacity_dice=copy(spec.capacity_dice),context_reviewed=true,evidence=spec.evidence}
     local duplicate=existing(panel,id,request,player,side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_movement" or spec.sequence~=n then return fail("grand charge step not pending",status) end
@@ -2832,9 +3075,25 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     local squareWindow=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n)]
     local squareMorale=panel.ruleReceipts[grandKey(spec.id,"square-morale-"..n)]
     if squareMorale and squareMorale.result.disorder_crossing then progress=copy(squareMorale.result.progress) end
-    if squareWindow then
+    if squareWindow and squareWindow.result.eliminated_guid then
+        progress=copy(squareWindow.result.progress)
+        progress.square_casualty={guid=squareWindow.result.eliminated_guid,sequence=n,target=squareWindow.result.window.target}
+    elseif squareWindow then
         local actual,why=grandSquareInfo(api,panel,d,latest,map,squareWindow.result.window.rider,squareMorale)
         if not actual or not equal(actual,squareWindow.result.window) then return fail(why or "grand square verified firing window changed") end
+    end
+    for _,guid in ipairs(d.request.participants) do
+        local shot=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n..":flank:"..guid)]
+        if shot and shot.result.eliminated_guid then
+            if not status.removed_guids or not status.removed_guids[guid] then return fail("parallel removal pending") end
+            progress.flank_removed=progress.flank_removed or {}
+            progress.flank_removed[guid]=true
+            progress.active[guid]=nil;progress.stopped[guid]="square_opportunity_eliminated"
+        elseif shot and shot.result.disorder then
+            progress.flank_disorder=progress.flank_disorder or {}
+            progress.flank_disorder[guid]=true
+            progress.remaining[guid]=math.floor(progress.remaining[guid]/2+0.5)
+        end
     end
     local anchor=d.request.leader_stack
     local leader=expected[d.request.leader]
@@ -2846,12 +3105,26 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         local inside
         for _,window in pairs(progress.square_overruns or {}) do if window.rider==guid and not window.exited then inside=window end end
         local disorderCrossing=squareMorale and squareMorale.result.disorder_crossing and squareMorale.result.window.rider==guid
-            or inside and inside.disorder_crossing==true
+            or inside and inside.disorder_crossing==true or progress.flank_disorder and progress.flank_disorder[guid]
         if not eligibleRider(st,disorderCrossing) or disorderCrossing and st.state~="disorder" or not st.charge_active or st.charge_contact or st.multi_hex
             or not sameSideAdjacent(st.hex,leader.hex) or api.move.edgeRelation(st.facing,d.request.direction)~="front" then
             return fail("grand moving participant changed",guid)
         end
         local to=panel.adapter.coords.neighbor(st.hex,d.request.direction,panel.adapter.grid)
+        -- A second front edge may contact the same enemy. No sidestep,
+        -- original lane occupied, intervening bypass or longer path allowed.
+        local shared=(spec.shared_contacts or {})[guid]
+        if shared then
+            local enemy=expected[shared]
+            local route=enemy and panel.adapter.coords.route(d.result.origins[guid],enemy.hex,panel.adapter.grid)
+            if inside or progress.bypasses and progress.bypasses[guid] or not route or not route.ok
+                or route.steps~=progress.steps+1 or enemy.side==side or enemy.formation=="square"
+                or actualContactDirection(api,panel,st,enemy)~="front" then
+                return fail("unverified shared grand contact",guid)
+            end
+            for _,u in pairs(expected) do if u.hex==to then return fail("shared contact cannot bypass occupant") end end
+            to=enemy.hex
+        end
         if inside then
             if st.hex~=inside.hex or to~=inside.rear or (map.exists and not map.exists(to)) then return fail("grand square mandatory rear exit changed",guid) end
             for other,u in pairs(expected) do if other~=guid and u.hex==to then return fail("grand square mandatory rear exit occupied",guid) end end
@@ -2876,14 +3149,20 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 blockedBy[guid]=friend
             elseif enemy then
                 local target=expected[enemy]
-                if (target.arm or target.kind)~="infantry" or target.state~="good" or target.formation~="line" and target.formation~="column" and target.formation~="square" then
+                local cavalry=(target.arm or target.kind)=="cavalry" and target.formation=="line"
+                    and not target.charge_active and not target.charge_contact and not target.multi_hex
+                if not cavalry and (target.arm or target.kind)~="infantry" or target.state~="good" or target.formation~="line" and target.formation~="column" and target.formation~="square" then
                     return fail("grand charge special target contact pending",enemy)
                 end
                 local eligible=false
-                for _,p in ipairs(d.result.potential_targets) do if (p.rider==guid or progress.bypasses and progress.bypasses[guid]) and p.target==enemy and p.hex==to then eligible=true end end
+                for _,p in ipairs(d.result.potential_targets) do if (p.rider==guid or shared==enemy or progress.bypasses and progress.bypasses[guid]) and p.target==enemy and p.hex==to then eligible=true end end
                 if not eligible then return fail("grand charge contact beyond verified original zone",enemy) end
                 local edge=api.title_movement.chargeStep(api,map,st,st.hex,to)
                 if not edge.ok then return fail("grand charge contact edge or terrain unverified",edge) end
+                if shared and (edge.cost>progress.remaining[guid] or
+                    st.printed_movement-progress.remaining[guid]+edge.cost>d.result.zone_mp) then
+                    return fail("shared contact exceeds grand zone")
+                end
                 if target.charge_targeted then
                     local same=false;for _,g in pairs(progress.contacts) do if g.target==enemy then same=true end end
                     if not same then return fail("grand charge target already committed elsewhere",enemy) end
@@ -2920,7 +3199,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                         squareBlocked[guid]={target=enemy,from=st.hex,target_hex=to,rear_hex=behind,
                             square_blocked=true,block_reason=reason,rear_combatant=blocker,entry_cost=edge.cost,rule="19.16.6.1"}
                     end
-                else contacts[guid]={target=enemy,from=st.hex,target_hex=to,entry_cost=edge.cost} end
+                else contacts[guid]={target=enemy,from=st.hex,target_hex=to,entry_cost=edge.cost,cavalry=cavalry or nil} end
             else
                 local cost=api.title_movement.grandChargeEntry(api,map,st,st.hex,to)
                 if not cost.ok then return fail("grand charge terrain/edge unresolved; do not treat as a legal stop",cost) end
@@ -2984,6 +3263,18 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         end
     end end
     for guid in pairs(spec.bypass or {}) do if not bypassUsed[guid] then return fail("extra grand bypass choice",guid) end end
+    for guid,enemy in pairs(spec.shared_contacts or {}) do
+        local primary
+        for other,c in pairs(contacts) do
+            if c.target==enemy and not spec.shared_contacts[other] then primary=other end
+        end
+        if not primary or not contacts[guid] or contacts[guid].target~=enemy
+            or actualContactDirection(api,panel,expected[enemy],expected[guid])~=
+               actualContactDirection(api,panel,expected[enemy],expected[primary]) then
+            return fail("shared contact requires simultaneous matching edge",guid)
+        end
+        contacts[guid].shared=true
+    end
     local destinations={}
     for guid,m in pairs(moving) do
         if destinations[m.to] then return fail("grand simultaneous destination collision",m.to) end
@@ -2995,11 +3286,56 @@ function M.presentGrandChargeStep(api,panel,player,spec)
     repeat
         max=0;for _,m in pairs(moving) do max=math.max(max,m.cost) end
         local dropped=false
+        for guid,m in pairs(moving) do
+            if m.square_enter and progress.remaining[guid]<max+m.square_enter.exit_cost
+                or m.square_exit and progress.remaining[guid]<max then
+                return fail("grand square group cost prevents mandatory exit",guid)
+            end
+        end
         for guid in pairs(moving) do if progress.remaining[guid]<max then
             moving[guid]=nil;progress.active[guid]=nil;progress.stopped[guid]="insufficient_group_mp";dropped=true
         end end
         if not dropped then break end
     until false
+    -- 12.9.5: use surviving strength *after* first fire. The mandatory
+    -- exit clears the transient stack. Never accept a caller's total.
+    local capacity
+    for guid,m in pairs(moving) do if m.square_enter then
+        local w=m.square_enter
+        local rider,square=expected[guid],expected[w.target]
+        if rider.strength+square.strength>w.capacity then
+            local chart=api.stacking.violationResult({table=api.table("anxxx.stacking_violation"),
+                states={rider.state,square.state},passive_movement=true})
+            if chart.status~="ok" or not chart.all_units_morale_check or chart.effect~="transfer" then
+                return fail("grand square violation table unresolved",chart)
+            end
+            if type(spec.capacity_dice)~="table" then return fail("grand square requires both capacity morale checks",{rider=guid,square=w.target}) end
+            capacity={checks={},total=rider.strength+square.strength,limit=w.capacity,chart=chart}
+            for _,unit in ipairs({guid,w.target}) do
+                local u=expected[unit]
+                local event=api.morale.newEvent({id=id..":capacity:"..unit,cause="stacking_violation"})
+                local mod=unit==guid and d.result.leader.morale_check_modifier or 6
+                if not api.morale.addReason(event,{unit=unit,source=unit==guid and "special_grand_leader_19_16_2" or "square_morale",value=mod}).ok then
+                    return fail("grand square capacity modifier unavailable")
+                end
+                local check=api.morale.resolve(event,{dice=spec.capacity_dice[unit],stack={{id=unit,morale=u.morale,state=u.state}}})
+                if check.status~="ok" then return fail("grand capacity morale missing",unit) end
+                capacity.checks[unit]=check
+                if check.results[1].outcome=="fail" then
+                    if unit==guid then
+                        if u.state~="good" then return fail("grand square PGD requires actual rout") end
+                        m.disorder_crossing=true
+                        progress.remaining[guid]=max+math.floor((progress.remaining[guid]-max)/2+0.5)
+                        if progress.remaining[guid]<w.exit_cost then return fail("grand square insufficient MP for compulsory exit") end
+                    else patches[#patches+1]={guid=unit,state="disorder"} end
+                end
+            end
+        end
+    end end
+    if spec.capacity_dice~=nil then
+        if not capacity then return fail("unexpected capacity dice") end
+        for unit in pairs(spec.capacity_dice) do if not capacity.checks[unit] then return fail("extra capacity roll") end end
+    end
     local general={}
     local dirs={"E","SE","SW","W","NW","NE"}
     for guid,m in pairs(moving) do if m.general then
@@ -3041,6 +3377,47 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         else leaderCost=max end
         if progress.leader_spent+leaderCost>d.result.leader.printed_movement then return fail("grand special leader movement budget exhausted") end
     end
+    local counters,exempt={},{}
+    progress.countercharges=progress.countercharges or {}
+    for enemy in pairs(expected) do
+        local rec=panel.ruleReceipts[grandReactionKey(spec.id,n,enemy)]
+        if rec then
+            local plan=rec.result.plan
+            local fresh=grandReactionPlan(api,panel,d,progress,map,expected,enemy,plan.rider)
+            if not fresh or not equal(plan,fresh) then return fail("grand reaction path changed",enemy) end
+            if rec.result.attempt then progress.countercharges[enemy]=copy(rec.result) end
+            exempt[enemy]=true
+        end
+    end
+    for enemy,result in pairs(progress.countercharges) do
+        exempt[enemy]=true
+        if result.passed and not result.met then
+            local plan=result.plan
+            local guid,k=plan.rider,plan.index
+            local m=moving[guid]
+            if not m or m.to~=plan.forward[k] then return fail("grand charger must accept countercharge",guid) end
+            local from=expected[enemy].hex
+            local to=plan.counter[k] or from
+            if to~=from then
+                local edge=api.title_movement.chargeStep(api,map,expected[enemy],from,to)
+                if not edge.ok or destinations[to] or to==leaderTo then return fail("grand countercharge lane blocked",enemy) end
+                for _,unit in pairs(expected) do if unit.hex==to then return fail("grand countercharge occupied",to) end end
+                destinations[to]=enemy
+                moves[enemy]={from=from,to=to}
+            end
+            local met=k==#plan.forward
+            local patch={guid=enemy,hex=to,charge_active=true}
+            if met then
+                if not panel.adapter.coords.adjacent(m.to,to,panel.adapter.grid) then return fail("grand meeting not adjacent") end
+                counters[guid]={target=enemy,from=m.to,target_hex=to,entry_cost=plan.entry_cost,reaction=true,
+                    reaction_moves=#plan.counter}
+                patch.charge_targeted=true;patch.charge_contact=true
+                result.met=true
+            end
+            patches[#patches+1]=patch
+            plan.index=k+1
+        end
+    end
     for guid,m in pairs(moving) do
         if not sameSideAdjacent(m.to,leaderTo) then return fail("grand leader redistribution required before advance",guid) end
         local st=expected[guid]
@@ -3049,12 +3426,23 @@ function M.presentGrandChargeStep(api,panel,player,spec)
         local resolvedSquare=m.square_enter and m.square_enter.target or m.square_exit and m.square_exit.target
         if not resolvedSquare then
             for enemy,window in pairs(progress.square_overruns or {}) do
-                if window.rider==guid and window.exited and window.rear==m.from then resolvedSquare=enemy end
+                if window.rider==guid and window.rear==m.from then resolvedSquare=enemy end
             end
         end
-        if resolvedSquare then
+        -- A different lane leaves the adjacent ZOI independently (example 23).
+        local crossing=squareWindow and squareWindow.result.window or progress.square_casualty
+        for _,w in pairs(progress.square_overruns or {}) do crossing=w end
+        if crossing and not resolvedSquare and crossing.rider~=guid
+            and panel.adapter.coords.adjacent(m.from,expected[crossing.target].hex,panel.adapter.grid) then
+            local flank=panel.ruleReceipts[grandKey(spec.id,"square-window-"..n..":flank:"..guid)]
+            if not flank or not equal(flank.result.window,{rider=guid,target=crossing.target,from=m.from,to=m.to}) then
+                return fail("parallel square opportunity pending",{parallel=true,rider=guid,target=crossing.target,sequence=n})
+            end
+            resolvedSquare=crossing.target
+        end
+        if resolvedSquare or next(exempt) then
             local filtered={}
-            for _,zone in ipairs(zones) do if zone.unit.id~=resolvedSquare then filtered[#filtered+1]=zone end end
+            for _,zone in ipairs(zones) do if zone.unit.id~=resolvedSquare and not exempt[zone.unit.id] then filtered[#filtered+1]=zone end end
             zones=filtered
         end
         local op=api.opportunity.check({mover=normalized(guid,st),action="leave",from=m.from,to=m.to,zones=zones})
@@ -3071,7 +3459,7 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                     if route and route.ok and route.steps==distance.steps-1 then front=true end
                 end end
                 if distance.steps==1 and (front or u.facing==nil) then return fail("grand charge actual adjacent enemy influence must resolve",other) end
-                if (u.arm or u.kind)=="cavalry" and u.state=="good" and u.readiness~="exhausted" and (front or u.facing==nil) then
+                if (u.arm or u.kind)=="cavalry" and u.state=="good" and u.readiness~="exhausted" and distance.steps>=2 and not exempt[other] and (front or u.facing==nil) then
                     local z=api.cavalry.zone({kind="reaction",unit=normalized(other,u),hexes={{hex=m.from,depth=distance.steps}}})
                     if z.status=="ok" or z.status~="none" and z.reason~="hex_depth_beyond_zone_limit" then return fail("grand charge cavalry reaction must resolve",other) end
                 end
@@ -3092,6 +3480,10 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 progress.bypasses[guid][#progress.bypasses[guid]+1]={from=m.from,to=m.to,direction=m.bypass,blocked_by=m.blocker,group_mp=max}
             end
             local patch={guid=guid,hex=m.to}
+            if counters[guid] then
+                progress.active[guid]=nil;progress.contacts[guid]=counters[guid]
+                progress.stopped[guid]="reaction_contact";patch.charge_contact=true
+            end
             if m.square_enter then
                 if leaderTo==m.to then return fail("grand leader cannot share enemy square") end
                 progress.square_overruns=progress.square_overruns or {}
@@ -3099,7 +3491,8 @@ function M.presentGrandChargeStep(api,panel,player,spec)
                 progress.square_overruns[m.square_enter.target].first_window=grandKey(spec.id,"square-window-"..n)
                 if m.disorder_crossing then
                     progress.square_overruns[m.square_enter.target].disorder_crossing=true
-                    progress.square_overruns[m.square_enter.target].morale_receipt=grandKey(spec.id,"square-morale-"..n)
+                    patch.state="disorder"
+                    progress.square_overruns[m.square_enter.target].morale_receipt=squareMorale and grandKey(spec.id,"square-morale-"..n) or id
                 end
             elseif m.square_exit then
                 progress.square_overruns[m.square_exit.target].exited=true
@@ -3113,12 +3506,22 @@ function M.presentGrandChargeStep(api,panel,player,spec)
             patches[#patches+1]=patch
         end
     end
+    -- The independent-target chain expects one lead per battle.
+    -- Reject an unsupported mixed shape before committing any movement.
+    local grouped=grandContactGroups(d,{result={progress=progress}})
+    if #grouped>1 then
+        for _,group in ipairs(grouped) do
+            if #group.riders>1 then
+                return fail("combined and independent grand battles require joint sequencing")
+            end
+        end
+    end
     if leaderTo~=leader.hex then
         moves[d.request.leader]={from=leader.hex,to=leaderTo};patches[#patches+1]={guid=d.request.leader,hex=leaderTo}
         progress.leader_spent=progress.leader_spent+leaderCost
     end
     progress.steps=progress.steps+1
-    local result={status=grandStage(progress),progress=progress,group_mp=max,leader_mp=leaderCost,leader_to=leaderTo,contacts=contacts,moves=copy(moves)}
+    local result={status=grandStage(progress),capacity=capacity,progress=progress,group_mp=max,leader_mp=leaderCost,leader_to=leaderTo,contacts=contacts,moves=copy(moves)}
     local receipt={kind="grand_charge_step",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="grand_charge_step",side=side,options={{id="apply",label="落实大冲锋同步一步"}},
         rule_commit=receipt,effects={units=patches,log="大冲锋推进 "..spec.id.." / "..spec.sequence}})
@@ -3184,17 +3587,27 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_melee_pending" or scope.multi and status.current_target~=spec.target then return fail("all grand charge movement must finish before resistance in target order",status) end
     local progress=latest.result.progress
-    local riderGuid,contact
-    for _,guid in ipairs(d.request.participants) do
-        local c=progress.contacts[guid]
-        if c and (not scope.multi or c.target==spec.target) then
-            if riderGuid or c.target~=spec.target then return fail("grand multi-contact resistance requires separate resolver") end
-            riderGuid=guid;contact=c
-        end
-    end
-    if not riderGuid then return fail("actual grand charge contact required") end
+    local g=scope.group
+    if not g or g.target~=spec.target then return fail("actual grand charge contact required") end
+    local riderGuid,contact=g.rider,progress.contacts[g.rider]
     local expected=board(panel)
     local rider,target=expected[riderGuid],expected[spec.target]
+    if contact.reaction or contact.cavalry then
+        if spec.dice or spec.defensive_die or #mods>0 or not target or not target.charge_targeted
+            or contact.reaction and (not target.charge_active or not target.charge_contact)
+            or not rider or not rider.charge_contact or not single(panel,spec.target,target)
+            then return fail("cavalry contact cannot roll resistance") end
+        local direction=actualContactDirection(api,panel,target,rider)
+        if not direction or contact.reaction and direction~="front" then return fail("unverified cavalry front") end
+        local result={status="ok",progress=copy(progress),target=spec.target,rider=riderGuid,direction=direction,
+            reaction=contact.reaction,cavalry=true,resistance={defensive_shift=0}}
+        local receipt={kind="grand_charge_resist",request=request,result=result,expected=expected,
+            position_snapshot=copy(panel.adapter.positions)}
+        local action=panel.session.newAction({id=id,step="grand_charge_resist",side=target.side,
+            options={{id="apply",label="骑兵自动抵抗"}},rule_commit=receipt,effects={units={},log="反应冲锋接战"}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
+    end
     local square=target and target.formation=="square"
     if square and (not contact.square_blocked or type(target.strength)~="number" or target.strength<3 or type(target.facing)~="table" or target.facing.all_around~=true) then
         return fail("grand square resistance requires actual blocked rear and no legal bypass")
@@ -3214,6 +3627,16 @@ function M.presentGrandChargeResist(api,panel,player,spec)
     local edge,higherOrWhy=grandResistanceEdge(map,rider.hex,target.hex)
     if not edge then return fail(higherOrWhy) end
     local higherGround=higherOrWhy==true
+    for i=2,#g.riders do
+        local guid=g.riders[i]
+        local u,c=expected[guid],progress.contacts[guid]
+        if not eligibleRider(u) or not u.charge_contact or not u.charge_active or c.from~=u.hex
+            or c.target_hex~=target.hex or actualContactDirection(api,panel,target,u)~=dir then
+            return fail("shared rider contact changed",guid)
+        end
+        local ok,h=grandResistanceEdge(map,u.hex,target.hex)
+        if not ok or (h==true)~=higherGround then return fail("shared resistance terrain unresolved",guid) end
+    end
     local event=api.morale.newEvent({id=id,cause="grand_charge_resistance"})
     api.morale.addReason(event,{unit=spec.target,source="grand_charge_19_16_10",value=-12})
     -- 19.6.3: a square stands automatically, but still checks whether
@@ -3267,7 +3690,7 @@ function M.presentGrandChargeDefensiveFire(api,panel,player,spec)
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_defensive_fire_pending" or scope.multi and status.current_target~=spec.target then return fail("grand defensive fire not pending",status) end
     local direction=actualContactDirection(api,panel,target,rider)
-    if direction~=resist.result.direction or spec.fire~=(direction=="front") then return fail("actual grand contact requires frontal defensive fire only") end
+    if direction~=resist.result.direction or spec.fire~=(direction=="front" and not resist.result.cavalry) then return fail("actual grand contact requires frontal defensive fire only") end
     local expected=board(panel)
     local result={status="ok",progress=copy(resist.result.progress),rider=riderGuid,target=targetGuid,direction=direction,
         fired=false,losses=0,melee_dice_shift=0}
@@ -3337,57 +3760,94 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     local resist=panel.ruleReceipts[grandBattleKey(spec.id,"resist",spec.target,scope.multi)]
     local fire=panel.ruleReceipts[grandBattleKey(spec.id,"defensive-fire",spec.target,scope.multi)]
     if not d or not resist or not fire then return fail("actual grand resistance and fire required") end
-    if panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand attacker") end
+    local actingSide=resist.result.reaction and panel:unitState(resist.result.target).side or d.result.side
+    if panel:resolvePlayerSide(player,{})~=actingSide then return fail("wrong grand attacker") end
     local id=grandBattleKey(spec.id,"melee",spec.target,scope.multi)
     local request={id=spec.id,target=scope.multi and spec.target or nil,dice=spec.dice,time_of_day=spec.time_of_day,context_reviewed=true,evidence=spec.evidence}
-    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
+    local duplicate=existing(panel,id,request,player,actingSide);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_melee_roll_pending" or scope.multi and status.current_target~=spec.target then return fail("grand melee not pending",status) end
     local expected=board(panel)
-    local riderGuid,targetGuid=resist.result.rider,resist.result.target
+    local riderGuid,targetGuid=scope.group.rider,resist.result.target
     local rider,target=expected[riderGuid],expected[targetGuid]
     if not eligibleRider(rider) or not target or target.strength<=0 or not target.charge_targeted
         or not rider.charge_contact or d.result.leader.cavalry_melee_modifier~=0 then return fail("ordinary grand melee participants unresolved") end
     local direction=actualContactDirection(api,panel,target,rider)
     if direction~=resist.result.direction then return fail("grand melee contact direction changed") end
-    -- Reconstruct the actual movement receipt chain, including the final
-    -- adjacent contact edge. Count only its final straight segment.
-    local path,costs={},{};local from=d.result.origins[riderGuid]
-    for i=1,n-1 do
-        local rec=panel.ruleReceipts[grandKey(spec.id,"step-"..i)]
-        local m=rec and rec.result.moves[riderGuid]
-        if m then
-            if m.from~=from or not panel.adapter.coords.adjacent(m.from,m.to,panel.adapter.grid) then return fail("grand actual movement chain changed") end
-            local paid=rec.result.group_mp
-            if type(paid)~="number" or paid%1~=0 or paid<=0 then return fail("actual grand group movement cost missing") end
-            path[#path+1]=m.to;costs[#costs+1]=paid;from=m.to
+    local function approach(riderGuid,rider)
+        -- Reconstruct the actual movement receipt chain, including the final
+        -- adjacent contact edge. Count only its final straight segment.
+        local path,costs={},{};local from=d.result.origins[riderGuid]
+        for i=1,n-1 do
+            local rec=panel.ruleReceipts[grandKey(spec.id,"step-"..i)]
+            local m=rec and rec.result.moves[riderGuid]
+            if m then
+                if m.from~=from or not panel.adapter.coords.adjacent(m.from,m.to,panel.adapter.grid) then return fail("grand actual movement chain changed") end
+                local paid=rec.result.group_mp
+                if type(paid)~="number" or paid%1~=0 or paid<=0 then return fail("actual grand group movement cost missing") end
+                path[#path+1]=m.to;costs[#costs+1]=paid;from=m.to
+            end
         end
+        if from~=rider.hex then return fail("grand melee movement endpoint changed") end
+        local straight=measuredCharge(panel,{result={origin=d.result.origins[riderGuid],target_hex=target.hex}},{result={path=path}})
+        if not straight or straight<1 then return fail("grand straight charge distance unresolved") end
+        -- 19.14.4, 19.16.4.2: the actual highest entering MP paid by
+        -- the group, not merely the number of straight edges, qualifies
+        -- heavy momentum. An expensive straight approach is not a short
+        -- charge: suppress only the x2 momentum, never invent the x1/2.
+        local contact=resist.result.progress.contacts[riderGuid]
+        local momentum=false
+        local lastCosts={}
+        if straight>=3 then
+            if not contact or type(contact.entry_cost)~="number" or contact.entry_cost%1~=0 or contact.entry_cost<=0
+                or #costs<2 then return fail("grand final three charge costs require verified contact and movement receipts") end
+            lastCosts={costs[#costs-1],costs[#costs],contact.entry_cost}
+            momentum=lastCosts[1]<=1 and lastCosts[2]<=1 and lastCosts[3]<=1
+        end
+        return {ok=true,straight=straight,momentum=momentum,costs=lastCosts,contact=contact}
     end
-    if from~=rider.hex then return fail("grand melee movement endpoint changed") end
-    local straight=measuredCharge(panel,{result={origin=d.result.origins[riderGuid],target_hex=target.hex}},{result={path=path}})
-    if not straight or straight<1 then return fail("grand straight charge distance unresolved") end
-    -- 19.14.4, 19.16.4.2: the actual highest entering MP paid by
-    -- the group, not merely the number of straight edges, qualifies
-    -- heavy momentum. An expensive straight approach is not a short
-    -- charge: suppress only the x2 momentum, never invent the x1/2.
-    local contact=resist.result.progress.contacts[riderGuid]
-    local momentum=false
-    local lastCosts={}
-    if straight>=3 then
-        if not contact or type(contact.entry_cost)~="number" or contact.entry_cost%1~=0 or contact.entry_cost<=0
-            or #costs<2 then return fail("grand final three charge costs require verified contact and movement receipts") end
-        lastCosts={costs[#costs-1],costs[#costs],contact.entry_cost}
-        momentum=lastCosts[1]<=1 and lastCosts[2]<=1 and lastCosts[3]<=1
+    local lead=approach(riderGuid,rider)
+    if not lead.ok then return lead end
+    local straight,momentum,lastCosts,contact=lead.straight,lead.momentum,lead.costs,lead.contact
+    if contact.reaction then
+        -- 19.17.2: the countercharger attacks. Normalize the result back
+        -- to the original MU perspective only after the real table lookup.
+        rider,target=target,rider
+        riderGuid,targetGuid=targetGuid,riderGuid
+        straight=contact.reaction_moves+1
+        momentum=false
+        lastCosts={}
     end
     local attack,attackErr=meleeValue(api,rider,riderGuid,{role="attacker",target_direction=direction,target_formation=target.formation,
-        short_charge=straight<3,straight_charge_hexes=momentum and straight or nil,maintained_readiness=d.request.keep_readiness[riderGuid],
+        short_charge=not resist.result.cavalry and straight<3,straight_charge_hexes=not resist.result.cavalry and momentum and straight or nil,maintained_readiness=d.request.keep_readiness[riderGuid],
         time_of_day=spec.time_of_day,require_complete=true,is_stack_top=true},normalized(targetGuid,target))
     local defend,defendErr=meleeValue(api,target,targetGuid,{role="defender",target_formation=rider.formation,
         require_complete=true,is_stack_top=true},normalized(riderGuid,rider))
     if not attack or attack.status~="ok" or not defend or defend.status~="ok" then return fail("grand melee values unresolved",attackErr or defendErr or attack or defend) end
     local scale=rider.base*target.base*36
+    local contributions={[riderGuid]={melee=attack.melee,straight=straight,momentum=momentum}}
+    for i=2,#scope.group.riders do
+        local guid=scope.group.riders[i]
+        local u=expected[guid]
+        if not eligibleRider(u) or not u.charge_contact or actualContactDirection(api,panel,target,u)~=direction
+            then return fail("shared grand melee rider changed",guid) end
+        local path=approach(guid,u)
+        if not path.ok then return path end
+        local value,why=meleeValue(api,u,guid,{role="attacker",target_direction=direction,target_formation=target.formation,
+            short_charge=path.straight<3,straight_charge_hexes=path.momentum and path.straight or nil,
+            maintained_readiness=d.request.keep_readiness[guid],time_of_day=spec.time_of_day,
+            require_complete=true,is_stack_top=true},normalized(targetGuid,target))
+        if not value or value.status~="ok" then return fail("shared melee value unresolved",why or value) end
+        contributions[guid]={melee=value.melee,straight=path.straight,momentum=path.momentum,costs=path.costs}
+        scale=scale*u.base
+    end
     local function exact(v)local x=v*scale;local r=math.floor(x+0.5);return math.abs(x-r)<1e-6 and r or nil end
-    local av,dv=exact(attack.melee),exact(defend.melee)
+    local av,dv=0,exact(defend.melee)
+    for _,v in pairs(contributions) do
+        local value=exact(v.melee)
+        if not value or value<=0 then return fail("grand contribution unresolved") end
+        av=av+value
+    end
     if not av or not dv or av<=0 or dv<=0 then return fail("grand exact melee ratio unresolved") end
     local chart=tableForCavalry(api.assaultMeleeTable)
     if not chart then return fail("grand assault melee table missing") end
@@ -3395,9 +3855,18 @@ function M.presentGrandChargeMelee(api,panel,player,spec)
     if odds.status~="ok" then return fail("grand melee odds unresolved",odds) end
     local rolled=api.cavalry.meleeRoll({dice=spec.dice,dice_shift=fire.result.melee_dice_shift,leader_modifier=0,column=odds.column,table=chart})
     if rolled.status~="ok" then return fail("grand melee roll unresolved",rolled) end
+    local code=rolled.result
+    if contact.reaction then
+        riderGuid,targetGuid=targetGuid,riderGuid
+        code=code:gsub("^[AD]",{A="D",D="A"})
+    end
     local result={status="ok",progress=copy(resist.result.progress),rider=riderGuid,target=targetGuid,direction=direction,
-        code=rolled.result,attack=attack,defend=defend,straight_charge_hexes=straight,
+        code=code,contributions=contributions,cavalry=resist.result.cavalry,reaction=contact.reaction,attack=attack,defend=defend,straight_charge_hexes=straight,
         last_charge_costs=lastCosts,momentum_eligible=momentum,odds=odds,rolled=rolled,source_status=chart.status}
+    if code=="blank" and not scope.multi and (#scope.group.riders>1 or result.cavalry) then
+        result.bounce_order=copy(scope.group.riders)
+        if result.cavalry then table.insert(result.bounce_order,result.reaction and 1 or #result.bounce_order+1,targetGuid) end
+    end
     local receipt={kind="grand_charge_melee",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_melee",side=rider.side,
@@ -3434,7 +3903,7 @@ local function grandOrdinaryZones(api,panel,guid,u,map)
     if fronts~=(u.state=="disorder" and 6 or (u.formation=="line" and 2 or 3)) then return nil,"grand actual ordinary facing unresolved" end
     return zones
 end
-local function grandRetreat(api,panel,player,spec,melee,scope)
+local function grandRetreat(api,panel,player,spec,melee,scope,planning)
     local code=melee.result.code
     local attacker=code=="AR" or code:match("^AD%d+$")~=nil
     local riderGuid,targetGuid=melee.result.rider,melee.result.target
@@ -3446,20 +3915,26 @@ local function grandRetreat(api,panel,player,spec,melee,scope)
     if not list(spec.choices) then return fail("actual grand retreat path choices required") end
     if not losing or panel:resolvePlayerSide(player,{})~=losing.side then return fail("wrong grand retreat player") end
     local id=grandBattleKey(spec.id,"outcome",spec.target,scope.multi)
-    local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices),rider_choices=copy(spec.rider_choices)}
     local duplicate=existing(panel,id,request,player,losing.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     if not status.ok or status.stage~="grand_apply_results_pending" or scope.multi and status.current_target~=spec.target then return fail("grand retreat not pending",status) end
     local expected=board(panel)
     local rider,target=expected[riderGuid],expected[targetGuid]
-    if not eligibleRider(rider) or not target or (target.arm or target.kind)~="infantry"
+    if not eligibleRider(rider) or not target or (target.arm or target.kind)~=(melee.result.cavalry and "cavalry" or "infantry")
         or (target.state~="good" and target.state~="disorder") or target.multi_hex
         or (target.formation~="line" and target.formation~="column") then return fail("grand ordinary retreat participants required") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
     if not map or type(map.terrain)~="function" or type(map.crossing)~="function" then return fail("grand retreat verified map required") end
     local zones,enemies,allowed={},{},{}
     local d=grandLatest(panel,spec.id)
-    local sources=attacker and {targetGuid} or d.request.participants
+    local sources=attacker and {targetGuid} or {}
+    if not attacker then
+        for _,other in ipairs(d.request.participants) do
+            if expected[other] then sources[#sources+1]=other
+            elseif not (status.removed_guids and status.removed_guids[other]) then return fail("grand missing retreat source",other) end
+        end
+    end
     if scope.multi then
         if not attacker and code~="DR" and not code:match("^DD%d+$") then return fail("grand multi-contact defender retreat requires separate resolver") end
         sources={}
@@ -3467,7 +3942,7 @@ local function grandRetreat(api,panel,player,spec,melee,scope)
             local source=attacker and g.target or g.rider
             local u=expected[source]
             if u and grandCombatant(u) then
-                if (u.arm or u.kind)~=(attacker and "infantry" or "cavalry") then
+                if (u.arm or u.kind)~=(attacker and not melee.result.progress.contacts[g.rider].reaction and not melee.result.progress.contacts[g.rider].cavalry and "infantry" or "cavalry") then
                     return fail("grand multi-contact ordinary enemy retreat context required",source)
                 end
                 if u.state=="pgd" then
@@ -3572,11 +4047,33 @@ local function grandRetreat(api,panel,player,spec,melee,scope)
     local moves={};if after.hex~=losing.hex then moves[guid]={from=losing.hex,to=after.hex} end
     local result={status="ok",progress=copy(melee.result.progress),code=code,rider=riderGuid,target=targetGuid,
         retreat_guid=guid,rout_guid=rout and guid or nil,path=planned,actual_zones=zones,applied=applied}
+    if planning then return {ok=true,patch=patch,result=result,moves=moves} end
+    local patches={patch}
+    if attacker and #scope.group.riders>1 then
+        if type(spec.rider_choices)~="table" then return fail("individual grand retreat choices required") end
+        result.retreats={[guid]=planned}
+        local destinations={[after.hex]=true}
+        for i=2,#scope.group.riders do
+            local other=scope.group.riders[i]
+            local battle={result=copy(melee.result)}
+            battle.result.rider=other
+            local opts={id=spec.id,context_reviewed=true,evidence=spec.evidence,map=map,choices=spec.rider_choices[other]}
+            local plan=grandRetreat(api,panel,player,opts,battle,scope,true)
+            if not plan.ok then plan.rider=other;return plan end
+            if destinations[plan.patch.hex] then return fail("grand retreat endpoint collision",other) end
+            destinations[plan.patch.hex]=true
+            result.retreats[other]=plan.result.path
+            moves[other]=plan.moves[other];patches[#patches+1]=plan.patch
+        end
+        for other in pairs(spec.rider_choices) do
+            if other==guid or not result.retreats[other] then return fail("extra grand retreat choices") end
+        end
+    end
     local receipt={kind="grand_charge_outcome",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="grand_charge_outcome",side=losing.side,
         options={{id="apply",label=rout and "落实大冲锋溃退" or "落实大冲锋畏缩"}},rule_commit=receipt,
-        effects={units={patch},log="大冲锋近战结果 "..spec.id.." "..code}})
+        effects={units=patches,log="大冲锋近战结果 "..spec.id.." "..code}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -3588,14 +4085,20 @@ local function grandBouncePath(api,panel,spec,melee,rout,moved,morale,scope)
     local d=grandLatest(panel,spec.id)
     local expected=board(panel)
     local guid,targetGuid=melee.result.rider,melee.result.target
+    local joint=melee.result.bounce_order~=nil
+    if joint then
+        guid=spec.rider
+        if guid==targetGuid then targetGuid=melee.result.rider end
+    end
     local rider,target=expected[guid],expected[targetGuid]
     if not eligibleRider(rider) or not target or not grandCombatant(target) then return fail("grand bounce participants changed") end
     local multi=scope and scope.multi==true
     if multi and (not scope.group or scope.group.rider~=guid or scope.group.target~=targetGuid or spec.target~=targetGuid) then
         return fail("grand multi-contact bounce scope changed") end
     local enemyList={}
-    for other,u in pairs(expected) do if other~=guid and u.side~=rider.side and grandCombatant(u) then
-        if not multi and other~=targetGuid then return fail("grand bounce unrelated enemy influence requires resolver") end
+    local sources=joint and not rout and melee.expected or expected
+    for other,u in pairs(sources) do if other~=guid and u.side~=rider.side and grandCombatant(u) then
+        if not multi and other~=targetGuid and not (joint and d.result.origins[other]) then return fail("grand bounce unrelated enemy influence requires resolver") end
         enemyList[#enemyList+1]={id=other,hex=u.hex,kind=u.arm or u.kind,unit=u}
     end end
     if multi then
@@ -3663,10 +4166,12 @@ local function grandBouncePath(api,panel,spec,melee,rout,moved,morale,scope)
     end
     for index,choice in ipairs(spec.choices) do if planned.path[index+1]~=choice then return fail("grand bounce choice mismatch") end end
     for index=2,#actualPath do
-        for other,u in pairs(expected) do if other~=guid and u.hex==actualPath[index] then return fail("grand bounce occupied hex requires resolver",actualPath[index]) end end
+        local sources=joint and not rout and melee.expected or expected
+    for other,u in pairs(sources) do if other~=guid and u.hex==actualPath[index] then return fail("grand bounce occupied hex requires resolver",actualPath[index]) end end
     end
     local id=multi and grandBattleKey(spec.id,rout and "bounce-rout" or "outcome",spec.target,true)
         or grandKey(spec.id,rout and "bounce-rout" or "outcome")
+    if joint then id=jointKey(spec.id,rout and "bounce-rout" or "outcome",guid) end
     local allocation
     if not eliminated then
         allocation=api.casualty.allocate({event=id,cause="involuntary_move",losses=planned.retreat_loss,
@@ -3681,7 +4186,7 @@ local function grandBouncePath(api,panel,spec,melee,rout,moved,morale,scope)
     if rout then patch.state="pgd";patch.formation="pgd";patch.facing={all_around=true};patch.remaining_mp=0 end
     if eliminated then patch.charge_active=false;patch.charge_contact=false end
     local moves={};if finalHex~=rider.hex then moves[guid]={from=rider.hex,to=finalHex} end
-    local request={id=spec.id,target=multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local request={id=spec.id,rider=joint and guid or nil,target=multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
     local receipt={kind=rout and "grand_charge_bounce_rout" or "grand_charge_outcome",request=request,result=result,expected=expected,
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step=receipt.kind,side=rider.side,
@@ -3693,11 +4198,16 @@ end
 local function grandBounceMove(api,panel,player,spec,melee)
     if not list(spec.choices) then return fail("actual grand bounce choices required") end
     local d=grandLatest(panel,spec.id)
-    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand bounce player") end
-    local request={id=spec.id,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
-    local duplicate=existing(panel,grandKey(spec.id,"outcome"),request,player,d.result.side);if duplicate then return duplicate end
+    local joint=melee.result.bounce_order~=nil
+    local unit=joint and token(spec.rider) and panel:unitState(spec.rider)
+    local side=unit and unit.side or d.result.side
+    if joint and not unit or panel:resolvePlayerSide(player,{})~=side then return fail("wrong grand bounce player") end
+    local request={id=spec.id,rider=joint and spec.rider or nil,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local key0=joint and jointKey(spec.id,"outcome",spec.rider) or grandKey(spec.id,"outcome")
+    local duplicate=existing(panel,key0,request,player,side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="grand_apply_results_pending" or melee.result.code~="blank" then return fail("actual grand blank melee not pending",status) end
+    if not status.ok or status.stage~="grand_apply_results_pending" or melee.result.code~="blank"
+        or joint and status.current_rider~=spec.rider then return fail("actual grand blank melee not pending",status) end
     return grandBouncePath(api,panel,spec,melee,false)
 end
 -- 19.16.8：多路独立接触各自结算（不限两路）；空白结果的骑兵按 19.9.3 弹回，逐目标登记收据。
@@ -3718,21 +4228,25 @@ function M.presentGrandChargeBounceMorale(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.modifiers) or #spec.modifiers~=0 then return fail("reviewed isolated grand bounce morale without other modifiers required") end
     local d=grandLatest(panel,spec.id)
-    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand bounce morale player") end
+    local singleMelee=panel.ruleReceipts[grandKey(spec.id,"melee")]
+    local joint=singleMelee and singleMelee.result.bounce_order
+    local unit=joint and token(spec.rider) and panel:unitState(spec.rider)
+    local side=unit and unit.side or d and d.result.side
+    if not d or joint and not unit or panel:resolvePlayerSide(player,{})~=side then return fail("wrong grand bounce morale player") end
     local scope,why=grandMultiScope(panel,spec.id,spec.target)
     if not scope then return fail(why) end
     local multi=scope.multi==true
     local target=multi and spec.target or nil
-    local key0=multi and grandBattleKey(spec.id,"bounce-morale",target,true) or grandKey(spec.id,"bounce-morale")
-    local request={id=spec.id,target=target,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers={}}
-    local duplicate=existing(panel,key0,request,player,d.result.side);if duplicate then return duplicate end
+    local key0=joint and jointKey(spec.id,"bounce-morale",spec.rider) or multi and grandBattleKey(spec.id,"bounce-morale",target,true) or grandKey(spec.id,"bounce-morale")
+    local request={id=spec.id,rider=joint and spec.rider or nil,target=target,context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers={}}
+    local duplicate=existing(panel,key0,request,player,side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
-    local moved=panel.ruleReceipts[multi and grandBattleKey(spec.id,"outcome",target,true) or grandKey(spec.id,"outcome")]
-    if not status.ok or status.stage~="grand_bounce_morale_pending" or (multi and status.current_target~=target)
+    local moved=panel.ruleReceipts[joint and jointKey(spec.id,"outcome",spec.rider) or multi and grandBattleKey(spec.id,"outcome",target,true) or grandKey(spec.id,"outcome")]
+    if not status.ok or joint and status.current_rider~=spec.rider or status.stage~="grand_bounce_morale_pending" or (multi and status.current_target~=target)
         or not moved or not moved.result.bounce then return fail("actual grand bounce morale not pending",status) end
     local expected=board(panel);local guid=moved.result.rider;local rider=expected[guid]
     if multi and scope.group.rider~=guid then return fail("grand multi-contact bounce morale rider changed") end
-    local modifier=d.result.leader.morale_check_modifier
+    local modifier=side==d.result.side and d.result.leader.morale_check_modifier or 0
     if not eligibleRider(rider) or type(modifier)~="number" or modifier%1~=0 then return fail("grand bounce leader or rider missing") end
     local event=api.morale.newEvent({id=key0,cause="grand_cavalry_bounce"})
     local reason=api.morale.addReason(event,{unit=guid,source="special_grand_leader_19_16_2",value=modifier})
@@ -3744,7 +4258,7 @@ function M.presentGrandChargeBounceMorale(api,panel,player,spec)
     local passed=rule.state=="disorder"
     local result={status="ok",progress=copy(moved.result.progress),rider=guid,target=moved.result.target,
         checked=checked,rule=rule,passed=passed,leader_modifier=modifier,rounded_bounce_mp=moved.result.budget}
-    local action=panel.session.newAction({id=key0,step="grand_charge_bounce_morale",side=d.result.side,
+    local action=panel.session.newAction({id=key0,step="grand_charge_bounce_morale",side=side,
         options={{id="apply",label=passed and "弹回士气通过，骑兵混乱，不能集结" or "弹回士气失败，等待实际PGD退移"}},
         rule_commit={kind="grand_charge_bounce_morale",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)},
         effects={units=passed and {{guid=guid,state="disorder"}} or {},log="大冲锋弹回士气 "..spec.id}})
@@ -3755,18 +4269,22 @@ function M.presentGrandChargeBounceRout(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.choices) then return fail("actual grand bounce rout choices required") end
     local d=grandLatest(panel,spec.id)
-    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand bounce rout player") end
+    local singleMelee=panel.ruleReceipts[grandKey(spec.id,"melee")]
+    local joint=singleMelee and singleMelee.result.bounce_order
+    local unit=joint and token(spec.rider) and panel:unitState(spec.rider)
+    local side=unit and unit.side or d and d.result.side
+    if not d or joint and not unit or panel:resolvePlayerSide(player,{})~=side then return fail("wrong grand bounce rout player") end
     local scope,why=grandMultiScope(panel,spec.id,spec.target)
     if not scope then return fail(why) end
     local multi=scope.multi==true
     local target=multi and spec.target or nil
-    local request={id=spec.id,target=target,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
-    local duplicate=existing(panel,multi and grandBattleKey(spec.id,"bounce-rout",target,true) or grandKey(spec.id,"bounce-rout"),request,player,d.result.side);if duplicate then return duplicate end
+    local request={id=spec.id,rider=joint and spec.rider or nil,target=target,context_reviewed=true,evidence=spec.evidence,choices=copy(spec.choices)}
+    local duplicate=existing(panel,joint and jointKey(spec.id,"bounce-rout",spec.rider) or multi and grandBattleKey(spec.id,"bounce-rout",target,true) or grandKey(spec.id,"bounce-rout"),request,player,side);if duplicate then return duplicate end
     local melee=panel.ruleReceipts[multi and grandBattleKey(spec.id,"melee",target,true) or grandKey(spec.id,"melee")]
-    local moved=panel.ruleReceipts[multi and grandBattleKey(spec.id,"outcome",target,true) or grandKey(spec.id,"outcome")]
-    local morale=panel.ruleReceipts[multi and grandBattleKey(spec.id,"bounce-morale",target,true) or grandKey(spec.id,"bounce-morale")]
+    local moved=panel.ruleReceipts[joint and jointKey(spec.id,"outcome",spec.rider) or multi and grandBattleKey(spec.id,"outcome",target,true) or grandKey(spec.id,"outcome")]
+    local morale=panel.ruleReceipts[joint and jointKey(spec.id,"bounce-morale",spec.rider) or multi and grandBattleKey(spec.id,"bounce-morale",target,true) or grandKey(spec.id,"bounce-morale")]
     local status=M.grandChargeStatus(api,panel,spec.id)
-    if not status.ok or status.stage~="grand_bounce_rout_pending" or (multi and status.current_target~=target)
+    if not status.ok or joint and status.current_rider~=spec.rider or status.stage~="grand_bounce_rout_pending" or (multi and status.current_target~=target)
         or not melee or not moved or not morale then return fail("actual failed grand bounce morale required",status) end
     return grandBouncePath(api,panel,spec,melee,true,moved,morale,multi and scope or nil)
 end
@@ -3784,6 +4302,7 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     if not melee then return fail("actual grand melee result required") end
     local code=melee.result.code
     if scope.multi and code~="blank" and code~="AS" and code~="DS" and code~="AR" and code~="DR" and not code:match("^[AD]D%d+$") then return fail("grand multiple contact outcome requires separate resolver",code) end
+    if code=="blank" and scope.multi and melee.result.cavalry then return fail("simultaneous opposing bounce needs both armies") end
     if code=="blank" and scope.multi then return grandMultiBounceMove(api,panel,player,spec,melee,scope) end
     if code=="blank" then return grandBounceMove(api,panel,player,spec,melee) end
     if code=="AR" or code=="DR" or code:match("^[AD]D%d+$") then return grandRetreat(api,panel,player,spec,melee,scope) end
@@ -3800,26 +4319,42 @@ function M.presentGrandChargeOutcome(api,panel,player,spec)
     local expected=board(panel)
     local function printed(g,st)local u=normalized(g,st);u.melee=st.printed_melee;u.fire=st.printed_fire;return u end
     local group={id="grand-charge",attacker={printed(riderGuid,expected[riderGuid])},defender={printed(targetGuid,expected[targetGuid])}}
+    local losers={loser}
+    if code=="AS" then
+        for i=2,#scope.group.riders do
+            local other=scope.group.riders[i]
+            losers[i]=other
+            group.attacker[i]=printed(other,expected[other])
+        end
+    end
     local function unsupported()return {status="missing",reason="grand result needs dedicated resolver"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=unsupported,apply_retreat=unsupported,destroy_artillery=unsupported,plan_advance=unsupported,
         apply_move=unsupported,resolve_opportunity=unsupported,commander_injury=function()return {status="ok",not_applicable=true}end,
         remove_stack=function(_,stack,reason)
-            if reason~="surrender" or #stack~=1 or stack[1].id~=loser then return unsupported() end
-            stack[1].strength=0
+            if reason~="surrender" or #stack~=#losers then return unsupported() end
+            for i,u in ipairs(stack) do
+                if u.id~=losers[i] then return unsupported() end
+                u.strength=0
+            end
             return {status="ok",surrendered=true,unit=loser,physical_removal_pending=true}
         end})
     local applied=resolver.applyMeleeResults({id=spec.id,state={}},{{code=code,group=group,detail=melee.result.rolled}})
     local after=code=="AS" and group.attacker[1] or group.defender[1]
     if applied.status~="ok" or after.strength~=0 then return fail("grand surrender rule unresolved",applied) end
-    local patch={guid=loser,strength=0}
-    if code=="AS" then patch.charge_active=false;patch.charge_contact=false else patch.charge_targeted=false end
-    local result={status="ok",progress=copy(melee.result.progress),code=code,eliminated_guid=loser,
+    local patches={}
+    for _,guid in ipairs(losers) do
+        local patch={guid=guid,strength=0}
+        if code=="AS" or melee.result.reaction then patch.charge_active=false;patch.charge_contact=false end
+        if code=="DS" then patch.charge_targeted=false end
+        patches[#patches+1]=patch
+    end
+    local result={status="ok",progress=copy(melee.result.progress),code=code,eliminated_guid=loser,eliminated_guids=losers,
         rider=riderGuid,target=targetGuid,applied=applied}
     local receipt={kind="grand_charge_outcome",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
     local action=panel.session.newAction({id=id,step="grand_charge_outcome",side=losing.side,
         options={{id="apply",label="落实大冲锋投降，等待实体移除"}},rule_commit=receipt,
-        effects={units={patch},log="大冲锋近战结果 "..spec.id.." "..code}})
+        effects={units=patches,log="大冲锋近战结果 "..spec.id.." "..code}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -3882,20 +4417,25 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or spec.context_reviewed~=true or not token(spec.evidence)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed grand advance required") end
     local d=grandLatest(panel,spec.id)
-    if not d or panel:resolvePlayerSide(player,{})~=d.result.side then return fail("wrong grand advance player") end
+    if not d then return fail("grand declaration required") end
     local scope,why=grandMultiScope(panel,spec.id,spec.target)
     if not scope then return fail(why) end
     local id=grandBattleKey(spec.id,"advance",spec.target,scope.multi)
     local request={id=spec.id,target=scope.multi and spec.target or nil,context_reviewed=true,evidence=spec.evidence,zones=copy(spec.zones),charge_zone_clear=true}
-    local duplicate=existing(panel,id,request,player,d.result.side);if duplicate then return duplicate end
     local status=M.grandChargeStatus(api,panel,spec.id)
     local outcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",spec.target,scope.multi)]
+    if not outcome then return fail("grand outcome required") end
+    local reaction=outcome.result.progress.contacts[outcome.result.rider].reaction
+    local guid=reaction and outcome.result.target or outcome.result.rider
+    local defeated=reaction and outcome.result.rider or outcome.result.target
+    local rider=panel:unitState(guid)
+    if not rider or panel:resolvePlayerSide(player,{})~=rider.side then return fail("wrong grand advance player") end
+    local duplicate=existing(panel,id,request,player,rider.side);if duplicate then return duplicate end
     if not status.ok or status.stage~="grand_advance_pending" or not outcome or scope.multi and status.current_target~=spec.target then
         return fail("grand defender physical retreat or surrender must finish first",status)
     end
-    local guid=outcome.result.rider
-    local rider=panel:unitState(guid);local target=panel:unitState(outcome.result.target)
-    local surrender=outcome.result.code=="DS"
+    local target=panel:unitState(defeated)
+    local surrender=outcome.result.code==(reaction and "AS" or "DS")
     local dest=surrender and target and target.hex or outcome.result.path and outcome.result.path.path[1]
     if not target or not dest or (surrender and not target.removed) or (not surrender and (target.removed or target.hex==dest))
         or not eligibleRider(rider) or not rider.charge_contact then return fail("grand advance participants changed") end
@@ -3904,13 +4444,13 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     if #ctx.zones~=0 then return fail("grand advance uses automatically derived target influence") end
     local survivingSources={}
     for other,u in pairs(expected) do
-        if u.side~=d.result.side and grandCombatant(u) and (surrender or other~=outcome.result.target) then
+        if u.side~=rider.side and grandCombatant(u) and (surrender or other~=defeated) then
             -- Only a separately resolved actual winning ordinary defender
             -- can supply this context. Never assume a surviving enemy absent.
             local retreated=scope.multi and grandMultiRetreatedTarget(panel,spec.id,status,other,u)
             local survivor=retreated or scope.multi and grandMultiWinningDefender(panel,spec.id,status,other,u,expected)
                 or scope.multi and grandMultiBouncedDefender(panel,spec.id,status,other,u)
-            if not survivor or (u.arm or u.kind)~="infantry" or (not retreated and u.state~="good" and u.state~="disorder") then
+            if not (reaction and d.result.origins[other]) and (not survivor or (u.arm or u.kind)~="infantry" or (not retreated and u.state~="good" and u.state~="disorder")) then
                 return fail("grand advance unrelated live enemy opportunity requires resolver",other)
             end
             local actual,reason=grandOrdinaryZones(api,panel,other,u,ctx.map)
@@ -3920,7 +4460,7 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
         end
     end
     if not surrender then
-        local actual,why=grandOrdinaryZones(api,panel,outcome.result.target,target,ctx.map)
+        local actual,why=grandOrdinaryZones(api,panel,defeated,target,ctx.map)
         if not actual then return fail(why) end
         for _,z in ipairs(actual) do ctx.zones[#ctx.zones+1]=z end
     end
@@ -3928,13 +4468,35 @@ function M.presentGrandChargeAdvance(api,panel,player,spec)
     if rule.status~="ok" or not rule.must_advance or rule.hexes~=1 then return fail("grand advance rule unresolved",rule) end
     local mover=copy(rider);mover.state=rule.state_after
     local step,why=postStep(api,panel,mover,guid,ctx,rider.hex,dest,false);if not step then return why end
-    local result={status="ok",progress=copy(outcome.result.progress),rider=guid,target=outcome.result.target,
-        rules=rule,step=step,surviving_influence_sources=survivingSources,automatic_zones=copy(ctx.zones),pursuit=surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending"}
+    local moves={[guid]={from=rider.hex,to=step.to}}
+    local patches={{guid=guid,hex=step.to,state=rule.state_after}}
+    if #scope.group.riders>1 then
+        local cap=api.title_movement.grandSquareCapacity(api)
+        local total=rider.strength
+        for i=2,#scope.group.riders do
+            local other=scope.group.riders[i]
+            local u=expected[other]
+            if not eligibleRider(u) or not u.charge_contact then return fail("shared advancing rider changed",other) end
+            total=total+u.strength
+            local r=api.cavalry.advance({unit=normalized(other,u),empty_hexes={{hex=dest}}})
+            if r.status~="ok" or not r.must_advance or r.hexes~=1 then return fail("shared advance unresolved") end
+            local unit=copy(u);unit.state=r.state_after
+            local nextStep,problem=postStep(api,panel,unit,other,ctx,u.hex,dest,false)
+            if not nextStep then return problem end
+            moves[other]={from=u.hex,to=dest}
+            patches[#patches+1]={guid=other,hex=dest,state=r.state_after}
+        end
+        if ctx.map.terrain(dest).terrain~="Clear" or not cap.ok or total>cap.max_points then
+            return fail("shared advance requires verified capacity or displacement")
+        end
+    end
+    local result={status="ok",progress=copy(outcome.result.progress),rider=outcome.result.rider,target=outcome.result.target,advancing_guid=guid,
+        rules=rule,step=step,surviving_influence_sources=survivingSources,automatic_zones=copy(ctx.zones),pursuit=(reaction or outcome.result.progress.contacts[guid].cavalry) and "cavalry_no_pursuit" or surrender and "target_removed_no_pursuit" or "grand_mandatory_pursuit_pending"}
     local receipt={kind="grand_charge_advance",request=request,result=result,expected=expected,
-        position_snapshot=copy(panel.adapter.positions),position_moves={[guid]={from=rider.hex,to=step.to}}}
-    local action=panel.session.newAction({id=id,step="grand_charge_advance",side=d.result.side,
+        position_snapshot=copy(panel.adapter.positions),position_moves=moves}
+    local action=panel.session.newAction({id=id,step="grand_charge_advance",side=rider.side,
         options={{id="apply",label="大冲锋占原目标格并陷入混乱"}},rule_commit=receipt,
-        effects={units={{guid=guid,hex=step.to,state=rule.state_after}},log="大冲锋推进 "..spec.id}})
+        effects={units=patches,log="大冲锋推进 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -4011,6 +4573,22 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
     local targetPatch={guid=targetGuid,strength=after}
     if after==0 then targetPatch.charge_targeted=false end
     local moves={};if current~=rider.hex then moves[guid]={from=rider.hex,to=current} end
+    -- One loss per target stack and entered hex, even with two pursuers.
+    local patches={{guid=guid,hex=current},targetPatch}
+    for i=2,#scope.group.riders do
+        local other=scope.group.riders[i]
+        local u=ctx.expected[other]
+        if not eligibleRider(u,true) or u.state~="disorder" or u.hex~=rider.hex then
+            return fail("shared pursuit participants changed",other)
+        end
+        local mover=copy(u);mover.facing={all_around=true}
+        for _,step in ipairs(steps) do
+            local ok,err=postStep(api,panel,mover,other,ctx,step.from,step.to,false)
+            if not ok then return err end
+        end
+        if current~=u.hex then moves[other]={from=u.hex,to=current} end
+        patches[#patches+1]={guid=other,hex=current}
+    end
     local result={status="ok",progress=copy(outcome.result.progress),rider=guid,target=targetGuid,
         rules=rule,steps=steps,losses=losses,hex=current,contact_blocked=blocked,
         surviving_routed_sources=survivingSources,automatic_zones=copy(ctx.zones),
@@ -4019,7 +4597,7 @@ function M.presentGrandChargePursuit(api,panel,player,spec)
         position_snapshot=copy(panel.adapter.positions),position_moves=moves}
     local action=panel.session.newAction({id=id,step="grand_charge_pursuit",side=d.result.side,
         options={{id="apply",label="落实大冲锋强制追击的实际合法上限"}},rule_commit=receipt,
-        effects={units={{guid=guid,hex=current},targetPatch},log="大冲锋追击 "..spec.id}})
+        effects={units=patches,log="大冲锋追击 "..spec.id}})
     local shown=panel:present(action);if not shown.ok then return shown end
     return {ok=true,action_id=id,result=copy(result),panel=shown}
 end
@@ -4041,7 +4619,7 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
     local fire=panel.ruleReceipts[grandKey(spec.id,"defensive-fire")]
     local progress=status.ok and status.result.progress
     local noContact=progress and not next(progress.active) and not next(progress.contacts) and not outcome and not fire
-    if not status.ok or status.stage~="grand_regroup_pending" or not (status.multi_contact or noContact or outcome or fire and fire.result.eliminated_guid) then
+    if not status.ok or status.stage~="grand_regroup_pending" or not (status.joint or status.multi_contact or noContact or outcome or fire and fire.result.eliminated_guid) then
         return fail("grand movement or battle aftermath not complete",status)
     end
     local expected=board(panel)
@@ -4050,20 +4628,20 @@ function M.presentGrandChargeRegroup(api,panel,player,spec)
     local seen,moves,patches,decisions,reserved={},{},{},{},{}
     for _,guid in ipairs(d.request.participants) do
         local rider=expected[guid]
-        local actualOutcome=outcome
+        local actualOutcome=status.joint and panel.ruleReceipts[jointKey(spec.id,"outcome",guid)] or outcome
         if status.multi_contact then
             for _,g in ipairs(status.contact_groups) do if g.rider==guid then
                 actualOutcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",g.target,true)]
             end end
         end
-        if rider and actualOutcome and actualOutcome.result.retreat_guid==guid then
-            local bounceRout=panel.ruleReceipts[grandKey(spec.id,"bounce-rout")]
+        if rider and actualOutcome and (actualOutcome.result.retreat_guid==guid or actualOutcome.result.retreats and actualOutcome.result.retreats[guid]) then
+            local bounceRout=panel.ruleReceipts[status.joint and jointKey(spec.id,"bounce-rout",guid) or grandKey(spec.id,"bounce-rout")]
             if status.multi_contact then
                 for _,g in ipairs(status.contact_groups) do if g.rider==guid then
                     bounceRout=panel.ruleReceipts[grandBattleKey(spec.id,"bounce-rout",g.target,true)] or bounceRout
                 end end
             end
-            local routed=actualOutcome.result.rout_guid==guid or bounceRout and bounceRout.result.rout_guid==guid
+            local routed=actualOutcome.result.rout_guid==guid or actualOutcome.result.retreats and actualOutcome.result.retreats[guid] and rider.state=="pgd" or bounceRout and bounceRout.result.rout_guid==guid
             if spec.paths[guid]~=nil or not rider.charge_active or
                 (routed and rider.state~="pgd") or (not routed and rider.state~="disorder") then return fail("grand defeated rider cannot regroup",guid) end
             decisions[guid]={ineligible=true,reason=routed and "rout" or actualOutcome.result.bounce and "bounce" or "flinch"}
@@ -4125,15 +4703,15 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
         local rider=expected[guid]
         if rider then
             local decision=regroup.result.decisions[guid]
-            local bounceRout=panel.ruleReceipts[grandKey(spec.id,"bounce-rout")]
-            local actualOutcome=outcome
+            local bounceRout=panel.ruleReceipts[status.joint and jointKey(spec.id,"bounce-rout",guid) or grandKey(spec.id,"bounce-rout")]
+            local actualOutcome=status.joint and panel.ruleReceipts[jointKey(spec.id,"outcome",guid)] or outcome
             if status.multi_contact then
                 for _,g in ipairs(status.contact_groups) do if g.rider==guid then
                     actualOutcome=panel.ruleReceipts[grandBattleKey(spec.id,"outcome",g.target,true)]
                     bounceRout=panel.ruleReceipts[grandBattleKey(spec.id,"bounce-rout",g.target,true)] or bounceRout
                 end end
             end
-            local routed=actualOutcome and actualOutcome.result.rout_guid==guid or bounceRout and bounceRout.result.rout_guid==guid
+            local routed=actualOutcome and (actualOutcome.result.rout_guid==guid or actualOutcome.result.retreats and actualOutcome.result.retreats[guid] and rider.state=="pgd") or bounceRout and bounceRout.result.rout_guid==guid
             local charged=normalized(guid,rider)
             if routed then
                 local original=d.postExpected[guid]
@@ -4144,7 +4722,7 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
             if not decision or not rider.charge_active or spec.marker_flipped[guid]~=true then
                 return fail("grand surviving marker and regroup receipt required",guid)
             end
-            local actualMelee=melee~=nil and melee.result.rider==guid
+            local actualMelee=melee~=nil and (melee.result.rider==guid or melee.result.contributions and melee.result.contributions[guid]~=nil)
             if status.multi_contact then
                 for _,g in ipairs(status.contact_groups) do if g.rider==guid then
                     actualMelee=panel.ruleReceipts[grandBattleKey(spec.id,"melee",g.target,true)]~=nil
@@ -4167,6 +4745,14 @@ function M.presentGrandChargeFinish(api,panel,player,spec)
     if target and expected[target] then patches[#patches+1]={guid=target,charge_targeted=false} end
     if status.multi_contact then
         for _,g in ipairs(status.contact_groups) do if expected[g.target] then patches[#patches+1]={guid=g.target,charge_targeted=false} end end
+    end
+    for guid,rc in pairs(regroup.result.progress.countercharges or {}) do
+        if rc.met and expected[guid] then
+            for _,patch in ipairs(patches) do if patch.guid==guid then
+                patch.charge_active=false;patch.charge_contact=false;patch.charge_flipped=true
+                patch.readiness=expected[guid].readiness=="ready" and "fatigued" or "exhausted"
+            end end
+        end
     end
     local result={status="complete",progress=copy(regroup.result.progress),readiness=completed,removed_guid=status.removed_guid,removed_guids=copy(status.removed_guids)}
     local receipt={kind="grand_charge_finish",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions)}
