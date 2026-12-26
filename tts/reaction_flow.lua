@@ -554,11 +554,25 @@ function M.completedOpportunityAS(panel,proposalId,guid)
         or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
     local rider=decision.guid
     if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
-    if proposal.kind=="assault_reserve_reaction_proposal" then
+    local oneStepAdvance=proposal.kind=="assault_advance_proposal" and proposal.result.advance_kind=="entry" and proposal.result.rider_to~=nil
+    if proposal.kind=="assault_reserve_reaction_proposal" or oneStepAdvance then
         local move=decision.position_moves and decision.position_moves[rider]
         if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
             or not move or move.from~=proposal.expected[rider].hex or move.to~=proposal.result.rider_to
-            or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("reserve opportunity motion proof missing") end
+            or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("actual opportunity motion proof missing") end
+        if oneStepAdvance then
+            local target=proposal.expected[guid]
+            if not target or target.state~="disorder" or not target.in_assault or target.hex~=proposal.result.from
+                or not panel.adapter.coords.adjacent(move.to,target.hex,panel.adapter.grid) then
+                return fail("actual one-step advance contact proof missing")
+            end
+            local straight=false
+            for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+                if panel.adapter.coords.neighbor(move.from,dir,panel.adapter.grid)==move.to
+                    and panel.adapter.coords.neighbor(move.to,dir,panel.adapter.grid)==target.hex then straight=true end
+            end
+            if not straight then return fail("actual one-step advance contact route changed") end
+        end
     end
     local source=false
     for _,entry in ipairs(op.reaction_sources or {}) do
