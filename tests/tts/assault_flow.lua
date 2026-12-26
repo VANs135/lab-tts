@@ -599,6 +599,8 @@ if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" o
         units[src].strength=6;units[src].points=6;units[src].base=6
         units[src].facing={edges={"SW","W"},front={"SW","W"},rear={"NE","E"},flank={"SE","NW"}}
     end
+    -- 19.9.3 + 10.5：弹回离格损兵恰好把最后 1 点兵力耗尽，实体退场且不再士气检定。
+    if fatal==true and variant=="reaction-cavalry-bouncepass" then units[src].strength=1;units[src].points=1;units[src].base=1 end
     multiObjects[src]={position=world(h)}
 end
 if variant=="reserve-reaction" then
@@ -1197,9 +1199,20 @@ local function defenderLoss(code,three,advance,variant)
                             return outcome
                         end
                         local outcome=resolve(bounce and LAB.presentCavalryBounceMove or LAB.presentCavalryOutcome)
+                        local lethal=bounce and fatal
                         if bounce then
                             assert(outcome.ok and #outcome.result.automatic_retreat_zones==12 and outcome.result.budget==5 and outcome.result.path.total_cost==5 and outcome.result.path.retreat_loss==1, outcome.reason or ("bounce zones="..tostring(#outcome.result.automatic_retreat_zones).." budget="..tostring(outcome.result.budget).." cost="..tostring(outcome.result.path.total_cost).." losses="..tostring(outcome.result.path.retreat_loss)))
                             confirm("Red",outcome)
+                            if lethal then
+                                assert(outcome.result.eliminated_guid==cavalry and outcome.result.retreat_reason=="retreat_loss_elimination"
+                                    and ad.ruleUnits[cavalry].strength==0 and ad.positions[cavalry]==outcome.result.actual_final_hex
+                                    and LAB.cavalryChargeStatus(battle).stage=="bounce_removal",tostring(LAB.cavalryChargeStatus(battle).stage))
+                                assert(not LAB.presentCavalryBounceMorale("Red",{id=battle,context_reviewed=true,evidence="fictional fatal bounce skips morale",dice=66,modifiers={}}).ok)
+                                assert(not LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional premature fatal bounce finish"}).ok)
+                                objects[cavalry].position={x=-100000,z=-100000,y=1}
+                                local removed=LAB.presentElimination("Red",cavalry);confirm("Red",removed)
+                                assert(ad.ruleUnits[cavalry].removed and ad.positions[cavalry]==nil and LAB.cavalryChargeStatus(battle).stage=="finish")
+                            else
                             assert(ad.ruleUnits[cavalry].strength==(oneStep and 5 or 3) and LAB.cavalryChargeStatus(battle).stage=="bounce_morale")
                             local checked=LAB.presentCavalryBounceMorale("Red",{id=battle,context_reviewed=true,evidence="fictional actual adjacent bounce morale",dice=ar and 11 or 66,modifiers={}})
                             assert(checked.ok and checked.result.passed==not ar,checked.reason);confirm("Red",checked)
@@ -1211,6 +1224,7 @@ local function defenderLoss(code,three,advance,variant)
                                     and outcome.result.path.final_hex==cover and outcome.result.path.final_distance>=15,outcome.reason)
                                 confirm("Red",outcome)
                             end
+                            end
                         else
                         assert(outcome.ok and #outcome.result.automatic_retreat_zones==12,outcome.reason)
                         local path=outcome.result.path
@@ -1219,15 +1233,20 @@ local function defenderLoss(code,three,advance,variant)
                         else assert(path.retreated_hexes==2 and path.mode=="flinch") end
                             confirm("Red",outcome)
                         end
-                        local finalHex=outcome.result.path.final_hex
+                        local finalHex=lethal and outcome.result.actual_final_hex or outcome.result.path.final_hex
+                        if lethal then
+                            assert(ad.positions[cavalry]==nil and ad.ruleUnits[cavalry].removed and ad.ruleUnits[cavalry].strength==0)
+                        else
                         assert(ad.positions[cavalry]==finalHex and ad.ruleUnits[cavalry].state==(ar and "pgd" or "disorder")
                             and ad.ruleUnits[cavalry].formation==(ar and "pgd" or "line"))
                         if ar then assert(ad.ruleUnits[cavalry].remaining_mp==0) end
+                        end
                         req.interruption=true;assert(not LAB.presentAssaultMultiAdvance("Blue",req).ok);req.interruption=nil
-                        local finish=LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional actual AR finish"})
-                        assert(finish.ok and finish.result.readiness_already_recorded,finish.reason);confirm("Red",finish)
+                        local finish=LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=not lethal,evidence="fictional actual AR finish"})
+                        assert(finish.ok and (lethal and finish.result.attacker_removed==true or not lethal and finish.result.readiness_already_recorded),finish.reason);confirm("Red",finish)
                         local proof=(bounce and LAB.reactionFlow.completedAdvanceOpportunityBounce or ar and LAB.reactionFlow.completedAdvanceOpportunityAR or LAB.reactionFlow.completedAdvanceOpportunityAD)(p,proposed.action_id,guid)
-                        assert(proof.ok and proof.code==(bounce and "blank" or ar and "AR" or "AD2"),proof.reason or ("unexpected code "..tostring(proof.code)))
+                        assert(proof.ok and proof.code==(bounce and "blank" or ar and "AR" or "AD2")
+                            and (not not proof.eliminated)==lethal and (not lethal or proof.removal_id=="eliminate-"..cavalry),proof.reason or ("unexpected code "..tostring(proof.code)))
                         assert(onLoad(onSave()).ok and not LAB.presentAssaultMultiAdvance("Blue",req).ok)
                         req.interruption=true
                         if not oneStep then
@@ -1236,8 +1255,9 @@ local function defenderLoss(code,three,advance,variant)
                         local stopped=LAB.presentAssaultMultiAdvance("Blue",req)
                         assert(stopped.ok,stopped.reason);confirm("Blue",stopped)
                         assert(stopped.result.progress.interrupted[guid]=="cavalry_stopped" and ad.positions[guid]==firstContact
-                            and ad.ruleUnits[guid].remaining_mp==0 and ad.ruleUnits[guid].state=="disorder" and ad.positions[cavalry]==finalHex)
-                        if not ar then
+                            and ad.ruleUnits[guid].remaining_mp==0 and ad.ruleUnits[guid].state=="disorder"
+                            and (lethal and ad.positions[cavalry]==nil and ad.ruleUnits[cavalry].removed or not lethal and ad.positions[cavalry]==finalHex))
+                        if not ar and not lethal then
                             local refreshed=stopped.result.progress.cavalry_ad_interruptions[guid].revised_zones
                             assert(#refreshed==6,"actual disorder rider six sides")
                             for _,z in ipairs(refreshed) do assert(z.unit.id==cavalry and LAB.coords.adjacent(finalHex,z.hex,grid)) end
@@ -1245,7 +1265,7 @@ local function defenderLoss(code,three,advance,variant)
                         assert(p.ruleReceipts[declined.action_id].used and p.ruleReceipts[proposed.action_id].used and onLoad(onSave()).ok)
                         assert(LAB.presentAssaultMultiAdvance("Blue",req).duplicate)
                         req.interruption=nil;req.sequence=req.sequence+1
-                        if not ar then
+                        if not ar and not lethal then
                             local testHex=stopped.result.progress.cavalry_ad_interruptions[guid].revised_zones[1].hex
                             req.map={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=retreatMap.exists,crossing=retreatMap.crossing,
                                 terrain=function(h)return {terrain=h==testHex and "Forest" or "Clear",sub=""} end}
@@ -1253,14 +1273,14 @@ local function defenderLoss(code,three,advance,variant)
                             req.map=retreatMap
                         end
                         local nextEntry=LAB.presentAssaultMultiAdvance("Blue",req);assert(nextEntry.ok,nextEntry.reason);confirm("Blue",nextEntry)
-                        assert(ad.positions[order[2]]==targetHex and ad.positions[cavalry]==finalHex)
+                        assert(ad.positions[order[2]]==targetHex and (lethal and ad.positions[cavalry]==nil or ad.positions[cavalry]==finalHex))
                         req.sequence=req.sequence+1;req.momentum_die=4
                         local momentum=LAB.presentAssaultMultiAdvance("Blue",req);confirm("Blue",momentum)
                         assert(LAB.assaultStatus(id).stage=="cleanup")
                         confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
                         assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[guid].in_assault and not ad.ruleUnits[order[2]].in_assault
-                            and ad.ruleUnits[cavalry].state==(ar and "pgd" or "disorder") and ad.ruleUnits[cavalry].readiness=="fatigued")
-                        print("PASS actual adjacent opportunity "..(bounce and (ar and "blank failed PGD" or "blank passed disorder") or ar and "AR rout, PGD removes stale influence" or "AD2 flinch, refreshed six-side influence").." and original entry stops; other stack advances")
+                            and (lethal and ad.ruleUnits[cavalry].removed or not lethal and ad.ruleUnits[cavalry].state==(ar and "pgd" or "disorder") and ad.ruleUnits[cavalry].readiness=="fatigued"))
+                        print("PASS actual adjacent opportunity "..(lethal and "fatal blank bounce departure loss removal" or bounce and (ar and "blank failed PGD" or "blank passed disorder") or ar and "AR rout, PGD removes stale influence" or "AD2 flinch, refreshed six-side influence").." and original entry stops; other stack advances")
                         return
                     end
                     local loss=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
@@ -1378,6 +1398,7 @@ defenderLoss("DS",false,true,"reaction-cavalry-bouncefail-one-step")
 defenderLoss("DS",false,true,"reaction-cavalry-ds-one-step")
 defenderLoss("DS",false,true,"reaction-cavalry-dr-one-step")
 defenderLoss("DS",false,true,"reaction-cavalry-dd-one-step")
+defenderLoss("DS",false,true,"reaction-cavalry-bouncepass-fatal")
 do
     local oldContact,oldOrigin=reserveContact,reserveOrigin
     reserveContact=LAB.coords.neighbor(targetHex,"SW",grid)

@@ -1072,15 +1072,84 @@ local function completedOpportunityBounce(panel,proposalId,guid,advance)
     local finish=panel.ruleReceipts[battleKey("finish")]
     if not resist or resist.kind~="cavalry_charge_resist" or not fire or fire.kind~="cavalry_defensive_fire"
         or not melee or melee.kind~="cavalry_charge_melee" or melee.result.opportunity_source~=decisionId or melee.result.code~="blank"
-        or not moved or moved.kind~="cavalry_bounce_move" or moved.result.eliminated_guid
-        or type(moved.result.automatic_retreat_zones)~="table" or not morale or morale.kind~="cavalry_bounce_morale"
+        or not moved or moved.kind~="cavalry_bounce_move"
+        or type(moved.result.automatic_retreat_zones)~="table"
         or not finish or finish.kind~="cavalry_charge_finish" or finish.used
-        or finish.result.readiness_already_recorded~=true or finish.result.opportunity_source~=decisionId then
+        or not (finish.result.attacker_removed==true
+            or (finish.result.readiness_already_recorded==true and finish.result.opportunity_source==decisionId)) then
         return fail("actual reserve opportunity blank bounce and finish required")
     end
-    local passed=morale.result.passed==true
-    if not morale.result.checked or morale.result.checked.status~="ok" or not morale.result.rule
+    local printed=moved.expected[rider].printed_movement
+    if type(printed)~="number" or printed<=0 then return fail("reserve bounce printed movement missing") end
+    local budget=math.floor(printed/3+0.5)
+    local before=moved.expected[rider]
+    local after=moved.postExpected[rider]
+    local start=decision.postExpected[rider].hex
+    local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
+    local function othersUnchanged()
+        for uid,state in pairs(proposal.expected) do
+            if uid~=rider and uid~=guid and (not equal(state,panel:unitState(uid)) or panel.adapter.positions[uid]~=state.hex) then
+                return fail("other board participant changed",uid)
+            end
+        end
+        for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
+        return nil
+    end
+    local function moverUnchanged()
+        local unchanged=copy(proposal.expected[guid])
+        if not unchanged then return fail("opportunity mover snapshot missing") end
+        unchanged.charge_targeted=false
+        if not equal(unchanged,actualMover) or not equal(finish.postExpected[guid],actualMover) or panel.adapter.positions[guid]~=proposal.result.from then
+            return fail("opportunity target changed; dedicated aftermath resolver required")
+        end
+        return nil
+    end
+    if moved.result.eliminated_guid then
+        -- 19.9.3 + 10.5：弹回离格损失本身使兵力归零，实体退场后再完成收据；此后不再掷士气检定。
+        local removal=panel.ruleReceipts["eliminate-"..rider]
+        if not advance or moved.result.eliminated_guid~=rider or moved.result.retreat_reason~="retreat_loss_elimination"
+            or morale or rout or not removal or removal.kind~="elimination" or removal.guid~=rider
+            or finish.request.marker_flipped~=false or finish.result.attacker_removed~=true
+            or finish.result.readiness_already_recorded==true then
+            return fail("actual fatal opportunity bounce removal and finish required")
+        end
+        local path=moved.result.path
+        local actual=moved.result.actual_path
+        if not path or path.status~="ok" or path.mode~="bounce" or type(path.path)~="table" or #path.path<2
+            or path.path[1]~=start or path.path[#path.path]~=path.final_hex
+            or type(path.retreat_loss)~="number" or path.retreat_loss<before.strength
+            or type(actual)~="table" or #actual<2 or #actual>#path.path
+            or after.hex~=moved.result.actual_final_hex or actual[#actual]~=after.hex
+            or type(path.lost_hexes)~="table" or path.lost_hexes[before.strength]~=actual[#actual-1]
+            or moved.result.budget~=budget or path.total_cost~=budget or path.remaining_mp~=0 then
+            return fail("fatal bounce actual departure prefix changed")
+        end
+        for i=1,#actual do if actual[i]~=path.path[i] then return fail("fatal bounce actual prefix mismatch") end end
+        for i=2,#actual do
+            if not panel.adapter.coords.adjacent(actual[i-1],actual[i],panel.adapter.grid) then return fail("fatal bounce path not adjacent") end
+        end
+        if after.strength~=0 or after.charge_active~=false or after.charge_contact~=false then return fail("fatal bounce rider snapshot changed") end
+        for _,pair in ipairs({{decision,resist},{resist,fire},{fire,melee},{melee,moved}}) do
+            if not pair[1].postExpected or not pair[2].expected then return fail("opportunity combat snapshot missing") end
+            for _,uid in ipairs({rider,guid}) do
+                if not equal(pair[1].postExpected[uid],pair[2].expected[uid]) then return fail("opportunity battle snapshot chain broken",uid) end
+            end
+        end
+        if not equal(moved.postExpected[guid],finish.expected[guid]) or not equal(finish.postExpected[guid],actualMover) then
+            return fail("fatal bounce finish snapshot changed")
+        end
+        if not actualRider or not actualRider.removed or actualRider.strength~=0 or panel.adapter.positions[rider]~=nil
+            or not equal(removal.expected[rider],moved.postExpected[rider]) or not equal(removal.postExpected[rider],actualRider) then
+            return fail("fatal bounce removal receipt changed")
+        end
+        local blocked=moverUnchanged() or othersUnchanged();if blocked then return blocked end
+        return {ok=true,bounce=true,eliminated=true,code="blank",rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),
+            removal_id="eliminate-"..rider,rider_state=copy(actualRider),ids={proposalId,decisionId,battleKey("finish")}}
+    end
+    local passed=morale and morale.result and morale.result.passed==true
+    if not morale or morale.kind~="cavalry_bounce_morale" or not morale.result.checked or morale.result.checked.status~="ok" or not morale.result.rule
         or morale.result.rule.state~=(passed and "disorder" or "pgd") or #morale.request.modifiers~=0
+        or finish.result.readiness_already_recorded~=true or finish.result.opportunity_source~=decisionId or finish.result.attacker_removed==true
         or (passed and rout) or (not passed and (not rout or rout.kind~="cavalry_bounce_rout"
             or rout.result.eliminated_guid or type(rout.result.automatic_retreat_zones)~="table")) then
         return fail("reserve bounce morale or rout not resolved")
@@ -1094,9 +1163,6 @@ local function completedOpportunityBounce(panel,proposalId,guid,advance)
             if not equal(pair[1].postExpected[uid],pair[2].expected[uid]) then return fail("reserve bounce snapshot chain broken",uid) end
         end
     end
-    local printed=moved.expected[rider].printed_movement
-    if type(printed)~="number" or printed<=0 then return fail("reserve bounce printed movement missing") end
-    local budget=math.floor(printed/3+0.5)
     local function actualPath(receipt,origin,mode)
         local path=receipt.result.path
         local move=receipt.position_moves and receipt.position_moves[rider]
@@ -1111,9 +1177,7 @@ local function completedOpportunityBounce(panel,proposalId,guid,advance)
         end
         return path
     end
-    local first=actualPath(moved,decision.postExpected[rider].hex,"bounce")
-    local before=moved.expected[rider]
-    local after=moved.postExpected[rider]
+    local first=actualPath(moved,start,"bounce")
     if not first or (not advance and first.retreat_loss~=0) or (advance and (before.strength~=before.base
             or after.strength*2<=before.base or first.retreat_loss*2>=before.strength))
         or moved.result.budget~=budget or first.total_cost~=budget or first.remaining_mp~=0
@@ -1136,25 +1200,13 @@ local function completedOpportunityBounce(panel,proposalId,guid,advance)
         if not nearest or nearest~=last.final_distance or (rout.result.cover_reached and (last.ended~="cover_reached" or nearest<15))
             or (not rout.result.cover_reached and last.remaining_mp~=0) then return fail("reserve failed bounce actual cover or distance changed") end
     end
-    local actualRider,actualMover=panel:unitState(rider),panel:unitState(guid)
     if not actualRider or actualRider.removed or actualRider.strength<=0 or actualRider.readiness~="fatigued"
         or actualRider.state~=(passed and "disorder" or "pgd") or actualRider.formation~=(passed and "line" or "pgd")
         or (not passed and (actualRider.remaining_mp~=0 or type(actualRider.facing)~="table" or actualRider.facing.all_around~=true))
         or not actualRider.charge_flipped or actualRider.charge_active or actualRider.charge_contact
         or actualRider.hex~=last.final_hex or panel.adapter.positions[rider]~=last.final_hex
         or not equal(finish.postExpected[rider],actualRider) then return fail("reserve bounce final actual rider changed") end
-    local unchanged=copy(proposal.expected[guid])
-    if not unchanged then return fail("opportunity mover snapshot missing") end
-    unchanged.charge_targeted=false
-    if not equal(unchanged,actualMover) or not equal(finish.postExpected[guid],actualMover) or panel.adapter.positions[guid]~=proposal.result.from then
-        return fail("opportunity target changed; dedicated aftermath resolver required")
-    end
-    for uid,state in pairs(proposal.expected) do
-        if uid~=rider and uid~=guid and (not equal(state,panel:unitState(uid)) or panel.adapter.positions[uid]~=state.hex) then
-            return fail("other board participant changed",uid)
-        end
-    end
-    for uid in pairs(panel.adapter.positions) do if not proposal.expected[uid] then return fail("new board participant during opportunity combat",uid) end end
+    local blocked=moverUnchanged() or othersUnchanged();if blocked then return blocked end
     return {ok=true,bounce=true,code="blank",rider=rider,decision_id=decisionId,finish_id=battleKey("finish"),rider_state=copy(actualRider),
         ids=advance and {proposalId,decisionId,battleKey("finish")} or nil}
 end
