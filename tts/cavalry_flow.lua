@@ -1961,7 +1961,7 @@ local function grandMultiScope(panel,id,target)
 end
 local function grandMultiStatus(panel,id,d,movement,n,groups)
     local progress=movement.result.progress
-    if next(progress.active) or #groups~=2 or next(progress.square_overruns or {}) then
+    if next(progress.active) or #groups<2 or next(progress.square_overruns or {}) then
         return fail("grand multiple contact shape requires separate resolver")
     end
     local snap=copy(movement.postExpected)
@@ -3221,7 +3221,7 @@ local function grandBounceMove(api,panel,player,spec,melee)
     if not status.ok or status.stage~="grand_apply_results_pending" or melee.result.code~="blank" then return fail("actual grand blank melee not pending",status) end
     return grandBouncePath(api,panel,spec,melee,false)
 end
--- 19.16.8：两处独立接触各自结算；空白结果的骑兵按 19.9.3 弹回，逐目标登记收据。
+-- 19.16.8：多路独立接触各自结算（不限两路）；空白结果的骑兵按 19.9.3 弹回，逐目标登记收据。
 local function grandMultiBounceMove(api,panel,player,spec,melee,scope)
     if not list(spec.choices) then return fail("actual grand bounce choices required") end
     local d=grandLatest(panel,spec.id)
