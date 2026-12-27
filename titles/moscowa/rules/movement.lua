@@ -428,6 +428,8 @@ function M.chargeStep(api,map,unit,from,to)
     local edge=map.crossing(from,to)
     if not edge or not edge.known or edge.river~=0 or edge.stream~=0 or edge.bridge~=0 or edge.ferry~=0
         or type(edge.slope)~="number" or edge.slope<0 or edge.slope>2 then return missing("charge_edge_unverified") end
+    -- 专规 4.47：骑兵不得跨陡坡冲锋（常规坡按斜坡费用照常）。
+    if edge.slope==2 then return missing("charge_steep_slope_forbidden_4_47") end
     local doc=api.table("moscowa.movement")
     local base=M.movementValue(doc,"Clear","cavalry")
     if type(base)~="number" then return missing("charge_movement_cell_missing") end
@@ -448,6 +450,60 @@ function M.chargeStep(api,map,unit,from,to)
     cost=cost+(sc.surcharge_per_hex or 0)
     if cost%1~=0 or cost<=0 then return missing("charge_integral_mp_required") end
     return {ok=true,cost=cost}
+end
+-- 19.2.5 / 19.16.4.4: a proofread NP cell, with a confirmed
+-- absence of the road/path passage exceptions, stops that part.
+-- Unknown terrain or crossing is not a legal stop and must stay pending.
+function M.grandChargeEntry(api,map,unit,from,to)
+    if map and type(map.terrain)=="function" and type(map.crossing)=="function" then
+        local terrain=map.terrain(to);local edge=map.crossing(from,to)
+        if type(terrain)=="table" and (terrain.sub==nil or terrain.sub=="") and edge and edge.known
+            and edge.road==0 and edge.path==0 and edge.river==0 and edge.stream==0 and edge.bridge==0 and edge.ferry==0 then
+            local value,raw=M.movementValue(api.table("moscowa.movement"),terrain.terrain,"cavalry")
+            if value=="NP" then return {ok=true,blocked=true,reason="verified_no_entry",terrain=terrain.terrain,entry=raw} end
+            -- Title forest/marsh clauses require general formation.
+            -- Only known flat, roadless entry for this cut; the printed
+            -- movement cost is charged before involuntary charge-end.
+            if (terrain.terrain=="Forest" or terrain.terrain=="Marsh") and edge.slope==0
+                and type(value)=="number" and value>0 and value%1==0 then
+                return {ok=true,cost=value,general_formation=true,terrain=terrain.terrain,entry=raw,rule="19.2.4"}
+            end
+        end
+    end
+    return M.chargeStep(api,map,unit,from,to)
+end
+-- Title rule 5.3.8 identifies the four special cavalry officers.
+-- Match the stable roster key, not an unverified printed name or GUID.
+-- 19.16.2 uses the actual morale-check modifier, never cavalry melee bonus.
+-- 13.1.6/19.16.1: a special officer can use a reviewed clear flat
+-- adjacent hex to maintain the grand charge's command range. Other terrain
+-- or edge types stay pending instead of borrowing the cavalry's MP cost.
+function M.grandChargeOfficerStep(api,map,from,to)
+    if map.exists and not map.exists(to) then return missing("grand_officer_destination_not_verified") end
+    local terrain=map.terrain(to)
+    local edge=map.crossing(from,to)
+    if type(terrain)~="table" or terrain.terrain~="Clear" or terrain.sub and terrain.sub~=""
+        or not edge or edge.known~=true or edge.slope~=0 or edge.river~=0 or edge.stream~=0
+        or edge.bridge~=0 or edge.ferry~=0 then return missing("grand_officer_clear_flat_crossing_not_verified") end
+    local cost=M.movementValue(api.table("moscowa.movement"),"Clear","leader")
+    if type(cost)~="number" or cost<=0 then return missing("grand_officer_movement_cell_missing") end
+    return {ok=true,cost=cost}
+end
+function M.grandChargeLeader(api,unitId)
+    local officers={["mos-FR-1906eaf1d65d"]=true,["mos-FR-5ca077f0a9fc"]=true,
+        ["mos-FR-bb6482beedde"]=true,["mos-FR-80938762aa71"]=true}
+    if not officers[unitId] then return missing("grand_charge_special_leader_not_listed") end
+    local units=api.csv("units/units.csv")
+    if not units or type(units.rows)~="table" then return missing("grand_charge_leader_roster_missing") end
+    local found
+    for _,row in ipairs(units.rows) do if row.unitId==unitId then
+        if found then return missing("grand_charge_leader_roster_duplicate") end
+        found=row
+    end end
+    local mp=found and tonumber(found.mp);local morale=found and tonumber(found.moraleCheckMod)
+    if not found or found.kind~="将领" or not mp or mp<=0 or not morale then return missing("grand_charge_leader_values_missing") end
+    return {ok=true,unitId=unitId,side=found.side,printed_movement=mp,morale_check_modifier=morale,
+        cavalry_melee_modifier=0,rule="5.3.8/19.16.2"}
 end
 -- The source recall chart separates national contingents and guard modifiers.
 -- A single counter has no stacked leader. Require reviewed identity rather
@@ -492,6 +548,23 @@ function M.caissonReturnRule(unit,spec,map)
 end
 function M.displacementStackChart(api,terrainName,units)
     local doc=api.table("moscowa.stacking")
+    -- Proofread special-building column: any one battalion OR six
+    -- general-formation infantry points. Disorder retains its old formation
+    -- on entry (12.7); the same physical stacking limit still applies.
+    if terrainName=="Church" then
+        if type(doc)~="table" or doc.status~="proofread" then return nil end
+        for _,u in ipairs(units) do
+            if (u.arm or u.kind)~="infantry" or (u.formation~="general" and u.state~="disorder") then return nil end
+        end
+        for _,row in ipairs(doc.rows or {}) do
+            if row.unit_type=="步兵" then
+                local cell=row.cells and row.cells["特殊建筑"]
+                local n=type(cell)=="string" and tonumber(cell:match("^任意1个营或(%d+)点通用阵型%^7$"))
+                if n then return {terrains={[terrainName]={max_points=n,max_battalions=1}}} end
+            end
+        end
+        return nil
+    end
     local key=(terrainName=="Clear" or terrainName=="Brush" or terrainName=="Orchard"
         or terrainName=="Cultivated" or terrainName=="Village") and "平地、耕地、城镇、果园、灌木"
         or ((terrainName=="Forest" or terrainName=="Marsh") and "森林、沼泽" or nil)
@@ -531,4 +604,96 @@ function M.displacementStackChart(api,terrainName,units)
     end
     return {terrains={[terrainName]={max_points=math.max(infMax,cavMax),max_battalions=1}}}
 end
+-- 11.1 and 19.10.1: same-facing line cavalry, by destination terrain.
+function M.grandLineCapacity(api,map,hex)
+    local cell=map and map.terrain and map.terrain(hex)
+    local key=type(cell)=="table" and stackColumn[cell.terrain]
+    local cavalry=row(api.table("moscowa.stacking"),"unit_type","骑兵")
+    local text=key and cavalry and cavalry.cells and cavalry.cells[key]
+    local max=type(text)=="string" and text:find("横队") and tonumber(text:match("或(%d+)点纵队"))
+    if not max then return missing("grand_line_capacity_unverified") end
+    return {ok=true,max_points=max}
+end
+
+-- 12.9.5/19.7.4: combined point cap for one
+-- infantry square and one crossing cavalry counter. Both title cells
+-- must agree; never import an inferred capacity.
+function M.grandSquareCapacity(api)
+    local doc=api.table("moscowa.stacking")
+    local a=row(doc,"unit_type","步兵");local b=row(doc,"unit_type","骑兵")
+    local key="平地、耕地、城镇、果园、灌木"
+    local av=a and a.cells and a.cells[key];local bv=b and b.cells and b.cells[key]
+    local x=type(av)=="string" and tonumber(av:match("或(%d+)点纵队"))
+    local y=type(bv)=="string" and tonumber(bv:match("或(%d+)点纵队"))
+    if not x or x~=y then return missing("proofread_grand_square_capacity_missing") end
+    return {ok=true,max_points=x,rule="12.9.5"}
+end
+
+-- 19.7.1 / 19.16.5 square formation chart converted from the proofread
+-- title table into the injected cells shape used by core opportunity.
+function M.squareFormationTable(api)
+    local doc=api and type(api.table)=="function" and api.table("moscowa.square_formation")
+    if type(doc)~="table" or doc.status~="proofread" or type(doc.rows)~="table" then
+        return nil
+    end
+    local distanceLabel={["临格"]=1,["2格"]=2,["3格"]=3,["4格"]=4}
+    local columns={{"形成方阵","square"},{"混乱","disorder"},{"大混乱","pgd"}}
+    local cells={}
+    for _,r in ipairs(doc.rows) do
+        if type(r)=="table" and r.table=="square_dice" then
+            local n=type(r.distance)=="string" and distanceLabel[r.distance] or nil
+            local nat=type(r.nationality)=="string" and r.nationality or nil
+            if not n or not nat or cells[nat] and cells[nat][n] then return nil end
+            local ranges={}
+            for _,col in ipairs(columns) do
+                local raw=r[col[1]]
+                if type(raw)=="string" and raw~="-" and raw~="" then
+                    local a,b=raw:match("^(%d+)%-(%d+)$")
+                    if not a then a=raw:match("^(%d+)$");b=a end
+                    a,b=tonumber(a),tonumber(b)
+                    if not a or not b then return nil end
+                    ranges[#ranges+1]={kind=col[2],from=a,to=b}
+                end
+            end
+            if #ranges==0 then return nil end
+            cells[nat]=cells[nat] or {};cells[nat][n]=ranges
+        end
+    end
+    if not cells["法国"] or not cells["俄国"] then return nil end
+    return {id=doc.id or "moscowa.square_formation",version=doc.edition or doc.status,cells=cells}
+end
+
+-- 19.7.2：组成重整方阵表（通用通规表 anxxx.reformed_square）转为核心 reformedSquare 结构。
+function M.reformedSquareTable(api)
+    local doc=api and type(api.table)=="function" and api.table("anxxx.reformed_square")
+    if type(doc)~="table" or doc.status~="proofread" or type(doc.rows)~="table" then
+        return nil
+    end
+    local distanceLabel={["邻格"]=1,["2格"]=2,["3格"]=3,["4格"]=4}
+    local failureLabel={["混乱"]="disorder",["PGD（溃败）"]="pgd"}
+    local cells,road={},nil
+    for _,r in ipairs(doc.rows) do
+        if type(r)=="table" and r.table=="dice" then
+            local n=type(r.distance)=="string" and distanceLabel[r.distance] or nil
+            local raw=type(r.modifier)=="string" and r.modifier:match("^([+-]?%d+)$") or nil
+            local modifier=raw and tonumber(raw) or nil
+            local failure=type(r.failure)=="string" and failureLabel[r.failure] or nil
+            if not n or not modifier or not failure or cells[n] then return nil end
+            cells[n]={modifier=modifier,failure=failure}
+        elseif type(r)=="table" and r.table=="modifier" then
+            local raw=r.condition=="道路纵队的单位，每1个布置格" and type(r.modifier)=="string"
+                and r.modifier:match("^([+-]?%d+)$") or nil
+            local modifier=raw and tonumber(raw) or nil
+            if not modifier or road~=nil then return nil end
+            road=modifier
+        else
+            return nil
+        end
+    end
+    for n=1,4 do if not cells[n] then return nil end end
+    if road==nil then return nil end
+    return {id=doc.id or "anxxx.reformed_square",version=doc.edition or doc.status,
+        road_column_per_hex=road,cells=cells}
+end
+
 return M

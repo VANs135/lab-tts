@@ -137,6 +137,15 @@ function M.derive(unit, context)
             multiply(factors, "target_square", 1.5, "12.9.7.2")
         end
     elseif unit.kind == "cavalry" then
+        if attacker and context.target_direction == "flank" then
+            local factor = contactFactor(unit, context, 2)
+            if not factor then return result("invalid", "invalid_flank_contact_fraction", { unit = unit.id }) end
+            multiply(factors, "cavalry_charge_flank", factor, "19.14.5")
+        elseif attacker and context.target_direction == "rear" then
+            local factor = contactFactor(unit, context, 1.5)
+            if not factor then return result("invalid", "invalid_rear_contact_fraction", { unit = unit.id }) end
+            multiply(factors, "cavalry_charge_rear", factor, "19.14.6")
+        end
         if formation == "skirmish" then multiply(factors, "cavalry_skirmish", 0.5, "12.10.9") end
         if formation == "general" then multiply(factors, "cavalry_general", 1 / 3, "12.7.4") end
         if context.target_formation == "general" then

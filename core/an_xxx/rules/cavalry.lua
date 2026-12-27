@@ -1871,4 +1871,421 @@ function M.completeCharges(spec)
     return result("ok", nil, trace, { updates = updates, markers = markers })
 end
 
+-- ---------------------------------------------------------------------------
+-- 19.17／19.18／19.19：反应骑兵的资格（反应冲锋／机会冲锋／反应移动）
+-- 只判条文资格与程序约束：不掷骰、不推算路径、不改棋子。反应区形状、路径、落点、
+-- 骰点与近战结果全部由调用方显式给出；缺一项即 missing，绝不把玩家宣言当合法路径。
+-- 三者的共同前提由 readiness()／zone() 承担，本段只补 19.17.3／19.18.5／19.19.2 的排除项。
+-- ---------------------------------------------------------------------------
+
+local function booleanField(table_, name, trace, prefix)
+    local value = table_[name]
+    local label = prefix and (prefix .. "_" .. name) or name
+    if value == nil then return nil, result("missing", label .. "_missing", trace) end
+    if type(value) ~= "boolean" then
+        return nil, result("invalid", label .. "_must_be_boolean", trace, { [label] = value })
+    end
+    return value
+end
+
+local function reactionTrigger(spec, trace)
+    local trigger = spec.trigger
+    if type(trigger) ~= "table" then return nil, result("missing", "trigger_missing", trace) end
+    if not nonEmpty(trigger.kind) then return nil, result("missing", "trigger_kind_missing", trace) end
+    local mover = trigger.mover
+    if type(mover) ~= "table" then return nil, result("missing", "trigger_mover_missing", trace) end
+    if not nonEmpty(mover.id) then return nil, result("missing", "trigger_mover_id_missing", trace) end
+    if not nonEmpty(mover.kind) then return nil, result("missing", "trigger_mover_kind_missing", trace) end
+    if not nonEmpty(mover.side) then return nil, result("missing", "trigger_mover_side_missing", trace) end
+    if not nonEmpty(mover.hex) then return nil, result("missing", "trigger_mover_hex_missing", trace) end
+    return trigger
+end
+
+-- 反应区／机会冲锋区的触发格必须落在本条深度内；深度由 zone() 的上限决定，此处只校验单条。
+local function reactionZone(trigger, limit, trace, rule)
+    local zone = trigger.zone
+    if type(zone) ~= "table" then return nil, result("missing", "trigger_zone_missing", trace) end
+    if not nonEmpty(zone.hex) then return nil, result("invalid", "trigger_zone_hex_missing", trace) end
+    if zone.hex ~= trigger.mover.hex then
+        -- 触发格必须是被移动单位所在格：区归属不能由调用方口头指定。
+        return nil, result("invalid", "trigger_zone_must_contain_the_moving_unit",
+            trace, { zone_hex = zone.hex, mover_hex = trigger.mover.hex, rule = rule })
+    end
+    if zone.depth == nil then
+        return nil, result("missing", "trigger_zone_depth_missing", trace, { hex = zone.hex, rule = rule })
+    end
+    if not integer(zone.depth) or zone.depth < 1 then
+        return nil, result("invalid", "trigger_zone_depth_must_be_a_positive_integer",
+            trace, { hex = zone.hex, depth = zone.depth })
+    end
+    if zone.depth > limit then
+        return nil, result("invalid", "trigger_zone_beyond_reaction_depth",
+            trace, { hex = zone.hex, depth = zone.depth, limit = limit })
+    end
+    return zone
+end
+
+-- 19.17／19.18.5：每个骑兵堆叠针对每个触发事件只能尝试一次，且同一目标只能被一个堆叠成功反应。
+local function reactionAttempt(spec, trace, rule)
+    if not nonEmpty(spec.attempt_key) then
+        return nil, result("missing", "reaction_attempt_key_missing", trace, { rule = rule })
+    end
+    if type(spec.attempts) ~= "table" then
+        return nil, result("missing", "reaction_attempt_ledger_missing", trace, { rule = rule })
+    end
+    if spec.attempts[spec.attempt_key] then
+        return nil, result("none", "one_reaction_attempt_per_trigger", trace,
+            { attempt_key = spec.attempt_key, rule = rule })
+    end
+    local taken, err = booleanField(spec, "target_reaction_taken", trace)
+    if taken == nil then return nil, err end
+    if taken then
+        return nil, result("none", "target_already_reacted_against", trace, { rule = rule })
+    end
+    return { key = spec.attempt_key }
+end
+
+-- 19.17 反应冲锋：骑乘冲锋的骑兵进入反应骑兵的反应区时，反应骑兵宣布反应冲锋。
+-- spec = { rider = <骑兵>, trigger = { kind = "charge_move", mover = <冲锋骑兵>, zone = { hex, depth } },
+--          contact = <布尔：已被该冲锋骑兵接触>, participant = <布尔：本次冲锋子阶段已参战>,
+--          attempt_key, attempts = <已尝试集合>, target_reaction_taken = <布尔>,
+--          meeting = { distance, rider_moves, charger_moves, rider_mp,
+--                      rider_zone_clear, charger_zone_clear, forbidden_terrain_clear,
+--                      stacking_clear, both_fronts } }
+function M.reactionCharge(spec)
+    if type(spec) ~= "table" then return result("invalid", "input_must_be_a_table") end
+    local rider = spec.rider
+    local problem = validateCavalry(rider, "rider", { step = "reaction_charge", rule = "19.17" })
+    if problem then return problem end
+    local trace = unitTrace(rider, { rule = "19.17", mode = "reaction_charge" })
+    if rider.formation ~= "line" and rider.formation ~= "cavalry_column" then
+        return result("invalid", "reaction_zone_requires_line_or_cavalry_column", trace,
+            { formation = rider.formation })
+    end
+    if rider.readiness == "exhausted" then
+        -- 19.15.5：力竭骑兵不得发起任何类型的冲锋，含反应冲锋。
+        return result("none", "exhausted_cannot_reaction_charge", trace)
+    end
+    local trigger, triggerProblem = reactionTrigger(spec, trace)
+    if not trigger then return triggerProblem end
+    if trigger.kind ~= "charge_move" then
+        -- 19.17：反应冲锋只在机动阶段的冲锋子阶段、骑兵进行冲锋移动时发生。
+        return result("invalid", "reaction_charge_requires_charge_movement", trace,
+            { trigger_kind = trigger.kind })
+    end
+    local charger = trigger.mover
+    trace.charger = charger.id
+    if charger.kind ~= "cavalry" then
+        return result("invalid", "reaction_charge_target_must_be_cavalry", trace, { mover_kind = charger.kind })
+    end
+    if charger.side == rider.side then
+        return result("invalid", "reaction_charge_requires_enemy_charger", trace, { charger_side = charger.side })
+    end
+    local depthLimit = CHARGE_DEPTH[rider.readiness][rider.cavalry_class]
+    trace.depth_limit = depthLimit
+    local zone, zoneProblem = reactionZone(trigger, depthLimit, trace, "19.17")
+    if not zone then return zoneProblem end
+    trace.zone_depth = zone.depth
+    local contact, contactProblem = booleanField(spec, "contact", trace)
+    if contact == nil then return contactProblem end
+    if contact then
+        -- 19.17.3：若骑兵单位已被冲锋骑兵接触，则不得进行反应冲锋。
+        return result("none", "contacted_unit_cannot_reaction_charge", trace)
+    end
+    local participant, participantProblem = booleanField(spec, "participant", trace)
+    if participant == nil then return participantProblem end
+    if participant then
+        -- 19.17.1：反应区要求该单位尚未作为进攻方或防御方参与某次冲锋。
+        return result("none", "unit_already_participating_in_charge", trace)
+    end
+    local attempt, attemptProblem = reactionAttempt(spec, trace, "19.17")
+    if not attempt then return attemptProblem end
+    local meeting = spec.meeting
+    if type(meeting) ~= "table" then
+        return result("missing", "reaction_meeting_geometry_missing", trace)
+    end
+    if not positiveInteger(meeting.distance) then
+        return result(meeting.distance == nil and "missing" or "invalid",
+            "meeting_distance_missing_or_invalid", trace, { distance = meeting.distance })
+    end
+    for _, name in ipairs({ "rider_moves", "charger_moves", "rider_mp" }) do
+        if meeting[name] == nil then
+            return result("missing", "meeting_" .. name .. "_missing", trace, { rule = "19.17.2" })
+        end
+        if not integer(meeting[name]) or meeting[name] < 0 then
+            return result("invalid", "meeting_" .. name .. "_must_be_a_non_negative_integer", trace,
+                { [name] = meeting[name] })
+        end
+    end
+    if meeting.rider_moves < 1 or meeting.charger_moves < 1 then
+        return result("invalid", "meeting_both_sides_must_move", trace,
+            { rider_moves = meeting.rider_moves, charger_moves = meeting.charger_moves })
+    end
+    if meeting.rider_moves + meeting.charger_moves ~= meeting.distance then
+        -- 19.17.2：双方移动直至相遇，两者最终各自位于对方的正面格中。
+        return result("invalid", "meeting_moves_must_close_the_gap", trace,
+            { distance = meeting.distance, rider_moves = meeting.rider_moves, charger_moves = meeting.charger_moves })
+    end
+    if meeting.distance % 2 == 1 then
+        -- 19.17.2：两者之间的格数为奇数时，冲锋骑兵比实施反应的骑兵多移动一格。
+        if meeting.charger_moves ~= meeting.rider_moves + 1 then
+            return result("invalid", "odd_gap_charger_moves_one_more_hex", trace,
+                { distance = meeting.distance, rider_moves = meeting.rider_moves, charger_moves = meeting.charger_moves })
+        end
+    elseif meeting.charger_moves ~= meeting.rider_moves then
+        return result("invalid", "even_gap_moves_must_be_equal", trace,
+            { distance = meeting.distance, rider_moves = meeting.rider_moves, charger_moves = meeting.charger_moves })
+    end
+    if meeting.rider_mp < meeting.rider_moves then
+        -- 每格至少 1 MP；地形耗费更高时由 rider_mp 单独给出，不得低于格数。
+        return result("invalid", "reaction_charge_mp_below_hex_cost", trace,
+            { rider_mp = meeting.rider_mp, rider_moves = meeting.rider_moves })
+    end
+    if meeting.rider_mp > 5 then
+        -- 19.17.2：实施反应的单位有 5 MP 可用于反应冲锋；超出即无法到达，不得尝试。
+        return result("none", "reaction_charge_exceeds_5mp", trace, { rider_mp = meeting.rider_mp })
+    end
+    local meetingFlags = {
+        { "rider_zone_clear", "reaction_path_outside_rider_zone" },
+        { "charger_zone_clear", "reaction_path_outside_charger_zone" },
+        { "forbidden_terrain_clear", "prohibited_terrain_on_reaction_path" },
+        { "stacking_clear", "reaction_charge_would_violate_stacking" },
+        { "both_fronts", "meeting_hexes_must_be_each_other_front" }
+    }
+    for _, entry in ipairs(meetingFlags) do
+        local value, err = booleanField(meeting, entry[1], trace, "meeting")
+        if value == nil then return err end
+        if not value then return result("none", entry[2], trace) end
+    end
+    return result("ok", nil, trace, {
+        kind = "reaction_charge", rule = "19.17",
+        rider = rider.id, charger = charger.id,
+        rider_moves = meeting.rider_moves, charger_moves = meeting.charger_moves,
+        rider_mp = meeting.rider_mp, distance = meeting.distance,
+        attacker = "reaction_rider",           -- 19.17.2：近战结算时反应骑兵为进攻方
+        marker = "reaction_charge_attacker",   -- 19.17.2：以颜色适当的冲锋标记标示进攻方
+        charger_must_accept = true,            -- 19.17.2：对手的冲锋骑兵必须移动接受近战
+        readiness_loss = 1,                    -- 19.17.2：参与近战则失去一级备战度
+        pre_charge_retreat_forbidden = true,   -- 19.17.3：反应冲锋的目标不得进行冲锋前撤退
+        failure_has_no_penalty = true          -- 19.17.2：未通过士气检定只是原地不动，不会混乱
+    })
+end
+
+-- 19.18 机会冲锋：反应骑兵对在机会冲锋区内耗费 MP 的敌方活动单位立即冲锋。
+local OPPORTUNITY_TRIGGERS = {
+    enter = true, inside_mp = true, leave_attempt = true,
+    adjacent_start = true, formation_change = true, facing_change = true
+}
+
+-- spec = { rider = <骑兵>, trigger = { kind, mover = <活动单位>, zone = { hex, depth } },
+--          rider_charging = <布尔：该骑兵本次阶段已在冲锋中>,
+--          target_square_attempt / target_reform_attempt = <布尔>,
+--          target_retreating = <布尔：目标已在突击前／冲锋前撤退中>,
+--          reaction_move_chosen = <布尔：本触发事件已选反应移动>,
+--          attempt_key, attempts, target_reaction_taken,
+--          move = { adjacent_before, adjacent_after, move_hexes } }
+function M.opportunityCharge(spec)
+    if type(spec) ~= "table" then return result("invalid", "input_must_be_a_table") end
+    local rider = spec.rider
+    local problem = validateCavalry(rider, "rider", { step = "opportunity_charge", rule = "19.18" })
+    if problem then return problem end
+    local trace = unitTrace(rider, { rule = "19.18", mode = "opportunity_charge" })
+    if rider.formation ~= "line" and rider.formation ~= "cavalry_column" then
+        return result("invalid", "opportunity_zone_requires_line_or_cavalry_column", trace,
+            { formation = rider.formation })
+    end
+    if rider.readiness == "exhausted" then
+        return result("none", "exhausted_cannot_opportunity_charge", trace)
+    end
+    if rider.state ~= "good" then
+        -- 19.18.3：只有处于良好秩序且非力竭的骑兵才可宣布机会冲锋。
+        return result("none", "opportunity_charge_requires_good_order", trace, { state = rider.state })
+    end
+    local trigger, triggerProblem = reactionTrigger(spec, trace)
+    if not trigger then return triggerProblem end
+    if trigger.kind == "charge_move" then
+        -- 19.18.1：冲锋移动不属于机会冲锋，属于反应冲锋（19.17）。
+        return result("invalid", "charge_movement_uses_reaction_charge", trace)
+    end
+    if not OPPORTUNITY_TRIGGERS[trigger.kind] then
+        return result("invalid", "unknown_opportunity_trigger", trace, { trigger_kind = trigger.kind })
+    end
+    local mover = trigger.mover
+    trace.mover = mover.id
+    if mover.side == rider.side then
+        return result("invalid", "opportunity_charge_requires_enemy_mover", trace, { mover_side = mover.side })
+    end
+    if mover.kind ~= "infantry" and mover.kind ~= "artillery" and mover.kind ~= "cavalry" then
+        return result("invalid", "opportunity_charge_target_must_be_a_combat_unit", trace, { mover_kind = mover.kind })
+    end
+    local depthLimit = math.min(2, CHARGE_DEPTH[rider.readiness][rider.cavalry_class])
+    trace.depth_limit = depthLimit
+    local zone, zoneProblem = reactionZone(trigger, depthLimit, trace, "19.18.2")
+    if not zone then return zoneProblem end
+    trace.zone_depth = zone.depth
+    local charging, chargingProblem = booleanField(spec, "rider_charging", trace)
+    if charging == nil then return chargingProblem end
+    if charging then
+        -- 19.18.1：能进行机会冲锋的是「反应骑兵」；自身正在冲锋的骑兵不在此列。
+        return result("none", "charging_rider_cannot_opportunity_charge", trace)
+    end
+    local squareAttempt, squareProblem = booleanField(spec, "target_square_attempt", trace)
+    if squareAttempt == nil then return squareProblem end
+    if squareAttempt then
+        -- 19.18.5：作为机会冲锋目标的单位不得针对该机会冲锋尝试结成方阵或集结方阵。
+        return result("none", "target_cannot_form_square_against_opportunity_charge", trace)
+    end
+    local reformAttempt, reformProblem = booleanField(spec, "target_reform_attempt", trace)
+    if reformAttempt == nil then return reformProblem end
+    if reformAttempt then
+        -- 19.18.5：作为目标的骑兵散兵不得尝试收拢成阵。
+        return result("none", "target_cannot_reform_against_opportunity_charge", trace)
+    end
+    local moveChosen, moveChosenProblem = booleanField(spec, "reaction_move_chosen", trace)
+    if moveChosen == nil then return moveChosenProblem end
+    if moveChosen then
+        -- 19.19.2：同一触发事件中不得既反应移动又机会冲锋。
+        return result("none", "single_trigger_allows_charge_or_move_only", trace)
+    end
+    local attempt, attemptProblem = reactionAttempt(spec, trace, "19.18.5")
+    if not attempt then return attemptProblem end
+    local move = spec.move
+    if type(move) ~= "table" then return result("missing", "opportunity_charge_move_missing", trace) end
+    local adjacentBefore, beforeProblem = booleanField(move, "adjacent_before", trace, "move")
+    if adjacentBefore == nil then return beforeProblem end
+    local adjacentAfter, afterProblem = booleanField(move, "adjacent_after", trace, "move")
+    if adjacentAfter == nil then return afterProblem end
+    if move.move_hexes == nil then return result("missing", "move_move_hexes_missing", trace) end
+    if not integer(move.move_hexes) or (move.move_hexes ~= 0 and move.move_hexes ~= 1) then
+        -- 19.18.3：若有必要立即移动一格；机会冲锋只允许至多一格接敌。
+        return result("invalid", "opportunity_charge_moves_at_most_one_hex", trace, { move_hexes = move.move_hexes })
+    end
+    if not adjacentAfter then
+        return result("invalid", "opportunity_charge_must_end_adjacent", trace)
+    end
+    if adjacentBefore then
+        -- 19.18.4：已相邻时宣布，骑兵不移动。
+        if move.move_hexes ~= 0 then
+            return result("invalid", "adjacent_target_requires_no_move", trace, { move_hexes = move.move_hexes })
+        end
+    elseif move.move_hexes ~= 1 then
+        return result("invalid", "non_adjacent_target_requires_one_hex_move", trace, { move_hexes = move.move_hexes })
+    end
+    local retreating = spec.target_retreating == true
+    return result("ok", nil, trace, {
+        kind = "opportunity_charge", rule = "19.18",
+        rider = rider.id, mover = mover.id,
+        move_hexes = move.move_hexes, adjacent_before = adjacentBefore,
+        attacker = "opportunity_rider",
+        target_movement_stops = true,          -- 19.18.3 第 1 步：活动单位停止移动
+        target_mp_locked = true,               -- 19.18.3 第 6 步：本阶段剩余时间不得再自愿耗费 MP
+        square_forbidden = true,               -- 19.18.5
+        skirmish_reform_forbidden = true,      -- 19.18.5
+        pre_charge_retreat_forbidden = not retreating, -- 19.18.5：非撤退中不得冲锋前撤退
+        readiness_loss = 1,                    -- 19.18.3 第 5 步：参与近战则失去一级备战度
+        failure_has_no_penalty = true          -- 19.18.3 第 2 步：未通过只是原地不动，不会混乱
+    })
+end
+
+-- 19.19 反应移动：敌方步兵或炮兵在机会冲锋区内自愿耗费 MP（或意图移动至相邻）时，
+-- 未处于敌方骑兵影响区、非力竭且非 PGD 的骑兵可移动至全部移动力。
+-- spec = { rider = <骑兵>, trigger = { kind, mover = <活动单位>, voluntary = <布尔>, adjacent_intent = <布尔> },
+--          enemy_cavalry_zoc = <布尔>, opportunity_charge_chosen = <布尔>,
+--          move = { mp_spent, available_mp, stacking_clear, general_formation_hex?, stopped_at? } }
+function M.reactionMove(spec)
+    if type(spec) ~= "table" then return result("invalid", "input_must_be_a_table") end
+    local rider = spec.rider
+    local problem = validateCavalry(rider, "rider", { step = "reaction_move", rule = "19.19" })
+    if problem then return problem end
+    local trace = unitTrace(rider, { rule = "19.19", mode = "reaction_move" })
+    if rider.formation ~= "line" and rider.formation ~= "cavalry_column" then
+        return result("invalid", "reaction_move_requires_line_or_cavalry_column", trace, { formation = rider.formation })
+    end
+    if rider.readiness == "exhausted" then
+        return result("none", "exhausted_cannot_reaction_move", trace)
+    end
+    if rider.state == "pgd" then
+        -- 19.19：非严重混乱（PGD）的骑兵才可以进行反应移动。
+        return result("none", "pgd_cannot_reaction_move", trace)
+    end
+    local trigger, triggerProblem = reactionTrigger(spec, trace)
+    if not trigger then return triggerProblem end
+    local mover = trigger.mover
+    trace.mover = mover.id
+    if mover.side == rider.side then
+        return result("invalid", "reaction_move_requires_enemy_mover", trace, { mover_side = mover.side })
+    end
+    if mover.kind ~= "infantry" and mover.kind ~= "artillery" then
+        -- 19.19：只有敌方步兵或炮兵的自愿移动才引发反应移动。
+        return result("none", "reaction_move_only_against_infantry_or_artillery", trace, { mover_kind = mover.kind })
+    end
+    local moveDepthLimit = math.min(2, CHARGE_DEPTH[rider.readiness][rider.cavalry_class])
+    trace.move_depth_limit = moveDepthLimit
+    local zone, zoneProblem = reactionZone(trigger, moveDepthLimit, trace, "19.19")
+    if not zone then return zoneProblem end
+    trace.zone_depth = zone.depth
+    local voluntary, voluntaryProblem = booleanField(trigger, "voluntary", trace, "trigger")
+    if voluntary == nil then return voluntaryProblem end
+    local adjacentIntent, adjacentProblem = booleanField(trigger, "adjacent_intent", trace, "trigger")
+    if adjacentIntent == nil then return adjacentProblem end
+    if not voluntary and not adjacentIntent then
+        return result("none", "reaction_move_requires_voluntary_mp_or_adjacent_intent", trace,
+            { trigger_kind = trigger.kind })
+    end
+    local zoc, zocProblem = booleanField(spec, "enemy_cavalry_zoc", trace)
+    if zoc == nil then return zocProblem end
+    if zoc then
+        return result("none", "reaction_move_forbidden_inside_enemy_cavalry_zoc", trace)
+    end
+    local chargeChosen, chargeProblem = booleanField(spec, "opportunity_charge_chosen", trace)
+    if chargeChosen == nil then return chargeProblem end
+    if chargeChosen then
+        return result("none", "single_trigger_allows_charge_or_move_only", trace)
+    end
+    local move = spec.move
+    if type(move) ~= "table" then return result("missing", "reaction_move_path_missing", trace) end
+    if move.mp_spent == nil then return result("missing", "move_mp_spent_missing", trace) end
+    if not integer(move.mp_spent) or move.mp_spent < 0 then
+        return result("invalid", "move_mp_spent_must_be_a_non_negative_integer", trace, { mp_spent = move.mp_spent })
+    end
+    if not positiveInteger(move.available_mp) then
+        return result(move.available_mp == nil and "missing" or "invalid",
+            "move_available_mp_missing_or_invalid", trace, { available_mp = move.available_mp })
+    end
+    if move.mp_spent > move.available_mp then
+        return result("invalid", "reaction_move_exceeds_available_mp", trace,
+            { mp_spent = move.mp_spent, available_mp = move.available_mp })
+    end
+    local stackingClear, stackingProblem = booleanField(move, "stacking_clear", trace, "move")
+    if stackingClear == nil then return stackingProblem end
+    if not stackingClear then
+        -- 19.19.2：进行反应移动的战斗单位不得违反堆叠限制。
+        return result("none", "reaction_move_would_violate_stacking", trace)
+    end
+    if move.general_formation_hex ~= nil then
+        if not nonEmpty(move.general_formation_hex) then
+            return result("invalid", "move_general_formation_hex_invalid", trace)
+        end
+        -- 19.19.2：移动过程中进入第一个通用阵型格时必须停止。
+        if move.stopped_at ~= move.general_formation_hex then
+            return result("invalid", "reaction_move_must_stop_at_first_general_formation_hex", trace,
+                { general_formation_hex = move.general_formation_hex, stopped_at = move.stopped_at })
+        end
+    end
+    -- 19.19.3／19.15.1.3：耗费超过半数移动力者以力竭状态结束移动。
+    local fatigue = M.retreatFatigue({ unit = rider, kind = "reaction_move",
+        available_mp = move.available_mp, mp_spent = move.mp_spent })
+    if fatigue.status ~= "ok" and fatigue.status ~= "none" then return fatigue end
+    local endsReadiness = rider.readiness
+    if fatigue.status == "ok" then endsReadiness = fatigue.readiness end
+    return result("ok", nil, trace, {
+        kind = "reaction_move", rule = "19.19",
+        rider = rider.id, mover = mover.id,
+        mp_spent = move.mp_spent, available_mp = move.available_mp,
+        ends_readiness = endsReadiness,
+        ends_exhausted = fatigue.status == "ok",
+        may_use_full_movement = true
+    })
+end
+
 return M

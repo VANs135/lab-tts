@@ -118,7 +118,24 @@ function M.make(deps)
             zones = plan.zones or {}
         })
         if check.status ~= "ok" then return check end
-        local loss = applyLosses(stack, check.retreat_loss or 0, casualty,
+        -- 10.5：每离开一个影响区格损失 1 点，但损失不可能超过堆叠现存兵力；
+        -- 超过时按整堆打空结算，不能让损失分配器因 unallocated 报 incomplete。
+        local available
+        do
+            local total = 0
+            local numeric = true
+            for _, unit in ipairs(stack or {}) do
+                if unit.destroyed ~= true and (unit.strength == nil or unit.strength > 0) then
+                    if type(unit.strength) ~= "number" then numeric = false; break end
+                    total = total + unit.strength
+                end
+            end
+            if numeric then available = total end
+        end
+        local requestedLoss = check.retreat_loss or 0
+        local appliedLoss = requestedLoss
+        if available and requestedLoss > available then appliedLoss = available end
+        local loss = applyLosses(stack, appliedLoss, casualty,
             ctx.id .. "-retreat-" .. tostring(stack[1] and stack[1].id))
         if loss.status ~= "ok" then return loss end
         local moved = deps.apply_retreat(ctx, stack, plan)
@@ -128,7 +145,7 @@ function M.make(deps)
                 { side = side, detail = moved }, { loss = loss })
         end
         return result("ok", nil, { mode = mode, side = side, rule = "16.7",
-            retreat_loss = check.retreat_loss, artillery_destroyed = artilleryDestroyed },
+            retreat_loss = appliedLoss, artillery_destroyed = artilleryDestroyed },
             { movement = moved, loss = loss, plan = plan })
     end
 

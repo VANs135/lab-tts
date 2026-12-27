@@ -1,8 +1,8 @@
--- 通规 20.3 军士气等级：把盘面上的「被消灭营 + PGD 营」按编队数出来，查图包的
--- 士气等级轨（moscowa.morale_track_french / _russian），得到每军的等级与士气检定修正。
+-- 通规 20.3 军士气等级：把盘面上的「被消灭营 + PGD 营」按编队数出来，查图包里的
+-- 士气等级轨（两条轨表由作品层打包进 moraleTracks），得到每军的等级与士气检定修正。
 --
 -- 20.3 只统计步兵营（或其等值）：骑兵与炮兵既不计入也不受影响。编队归属与营等值来自
--- 作品层派生表 titles/<title>/units/corps_equiv.csv（tools/derive_corps_equiv.py 从 OOB
+-- 作品层派生表 units/corps_equiv.csv（tools/derive_corps_equiv.py 从 OOB
 -- 的「营 → 师 → 军」关系生成），随编成写进 rosterState.units 的 corps / beq 两个字段。
 -- 本模块不猜任何一个单位的编队；归不到士气轨步兵单位（临时编成、整合营）照实记账并报数，
 -- 交报告层汇总成「另有 N 个没有编队归属，未计入」，不静默吞掉。
@@ -15,10 +15,6 @@ M.SIDE_NAMES = { FR = "法军", RU = "俄军" }
 M.TRACK_KEY = { FR = "french", RU = "russian" }
 -- core morale_level.calculate 的 side 是修正表行键（french / russian），不是 FR/RU。
 M.LEVEL_SIDE = { FR = "french", RU = "russian" }
-M.TRACK_ID = {
-    FR = "moscowa.morale_track_french",
-    RU = "moscowa.morale_track_russian",
-}
 M.OLD_GUARD = "Vielle Garde"
 M.RULES = { "20.3", "20.3.1", "20.3.2" }
 -- 20.3 只算步兵：编成里的 kind 是印面分类的中文名（units.csv 的 kind 列）。

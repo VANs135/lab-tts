@@ -25,6 +25,15 @@ assert(cavalry.status == "ok")
 -- 18 × 1/2 fatigue × 1/2 short charge × 2 heavy-v-light × 1/3 square × 2 heavy charge + 4×2 lance.
 assert(math.abs(cavalry.melee - (18 * 0.5 * 0.5 * 2 * (1/3) * 2 + 8)) < 0.000001)
 
+local function directionCavalry(direction, fraction)
+    return modifiers.derive({id="C-direction",kind="cavalry",melee=12,strength=6,base=6,
+        state="good",formation="line",readiness="ready",lance="-"},
+        {role="attacker",target_direction=direction,contacting_fraction=fraction,short_charge=true})
+end
+assert(directionCavalry("front").melee==6)
+assert(directionCavalry("flank").melee==12)
+assert(directionCavalry("rear").melee==9)
+assert(directionCavalry("flank",0.5).melee==9)
 local cavalryNight = modifiers.derive({
     id = "C-night", kind = "cavalry", melee = 18, strength = 6, base = 6,
     state = "good", formation = "line", readiness = "ready", lance = "-",

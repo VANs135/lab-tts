@@ -66,6 +66,36 @@ assert(spanCost.ok and spanCost.cost==2, "两格横队骑兵冲锋每格 2 MP，
 local singleCost=m.chargeStep(LAB,chargeMap,cav,"101.101","102.101")
 assert(singleCost.ok and singleCost.cost==1, "单格横队骑兵冲锋仍是 1 MP")
 print("PASS chargeStep line surcharge")
+do
+    local cap=m.grandLineCapacity(LAB,{terrain=function()return {terrain="Clear"} end},"101.101")
+    assert(cap.ok and cap.max_points==18)
+    assert(not m.grandLineCapacity(LAB,{terrain=function()return {terrain="Unreviewed"} end},"101.101").ok)
+    print("PASS grand line capacity follows title stacking table and rejects unknown terrain")
+end
+-- 专规 4.47：骑兵冲锋不得跨陡坡；普通坡仍按斜坡费用放行。
+local steepCharge={known=true,side="E",slope=2,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0}
+local steepCost=m.chargeStep(LAB,{crossing=function()return steepCharge end,terrain=function()return {terrain="Clear"} end},cav,"101.101","102.101")
+assert(not steepCost.ok and steepCost.reason=="charge_steep_slope_forbidden_4_47", tostring(steepCost.reason))
+local gentleCharge={known=true,side="E",slope=1,uphill=true,downhill=false,river=0,stream=0,bridge=0,ferry=0}
+local gentleCost=m.chargeStep(LAB,{crossing=function()return gentleCharge end,terrain=function()return {terrain="Clear"} end},cav,"101.101","102.101")
+assert(gentleCost.ok and gentleCost.cost==2, "骑兵上常规坡冲锋为 1+1=2 MP，得到 "..tostring(gentleCost.cost or gentleCost.reason))
+print("PASS chargeStep 4.47 steep slope forbidden, gentle slope cost")
+-- 专规 19.7.1 / 19.16.5：方阵组建表由经校对的专表转换为核心 cells 结构。
+local sq=m.squareFormationTable(LAB)
+assert(sq and sq.cells["法国"] and sq.cells["俄国"])
+assert(sq.cells["俄国"][1][1].kind=="square" and sq.cells["俄国"][1][1].to==36)
+assert(sq.cells["俄国"][1][3].kind=="pgd" and sq.cells["俄国"][1][3].from==61)
+assert(sq.cells["法国"][4][1].to==64 and sq.cells["法国"][4][2].from==65)
+assert(sq.cells["法国"][4][3]==nil)
+print("PASS squareFormationTable 19.7.1 conversion")
+-- 专规 19.7.2：组成重整方阵表（通用表）转为核心 reformedSquare 结构。
+local rs=m.reformedSquareTable(LAB)
+assert(rs and rs.road_column_per_hex==-1)
+assert(rs.cells[1].modifier==-12 and rs.cells[1].failure=="pgd")
+assert(rs.cells[2].modifier==-9 and rs.cells[2].failure=="disorder")
+assert(rs.cells[3].modifier==-6 and rs.cells[3].failure=="disorder")
+assert(rs.cells[4].modifier==-3 and rs.cells[4].failure=="disorder")
+print("PASS reformedSquareTable 19.7.2 conversion")
 
 
 

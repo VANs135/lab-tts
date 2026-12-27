@@ -39,6 +39,9 @@ local function sumMelee(stack, casualty, unitModifiers, side, modifier, context)
         combatUnit.lance = derived.lance or unit.lance
         local unitContext = {}
         for key, value in pairs(context or {}) do unitContext[key] = value end
+        -- 16.6.3/16.6.4: mixed-direction combined assault applies each
+        -- stack's own contact side to that stack only.
+        if unit.target_direction ~= nil then unitContext.target_direction = unit.target_direction end
         unitContext.role = side
         unitContext.is_stack_top = index == 1
         if unitContext.short_charge == nil then unitContext.short_charge = unit.short_charge == true end
@@ -98,6 +101,18 @@ function M.make(deps)
         local attacker, err = sumMelee(input.attacker, casualty, unitModifiers, "attacker",
             input.attacker_modifier or 0, attackerContext)
         if not attacker then return err end
+        -- 16.2.7.1: a multi-hex attacker fights each target with half its
+        -- melee value. Apply the divisor after all attacker modifiers but
+        -- before odds capping and table lookup.
+        local divisor = input.attacker_melee_divisor or 1
+        if type(divisor) ~= "number" or divisor <= 0 then
+            return result("invalid", "attacker_melee_divisor_must_be_positive", { side = "attacker", divisor = divisor })
+        end
+        if divisor ~= 1 then
+            attacker.undivided_total = attacker.total
+            attacker.total = attacker.total / divisor
+            attacker.divisor = divisor
+        end
         local defender
         defender, err = sumMelee(input.defender, casualty, unitModifiers, "defender",
             input.defender_modifier or 0, defenderContext)
@@ -122,6 +137,7 @@ function M.make(deps)
         if input.dice == 11 or input.dice == 12 then commanderInjurySide = "attacker"
         elseif input.dice == 64 or input.dice == 65 or input.dice == 66 then commanderInjurySide = "defender" end
         trace.commander_injury_side = commanderInjurySide
+        trace.source_status = tableData.status
         if input.use_fire_fight == true then
             local modifiedDice, diceIndex = fire.shift_dice(input.dice, diceModifier)
             if not modifiedDice then
@@ -139,7 +155,7 @@ function M.make(deps)
             trace.fire_fight_code = code
             return result("ok", nil, trace, {
                 code = code, fire_fight_code = code, commander_injury_side = commanderInjurySide,
-                table_status = "fire_fight",
+                source_status = tableData.status, table_status = "fire_fight",
                 table = { table_id = tableData.id, modified_dice = modifiedDice }
             })
         end
@@ -177,7 +193,7 @@ function M.make(deps)
         if resolved.status == "blank" then
             return result("ok", nil, trace, {
                 code = "blank", fire_fight_code = fireFightCode,
-                table_status = "blank", table = resolved.trace,
+                source_status = tableData.status, table_status = "blank", table = resolved.trace,
                 cell = resolved.cell
             })
         end
@@ -190,7 +206,7 @@ function M.make(deps)
             code = resolved.result_code,
             fire_fight_code = fireFightCode,
             commander_injury_side = commanderInjurySide,
-            table_status = resolved.status,
+            source_status = tableData.status, table_status = resolved.status,
             effects = resolved.effects,
             cell = resolved.cell,
             table = resolved.trace

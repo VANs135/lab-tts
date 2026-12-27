@@ -280,7 +280,8 @@ assertEq(hostAsm:setPhase("Black", "nonesuch").ok, false, "未知阶段拒绝")
 -- 这段就会整段失效（正是图包里抽签抽不出来的那类缺陷）。
 local proxyFields = setmetatable({}, { __mode = "k" })
 local function userdataProxy(fields)
-    local fn = function() end
+    -- Lua 5.2 may cache closures without upvalues. Give each proxy its own identity.
+    local fn = function() return fields end
     proxyFields[fn] = fields
     return fn
 end

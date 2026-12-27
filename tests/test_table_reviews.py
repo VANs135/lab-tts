@@ -1,4 +1,5 @@
 """Rebuild a disposable copy without the original scans; never edit committed data."""
+import contextlib
 import json
 from pathlib import Path
 import shutil
@@ -48,7 +49,7 @@ class TableReviewPersistence(unittest.TestCase):
 
     def assert_mirrors(self):
         index = read(self.root / "index.json")
-        with sqlite3.connect(self.root / "tables.sqlite") as con:
+        with contextlib.closing(sqlite3.connect(self.root / "tables.sqlite")) as con:
             self.assertEqual(con.execute("SELECT count(*) FROM tables").fetchone()[0],
                              len(index["tables"]))
             for entry in index["tables"]:
@@ -66,7 +67,9 @@ class TableReviewPersistence(unittest.TestCase):
     def test_current_baseline_survives_no_originals(self):
         before = read(self.root / "index.json")
         self.assertEqual(len(before["tables"]), 46)
-        self.assertEqual(sum("sha256" in t["source"] for t in before["tables"]), 45)
+        # 矩阵表（~6~ 页）已按图包内原卡逐格复读（#100），来源带真实 SHA-256；
+        # 全 46 张表的来源都有摘要，重建时由 review_overrides.json 的 sources 校验/沿用。
+        self.assertEqual(sum("sha256" in t["source"] for t in before["tables"]), 46)
         docs = {entry["id"]: self.table(entry["id"]) for entry in before["tables"]}
         self.assert_mirrors()  # committed SQLite, not only the regenerated copy
         self.build()
@@ -77,7 +80,8 @@ class TableReviewPersistence(unittest.TestCase):
             self.assertEqual(expected, actual, expected["id"])
         for id, doc in docs.items():
             self.assertEqual(self.table(id), doc, id)
-        self.assertNotIn("sha256", self.table(MATRIX)["source"])
+        matrix = self.table(MATRIX)
+        self.assertEqual(matrix["source"]["sha256"], matrix["review"]["source_sha256"])
         self.assert_mirrors()
 
     def test_synthetic_correction_survives_twice(self):
