@@ -836,3 +836,62 @@ do
 end
 
 print("PASS: Issue #30 TTS panel assembly -- real UI.setXml/show, side colors and authorization, unit/marker/ammo writeback, failure retry, save/load, undo with preserved roll")
+-- TTS checkpoints: skip the duplicate adapter payload, never cache stale
+-- state between ticks, and handle hosts with missing or broken JSON support.
+do
+    local oldJSON = JSON
+    local adapterModule = dofile("tts/adapter.lua")
+    local roster = {instances={one={id="one",strength=5}}, byGuid={abc="one"}, units={}}
+    local ad = adapterModule.new({rosterState=roster, ruleUnits={abc={strength=5,hex="h1"}}})
+    local opts = {session=session, panel=panel, adapterInstance=ad, showOnLoad=false}
+    local a = assembly.new(opts)
+    local api = dofile("tts/global.lua")({}, {}, {}, {})
+    api.adapterInstance, api.panelRuntime = ad, a
+    local calls = 0
+    local adapterSave = ad.onSave
+    function ad:onSave()
+        calls = calls + 1
+        return adapterSave(self)
+    end
+    local encoded = {}
+    JSON = {encode=function(t)
+        encoded[t]=true
+        return assembly._json.encode(t)
+    end}
+    local detached = a:snapshot()
+    assert(detached.adapter.roster and detached.adapter.ruleUnits)
+    local old = api.onGlobalEvent("onSave")
+    assert(calls==0 and encoded[a.units] and encoded[roster.instances] and not encoded[roster], "shared tables encoded directly, adapter saves once via panel")
+    local decoded = a:_decodeSave(old)
+    assert(decoded.adapter.dedupRoster and decoded.adapter.dedupUnits)
+    a.units.abc.strength=3
+    a.units.abc.points=3
+    roster.instances.one.strength=3
+    a.undoStack[1]={complete=true,before={units=detached.units,rosterState=detached.rosterState}}
+    a.ruleReceipts.test={used=true}
+    assert(detached.adapter.ruleUnits.abc.strength==5 and detached.rosterState.instances.one.strength==5)
+    local changed=api.onGlobalEvent("onSave")
+    local cur=a:_decodeSave(changed)
+    assert(cur.units.abc.strength==3 and cur.rosterState.instances.one.strength==3)
+    assert(cur.undoStack[1].before.units.abc.strength==5 and cur.ruleReceipts.test.used)
+    encoded = {}
+    a.units.abc.ammo=2
+    local repeated=a:_decodeSave(api.onGlobalEvent("onSave"))
+    assert(not encoded[detached.units] and repeated.units.abc.ammo==2 and repeated.undoStack[1].complete)
+    a.undoStack[1]={complete=true,before={units={abc={strength=8}}}}
+    assert(a:_decodeSave(api.onGlobalEvent("onSave")).undoStack[1].before.units.abc.strength==8)
+    assert(a:onLoad(old).restored and ad.ruleUnits.abc.strength==5 and not a._checkpointUndo)
+    assert(a:onLoad(changed).restored and ad.ruleUnits.abc.strength==3 and ad.rosterState.instances.one.strength==3)
+    JSON.encode=function(t)
+        if t==a.units then error("host refused record") end
+        return assembly._json.encode(t)
+    end
+    assert(a:_decodeSave(a:onSave()).units.abc.strength==3, "data-specific host error falls back")
+    JSON.encode=function() return "null" end
+    assert(a:_decodeSave(a:onSave()).units.abc.strength==3, "invalid probe falls back")
+    JSON=oldJSON
+    api.panelRuntime=nil
+    local alone=api.onGlobalEvent("onSave")
+    assert(calls==1 and a:_decodeSave(alone).roster.instances.one.strength==3, "standalone adapter still saves")
+end
+print("PASS: checkpoint sharing, in-place mutations, undo, native fallback and standalone adapter")

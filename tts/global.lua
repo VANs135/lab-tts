@@ -726,6 +726,9 @@ return function(dice, night, policy, tts, bundle)
 
         if key == "onSave" and result == nil and panel then
             result = panel:onSave()
+            -- The panel already saved this adapter. Dispatching again builds a
+            -- second full JSON payload whose return value would be discarded.
+            if type(result) == "string" and panel.adapter == instance then return result end
         end
 
         if instance then

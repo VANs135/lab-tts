@@ -2699,11 +2699,16 @@ function M:unbind(guid)
     return res
 end
 
-function M:snapshot()
+-- The panel can embed this snapshot and own the two shared tables.
+-- A standalone adapter snapshot always remains complete.
+function M:snapshot(owner)
+    local sharedUnits = owner and self.ruleUnits ~= nil and self.ruleUnits == owner.units
+    local sharedRoster = owner and self.rosterState ~= nil and self.rosterState == owner.rosterState
     local snap = {
         version = SAVE_VERSION,
         positions = deepcopy(self.positions),
-        ruleUnits = deepcopy(self.ruleUnits),
+        dedupUnits = sharedUnits or nil,
+        dedupRoster = sharedRoster or nil,
         selected = deepcopy(self.selected),
         action = deepcopy(self.action),
         preview = deepcopy(self.preview),
@@ -2712,7 +2717,8 @@ function M:snapshot()
         seq = self.seq,
         bindingIssues = deepcopy(self.bindingIssues),
     }
-    if self.rosterState then
+    if not sharedUnits then snap.ruleUnits = deepcopy(self.ruleUnits) end
+    if self.rosterState and not sharedRoster then
         snap.roster = deepcopy(self.rosterState)
     end
     if type(self.opts.saveExtra) == "function" then
