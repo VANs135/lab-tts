@@ -227,7 +227,7 @@ local function opportunityContact(panel,id)
     if not rec.result or not rec.result.core or not rec.result.morale or not rec.result.morale.results or not rec.result.morale.results[1]
         or rec.result.morale.results[1].outcome~="pass" or rec.result.core.readiness_loss~=1 then return nil end
     local straight=1
-    local advanceStep=not reserve and proposal.result.advance_kind=="entry" and proposal.result.rider_guid==guid and proposal.result.rider_to~=nil
+    local advanceStep=not reserve and proposal.result.rider_guid==guid and proposal.result.rider_to~=nil
     if reserve or advanceStep then
         -- The reserve window was actually created before the proposed
         -- entry, and the acting rider moved one verified straight hex.
@@ -238,7 +238,9 @@ local function opportunityContact(panel,id)
             or not equal(proposal.expected,rec.expected) or not equal(proposal.position_snapshot,rec.position_snapshot)
             or rec.result.core.move_hexes~=1
             or (reserve and (beforeTarget.in_assault~=false or beforeTarget.assault_target~=false or beforeTarget.state~="good"))
-            or (advanceStep and (beforeTarget.in_assault~=true or beforeTarget.state~="disorder"))
+            or (advanceStep and (beforeTarget.in_assault~=true
+                or (proposal.result.advance_kind=="entry" and beforeTarget.state~="disorder")
+                or (beforeTarget.state~="good" and beforeTarget.state~="disorder")))
             or not panel.adapter.coords.adjacent(post.hex,beforeTarget.hex,panel.adapter.grid) then return nil end
         local dir
         for _,side in ipairs({"E","SE","SW","W","NW","NE"}) do
@@ -1659,7 +1661,7 @@ function M.presentReactionDecision(api,panel,player,spec)
     local decisionId=pid.."-decided"
     local request={proposal=pid,guid=spec.guid,decision=spec.decision,dice=spec.dice,context_reviewed=true,evidence=spec.evidence}
     local reserve=proposal.kind=="assault_reserve_reaction_proposal"
-    local advanceStep=proposal.kind=="assault_advance_proposal" and proposal.result.advance_kind=="entry" and proposal.result.rider_to~=nil
+    local advanceStep=proposal.kind=="assault_advance_proposal" and proposal.result.rider_to~=nil
     if reserve or advanceStep then
         if reserve and panel.ruleReceipts[proposal.result.commit_id] then return fail("reserve opportunity already completed") end
         if spec.guid~=proposal.result.rider_guid or (spec.decision~="decline" and spec.decision~="opportunity_charge") then

@@ -4791,6 +4791,7 @@ function M:undoLast()
         table.remove(self.log)
     end
     self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
+    if self._checkpointUndo then self._checkpointUndo[#self.undoStack] = nil end
     table.remove(self.undoStack)
     if before.action and before.action.rule_commit then
         local record=before.action.rule_commit
@@ -4841,10 +4842,12 @@ end
 
 -- Save / load -------------------------------------------------------------
 
-function M:snapshot()
+-- Public snapshots are detached. The synchronous save path may borrow
+-- plain data until encoding finishes, without exposing live tables to callers.
+local function panelSnapshot(self, saving, borrow)
     local adapterSnapshot = nil
     if self.adapter and type(self.adapter.snapshot) == "function" then
-        adapterSnapshot = self.adapter:snapshot()
+        adapterSnapshot = self.adapter:snapshot(saving and self or nil)
     elseif self.adapter and type(self.adapter.onSave) == "function" then
         local raw = self.adapter:onSave()
         if type(raw) == "string" and raw ~= "" then
@@ -4868,18 +4871,18 @@ function M:snapshot()
         version = M.SAVE_VERSION,
         current = current,
         result = self.result and deepcopy(self.result) or nil,
-        units = deepcopy(self.units),
+        units = borrow and self.units or deepcopy(self.units),
         markers = deepcopy(self.markers),
         rolls = deepcopy(self.rolls),
         log = deepcopy(self.log),
         seq = self.seq,
         assignedColors = deepcopy(self.assignedColors),
-        undoStack = sanitize(self.undoStack),
+        undoStack = borrow and self.undoStack or sanitize(self.undoStack),
         pendingWriteback = sanitize(self.pendingWriteback),
         fireBatch = sanitize(self.fireBatch),
         fireHistory = sanitize(self.fireHistory),
         ruleReceipts = sanitize(self.ruleReceipts),
-        rosterState = self.rosterState and sanitize(deepcopy(self.rosterState)) or nil,
+        rosterState = borrow and self.rosterState or sanitize(self.rosterState),
         -- 回合流程状态（turn/phase/cp/mu/抽取杯…）必须进档：不然读档后阶段回到
         -- 第 1 回合指挥阶段，闸门会把玩家挡在错误阶段里。
         turn = self.turnState and sanitize(deepcopy(self.turnState)) or nil,
@@ -4907,6 +4910,7 @@ end
 
 -- 判断两份存档片段内容是否一致（用于去重；只比标量与嵌套表，不关心键顺序）。
 local function sameContent(a, b)
+    if a == b then return true end
     if type(a) ~= "table" or type(b) ~= "table" then
         return a == b
     end
@@ -4923,8 +4927,12 @@ local function sameContent(a, b)
     return true
 end
 
-function M:encodeSave()
-    local snap = self:snapshot()
+function M:snapshot()
+    return panelSnapshot(self, false, false)
+end
+
+local function saveSnapshot(self, borrow)
+    local snap = panelSnapshot(self, true, borrow)
     -- 两份都写进去会让存档翻倍（实机 2.03MB 里有 1.02MB 是重复的），
     -- 所以内容完全一致时只留顶层那份，加载时再回填给 adapter。
     if type(snap.adapter) == "table" then
@@ -4937,6 +4945,91 @@ function M:encodeSave()
             snap.adapter.dedupUnits = true
         end
     end
+    return snap
+end
+
+-- TTS versions differ in their handling of ordinary Lua tables. Probe the
+-- exact API in use before borrowing anything. Custom runtimes keep their
+-- original contract (a detached snapshot, including their own encoder).
+local function checkpointEncoder()
+    if not JSON or type(JSON.encode) ~= "function" then return nil end
+    local probe = { ["001"] = { "汉字", false, 1.25 }, empty = {}, flag = true }
+    if sameContent(jsonDecode(JSON.encode(probe)), probe) then return JSON.encode end
+end
+
+-- TTS spends seconds on a single deeply nested roster, but encodes the
+-- same fields individually in milliseconds. Join those JSON fragments at
+-- the original keys. Never reuse a previous turn's string for live data.
+local function fastCheckpoint(self, encode)
+    local function block(value)
+        local text = encode(value)
+        if type(text) ~= "string" or not (
+            (text:sub(1,1) == "{" and text:sub(-1) == "}") or
+            (text:sub(1,1) == "[" and text:sub(-1) == "]")
+        ) then
+            error("invalid host checkpoint data")
+        end
+        return text
+    end
+    local function roster(value)
+        local parts = {}
+        for _, key in ipairs(sortedKeys(value)) do
+            local item = value[key]
+            local text = type(item) == "table" and block(item) or jsonEncode(item)
+            parts[#parts + 1] = jsonString(key) .. ":" .. text
+        end
+        return "{" .. table.concat(parts, ",") .. "}"
+    end
+    local function record(value, fields)
+        local parts, rest = {}, {}
+        for key, item in pairs(value) do
+            local writer = fields[key]
+            if writer then
+                parts[#parts + 1] = jsonString(key) .. ":" .. writer(item)
+            else
+                rest[key] = sanitize(item)
+            end
+        end
+        if next(rest) then
+            local text = block(rest)
+            parts[#parts + 1] = text:sub(2, -2)
+        end
+        return "{" .. table.concat(parts, ",") .. "}"
+    end
+    local function before(value)
+        return record(value, { units = block, rosterState = roster })
+    end
+    local function undo(entries)
+        -- _runWriteback appends detached, immutable history. Cache only
+        -- completed entries, never the live board. Undo/load drop the cache
+        -- and a replacement at the same depth has a different identity.
+        local parts, cache = {}, {}
+        for i, entry in ipairs(entries) do
+            local prior = self._checkpointUndo and self._checkpointUndo[i]
+            if prior and prior.entry == entry and entry.complete then
+                parts[i] = prior.text
+            else
+                parts[i] = record(entry, { before = before, afterUnits = block })
+            end
+            if entry.complete then cache[i] = { entry = entry, text = parts[i] } end
+        end
+        self._checkpointUndo = cache
+        return "[" .. table.concat(parts, ",") .. "]"
+    end
+    return record(saveSnapshot(self, true), {
+        units = block, rosterState = roster, undoStack = undo,
+    })
+end
+
+function M:encodeSave()
+    if not self.opts.runtime and not self.runtime.useHostJson then
+        local available, encode = pcall(checkpointEncoder)
+        if available and encode then
+            local ok, text = pcall(fastCheckpoint, self, encode)
+            if ok then return text end
+        end
+    end
+    local snap = saveSnapshot(self, false)
     if type(self.runtime.encode) == "function" then
         local ok, res = pcall(self.runtime.encode, snap)
         if ok and type(res) == "string" then
@@ -5047,6 +5140,7 @@ function M:onLoad(saved)
     self.log = deepcopy(data.log or {})
     self.seq = data.seq or #self.log
     self.assignedColors = deepcopy(data.assignedColors or {})
+    self._checkpointUndo = nil
     self.undoStack = deepcopy(data.undoStack or {})
     self.pendingWriteback = deepcopy(data.pendingWriteback)
     self.fireBatch = deepcopy(data.fireBatch)

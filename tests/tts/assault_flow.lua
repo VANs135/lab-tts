@@ -517,9 +517,12 @@ local ux,uy,uz="multi-attacker","multi-defender","multi-reserve"
 local reactionKillPower=24
 local function setupMulti(ma,weak,more,variant,fatal,march)
 local reserveBattleDD=variant=="reserve-reaction-dd"
+local reserveTwostep=variant=="reserve-reaction-twostep"
+local reserveMulti=variant=="reserve-reaction-multi"
+local reserveLater=variant=="reserve-reaction-laterstep"
 local threeGroup=variant=="groups-three"
 local reserveBattleDS=variant=="reserve-reaction-ds" or reserveBattleDD
-if reserveBattleDS then variant="reserve-reaction" end
+if reserveBattleDS or reserveTwostep or reserveMulti or reserveLater then variant="reserve-reaction" end
 local pursue=variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit"
 local x=unit(ux,"FR",firstOrigin);x.facing="SE"
 if pursue then x.points=fatal and 5 or 6;x.strength=x.points;x.base=x.points end
@@ -546,7 +549,9 @@ if churchVac then
 end
 local blockedExtra=variant=="groups-defzero-first-blocked-fire" or variant=="groups-defzero-first-blocked-fire-lethal"
 local lethalMover=variant=="groups-defzero-first-blocked-fire-lethal"
-local blockedPartial=variant=="groups-defzero-first-blocked" or blockedExtra
+local blockedCharge=variant=="groups-defzero-first-blocked-charge" or variant=="groups-defzero-first-blocked-charge-ds"
+local blockedChargeDS=variant=="groups-defzero-first-blocked-charge-ds"
+local blockedPartial=variant=="groups-defzero-first-blocked" or blockedExtra or blockedCharge
 local partialDefender=(variant=="groups-defzero-first" or blockedPartial) and "first" or variant=="groups-defzero-second" and "second"
 if defenderFireZero or partialDefender then
     if defenderFireZero or partialDefender=="first" then y.points=1;y.strength=1;y.base=1;y.morale=11 end
@@ -610,6 +615,17 @@ if blockedExtra then
     positions[blockedShooter]=origin;local sh=unit(blockedShooter,"RU",origin);sh.facing="W"
     units[blockedShooter]=sh;multiObjects[blockedShooter]={position=world(origin)}
 end
+if blockedCharge then
+    local guid="grouped-fire-vacancy-charge-rider"
+    local h=LAB.coords.neighbor(firstOrigin,"NW",grid)
+    local u=unit(guid,"RU",h)
+    u.arm="cavalry";u.formation="line"
+    u.facing={edges={"SE","SW"},front={"SE","SW"},flank={"E","W"},rear={"NW","NE"}}
+    u.strength=6;u.points=6;u.base=6;u.readiness="ready";u.cavalry_class="light";u.echelon="regiment"
+    u.nationality="俄罗斯";u.lance="-";u.printed_movement=14;u.printed_melee=blockedChargeDS and 60 or 1
+    u.charge_active=false;u.charge_contact=false;u.charge_flipped=false
+    positions[guid]=h;units[guid]=u;multiObjects[guid]={position=world(h)}
+end
 if variant=="reaction" or variant=="reaction-rout" or variant=="reaction-kill" or variant=="reaction-cavalry" or ((variant=="reaction-cavalry-charge" or variant=="reaction-cavalry-ar" or variant=="reaction-cavalry-ad" or variant=="reaction-cavalry-bouncepass" or variant=="reaction-cavalry-bouncefail") or variant=="reaction-cavalry-ds" or variant=="reaction-cavalry-dr" or variant=="reaction-cavalry-dd" or variant=="reaction-cavalry-dr-pursuit" or variant=="reaction-cavalry-dd-pursuit") or variant=="reaction-cavalry-failed" then
     local src="multi-advance-reaction"
     local h=LAB.coords.neighbor(firstContact,"NE",grid)
@@ -671,6 +687,19 @@ if variant=="reserve-reaction" then
     u.strength=6;u.points=6;u.base=6;u.readiness="ready";u.cavalry_class="light";u.echelon="regiment"
     u.charge_active=false;u.charge_contact=false;u.charge_flipped=false;u.printed_movement=14;u.printed_melee=reserveBattleDS and 200 or 1;u.nationality="俄罗斯";u.lance="-"
     units[guid]=u;multiObjects[guid]={position=world(h)}
+    if reserveMulti then
+        local guid2="reserve-opportunity-rider-2"
+        local h2=LAB.coords.neighbor(LAB.coords.neighbor(reserveOrigin,"SW",grid),"SW",grid)
+        positions[guid2]=h2;local u2=unit(guid2,"RU",h2)
+        u2.arm="cavalry";u2.formation="line";u2.facing={edges={"NW","NE"},front={"NW","NE"},flank={"W","E"},rear={"SE","SW"}}
+        u2.strength=6;u2.points=6;u2.base=6;u2.readiness="ready";u2.cavalry_class="light";u2.echelon="regiment"
+        u2.charge_active=false;u2.charge_contact=false;u2.charge_flipped=false;u2.printed_movement=14;u2.printed_melee=1;u2.nationality="俄罗斯";u2.lance="-"
+        units[guid2]=u2;multiObjects[guid2]={position=world(h2)}
+    end
+    if reserveLater then
+        local h3=LAB.coords.neighbor(LAB.coords.neighbor(reserveContact,"NW",grid),"NW",grid)
+        positions[guid]=h3;u.hex=h3;multiObjects[guid].position=world(h3)
+    end
 end
 local extraDir=more=="three" and "SW" or "NE"
 if more=="three" then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}} end
@@ -752,6 +781,7 @@ if variant=="reserve-village" then
 end
 if variant=="reserve-reaction" then
     reserveReq.reserve_reaction=true;reserveReq.charge_zone_clear=nil
+    if reserveTwostep or reserveLater then reserveReq.path={reserveContact,mixedContact} end
     return multiObjects,reserveReq
 end
 if (variant=="join" or variant=="join-line") then
@@ -2713,7 +2743,7 @@ do
 local function run(lost,blocked,as,fatal,disordered,moraleDie,lethal)
     local code=type(as)=="string" and as or as and "AS" or "blank"
     local suffix=lost..(blocked and "-blocked" or "")
-    local variantSuffix=suffix..((blocked=="fire" or blocked=="decline") and "-fire" or "")..(lethal and "-lethal" or "")
+    local variantSuffix=suffix..((blocked=="fire" or blocked=="decline") and "-fire" or (blocked and blocked:sub(1,6)=="charge") and ("-"..blocked) or "")..(lethal and "-lethal" or "")
     local mode=blocked=="fire" and "fire" or blocked=="decline" and "decline" or blocked
     local moverState=(blocked=="fire" and moraleDie==11) and "disorder" or "good"
     local id="actual-partial-defender-fire-vacancy-"..suffix..("-"..code)..(fatal and "-fatal" or "")..(disordered and "-disordered" or "")..(mode and "-"..tostring(mode) or "")..(moraleDie and ("-morale-"..tostring(moraleDie)) or "")..(lethal and "-lethal" or "")
@@ -2909,6 +2939,66 @@ local function run(lost,blocked,as,fatal,disordered,moraleDie,lethal)
     if blocked then
         local from=ad.positions[mover]
         assert(from==LAB.coords.neighbor(ad.positions[live],"E",grid) or from==LAB.coords.neighbor(ad.positions[live],"SE",grid) or from==LAB.coords.neighbor(ad.positions[live],"SW",grid),"fixture requires actual living infantry front")
+        if blocked=="charge" or blocked=="charge-ds" then
+            local chargeDS=blocked=="charge-ds"
+            local cav="grouped-fire-vacancy-charge-rider"
+            local midHex=LAB.coords.neighbor(from,"NW",grid)
+            local cavHex=LAB.coords.neighbor(midHex,"NW",grid)
+            assert(cavHex and midHex and ad.positions[cav]==cavHex and ad.ruleUnits[cav] and not ad.ruleUnits[cav].removed)
+            req.propose_opportunity=true;req.interruption=true
+            local proposal=LAB.presentAssaultAdvance("Blue",req)
+            assert(proposal.ok and proposal.result and proposal.result.status=="pending",proposal.reason or tostring(proposal.detail and proposal.detail.reason))
+            assert(ad.positions[mover]==from)
+            confirm("Blue",proposal)
+            local charge={proposal=proposal.action_id,guid=cav,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+                trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+                target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=midHex},
+                context_reviewed=true,evidence="fictional grouped fire vacancy two-hex opportunity charge"}
+            local choice=LAB.presentCavalryReaction("Red",charge)
+            assert(choice.ok,tostring(choice.reason).." / "..tostring(choice.detail and choice.detail.reason));confirm("Red",choice)
+            assert(ad.positions[cav]==midHex)
+            local battle=choice.action_id
+            local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual resistance",modifiers={}}
+            assert(LAB.presentCavalryResist("Blue",resist).ok);confirm("Blue",LAB.presentCavalryResist("Blue",resist))
+            local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+            assert(LAB.presentCavalryDefensiveFire("Blue",fire).ok);confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+            local melee={id=battle,dice=chargeDS and 66 or 11,target_direction=LAB.move.edgeRelation(ad.ruleUnits[mover].facing,"NW"),time_of_day="day",leader_modifier=0,context_reviewed=true,evidence="fictional actual one-step opportunity melee charge result"}
+            local mr=LAB.presentCavalryMelee("Red",melee)
+            assert(mr.ok and mr.result.code==(chargeDS and "DS" or "AS"),tostring(mr.reason).." code="..tostring(mr.result and mr.result.code));confirm("Red",mr)
+            if chargeDS then
+                local out=LAB.presentCavalryOutcome("Blue",{id=battle,context_reviewed=true,evidence="fictional actual DS surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+                assert(out.ok,out.reason);confirm("Blue",out)
+                objects[mover].position={x=-100000,y=1,z=-100000};confirm("Blue",LAB.presentElimination("Blue",mover))
+                confirm("Red",LAB.presentCavalryAdvance("Red",{id=battle,context_reviewed=true,evidence="fictional actual DS vacancy",zones={},charge_zone_clear=true,map=retreatMap}))
+                confirm("Red",LAB.presentCavalryRegroup("Red",{id=battle,context_reviewed=true,evidence="fictional declined regroup",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+                confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional actual DS finish"}))
+            else
+                local out=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual AS surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+                assert(out.ok,out.reason);confirm("Red",out)
+                objects[cav].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",cav))
+                confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional actual AS finish"}))
+            end
+            assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+            assert(onLoad(onSave()).ok)
+            local stopped=LAB.presentAssaultAdvance("Blue",req)
+            assert(stopped.ok and stopped.result and stopped.result.cancelled==true and stopped.result.interruption,
+                tostring(stopped.reason).." / "..tostring(stopped.detail and stopped.detail.reason))
+            confirm("Blue",stopped)
+            if chargeDS then
+                assert(ad.ruleUnits[mover].removed and ad.positions[mover]==nil and ad.positions[cav]==from)
+            else
+                assert(ad.positions[mover]==from and ad.ruleUnits[mover].state==moverState and ad.ruleUnits[mover].remaining_mp==0 and ad.ruleUnits[cav].removed)
+            end
+            local afterCharge=LAB.assaultStatus(id)
+            assert(afterCharge.ok and afterCharge.stage=="cleanup",tostring(afterCharge.reason).." / "..tostring(afterCharge.stage))
+            assert(onLoad(onSave()).ok and LAB.assaultStatus(id).stage=="cleanup")
+            confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+            assert(LAB.assaultStatus(id).stage=="complete" and ad.ruleUnits[gone].removed
+                and (chargeDS and ad.ruleUnits[mover].removed or not chargeDS and ad.ruleUnits[cav].removed)
+                and not ad.ruleUnits[live].assault_target and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
+            print("PASS partial grouped defender fire vacancy opportunity charge "..(chargeDS and "DS removes advancing group and cancels advance" or "AS cancels advance and locks MP"))
+            return
+        end
         local reacts=blocked=="fire" or blocked=="decline"
         if reacts then
             req.propose_opportunity=true
@@ -3013,7 +3103,7 @@ local function run(lost,blocked,as,fatal,disordered,moraleDie,lethal)
         and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault)
     print("PASS partial grouped defender fire vacancy "..lost..", actual remaining "..code..(fatal and " fatal momentum" or "")..(disordered and " switched PGD" or "").." and real advance")
 end
-run("first");run("second");run("first","decline");run("first","fire");run("first","fire",nil,nil,nil,11);run("first","fire",nil,nil,nil,nil,true);run("first","inassault");run("first",false,true);run("second",false,true)
+run("first");run("second");run("first","decline");run("first","charge");run("first","charge-ds");run("first","fire");run("first","fire",nil,nil,nil,11);run("first","fire",nil,nil,nil,nil,true);run("first","inassault");run("first",false,true);run("second",false,true)
 run("first",false,"AD2");run("second",false,"AD2");run("first",false,"AR");run("second",false,"AR")
 run("first",false,"DS");run("second",false,"DS");run("first",false,"DR");run("second",false,"DR");run("first",false,"DD2");run("second",false,"DD2")
 run("first",false,"DR",true);run("second",false,"DR",true);run("first",false,"DD2",true);run("second",false,"DD2",true)
@@ -3315,6 +3405,113 @@ local function run(decision)
     print("PASS actual reserve opportunity "..decision.." then true commitment, save and undo")
 end
 run("decline");run("failed");run("success");run("ds");run("ad");run("ar");run("bouncepass");run("bouncefail");run("dd");run("dr");run("dd-fatal");run("dr-fatal");run("dd-recalled");run("dr-recalled");run("dd-recallfailed");run("dr-recallfailed")
+end
+
+-- 16.8.3 / 19.18.2: two-step ordinary reserve path whose first leaving step
+-- triggers the same single straight-front line rider window. A decline
+-- resumes the actual two-step commitment; the opportunity still resolves
+-- before any placement, never at an unsupported later step.
+do
+(function()
+local id="actual-reserve-opportunity-twostep"
+local objects,req=setupMulti(id,false,nil,"reserve-reaction-twostep")
+assert(#req.path==2 and req.reserve_reaction==true)
+local rider="reserve-opportunity-rider"
+local old=ad.positions[rider]
+local middle=LAB.coords.neighbor(old,"E",grid)
+assert(LAB.coords.neighbor(middle,"E",grid)==reserveOrigin)
+local p1=LAB.presentAssaultReserveCommit("Blue",req)
+assert(p1.ok and p1.result.status=="pending" and p1.result.rider_guid==rider and p1.result.rider_to==middle
+    and p1.result.to==mixedContact,p1.reason)
+confirm("Blue",p1)
+assert(ad.positions[uz]==reserveOrigin and ad.ruleUnits[uz].in_assault==false)
+local r={proposal=p1.action_id,guid=rider,decision="decline",context_reviewed=true,evidence="fictional two-step defender decline"}
+local choice=LAB.presentCavalryReaction("Red",r);assert(choice.ok,choice.reason);confirm("Red",choice)
+assert(ad.positions[uz]==reserveOrigin and LAB.assaultStatus(id).reserve_reaction.stage=="commitment_continuation")
+local commit=LAB.presentAssaultReserveCommit("Blue",req)
+assert(commit.ok and #commit.result.committed==1,commit.reason)
+confirm("Blue",commit)
+assert(ad.positions[uz]==mixedContact and ad.ruleUnits[uz].in_assault and not ad.ruleUnits[uz].assault_target)
+assert(LAB.assaultStatus(id).stage=="commit_reserves_defender")
+assert(p:undoLast().ok and ad.positions[uz]==reserveOrigin and LAB.assaultStatus(id).reserve_reaction.stage=="commitment_continuation")
+confirm("Blue",commit)
+assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
+print("PASS actual two-step reserve path opportunity decline then true two-step commitment")
+end)()
+end
+
+-- 19.18.1: every eligible cavalry stack may attempt once in order; a decline
+-- or failed attempt rotates to the next actual source window, and a later
+-- success interrupts the same commitment before any placement.
+do
+(function()
+local id="actual-reserve-opportunity-multi"
+local objects,req=setupMulti(id,false,nil,"reserve-reaction-multi")
+local rider,rider2="reserve-opportunity-rider","reserve-opportunity-rider-2"
+local old=ad.positions[rider]
+local middle=LAB.coords.neighbor(old,"E",grid)
+local old2=ad.positions[rider2]
+local middle2=LAB.coords.neighbor(old2,"NE",grid)
+assert(LAB.coords.neighbor(middle2,"NE",grid)==reserveOrigin)
+local p1=LAB.presentAssaultReserveCommit("Blue",req)
+assert(p1.ok and p1.result.status=="pending" and p1.result.window_index==1 and p1.result.window_count==2
+    and p1.result.rider_guid==rider,p1.reason)
+confirm("Blue",p1)
+local d1=LAB.presentCavalryReaction("Red",{proposal=p1.action_id,guid=rider,decision="decline",context_reviewed=true,evidence="fictional first rider decline"})
+assert(d1.ok,d1.reason);confirm("Red",d1)
+assert(ad.positions[uz]==reserveOrigin and LAB.assaultStatus(id).reserve_reaction.stage=="commitment_continuation")
+local p2=LAB.presentAssaultReserveCommit("Blue",req)
+assert(p2.ok and p2.result.status=="pending" and p2.result.window_index==2 and p2.result.window_count==2
+    and p2.result.rider_guid==rider2 and p2.result.rider_to==middle2,p2.reason)
+confirm("Blue",p2)
+local d2=LAB.presentCavalryReaction("Red",{proposal=p2.action_id,guid=rider2,decision="decline",context_reviewed=true,evidence="fictional second rider decline"})
+assert(d2.ok,d2.reason);confirm("Red",d2)
+local commit=LAB.presentAssaultReserveCommit("Blue",req)
+assert(commit.ok and #commit.result.committed==1,commit.reason);confirm("Blue",commit)
+assert(ad.positions[uz]==reserveContact and ad.ruleUnits[uz].in_assault)
+assert(LAB.assaultStatus(id).stage=="commit_reserves_defender")
+assert(p:undoLast().ok and ad.positions[uz]==reserveOrigin)
+confirm("Blue",commit)
+assert(onLoad(onSave()).ok and LAB.presentAssaultReserveCommit("Blue",req).duplicate)
+print("PASS two eligible reserve riders decline in order then true commitment")
+
+-- A later rider's successful opportunity charge interrupts the same locked
+-- reserve before placement; the earlier decline never becomes the outcome.
+local id2="actual-reserve-opportunity-multi-success"
+local objects2,req2=setupMulti(id2,false,nil,"reserve-reaction-multi")
+local p1b=LAB.presentAssaultReserveCommit("Blue",req2);assert(p1b.ok,p1b.reason);confirm("Blue",p1b)
+local d1b=LAB.presentCavalryReaction("Red",{proposal=p1b.action_id,guid=rider,decision="decline",context_reviewed=true,evidence="fictional first rider decline"})
+assert(d1b.ok,d1b.reason);confirm("Red",d1b)
+local p2b=LAB.presentAssaultReserveCommit("Blue",req2)
+assert(p2b.ok and p2b.result.window_index==2 and p2b.result.rider_guid==rider2,p2b.reason);confirm("Blue",p2b)
+local old2b=ad.positions[rider2];local middle2b=LAB.coords.neighbor(old2b,"NE",grid)
+local charge={proposal=p2b.action_id,guid=rider2,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+    trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+    target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=middle2b},
+    context_reviewed=true,evidence="fictional second rider opportunity"}
+local choice=LAB.presentCavalryReaction("Red",charge);assert(choice.ok,choice.reason);confirm("Red",choice)
+assert(ad.positions[uz]==reserveOrigin and ad.ruleUnits[uz].charge_targeted)
+assert(ad.positions[rider2]==middle2b)
+local st=LAB.assaultStatus(id2)
+assert(st.ok and st.stage=="reserve_reaction_contact_pending" and st.reserve_reaction.rider==rider2,st.reason)
+assert(not LAB.presentAssaultReserveCommit("Blue",req2).ok)
+print("PASS two reserve riders sequential windows, second successful opportunity interrupts before placement")
+end)()
+end
+
+-- A rider whose two-hex zone only covers the second leaving step needs a
+-- staged step receipt; it must not be silently skipped by the first-step
+-- window or converted into a first-step charge.
+do
+(function()
+local id="actual-reserve-opportunity-laterstep"
+local objects,req=setupMulti(id,false,nil,"reserve-reaction-laterstep")
+assert(#req.path==2 and req.reserve_reaction==true)
+local refused=LAB.presentAssaultReserveCommit("Blue",req)
+assert(not refused.ok and refused.reason=="reserve later-step cavalry opportunity requires dedicated resolver",refused.reason)
+assert(ad.positions[uz]==reserveOrigin and not ad.ruleUnits[uz].in_assault and not LAB.assaultStatus(id).reserve_reaction)
+print("PASS later-step-only reserve cavalry opportunity stays explicit fail-closed")
+end)()
 end
 
 -- 16.9: a fire-vacant group alongside two surviving groups with mixed
@@ -4658,6 +4855,574 @@ assert(not ar.ok,tostring(ar.reason))
 assert(ar.reason=="group fire vacancy retreat elimination requires dedicated resolver",tostring(ar.reason))
 local st1=LAB.assaultStatus(id);assert(st1.ok and st1.stage=="round2_group_results_pending",tostring(st1.reason).."/"..tostring(st1.stage))
 print("PASS fire-vacancy surviving group retreat elimination stays fail-closed before receipt; status remains pending")
+end
+run()
+end
+
+-- S4 单目标突击推进：机会反应窗口（真实相邻骑兵、提案、放弃/拒绝与续行）
+do
+local function run()
+ad,p=install()
+local win="single-advance-opportunity-decline"
+begin(win)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(win,"approach",66)))
+local rq=request(win,"resistance",66);rq.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",rq))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=win,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=win,role="defender",fire=true,dice=oneLoss}))
+local ex={id=win,context_reviewed=true,evidence="fictional clear-ground",additional_dice_shift=0,map=exchangeSpec.map}
+local wx=LAB.presentAssaultFireExchange("Blue",ex);confirm("Blue",wx)
+local wg=p.ruleReceipts[wx.action_id].result.exchange.melee_groups[1]
+local winner
+for tens=1,6 do for ones=1,6 do
+    local dice=tens*10+ones
+    local v=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},wg,{dice=dice,dice_modifier=0,defense_shifts=0})
+    if v.status=="ok" and type(v.code)=="string" and v.code:match("^DD[1-9]%d*$") then winner=dice end
+end end
+assert(winner)
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=win,dice=winner,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0}))
+local rs={id=win,context_reviewed=true,evidence="fictional ordinary retreat",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+confirm("Red",wr)
+local cav="single-advance-opportunity-rider"
+local cavHex=LAB.coords.neighbor(contact,"W",grid)
+assert(cavHex and cavHex~=contact)
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.printed_movement=14;cu.printed_melee=20;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance with actual cavalry opportunity zone",zones={{unit={id=cav},side="RU",hex=contact,arm="cavalry"}},
+    charge_zone_clear=true,momentum_die=1,map=retreatMap,propose_opportunity=true}
+local proposed=LAB.presentAssaultAdvance("Blue",adv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",proposed.reason or tostring(proposed.detail and proposed.detail.reason))
+assert(proposed.result.opportunity.opportunity_reactions and proposed.result.active_rider==cav,proposed.reason)
+assert(ad.positions[a]==contact)
+confirm("Blue",proposed)
+assert(onLoad(onSave()).ok and ad.positions[a]==contact)
+assert(not LAB.presentAssaultAdvance("Blue",adv).ok)
+local dec={proposal=proposed.action_id,guid=cav,decision="decline",context_reviewed=true,evidence="fictional actual adjacent cavalry decline"}
+local refused=LAB.presentCavalryReaction("Blue",dec);assert(not refused.ok)
+local declined=LAB.presentCavalryReaction("Red",dec);assert(declined.ok,tostring(declined.reason).." / "..tostring(declined.detail and declined.detail.reason));confirm("Red",declined)
+assert(onLoad(onSave()).ok)
+local resumed=LAB.presentAssaultAdvance("Blue",adv); if not resumed.ok or (resumed.result and resumed.result.status~="ok") then print("RESUMED",resumed.ok,resumed.reason,tostring(resumed.result and resumed.result.status),tostring(resumed.detail and resumed.detail.reason)) end
+assert(resumed.ok and resumed.result and resumed.result.status=="ok", tostring(resumed.reason).." / "..tostring(resumed.detail and resumed.detail.reason).." / "..tostring(resumed.result and resumed.result.status))
+confirm("Blue",resumed)
+assert(ad.positions[a]==wr.result.path.path[2] and ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[b].strength==2)
+assert(p.ruleReceipts[proposed.action_id].used,"opportunity proposal must be consumed")
+print("PASS single advance actual adjacent cavalry opportunity decline then full initial advance and momentum")
+end
+run()
+end
+
+-- S4 单目标突击推进：相邻骑兵机会冲锋成功并实际完成 AS 战斗，中断推进且锁 MP
+do
+local function run()
+ad,p=install()
+local win="single-advance-opportunity-charge-as"
+begin(win)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(win,"approach",66)))
+local rq=request(win,"resistance",66);rq.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",rq))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=win,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=win,role="defender",fire=true,dice=oneLoss}))
+local ex={id=win,context_reviewed=true,evidence="fictional clear-ground",additional_dice_shift=0,map=exchangeSpec.map}
+local wx=LAB.presentAssaultFireExchange("Blue",ex);confirm("Blue",wx)
+local wg=p.ruleReceipts[wx.action_id].result.exchange.melee_groups[1]
+local winner
+for tens=1,6 do for ones=1,6 do
+    local dice=tens*10+ones
+    local v=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},wg,{dice=dice,dice_modifier=0,defense_shifts=0})
+    if v.status=="ok" and type(v.code)=="string" and v.code:match("^DD[1-9]%d*$") then winner=dice end
+end end
+assert(winner)
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=win,dice=winner,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0}))
+local rs={id=win,context_reviewed=true,evidence="fictional ordinary retreat",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+confirm("Red",wr)
+local cav="single-advance-charge-rider"
+local midHex=LAB.coords.neighbor(contact,"W",grid)
+local cavHex=LAB.coords.neighbor(midHex,"W",grid)
+assert(cavHex and midHex and LAB.coords.neighbor(cavHex,"E",grid)==midHex and LAB.coords.neighbor(midHex,"E",grid)==contact)
+local occupiedMid=false; for _,hex in pairs(ad.positions) do if hex==midHex or hex==cavHex then occupiedMid=true end end; assert(not occupiedMid)
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.lance="-";cu.printed_movement=14;cu.printed_melee=1;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance with actual two-hex cavalry opportunity charge",zones={},
+    charge_zone_clear=true,momentum_die=1,map=retreatMap,propose_opportunity=true,interruption=true}
+local proposed=LAB.presentAssaultAdvance("Blue",adv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",tostring(proposed.reason) or tostring(proposed.detail and proposed.detail.reason))
+assert(ad.positions[a]==contact)
+confirm("Blue",proposed)
+local charge={proposal=proposed.action_id,guid=cav,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+    trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+    target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=midHex},
+    context_reviewed=true,evidence="fictional actual adjacent light rider opportunity charge"}
+local choice=LAB.presentCavalryReaction("Red",charge);assert(choice.ok,tostring(choice.reason).." / "..tostring(choice.detail and choice.detail.reason));confirm("Red",choice)
+assert(ad.positions[cav]==midHex and ad.ruleUnits[a].charge_targeted and ad.ruleUnits[a].in_assault)
+local battle=choice.action_id
+local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual resistance",modifiers={}}
+assert(LAB.presentCavalryResist("Blue",resist).ok);confirm("Blue",LAB.presentCavalryResist("Blue",resist))
+local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+assert(LAB.presentCavalryDefensiveFire("Blue",fire).ok);confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+local melee={id=battle,dice=11,target_direction=LAB.move.edgeRelation(ad.ruleUnits[a].facing,"W"),time_of_day="day",leader_modifier=0,context_reviewed=true,evidence="fictional actual one-step opportunity melee AS"}
+local mr=LAB.presentCavalryMelee("Red",melee); assert(mr.ok, tostring(mr.reason))
+assert(mr.result.code=="AS",tostring(mr.result and mr.result.code)); confirm("Red",mr)
+local out=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual AS surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+assert(out.ok,out.reason);confirm("Red",out)
+objects[cav].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",cav))
+confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional actual AS finish"}))
+assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+assert(onLoad(onSave()).ok)
+local stopped=LAB.presentAssaultAdvance("Blue",adv)
+assert(stopped.ok and stopped.result and stopped.result.applied and stopped.result.applied.interrupted==true,
+    tostring(stopped.reason).." / "..tostring(stopped.detail and stopped.detail.reason))
+confirm("Blue",stopped)
+assert(ad.positions[a]==contact and ad.ruleUnits[a].state=="disorder" and ad.ruleUnits[a].remaining_mp==0 and ad.ruleUnits[cav].removed)
+assert(LAB.assaultStatus(win).stage=="cleanup",LAB.assaultStatus(win).stage)
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
+assert(LAB.assaultStatus(win).stage=="complete")
+print("PASS single advance actual adjacent cavalry opportunity charge AS interrupts and locks MP")
+end
+run()
+end
+
+-- S4 火力腾空格推进：两格直线轻骑机会冲锋成功并完成 AS，取消推进并锁 MP
+do
+local function run()
+ad,p=install(nil,nil,nil,1)
+local vacancy="ordinary-fire-vacancy-opportunity-charge"
+begin(vacancy)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(vacancy,"approach",66)))
+local vres=request(vacancy,"resistance",66);vres.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",vres))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=vacancy,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=vacancy,role="defender",fire=true,dice=11}))
+confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=vacancy,context_reviewed=true,evidence="fictional fire vacancy charge",additional_dice_shift=0,map=exchangeSpec.map}))
+assert(ad.ruleUnits[b].strength==0 and ad.ruleUnits[a].strength>0)
+objects[b].position={x=-100000,y=1,z=-100000}
+confirm("Red",LAB.presentElimination("Red",b))
+assert(LAB.assaultStatus(vacancy).stage=="post_advance")
+local cav="fire-vacancy-charge-rider"
+local midHex=LAB.coords.neighbor(contact,"W",grid)
+local cavHex=LAB.coords.neighbor(midHex,"W",grid)
+assert(cavHex and midHex and LAB.coords.neighbor(cavHex,"E",grid)==midHex and LAB.coords.neighbor(midHex,"E",grid)==contact)
+assert(ad.positions[a]==contact)
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.lance="-";cu.printed_movement=14;cu.printed_melee=1;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local vadv={id=vacancy,sequence=0,to=hb,context_reviewed=true,evidence="fictional fire vacancy two-hex cavalry opportunity charge",
+    zones={},charge_zone_clear=true,propose_opportunity=true,interruption=true,map=retreatMap}
+local proposed=LAB.presentAssaultAdvance("Blue",vadv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",tostring(proposed.reason).." / "..tostring(proposed.detail and proposed.detail.reason))
+assert(ad.positions[a]==contact)
+confirm("Blue",proposed)
+local charge={proposal=proposed.action_id,guid=cav,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+    trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+    target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=midHex},
+    context_reviewed=true,evidence="fictional actual adjacent light rider opportunity charge"}
+local choice=LAB.presentCavalryReaction("Red",charge);assert(choice.ok,tostring(choice.reason).." / "..tostring(choice.detail and choice.detail.reason));confirm("Red",choice)
+assert(ad.positions[cav]==midHex)
+local battle=choice.action_id
+local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual resistance",modifiers={}}
+assert(LAB.presentCavalryResist("Blue",resist).ok);confirm("Blue",LAB.presentCavalryResist("Blue",resist))
+local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+assert(LAB.presentCavalryDefensiveFire("Blue",fire).ok);confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+local melee={id=battle,dice=11,target_direction=LAB.move.edgeRelation(ad.ruleUnits[a].facing,"W"),time_of_day="day",leader_modifier=0,context_reviewed=true,evidence="fictional actual one-step opportunity melee AS"}
+local mr=LAB.presentCavalryMelee("Red",melee);assert(mr.ok and mr.result.code=="AS",tostring(mr.reason));confirm("Red",mr)
+local out=LAB.presentCavalryOutcome("Red",{id=battle,context_reviewed=true,evidence="fictional actual AS surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+assert(out.ok,out.reason);confirm("Red",out)
+objects[cav].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",cav))
+confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=false,evidence="fictional actual AS finish"}))
+assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+assert(onLoad(onSave()).ok)
+local stopped=LAB.presentAssaultAdvance("Blue",vadv)
+assert(stopped.ok and stopped.result and stopped.result.cancelled==true and stopped.result.cancelled~=nil and stopped.result.interruption,
+    tostring(stopped.reason).." / "..tostring(stopped.detail and stopped.detail.reason))
+confirm("Blue",stopped)
+assert(ad.positions[a]==contact and ad.ruleUnits[a].state=="good" and ad.ruleUnits[a].remaining_mp==0 and ad.ruleUnits[cav].removed)
+local finalStatus=LAB.assaultStatus(vacancy)
+assert(finalStatus.stage=="cleanup",tostring(finalStatus.reason).." / "..tostring(finalStatus.stage))
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=vacancy}))
+assert(LAB.assaultStatus(vacancy).stage=="complete")
+print("PASS fire vacancy actual two-hex cavalry opportunity charge AS cancels advance and locks MP")
+end
+run()
+end
+
+-- S4 单目标突击推进：机会冲锋 DS 实际消灭推进方，仍必须能落中断收据并完成清理
+do
+local function run()
+ad,p=install()
+local win="single-advance-opportunity-charge-ds"
+begin(win)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(win,"approach",66)))
+local rq=request(win,"resistance",66);rq.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",rq))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=win,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=win,role="defender",fire=true,dice=oneLoss}))
+local ex={id=win,context_reviewed=true,evidence="fictional clear-ground",additional_dice_shift=0,map=exchangeSpec.map}
+local wx=LAB.presentAssaultFireExchange("Blue",ex);confirm("Blue",wx)
+local wgr=p.ruleReceipts[wx.action_id].result.exchange.melee_groups[1]
+local winner
+for tens=1,6 do for ones=1,6 do
+    local dice=tens*10+ones
+    local v=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},wgr,{dice=dice,dice_modifier=0,defense_shifts=0})
+    if v.status=="ok" and type(v.code)=="string" and v.code:match("^DD[1-9]%d*$") then winner=dice end
+end end
+assert(winner)
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=win,dice=winner,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0}))
+local rs={id=win,context_reviewed=true,evidence="fictional ordinary retreat",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+confirm("Red",wr)
+local cav="single-advance-charge-ds-rider"
+local midHex=LAB.coords.neighbor(contact,"W",grid)
+local cavHex=LAB.coords.neighbor(midHex,"W",grid)
+assert(cavHex and midHex and LAB.coords.neighbor(cavHex,"E",grid)==midHex and LAB.coords.neighbor(midHex,"E",grid)==contact)
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.lance="-";cu.printed_movement=14;cu.printed_melee=60;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance with actual two-hex cavalry opportunity charge DS",zones={},
+    charge_zone_clear=true,momentum_die=1,map=retreatMap,propose_opportunity=true,interruption=true}
+local proposed=LAB.presentAssaultAdvance("Blue",adv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",tostring(proposed.reason) or tostring(proposed.detail and proposed.detail.reason))
+confirm("Blue",proposed)
+local charge={proposal=proposed.action_id,guid=cav,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+    trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+    target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=midHex},
+    context_reviewed=true,evidence="fictional actual adjacent light rider opportunity charge"}
+local choice=LAB.presentCavalryReaction("Red",charge);assert(choice.ok,tostring(choice.reason).." / "..tostring(choice.detail and choice.detail.reason));confirm("Red",choice)
+assert(ad.positions[cav]==midHex and ad.ruleUnits[a].charge_targeted and ad.ruleUnits[a].in_assault)
+local battle=choice.action_id
+local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual resistance",modifiers={}}
+assert(LAB.presentCavalryResist("Blue",resist).ok);confirm("Blue",LAB.presentCavalryResist("Blue",resist))
+local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+assert(LAB.presentCavalryDefensiveFire("Blue",fire).ok);confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+local melee={id=battle,dice=66,target_direction=LAB.move.edgeRelation(ad.ruleUnits[a].facing,"W"),time_of_day="day",leader_modifier=0,context_reviewed=true,evidence="fictional actual one-step opportunity melee DS"}
+local mr=LAB.presentCavalryMelee("Red",melee)
+assert(mr.ok and mr.result.code=="DS",tostring(mr.reason).." code="..tostring(mr.result and mr.result.code).." col="..tostring(mr.result and mr.result.odds and mr.result.odds.column));confirm("Red",mr)
+local out=LAB.presentCavalryOutcome("Blue",{id=battle,context_reviewed=true,evidence="fictional actual DS surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+assert(out.ok,out.reason);confirm("Blue",out)
+objects[a].position={x=-100000,y=1,z=-100000};confirm("Blue",LAB.presentElimination("Blue",a))
+confirm("Red",LAB.presentCavalryAdvance("Red",{id=battle,context_reviewed=true,evidence="fictional actual DS vacancy",zones={},charge_zone_clear=true,map=retreatMap}))
+confirm("Red",LAB.presentCavalryRegroup("Red",{id=battle,context_reviewed=true,evidence="fictional declined regroup",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional actual DS finish"}))
+assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+assert(onLoad(onSave()).ok)
+local before=LAB.assaultStatus(win)
+assert(before.ok and before.stage=="post_advance",tostring(before.reason).." / "..tostring(before.stage))
+local stopped=LAB.presentAssaultAdvance("Blue",adv)
+assert(stopped.ok and stopped.result and stopped.result.applied and stopped.result.applied.interrupted==true,
+    tostring(stopped.reason).." / "..tostring(stopped.detail and stopped.detail.reason))
+confirm("Blue",stopped)
+assert(ad.ruleUnits[a].removed and ad.positions[a]==nil and ad.positions[cav]==contact)
+local after=LAB.assaultStatus(win)
+assert(after.ok and after.stage=="cleanup",tostring(after.reason).." / "..tostring(after.stage))
+assert(onLoad(onSave()).ok and LAB.assaultStatus(win).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
+assert(LAB.assaultStatus(win).stage=="complete")
+print("PASS single advance opportunity charge DS removes advancing attacker and still completes interruption")
+end
+run()
+end
+
+-- S4 单目标突击推进：机会冲锋 DR 令推进方 PGD 移位，仍必须能落中断收据并完成清理
+do
+local function run()
+ad,p=install(nil,nil,6)
+local win="single-advance-opportunity-charge-dr"
+begin(win)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(win,"approach",66)))
+local rq=request(win,"resistance",66);rq.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",rq))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=win,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=win,role="defender",fire=true,dice=oneLoss}))
+local ex={id=win,context_reviewed=true,evidence="fictional clear-ground",additional_dice_shift=0,map=exchangeSpec.map}
+local wx=LAB.presentAssaultFireExchange("Blue",ex);confirm("Blue",wx)
+local wgr=p.ruleReceipts[wx.action_id].result.exchange.melee_groups[1]
+local winner
+for tens=1,6 do for ones=1,6 do
+    local dice=tens*10+ones
+    local v=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},wgr,{dice=dice,dice_modifier=0,defense_shifts=0})
+    if v.status=="ok" and type(v.code)=="string" and v.code:match("^DD[1-9]%d*$") then winner=dice end
+end end
+assert(winner)
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=win,dice=winner,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0}))
+local rs={id=win,context_reviewed=true,evidence="fictional ordinary retreat",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+confirm("Red",wr)
+local cav="single-advance-charge-dr-rider"
+local midHex=LAB.coords.neighbor(contact,"W",grid)
+local cavHex=LAB.coords.neighbor(midHex,"W",grid)
+assert(cavHex and midHex and LAB.coords.neighbor(cavHex,"E",grid)==midHex and LAB.coords.neighbor(midHex,"E",grid)==contact)
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.lance="-";cu.printed_movement=14;cu.printed_melee=60;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance with actual two-hex cavalry opportunity charge DR",zones={},
+    charge_zone_clear=true,momentum_die=1,map=retreatMap,propose_opportunity=true,interruption=true}
+local proposed=LAB.presentAssaultAdvance("Blue",adv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",tostring(proposed.reason) or tostring(proposed.detail and proposed.detail.reason))
+confirm("Blue",proposed)
+local charge={proposal=proposed.action_id,guid=cav,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+    trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+    target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=midHex},
+    context_reviewed=true,evidence="fictional actual adjacent light rider opportunity charge"}
+local choice=LAB.presentCavalryReaction("Red",charge);assert(choice.ok,tostring(choice.reason).." / "..tostring(choice.detail and choice.detail.reason));confirm("Red",choice)
+assert(ad.positions[cav]==midHex and ad.ruleUnits[a].charge_targeted and ad.ruleUnits[a].in_assault)
+local battle=choice.action_id
+local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual resistance",modifiers={}}
+assert(LAB.presentCavalryResist("Blue",resist).ok);confirm("Blue",LAB.presentCavalryResist("Blue",resist))
+local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+assert(LAB.presentCavalryDefensiveFire("Blue",fire).ok);confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+local melee={id=battle,dice=24,target_direction=LAB.move.edgeRelation(ad.ruleUnits[a].facing,"W"),time_of_day="day",leader_modifier=0,context_reviewed=true,evidence="fictional actual one-step opportunity melee DR"}
+local mr=LAB.presentCavalryMelee("Red",melee)
+assert(mr.ok and mr.result.code=="DR",tostring(mr.reason).." code="..tostring(mr.result and mr.result.code).." col="..tostring(mr.result and mr.result.odds and mr.result.odds.column));confirm("Red",mr)
+local outSpec={id=battle,context_reviewed=true,evidence="fictional actual DR rout",choices={},zones={},harassment_clear=true,map=retreatMap}
+local out=LAB.presentCavalryOutcome("Blue",outSpec)
+for _=1,16 do
+    if out.ok then break end
+    assert(out.detail and out.detail.options and #out.detail.options>0,out.reason)
+    local path=out.detail.path
+    local desired=LAB.coords.neighbor(path[#path],"SE",grid)
+    local chosen
+    for _,opt in ipairs(out.detail.options) do if opt.next_hex==desired then chosen=desired end end
+    if not chosen then chosen=out.detail.options[1].next_hex end
+    local choices={};for i=2,#path do choices[#choices+1]=path[i] end
+    choices[#choices+1]=chosen;outSpec.choices=choices
+    out=LAB.presentCavalryOutcome("Blue",outSpec)
+end
+assert(out.ok and out.result.path.retreated_hexes==6,out.reason)
+local path=out.result.path.path
+confirm("Blue",out)
+assert(ad.positions[a]==path[#path] and ad.ruleUnits[a].state=="pgd" and ad.ruleUnits[a].formation=="pgd"
+    and ad.ruleUnits[a].facing.all_around and ad.ruleUnits[a].remaining_mp==0)
+local post={id=battle,context_reviewed=true,evidence="fictional real DR continuation",zones={},charge_zone_clear=true,map=retreatMap}
+local advance=LAB.presentCavalryAdvance("Red",post)
+assert(advance.ok,advance.reason);confirm("Red",advance)
+post.attempt_recall=true
+post.recall_die=2;post.nationality="俄罗斯";post.recall_group="俄罗斯";post.guard=false
+local rc=LAB.presentCavalryRecall("Red",post)
+assert(rc.ok and rc.result.recalled==true,rc.reason);confirm("Red",rc)
+post.attempt_recall=nil;post.recall_die=nil;post.nationality=nil;post.recall_group=nil;post.guard=nil
+post.path={}
+confirm("Red",LAB.presentCavalryRegroup("Red",post))
+confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional DR actual finish"}))
+assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+assert(onLoad(onSave()).ok)
+local before=LAB.assaultStatus(win)
+assert(before.ok and before.stage=="post_advance",tostring(before.reason).." / "..tostring(before.stage))
+local stopped=LAB.presentAssaultAdvance("Blue",adv)
+assert(stopped.ok and stopped.result and stopped.result.applied and stopped.result.applied.interrupted==true,
+    tostring(stopped.reason).." / "..tostring(stopped.detail and stopped.detail.reason))
+confirm("Blue",stopped)
+assert(ad.positions[a]==path[#path] and ad.ruleUnits[a].state=="pgd" and ad.ruleUnits[a].formation=="pgd" and ad.ruleUnits[a].remaining_mp==0
+    and not ad.ruleUnits[cav].removed)
+local after=LAB.assaultStatus(win)
+assert(after.ok and after.stage=="cleanup",tostring(after.reason).." / "..tostring(after.stage))
+assert(onLoad(onSave()).ok and LAB.assaultStatus(win).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
+assert(LAB.assaultStatus(win).stage=="complete")
+print("PASS single advance opportunity charge DR makes advancing attacker PGD and still completes interruption")
+end
+run()
+end
+
+-- S4 火力腾空格推进：机会冲锋 DS 实际消灭推进方，仍取消推进并完成清理
+do
+local function run()
+ad,p=install(nil,nil,nil,1)
+local vacancy="ordinary-fire-vacancy-opportunity-charge-ds"
+begin(vacancy)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(vacancy,"approach",66)))
+local vres=request(vacancy,"resistance",66);vres.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",vres))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=vacancy,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=vacancy,role="defender",fire=true,dice=11}))
+confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=vacancy,context_reviewed=true,evidence="fictional fire vacancy charge",additional_dice_shift=0,map=exchangeSpec.map}))
+assert(ad.ruleUnits[b].strength==0 and ad.ruleUnits[a].strength>0)
+objects[b].position={x=-100000,y=1,z=-100000}
+confirm("Red",LAB.presentElimination("Red",b))
+assert(LAB.assaultStatus(vacancy).stage=="post_advance")
+local cav="fire-vacancy-charge-ds-rider"
+local midHex=LAB.coords.neighbor(contact,"W",grid)
+local cavHex=LAB.coords.neighbor(midHex,"W",grid)
+assert(cavHex and midHex and LAB.coords.neighbor(cavHex,"E",grid)==midHex and LAB.coords.neighbor(midHex,"E",grid)==contact)
+assert(ad.positions[a]==contact)
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"E","SE"},front={"E","SE"},flank={"NE","SW"},rear={"W","NW"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.lance="-";cu.printed_movement=14;cu.printed_melee=60;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local vadv={id=vacancy,sequence=0,to=hb,context_reviewed=true,evidence="fictional fire vacancy two-hex cavalry opportunity charge DS",
+    zones={},charge_zone_clear=true,propose_opportunity=true,interruption=true,map=retreatMap}
+local proposed=LAB.presentAssaultAdvance("Blue",vadv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",tostring(proposed.reason).." / "..tostring(proposed.detail and proposed.detail.reason))
+confirm("Blue",proposed)
+local charge={proposal=proposed.action_id,guid=cav,decision="opportunity_charge",dice=66,modifiers={},depth=2,
+    trigger_kind="leave_attempt",voluntary=true,rider_charging=false,target_square_attempt=false,target_reform_attempt=false,
+    target_retreating=false,move={adjacent_before=false,adjacent_after=true,move_hexes=1},positions={rider=midHex},
+    context_reviewed=true,evidence="fictional actual adjacent light rider opportunity charge"}
+local choice=LAB.presentCavalryReaction("Red",charge);assert(choice.ok,tostring(choice.reason).." / "..tostring(choice.detail and choice.detail.reason));confirm("Red",choice)
+assert(ad.positions[cav]==midHex)
+local battle=choice.action_id
+local resist={id=battle,choice="resist_roll",dice=66,defensive_die=3,context_reviewed=true,evidence="fictional actual resistance",modifiers={}}
+assert(LAB.presentCavalryResist("Blue",resist).ok);confirm("Blue",LAB.presentCavalryResist("Blue",resist))
+local fire={id=battle,fire=false,defender_front_verified=false,context_reviewed=true,evidence="fictional actual rear opportunity",additional_dice_shift=0,map=retreatMap}
+assert(LAB.presentCavalryDefensiveFire("Blue",fire).ok);confirm("Blue",LAB.presentCavalryDefensiveFire("Blue",fire))
+local melee={id=battle,dice=66,target_direction=LAB.move.edgeRelation(ad.ruleUnits[a].facing,"W"),time_of_day="day",leader_modifier=0,context_reviewed=true,evidence="fictional actual one-step opportunity melee DS"}
+local mr=LAB.presentCavalryMelee("Red",melee);assert(mr.ok and mr.result.code=="DS",tostring(mr.reason).." code="..tostring(mr.result and mr.result.code));confirm("Red",mr)
+local out=LAB.presentCavalryOutcome("Blue",{id=battle,context_reviewed=true,evidence="fictional actual DS surrender",choices={},zones={},harassment_clear=true,map=retreatMap})
+assert(out.ok,out.reason);confirm("Blue",out)
+objects[a].position={x=-100000,y=1,z=-100000};confirm("Blue",LAB.presentElimination("Blue",a))
+confirm("Red",LAB.presentCavalryAdvance("Red",{id=battle,context_reviewed=true,evidence="fictional actual DS vacancy",zones={},charge_zone_clear=true,map=retreatMap}))
+confirm("Red",LAB.presentCavalryRegroup("Red",{id=battle,context_reviewed=true,evidence="fictional declined regroup",zones={},charge_zone_clear=true,path={},map=retreatMap}))
+confirm("Red",LAB.presentCavalryFinish("Red",{id=battle,marker_flipped=true,evidence="fictional actual DS finish"}))
+assert(LAB.cavalryChargeStatus(battle).stage=="complete")
+assert(onLoad(onSave()).ok)
+local before=LAB.assaultStatus(vacancy)
+assert(before.ok and before.stage=="post_advance",tostring(before.reason).." / "..tostring(before.stage))
+local stopped=LAB.presentAssaultAdvance("Blue",vadv)
+assert(stopped.ok and stopped.result and stopped.result.cancelled==true and stopped.result.interruption,
+    tostring(stopped.reason).." / "..tostring(stopped.detail and stopped.detail.reason))
+confirm("Blue",stopped)
+assert(ad.ruleUnits[a].removed and ad.positions[a]==nil and ad.positions[cav]==contact)
+local finalStatus=LAB.assaultStatus(vacancy)
+assert(finalStatus.ok and finalStatus.stage=="cleanup",tostring(finalStatus.reason).." / "..tostring(finalStatus.stage))
+assert(onLoad(onSave()).ok and LAB.assaultStatus(vacancy).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=vacancy}))
+assert(LAB.assaultStatus(vacancy).stage=="complete")
+print("PASS fire vacancy opportunity charge DS cancels advance after actual mover removal")
+end
+run()
+end
+
+-- S4 分段冲力：两格冲力在第二格进入两格轻骑机会区时，分段路 receipt 不得把本次调用已扣的守军冲力损失再次重放
+do
+local function run()
+objects[a].position=world(ha);objects[b].position=world(hb)
+ad,p=install()
+local win="staged-momentum-no-double-loss"
+begin(win)
+confirm("Blue",LAB.presentAssaultCheck("Blue",request(win,"approach",66)))
+local rr=request(win,"resistance",66);rr.resistance_die=3
+confirm("Red",LAB.presentAssaultCheck("Red",rr))
+confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=win,role="attacker",fire=true,dice=oneLoss}))
+confirm("Red",LAB.presentAssaultFireRoll("Red",{id=win,role="defender",fire=true,dice=oneLoss}))
+local ex={id=win,context_reviewed=true,evidence="fictional clear-ground",additional_dice_shift=0,map=exchangeSpec.map}
+local wx=LAB.presentAssaultFireExchange("Blue",ex);confirm("Blue",wx)
+local wg=p.ruleReceipts[wx.action_id].result.exchange.melee_groups[1]
+local winner
+for tens=1,6 do for ones=1,6 do
+    local dice=tens*10+ones
+    local v=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},wg,{dice=dice,dice_modifier=0,defense_shifts=0})
+    if v.status=="ok" and type(v.code)=="string" and v.code:match("^DD[1-9]%d*$") then winner=dice end
+end end
+assert(winner)
+confirm("Blue",LAB.presentAssaultMelee("Blue",{id=win,dice=winner,context_reviewed=true,evidence="fictional commander modifier zero",commander_dice_modifier=0}))
+local rs={id=win,context_reviewed=true,evidence="fictional ordinary retreat",choices={},zones={},harassment_clear=true,map=retreatMap}
+local wr=LAB.presentAssaultResult("Red",rs)
+for _=1,8 do
+    if wr.ok then break end
+    local choices={}
+    for i=2,#wr.detail.path do choices[#choices+1]=wr.detail.path[i] end
+    local from=wr.detail.path[#wr.detail.path]
+    local straight=LAB.coords.neighbor(from,"SE",grid)
+    local chosen=wr.detail.options[1].next_hex
+    for _,option in ipairs(wr.detail.options) do if option.next_hex==straight then chosen=straight end end
+    choices[#choices+1]=chosen
+    rs.choices=choices;wr=LAB.presentAssaultResult("Red",rs)
+end
+confirm("Red",wr)
+local path=wr.result.path.path
+assert(#path>=4 and ad.positions[b]==path[#path])
+assert(ad.ruleUnits[b].strength==3,"fixture expects defender at 3 before momentum")
+local cav="staged-momentum-rider"
+local midHex=LAB.coords.neighbor(path[2],"E",grid)
+local cavHex=midHex and LAB.coords.neighbor(midHex,"E",grid)
+assert(cavHex and LAB.coords.neighbor(cavHex,"W",grid)==midHex and LAB.coords.neighbor(midHex,"W",grid)==path[2])
+local cu=unit(cav,"RU",cavHex)
+cu.arm="cavalry";cu.formation="line";cu.facing={edges={"W","NW"},front={"W","NW"},flank={"SW","NE"},rear={"E","SE"}}
+cu.strength=6;cu.points=6;cu.base=6;cu.readiness="ready";cu.cavalry_class="light";cu.echelon="regiment"
+cu.nationality="俄罗斯";cu.printed_movement=14;cu.printed_melee=20;cu.charge_active=false;cu.charge_contact=false;cu.charge_flipped=false
+ad.ruleUnits[cav]=cu;ad.positions[cav]=cavHex;objects[cav]={position=world(cavHex)}
+local adv={id=win,context_reviewed=true,evidence="fictional verified clear advance with two-hex light cavalry contact at second momentum hex",zones={},
+    charge_zone_clear=true,momentum_die=2,map=retreatMap,propose_opportunity=true}
+local staged=LAB.presentAssaultAdvance("Blue",adv)
+assert(staged.ok and staged.result and staged.result.status=="path",tostring(staged.reason).." / "..tostring(staged.detail and staged.detail.reason).." / "..tostring(staged.result and staged.result.status))
+assert(staged.result.step_target==3 and staged.result.defender_strength==2 and staged.result.original_defender_strength==3,
+    "staged step_target="..tostring(staged.result.step_target).." defender_strength="..tostring(staged.result.defender_strength).." original="..tostring(staged.result.original_defender_strength))
+assert(ad.positions[a]==contact)
+confirm("Blue",staged)
+assert(ad.positions[a]==path[2] and ad.ruleUnits[b].strength==2,"segmented path must apply one momentum loss, not replay it")
+local proposed=LAB.presentAssaultAdvance("Blue",adv)
+assert(proposed.ok and proposed.result and proposed.result.status=="pending",tostring(proposed.reason).." / "..tostring(proposed.detail and proposed.detail.reason))
+assert(proposed.result.active_rider==cav and ad.positions[a]==path[2])
+confirm("Blue",proposed)
+local dec={proposal=proposed.action_id,guid=cav,decision="decline",context_reviewed=true,evidence="fictional decline of second momentum hex contact"}
+assert(not LAB.presentCavalryReaction("Blue",dec).ok)
+local declined=LAB.presentCavalryReaction("Red",dec)
+assert(declined.ok,tostring(declined.reason).." / "..tostring(declined.detail and declined.detail.reason));confirm("Red",declined)
+local resumed=LAB.presentAssaultAdvance("Blue",adv)
+assert(resumed.ok and resumed.result and resumed.result.status=="ok",tostring(resumed.reason).." / "..tostring(resumed.detail and resumed.detail.reason).." / "..tostring(resumed.result and resumed.result.status))
+confirm("Blue",resumed)
+assert(ad.positions[a]==path[3] and ad.ruleUnits[a].state=="disorder")
+assert(ad.ruleUnits[b].strength==1,"two momentum spaces must deduct exactly two strength points in total")
+assert(LAB.assaultStatus(win).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=win}))
+assert(LAB.assaultStatus(win).stage=="complete")
+print("PASS staged momentum path does not double-charge defender losses across calls")
 end
 run()
 end

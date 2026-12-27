@@ -173,3 +173,14 @@ local sx, sy = mid("034.060", coords.neighbor("034.060", "SE", hex))
 local sw = coords.imageToWorld({ x = sx, y = sy }, tf)
 local wspan = coords.spanAtWorld(sw, tf, hex)
 yes(wspan ~= nil and #wspan.cells == 2, "世界坐标下格边中点也应判为跨格")
+
+-- 地图外侧的垂直平分线不能无限延长跨格区域。
+local ex, ey = mid("035.000", "036.000")
+local offY = ey + hex.row
+yes(coords.spanAtImage(ex, ey, hex) ~= nil, "边界行内仍可跨格")
+yes(coords.hexAtImage(ex, offY, hex).outside, "预备区应在图外")
+yes(coords.spanAtImage(ex, offY, hex) == nil, "图外预备队不能被跨格吸入边界行")
+yes(coords.spanAtWorld(coords.imageToWorld({x=ex, y=offY}, tf), tf, hex) == nil,
+    "世界坐标扫盘也必须排除图外预备队")
+yes(coords.spanAtImage(ex, ey, hex, { maxDistance = hex.col / 3 }) == nil,
+    "跨格须遵守自定义落点距离限制")

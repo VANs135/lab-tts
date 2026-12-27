@@ -244,6 +244,12 @@ local function nearestHex(x, y, g)
     return best, second
 end
 
+local function outsideGrid(best, g, opts)
+    local limit = opts.maxDistance or g.maxDistance
+        or math.sqrt((g.col / 2) ^ 2 + (g.row / 2) ^ 2)
+    return best.d > limit + 1e-6
+end
+
 -- 图面像素坐标 -> 格号。接近格边（到两个格心距离几乎相等）时标 ambiguous，
 -- 由适配器返回预览让玩家确认，不自动猜一个格。
 function M.hexAtImage(x, y, g, opts)
@@ -256,11 +262,7 @@ function M.hexAtImage(x, y, g, opts)
     if not best then
         return fail("outside map")
     end
-    local maxDistance = opts.maxDistance or g.maxDistance
-    if not maxDistance then
-        maxDistance = math.sqrt((g.col / 2) * (g.col / 2) + (g.row / 2) * (g.row / 2))
-    end
-    if best.d > maxDistance + 1e-6 then
+    if outsideGrid(best, g, opts) then
         return {
             ok = false,
             reason = "outside map",
@@ -307,7 +309,8 @@ function M.spanAtImage(x, y, g, opts)
     end
     opts = opts or {}
     local best, second = nearestHex(x, y, g)
-    if not best or not second then
+    -- 图外预备区也可能与边缘两格等距，不能因此把预备队当成跨格横队。
+    if not best or not second or outsideGrid(best, g, opts) then
         return nil
     end
     local tol = opts.spanTolerance or g.spanTolerance or (g.col / 6)
