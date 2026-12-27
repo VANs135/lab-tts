@@ -309,6 +309,52 @@ local function defaultRuntime()
             _G.broadcastToAll(text)
         end
     end
+    -- The saved hex roster omits leaders, markers and setup cards. Measure
+    -- the physical footprint at release, not just the number of rule units.
+    local frame, placed
+    local function landing(guid, obj, point)
+        local bounds = obj.getBounds()
+        local shape = obj.getBoundsNormalized()
+        local pivot = obj.getPosition().y
+        local bottom = pivot - bounds.center.y + bounds.size.y / 2
+        local yaw = obj.getRotation().y
+        local tick = Time and Time.frame_count
+        if not tick or tick ~= frame then frame, placed = tick, {} end
+        local hits = Physics.cast({
+            type = 3, origin = {point.x, point.y + 32, point.z},
+            size = {shape.size.x, 0.02, shape.size.z}, orientation = {0, yaw, 0},
+            direction = {0, -1, 0}, max_distance = 34, debug = false,
+        })
+        if type(hits) ~= "table" then return false end
+        local top
+        for _, hit in ipairs(hits) do
+            local other = hit.hit_object
+            if other and other ~= obj and not other.held_by_color then
+                local id = other.getGUID()
+                if id ~= guid and not placed[id] then
+                    local b = other.getBounds()
+                    local y = b.center.y + b.size.y / 2
+                    -- A broad board mesh can be uneven. Its overall bounds
+                    -- are not the local playing surface at this hex.
+                    if b.size.x > 5 * shape.size.x and b.size.z > 5 * shape.size.z
+                        and hit.point and finite(hit.point.y) then y = hit.point.y end
+                    if not top or y > top then top = y end
+                end
+            end
+        end
+        -- Physics may still report the old transform when multiple pieces
+        -- are written in one frame. Reserve each successful placement once.
+        for id, slot in pairs(placed) do
+            if id ~= guid and math.abs(slot.x-point.x) < (slot.width + shape.size.x)/2
+                and math.abs(slot.z-point.z) < (slot.depth + shape.size.z)/2 then
+                top = math.max(top or slot.top, slot.top)
+            end
+        end
+        if top then point.y = math.max(point.y, top + bottom + 0.015) end
+        return {x=point.x, z=point.z, width=shape.size.x, depth=shape.size.z,
+            top=point.y - bottom + bounds.size.y}
+    end
+
     function runtime.place(guid, world, hex)
         local obj = runtime.getObject(guid)
         if obj and obj.setPosition then
@@ -319,8 +365,22 @@ local function defaultRuntime()
                 y = type(world.y) == "number" and world.y or (M.SURFACE_Y or 1.5),
                 z = world.z,
             }
-            local ok = pcall(obj.setPosition, point)
-            return ok
+            local slot
+            if hex and Physics and type(Physics.cast) == "function" then
+                local measured, result = pcall(landing, guid, obj, point)
+                -- A failed query must never teleport a piece into a stack.
+                if not measured or not result then return false end
+                slot = result
+            end
+            local ok, moved = pcall(obj.setPosition, point)
+            if not ok or moved == false then return false end
+            if slot then
+                placed[guid] = slot
+                -- Kill drag momentum on the incoming piece only.
+                pcall(obj.setVelocity, {0,0,0})
+                pcall(obj.setAngularVelocity, {0,0,0})
+            end
+            return true
         end
         return false
     end
@@ -946,7 +1006,8 @@ function M:_placeObject(guid, hex)
     end
     local world = self:_worldOfHex(hex)
     if world then
-        pcall(self.runtime.place, guid, world, hex)
+        local ok, result = pcall(self.runtime.place, guid, world, hex)
+        return ok and result ~= false and not (type(result) == "table" and result.ok == false)
     end
 end
 
@@ -1082,6 +1143,7 @@ function M:onPickUp(player, object, world)
         return fail("object guid required")
     end
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
+    if self._dropDedupe then self._dropDedupe[guid] = nil end
     -- 非算子物件（阵型标记、签、卡片）被拎起来了：面板的阵型标记扫描缓存作废。
     if not (self.ruleUnits and self.ruleUnits[guid]) then
         self:_invalidatePostureMarkers()
@@ -1690,7 +1752,10 @@ function M:_freeDrop(player, guid, from, hex, reason)
     local wasSelected = self.selected and contains(self.selected.guids, guid)
     self.held = nil
     -- 自由摆放也吸附到格心：算子停在半格上，后面所有按格判断都会跟着歪。
-    self:_placeObject(guid, hex)
+    if self:_placeObject(guid, hex) == false then
+        if from and from ~= hex then self:_placeObject(guid, from) end
+        return fail("不能安全确认堆顶，取消本次吸附")
+    end
     self:syncPosition(guid, hex)
     if self.reach and self.reach.guid == guid then
         self:_clearReach()
@@ -2114,13 +2179,19 @@ function M:onDrop(player, object, world)
     local guid, _obj, point = self:_object(object, world)
     if guid and point then
         local now = os.clock()
-        local last = self._dropDedupe
-        if evName == "onObjectDropped" and last and last.guid == guid and now - last.t < 8.0 then
-            return last.result
+        -- A stack can release A, B, C before A has settled. A single
+        -- last-event slot would snap the lower counters a second time.
+        local recent = self._dropDedupe or {}
+        for id, prior in pairs(recent) do
+            if now - prior.t >= 8.0 then recent[id] = nil end
+        end
+        if evName == "onObjectDropped" and recent[guid] then
+            return recent[guid].result
         end
         local result = self:_onDropImpl(player, object, world)
         if evName == "onObjectDrop" then
-            self._dropDedupe = { guid = guid, t = now, result = result }
+            recent[guid] = { t = now, result = result }
+            self._dropDedupe = recent
         end
         return result
     end
@@ -2745,6 +2816,7 @@ end
 
 -- TTS onLoad 传入存档字符串；只恢复动态记录，不改写存档，不覆盖桌面物件。
 function M:onLoad(data)
+    self._dropDedupe = nil
     if data == nil or data == "" then
         return { ok = true, fresh = true, restored = false, issues = {} }
     end
