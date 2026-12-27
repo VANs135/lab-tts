@@ -529,7 +529,8 @@ if threeGroup then y.points=1;y.strength=1;y.base=1;y.morale=11 end
 if variant=="groups-mixed" then y.facing={edges={"NW","W"},front={"NW","W"},flank={"NE","SW"},rear={"E","SE"}} end
 local zStart=variant=="groups-mixed" and mixedOrigin or reserveOrigin
 local z=unit(uz,"FR",zStart);z.facing=variant=="groups-mixed" and "NE" or "E"
-if march then x.printed_movement=march;z.printed_movement=march end
+if type(march)=="table" then x.printed_movement=march.x;z.printed_movement=march.z
+elseif march then x.printed_movement=march;z.printed_movement=march end
 -- Distinct legitimate frontal hexes separated by one side; the other
 -- attack stack must not project an influence zone on the pursuit path.
 if pursue then y.formation="column";y.facing={edge="W",front={"SW","W","NW"}};z.facing="NE" end
@@ -4363,6 +4364,300 @@ confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
 assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[ux].in_assault and not ad.ruleUnits[uz].in_assault
     and not ad.ruleUnits[extra].in_assault and not ad.ruleUnits[uy].assault_target)
 print("PASS multi-round non-group rout stops at 13.2.6 fifteen-hex distance with remaining MP, mp_exhausted unchanged, duplicate/undo/save and cleanup")
+end
+run()
+end
+
+-- 13.2.6: a player-chosen rout that crossed 15 hexes, spent its last MP and
+-- still lists one more planned hex ends mp_exhausted with every later hex at
+-- least 15 hexes away (seeking cover), instead of being rejected as unresolved.
+do
+local function run()
+local id="joined-group-cover-seeking-mp-exhausted"
+-- 13.1.3.1：共格堆叠的移动力取整堆最低值（顶部 12 / 底部 10 → 溃退按 10 算）。
+local objects=setupMulti(id,true,"three","join",nil,{x=12,z=10})
+local extra="multi-extra-reserve"
+local extraContact=ad.positions[extra]
+confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional joined cover-seeking rout",
+    groups={{id="combined",attacker={ux,uz,extra},defender={uy}}}}))
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional defender check",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional top checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[extra]={dice=66,general_morale_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional two tops",
+    rolls={combined={fire=true,target_guid=uy,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional defender fire",
+    rolls={combined={fire=true,target_guid=ux,dice=11}}}))
+local exch=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional combined exchange",map=retreatMap})
+confirm("Blue",exch)
+local die
+for h=1,6 do for l=1,6 do local d=h*10+l
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},exch.result.exchange.melee_groups[1],{
+        dice=d,dice_modifier=exch.result.exchange.group_modifiers.combined,defense_shifts=0})
+    if r.code=="AR" then die=d end
+end end
+assert(die,"actual AR cell for joined cover-seeking rout")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional recorded attacker rout",
+    rolls={combined={dice=die,commander_dice_modifier=0}}}))
+local x,z,e=ad.ruleUnits[ux].strength,ad.ruleUnits[uz].strength,ad.ruleUnits[extra].strength
+local function awayPath(start,count,avoid)
+    for _,dir in ipairs({"NE","E","SE","SW","W","NW"}) do
+        local path,cur,ok={},start,true
+        for i=1,count do
+            cur=LAB.coords.neighbor(cur,dir,grid)
+            if not cur then ok=false;break end
+            local r=LAB.coords.route(cur,targetHex,grid)
+            if not (r and r.ok and r.steps==i+1) then ok=false;break end
+            path[i]=cur
+        end
+        if ok then
+            local clash=false
+            for _,x in ipairs(avoid or {}) do if x==cur then clash=true end end
+            if not clash then return path end
+        end
+    end
+end
+local uxPath=awayPath(firstContact,16);assert(uxPath,"straight away path for joined stack")
+local exPath=awayPath(extraContact,6,uxPath);assert(exPath,"straight away path for extra stack")
+local choices={[ux]=uxPath,[extra]=exPath}
+local zones={{unit={id=uy},side="RU",arm="infantry",hex=firstContact},{unit={id=uy},side="RU",arm="infantry",hex=extraContact}}
+local req={id=id,role="attacker",context_reviewed=true,evidence="fictional 13.2.6 crossing rout with trailing plan hex",choices=choices,
+    zones=zones,harassment_clear=true,map=retreatMap}
+assert(not LAB.presentAssaultGroupResults("Red",req).ok)
+local result=LAB.presentAssaultGroupResults("Blue",req)
+assert(result.ok,result.reason)
+local vx=result.result.paths[ux].verified
+assert(vx.ended=="mp_exhausted",tostring(vx.ended))
+assert(vx.cover_seek==true and vx.cover_reached==nil)
+assert(vx.allowance and vx.allowance.allowance==15 and vx.stack_printed_mp==10)
+assert(vx.total_cost==15 and vx.remaining_mp==0 and vx.retreated_hexes==15)
+assert(vx.final_distance and vx.final_distance>=15,tostring(vx.final_distance))
+local vex=result.result.paths[extra].verified
+assert(vex.ended=="mp_exhausted" and vex.total_cost==6 and vex.retreated_hexes==6 and vex.remaining_mp==0)
+assert(vex.cover_seek==nil and vex.final_distance and vex.final_distance<15)
+confirm("Blue",result)
+assert(ad.positions[ux]==vx.final_hex and ad.positions[uz]==vx.final_hex and ad.positions[extra]==vex.final_hex)
+assert(ad.ruleUnits[ux].strength==x-1 and ad.ruleUnits[uz].strength==z and ad.ruleUnits[extra].strength==e-1)
+assert(ad.ruleUnits[ux].state=="pgd" and ad.ruleUnits[uz].state=="pgd" and ad.ruleUnits[extra].state=="pgd")
+assert(LAB.assaultStatus(id).stage=="group_defender_results")
+confirm("Red",LAB.presentAssaultGroupResults("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional no defender loss",
+    choices={},zones={},harassment_clear=true,map=retreatMap}))
+assert(LAB.assaultStatus(id).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+assert(LAB.assaultStatus(id).stage=="complete")
+print("PASS 13.1.3.1 joined stack rout uses lowest printed movement; 13.2.6 crossing fifteen hexes ends mp_exhausted with cover_seek, full-MP rout unchanged and cleanup")
+end
+run()
+end
+
+-- 13.2.4 group retreat removal: a joined stack with no legal retreat
+-- hex is removed with a removed=true patch (not surrender_removal), while a
+-- separate stack on the same die still flinches normally; physical removal is
+-- required before the receipt writes back.
+do
+local function run()
+local id="joined-group-retreat-no-legal-hex"
+local objects=setupMulti(id,true,"three","join")
+local extra="multi-extra-reserve"
+local extraContact=ad.positions[extra]
+confirm("Blue",LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional joined removal group",
+    groups={{id="combined",attacker={ux,uz,extra},defender={uy}}}}))
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional defender check",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional top checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[extra]={dice=66,general_morale_modifier=0}}}))
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional two tops",
+    rolls={combined={fire=true,target_guid=uy,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional defender fire",
+    rolls={combined={fire=true,target_guid=ux,dice=11}}}))
+local exch=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional combined exchange",map=retreatMap})
+confirm("Blue",exch)
+local die
+for h=1,6 do for l=1,6 do local d=h*10+l
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},exch.result.exchange.melee_groups[1],{
+        dice=d,dice_modifier=exch.result.exchange.group_modifiers.combined,defense_shifts=0})
+    if r.code=="AD2" then die=d end
+end end
+assert(die,"actual AD2 cell for no-legal-hex flinch")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional recorded flinch",
+    rolls={combined={dice=die,commander_dice_modifier=0}}}))
+local e=ad.ruleUnits[extra].strength
+local stuck={sides=retreatMap.sides,exists=retreatMap.exists,terrain=retreatMap.terrain,crossing=retreatMap.crossing,
+    neighbour=function(h,s) if h==firstContact then return nil end return LAB.coords.neighbor(h,s,grid) end}
+local req={id=id,role="attacker",context_reviewed=true,evidence="fictional 13.2.4 no legal retreat hex",
+    choices={[ux]={},[extra]={}},
+    zones={{unit={id=uy},side="RU",arm="infantry",hex=extraContact}},harassment_clear=true,map=stuck}
+assert(not LAB.presentAssaultGroupResults("Red",req).ok)
+local result=LAB.presentAssaultGroupResults("Blue",req)
+for _=1,12 do
+    if result.ok then break end
+    local detail=result.detail
+    assert(detail and detail.guid==extra and detail.options and #detail.options>0,result.reason)
+    local choices0={}
+    for k=2,#detail.path do choices0[#choices0+1]=detail.path[k] end
+    local preferred=LAB.coords.neighbor(detail.path[#detail.path],"SW",grid)
+    local pick=detail.options[1].next_hex
+    for _,opt in ipairs(detail.options) do if opt.next_hex==preferred then pick=preferred end end
+    choices0[#choices0+1]=pick;req.choices[extra]=choices0
+    result=LAB.presentAssaultGroupResults("Blue",req)
+end
+assert(result.ok,result.reason)
+local eg=result.result.eliminated_guids
+assert(eg[ux]=="no_legal_retreat_hex" and eg[uz]=="no_legal_retreat_hex" and eg[extra]==nil,eg[ux].."/"..tostring(eg[extra]))
+assert(result.result.paths[ux].verified.ended=="surrendered" and result.result.paths[ux].verified.removed==true)
+local vex=result.result.paths[extra].verified
+assert(vex.ended=="steps_completed" and vex.retreated_hexes==2 and vex.retreat_loss==1)
+local partial=labPanelClick("Blue",result.action_id.."|option:apply","labBtn1")
+assert(partial.ok and partial.retry and not partial.writeback.ok)
+objects[ux].position={x=-100000,y=1,z=-100000}
+objects[uz].position={x=-100000,y=1,z=-100000}
+assert(p:retryWriteback().ok)
+for _,guid in ipairs({ux,uz}) do
+    assert(ad.ruleUnits[guid].removed and ad.ruleUnits[guid].strength==0 and ad.ruleUnits[guid].points==0
+        and ad.positions[guid]==nil and ad.ruleUnits[guid].in_assault==false)
+end
+assert(ad.positions[extra]==vex.final_hex and ad.ruleUnits[extra].strength==e-1 and ad.ruleUnits[extra].state=="disorder")
+local st0=LAB.assaultStatus(id);assert(st0.stage=="group_defender_results",tostring(st0.reason).."/"..tostring(st0.stage))
+assert(not LAB.presentAssaultCleanup("Blue",{id=id}).ok)
+confirm("Red",LAB.presentAssaultGroupResults("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional no defender loss",
+    choices={},zones={},harassment_clear=true,map=retreatMap}))
+assert(LAB.assaultStatus(id).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[uy].assault_target)
+print("PASS 13.2.4 group no-legal-retreat-hex joins removal with removed=true after physical removal; separate stack flinches and cleanup completes")
+end
+run()
+end
+
+-- 13.2.7 multi-stack flinch stepping off the map: every stack is removed with
+-- an off_map eliminated_guids entry and removed=true patches; cleanup is
+-- reachable without any surrender_removal receipt.
+do
+local function run()
+local id="multi-stack-flinch-off-map"
+local objects,group=setupMulti(id,true,"three")
+local extra="multi-extra-reserve"
+local extraContact=ad.positions[extra]
+local die
+for h=1,6 do for l=1,6 do local d=h*10+l
+    local r=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},group,{
+        dice=d,dice_modifier=LAB.assaultStatus(id).melee_modifier,defense_shifts=0})
+    if r.code=="AD2" then die=d end
+end end
+assert(die,"actual AD2 cell for multi-stack off-map flinch")
+confirm("Blue",LAB.presentAssaultMultiMelee("Blue",{id=id,dice=die,context_reviewed=true,
+    evidence="fictional recorded multi-stack flinch",commander_dice_modifier=0}))
+local starts={ux=firstContact,uz=reserveContact,extra=extraContact}
+local function distance(h) local r=LAB.coords.route(h,targetHex,grid);return r.ok and r.steps or -1 end
+local function pickDeadEnd(start,chosen)
+    for _,dir in ipairs({"W","NW","SW","NE","E","SE"}) do
+        local h=LAB.coords.neighbor(start,dir,grid)
+        if h and distance(h)==distance(start)+1 then
+            local clash=false
+            for id0,x in pairs(starts) do
+                if id0~=nil and x~=start and LAB.coords.adjacent(h,x,grid) then clash=true end
+            end
+            for _,x in ipairs(chosen) do if x==h or LAB.coords.adjacent(h,x,grid) then clash=true end end
+            if not clash then return h end
+        end
+    end
+end
+local dead={}
+local deadA=pickDeadEnd(firstContact,dead);assert(deadA);dead[#dead+1]=deadA
+local deadB=pickDeadEnd(reserveContact,dead);assert(deadB);dead[#dead+1]=deadB
+local deadC=pickDeadEnd(extraContact,dead);assert(deadC);dead[#dead+1]=deadC
+local exists={[firstContact]=true,[reserveContact]=true,[extraContact]=true,[deadA]=true,[deadB]=true,[deadC]=true}
+local island={sides=retreatMap.sides,neighbour=retreatMap.neighbour,exists=function(h) return exists[h]==true end,
+    terrain=retreatMap.terrain,crossing=retreatMap.crossing}
+local req={id=id,context_reviewed=true,evidence="fictional 13.2.7 off-map flinch paths",
+    choices={[ux]={},[uz]={},[extra]={}},zones={},harassment_clear=true,map=island}
+assert(not LAB.presentAssaultMultiRetreat("Red",req).ok)
+local result=LAB.presentAssaultMultiRetreat("Blue",req)
+assert(result.ok,result.reason)
+local eg=result.result.eliminated_guids
+for _,guid in ipairs({ux,uz,extra}) do
+    assert(eg[guid]=="off_map",tostring(eg[guid]))
+    local p=result.result.paths[guid]
+    assert(p.ended=="off_map" and p.removed==true,tostring(p.ended))
+end
+for _,guid in ipairs({ux,uz,extra}) do objects[guid].position={x=-100000,y=1,z=-100000} end
+confirm("Blue",result)
+assert(LAB.presentAssaultMultiRetreat("Blue",req).duplicate)
+for _,guid in ipairs({ux,uz,extra}) do
+    assert(ad.ruleUnits[guid].removed and ad.ruleUnits[guid].strength==0 and ad.ruleUnits[guid].points==0
+        and ad.positions[guid]==nil and ad.ruleUnits[guid].in_assault==false)
+end
+assert(LAB.assaultStatus(id).stage=="cleanup")
+confirm("Blue",LAB.presentAssaultCleanup("Blue",{id=id}))
+assert(LAB.assaultStatus(id).stage=="complete" and not ad.ruleUnits[uy].assault_target)
+print("PASS 13.2.7 multi-stack off-map flinch removes every stack via eliminated_guids/removed=true, duplicate receipt and cleanup")
+end
+run()
+end
+
+-- Fire-vacancy surviving group retreat elimination: keep the combined corner
+-- explicitly fail-closed before any group-result receipt is written (a receipt
+-- would leave the grouped fire-vacancy status chain stuck).
+do
+local function run()
+local id="fire-vacancy-survivor-retreat-elimination-blocked"
+local objects=setupMulti(id,true,nil,"groups-three")
+local w="multi-defender-reserve"
+local extra="multi-extra-reserve"
+local thirdDef="multi-third-defender"
+local gp=LAB.presentAssaultGroupPlan("Blue",{id=id,context_reviewed=true,evidence="fictional fire vacancy survivor retreat elimination",
+    groups={{id="first",attacker={ux},defender={uy}},{id="second",attacker={uz},defender={w}},{id="third",attacker={extra},defender={thirdDef}}}})
+assert(gp.ok,gp.reason);confirm("Blue",gp)
+confirm("Red",LAB.presentAssaultMultiCheck("Red",{id=id,step="resistance",context_reviewed=true,evidence="fictional three defender checks",
+    rolls={[uy]={dice=66,general_morale_modifier=0,resistance_die=3},[w]={dice=66,general_morale_modifier=0,resistance_die=3},[thirdDef]={dice=66,general_morale_modifier=0,resistance_die=3}}}))
+confirm("Blue",LAB.presentAssaultMultiCheck("Blue",{id=id,step="approach",context_reviewed=true,evidence="fictional three attacker checks",
+    rolls={[ux]={dice=66,general_morale_modifier=0},[uz]={dice=66,general_morale_modifier=0},[extra]={dice=66,general_morale_modifier=0}}}))
+local defenses=LAB.title_fire_tables.defense(LAB.table("moscowa.fire_defense"))
+local function one(formation)
+    local d=defenses.rows["infantry|"..formation].cells["Clear|front"].defense
+    for a=1,6 do for b=1,6 do
+        local v=a*10+b
+        local cell=LAB.fire.resolve({firepower=16,defense=d,dice=v,table=combat})
+        if cell.effects and cell.effects.losses==1 then return v end
+    end end
+    error("missing actual fire cell")
+end
+confirm("Blue",LAB.presentAssaultMultiFireRoll("Blue",{id=id,role="attacker",context_reviewed=true,evidence="fictional first vacancy plus two live groups",
+    rolls={first={fire=true,target_guid=uy,dice=one("line")},second={fire=true,target_guid=w,dice=11},third={fire=true,target_guid=thirdDef,dice=11}}}))
+confirm("Red",LAB.presentAssaultMultiFireRoll("Red",{id=id,role="defender",context_reviewed=true,evidence="fictional defense fire",
+    rolls={first={fire=true,target_guid=ux,dice=11},second={fire=true,target_guid=uz,dice=11},third={fire=true,target_guid=extra,dice=11}}}))
+local ex=LAB.presentAssaultMultiExchange("Blue",{id=id,context_reviewed=true,evidence="fictional three-group simultaneous fire",map=retreatMap})
+assert(ex.ok,ex.reason);confirm("Blue",ex)
+local st0=LAB.assaultStatus(id);assert(st0.ok and st0.stage=="fire_elimination_removal" and st0.guid==uy,st0.reason or st0.stage)
+objects[uy].position={x=-100000,y=1,z=-100000};confirm("Red",LAB.presentElimination("Red",uy))
+assert(LAB.assaultStatus(id).stage=="melee")
+local groups={};for _,g in ipairs(ex.result.exchange.melee_groups) do groups[g.id]=g end
+local function findCode(gid,code)
+    for a=1,6 do for b=1,6 do
+        local d=a*10+b
+        local cell=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},groups[gid],{dice=d,
+            dice_modifier=ex.result.exchange.group_modifiers[gid],defense_shifts=0})
+        if cell.code==code then return d end
+    end end
+end
+local arDie=findCode("second","AR")
+local blankDie=findCode("third","blank")
+assert(arDie and blankDie,"actual AR and blank cells")
+local melee=LAB.presentAssaultMultiMelee("Blue",{id=id,context_reviewed=true,evidence="fictional surviving AR and blank",
+    rolls={second={dice=arDie,commander_dice_modifier=0},third={dice=blankDie,commander_dice_modifier=0}}})
+assert(melee.ok and not melee.result.all_blank and #melee.result.outcomes==2,melee.reason)
+local codes={};for _,r in ipairs(melee.result.outcomes) do codes[r.group.id]=r.code end
+assert(codes.second=="AR" and codes.third=="blank",codes.second.."/"..tostring(codes.third))
+confirm("Blue",melee)
+local stuck={sides=retreatMap.sides,exists=retreatMap.exists,terrain=retreatMap.terrain,crossing=retreatMap.crossing,
+    neighbour=function(h,s) if h==ad.positions[uz] then return nil end return LAB.coords.neighbor(h,s,grid) end}
+local results={id=id,role="attacker",context_reviewed=true,evidence="fictional fire-vacancy survivor retreat elimination",harassment_clear=true,
+    choices={[uz]={}},zones={},map=stuck}
+local ar=LAB.presentAssaultGroupResults("Blue",results)
+assert(not ar.ok,tostring(ar.reason))
+assert(ar.reason=="group fire vacancy retreat elimination requires dedicated resolver",tostring(ar.reason))
+local st1=LAB.assaultStatus(id);assert(st1.ok and st1.stage=="round2_group_results_pending",tostring(st1.reason).."/"..tostring(st1.stage))
+print("PASS fire-vacancy surviving group retreat elimination stays fail-closed before receipt; status remains pending")
 end
 run()
 end

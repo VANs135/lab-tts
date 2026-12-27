@@ -114,4 +114,35 @@ local advanceChoice = advanceAdapter.postAdvance({ id = "advance-choice" }, {})
 assert(advanceChoice.status == "pending"
     and advanceChoice.pending_choice.decision_id == "advance_destination")
 
+-- 10.5：离开影响区的损失超过堆叠现存兵力时按整堆打空结算，不能让分配器返回不足。
+local capUnit = { id = "cap-D", kind = "infantry", side = "defender",
+    state = "good", formation = "line", strength = 2, base = 2,
+    echelon = "battalion", melee = 8, fire = 2 }
+local capAdapter = resultsFactory.make({
+    casualty = casualty, opportunity = opportunity,
+    plan_retreat = function()
+        return { status = "ok", mover = { id = "cap-D", side = "defender", kind = "infantry",
+            state = "good", formation = "line" },
+            left = { "H1", "H2", "H3" }, through_friendly = {}, zones = {
+                { unit = "enemy", side = "attacker", arm = "infantry", hex = "H1" },
+                { unit = "enemy", side = "attacker", arm = "infantry", hex = "H2" },
+                { unit = "enemy", side = "attacker", arm = "infantry", hex = "H3" }
+            }, from = "H0", to = "H4" }
+    end,
+    apply_retreat = function() return { status = "ok" } end,
+    remove_stack = function() return { status = "ok" } end,
+    destroy_artillery = function() return { status = "ok" } end,
+    plan_advance = function() return { status = "ok", segments = {}, momentum_events = {} } end,
+    apply_move = function() return { status = "ok" } end,
+    resolve_opportunity = function() return { status = "ok" } end
+})
+local capResult = capAdapter.applyMeleeResults({ id = "retreat-loss-cap" }, {
+    { code = "DR", group = { defender = { capUnit }, attacker = {} } }
+})
+assert(capResult.status == "ok", tostring(capResult.status) .. "/" .. tostring(capResult.reason))
+local capDetail = capResult.applied[1] and capResult.applied[1].detail
+assert(capUnit.strength == 0 and capDetail and capDetail.trace and capDetail.trace.retreat_loss == 2
+    and capDetail.loss and capDetail.loss.applied == 2,
+    "retreat loss above stack strength must eliminate without incomplete allocation")
+
 print("PASS: T13 melee rout/flinch, manual retreat/advance choices, retreat loss, advance, momentum and opportunity pipeline")

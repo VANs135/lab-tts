@@ -226,6 +226,24 @@ local function existing(panel,id,request,side,player)
     if not equal(receipt.request,request) then return fail("assault receipt conflict") end
     return {ok=true,duplicate=true,action_id=id,result=copy(receipt.result)}
 end
+-- 13.2.6: 溃退单位用剩余移动力尝试抵达距所有敌方战斗单位至少 15 格的掩蔽处。
+-- 一旦路径出现 ≥15 格的格子，其后每一格都必须保持该距离（不得再折回 15 格内）。
+-- 返回 true（进入 ≥15 段）、false（全程 <15）或 nil,reason。
+local function routStaysBeyond15(path,enemies,distance)
+    local crossed=false
+    for _,hex in ipairs(path) do
+        local nearest
+        for _,enemy in ipairs(enemies) do
+            local n=distance(hex,enemy.hex)
+            if not n then return nil,"distance_missing" end
+            nearest=not nearest and n or math.min(nearest,n)
+        end
+        if not nearest then return nil,"distance_missing" end
+        if nearest>=15 then crossed=true
+        elseif crossed then return nil,"reentered" end
+    end
+    return crossed
+end
 function M.declare(api,panel,player,spec)
     if not panel or not panel.sharedRuleUnits or type(spec)~="table" or not token(spec.id) or not token(spec.attacker)
         or not token(spec.defender) or spec.context_reviewed~=true or not token(spec.evidence) then
@@ -441,12 +459,14 @@ local function declaration(panel,id,api)
     local applied=panel.ruleReceipts[roundKey(id,"outcome",phaseRound(panel,id))] or panel.ruleReceipts[key(id,"outcome")]
     local surrendered=applied and applied.result.surrender_guid
     local routed=applied and applied.result.rout_guid
-    local groupRouted,groupSurrendered,groupAdvancing,groupMomentumRemoved={},{},{},{}
+    local groupRouted,groupSurrendered,groupAdvancing,groupMomentumRemoved,groupEliminated={},{},{},{},{}
     for _,role in ipairs({"attacker","defender"}) do
         local result=panel.ruleReceipts[key(id,"group-results-"..role)]
         if result then
             for guid in pairs(result.result.routed_guids or {}) do groupRouted[guid]=true end
             for guid in pairs(result.result.surrender_guids or {}) do groupSurrendered[guid]=true end
+            -- 13.2.4/13.2.7/16.7.3+10.5：组结果撤退消灭走 removed=true 收据，不是投降移除。
+            for guid in pairs(result.result.eliminated_guids or {}) do groupEliminated[guid]=true end
         end
     end
     local grouped=panel.ruleReceipts[key(id,"group-plan")]
@@ -474,6 +494,10 @@ local function declaration(panel,id,api)
             local position=st and (assaultBound(panel,id,guid,st) or ((momentumRemoval and guid==d.result.defender or groupMomentumRemoved[guid]) and panel.adapter.positions[guid]==st.hex))
             return st and st.strength==0 and st.points==0 and st[flag]==false
                 and (st.removed==true and panel.adapter.positions[guid]==nil or st.removed~=true and position)
+        end
+        if groupEliminated[guid] or (applied and applied.result.eliminated_guids and applied.result.eliminated_guids[guid]) then
+            return st and st.strength==0 and st.points==0 and st[flag]==false
+                and st.removed==true and panel.adapter.positions[guid]==nil
         end
         if routed==guid or groupRouted[guid] or (applied and applied.result.routed_guids and applied.result.routed_guids[guid]) then
             return st and st.strength>0 and st.points==st.strength and st.state=="pgd" and st.formation=="pgd"
@@ -1182,6 +1206,7 @@ function M.status(api,panel,id)
         local participants=multiRetreat.result.participants
         local surrendered=multiRetreat.result.surrender_guids or {}
         local routed=multiRetreat.result.routed_guids or {}
+        local eliminated=multiRetreat.result.eliminated_guids or {}
         local pending={}
         if not participants or #participants.attacker<2 or #participants.attacker>3 or #participants.defender~=1 or not multiRetreat.postExpected then return fail("multi-retreat participants missing") end
         for guid,st in pairs(multiRetreat.postExpected) do
@@ -1190,6 +1215,9 @@ function M.status(api,panel,id)
                 local receipt=panel.ruleReceipts["eliminate-"..guid]
                 if not receipt or receipt.kind~="elimination" or not equal(receipt.expected[guid],st) or not equal(receipt.postExpected[guid],now)
                     or panel.adapter.positions[guid]~=nil then return fail("multi-surrender removal receipt missing",guid) end
+            elseif eliminated[guid] then
+                if not now or not now.removed or now.strength~=0 or not equal(now,st)
+                    or panel.adapter.positions[guid]~=nil then return fail("multi-retreat elimination proof missing",guid) end
             elseif not equal(now,st) or panel.adapter.positions[guid]~=st.hex then
                 return fail("multi-retreat snapshot changed",guid)
             end
@@ -1199,6 +1227,8 @@ function M.status(api,panel,id)
             if surrendered[guid] then
                 if not st or st.strength~=0 or st.points~=0 or st.in_assault~=false then return fail("multi-surrender attacker changed",guid) end
                 if not st.removed then pending[#pending+1]=guid end
+            elseif eliminated[guid] then
+                if not st or st.strength~=0 or st.points~=0 or st.in_assault~=false or not st.removed then return fail("multi-eliminated attacker changed",guid) end
             elseif routed[guid] then
                 if not st or st.state~="pgd" or st.formation~="pgd" or st.strength<=0 or st.in_assault~=true or not bound(panel,guid,st) then return fail("multi-rout attacker changed",guid) end
             elseif not ordinary(st) or st.state~="disorder" or st.in_assault~=true or not bound(panel,guid,st) then return fail("multi-retreat attacker changed",guid) end
@@ -1347,6 +1377,14 @@ function M.status(api,panel,id)
                         end
                         expected[guid]=nil
                     else pending[#pending+1]=guid end
+                end
+                for guid in pairs(rec.result.eliminated_guids or {}) do
+                    local st=panel:unitState(guid)
+                    if not st or st.strength~=0 or st.points~=0 then return fail("group retreat-eliminated strength changed",guid) end
+                    if not st.removed or not equal(rec.postExpected[guid],st) or panel.adapter.positions[guid]~=nil then
+                        return fail("group retreat elimination proof missing",guid)
+                    end
+                    expected[guid]=nil
                 end
             end
         end
@@ -2295,26 +2333,24 @@ function M.presentResult(api,panel,player,spec)
             return {ok=true,action_id=id,result=copy(receipt.result),panel=shown}
         end
         local reached15=planned.ended=="distance_15" or planned.ended=="cover_reached"
+        local beyond15=false
         if rout then
             if planned.retreated_hexes==0 and not reached15 then return fail("rout incomplete movement budget",planned) end
             if planned.remaining_mp~=0 and not reached15 then return fail("rout incomplete movement budget",planned) end
             if not reached15 then
-                for _,hex in ipairs(planned.path) do
-                    local nearest
-                    for _,enemy in ipairs(enemies) do
-                        local n=distance(hex,enemy.hex)
-                        if not n then return fail("rout enemy distance missing") end
-                        nearest=not nearest and n or math.min(nearest,n)
-                    end
-                    if not nearest or nearest>=15 then return fail("rout seeking cover unresolved",hex) end
+                local ok,why=routStaysBeyond15(planned.path,enemies,distance)
+                if ok==nil then
+                    return fail(why=="distance_missing" and "rout enemy distance missing" or "rout seeking cover unresolved",planned)
                 end
+                beyond15=ok==true
             end
             planned.allowance=allowance
             if reached15 then planned.cover_reached=planned.ended=="cover_reached" end
+            if beyond15 then planned.cover_seek=true end
         end
         for i,choice in ipairs(spec.choices or {}) do
             if planned.path[i+1]==nil then
-                if not (rout and reached15) then return fail("retreat choice does not match verified path",planned) end
+                if not (rout and (reached15 or beyond15)) then return fail("retreat choice does not match verified path",planned) end
             elseif planned.path[i+1]~=choice then return fail("retreat choice does not match verified path",planned) end
         end
         for i=2,#planned.path do
@@ -3482,7 +3518,7 @@ function M.presentGroupResults(api,panel,player,spec)
             if st.strength>0 then enemies[#enemies+1]={id=guid,hex=st.hex,kind=arm} end
         end
     end
-    local paths,losers,groups,outcomes,routed,surrendered,seen,winning,members,noFlinch={},{},{},{},{},{},{},{},{},{}
+    local paths,losers,groups,outcomes,routed,surrendered,seen,winning,members,noFlinch,eliminated,modes={},{},{},{},{},{},{},{},{},{},{},{}
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
     for _,outcome in ipairs(melee.result.outcomes) do
         local code=outcome.code
@@ -3516,18 +3552,21 @@ function M.presentGroupResults(api,panel,player,spec)
                     if #spec.choices[guid]~=0 then return fail("special-building flinch stays in place",guid) end
                     for _,member in ipairs(order) do noFlinch[member]=true end
                 else
-                    local mover=copy(st);local allowance
+                    local mover=copy(st);local allowance;local printed
                     if route then
-                        local printed=st.printed_movement or st.printed_mp
-                        if type(printed)~="number" or printed<=0 or (st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp) then return fail("verified printed movement required",guid) end
+                        -- 13.1.3.1: 一个堆叠的移动力取堆叠中任何单位的最低移动力。
+                        for _,member in ipairs(order) do
+                            local u=expected[member]
+                            local mp=u.printed_movement or u.printed_mp
+                            if type(mp)~="number" or mp<=0 or (u.printed_movement and u.printed_mp and u.printed_movement~=u.printed_mp) then
+                                return fail("verified printed movement required",member)
+                            end
+                            if not printed or mp<printed then printed=mp end
+                        end
+                        if not printed then return fail("verified printed movement required",guid) end
                         allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
                         if allowance.status~="ok" then return fail("group rout allowance missing",guid) end
                         mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
-                        for _,member in ipairs(order) do
-                            local u=expected[member]
-                            if (u.printed_movement or u.printed_mp)~=printed then return fail("mixed movement allowance joined rout pending",member) end
-                            routed[member]=true
-                        end
                     end
                     local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("group retreat influence wrong",guid) end
                     if auto then
@@ -3543,23 +3582,45 @@ function M.presentGroupResults(api,panel,player,spec)
                         cover_hex=route and spec.cover_hex or nil})
                     if p.status~="ok" then return fail(p.reason or "group retreat unresolved",{guid=guid,path=p.path,options=p.options,detail=p}) end
                     local reached15=route and (p.ended=="distance_15" or p.ended=="cover_reached")
-                    if p.removed or p.retreat_loss>=st.strength or (route and (p.remaining_mp~=0 or p.retreated_hexes==0) and not reached15)
-                        or (not route and p.retreated_hexes~=spaces) then
+                    -- 13.2.4 无路可退投降 / 13.2.7 出图消灭 / 16.7.3+10.5 区域控制损失达到全堆兵力。
+                    local wiped=p.removed or p.retreat_loss>=total
+                    local eliminatedReason=wiped and (p.removed and (p.ended=="off_map" and "off_map" or "no_legal_retreat_hex") or "retreat_loss") or nil
+                    -- 火力腾空并存组目前只接受正常退移/投降；撤退消灭留给统一解析器，避免先落收据后状态机卡死。
+                    if fire and eliminatedReason then return fail("group fire vacancy retreat elimination requires dedicated resolver",guid) end
+                    if not wiped and ((route and (p.remaining_mp~=0 or p.retreated_hexes==0) and not reached15)
+                        or (not route and p.retreated_hexes~=spaces)) then
                         return fail("group special retreat requires dedicated resolver",guid)
+                    end
+                    local beyond15=false
+                    if route then
+                        p.allowance=allowance;p.stack_printed_mp=printed
+                        if reached15 then p.cover_reached=p.ended=="cover_reached" end
+                        if not reached15 and not wiped then
+                            local ok,why=routStaysBeyond15(p.path,enemies,distance)
+                            if ok==nil then
+                                return fail(why=="distance_missing" and "retreat distance missing" or "group special cover route pending",guid)
+                            end
+                            if ok then beyond15=true;p.cover_seek=true end
+                        end
+                        modes[guid]="rout"
+                    else
+                        modes[guid]="flinch"
                     end
                     for index,choice in ipairs(spec.choices[guid]) do
                         if p.path[index+1]==nil then
-                            if not reached15 then return fail("group retreat path mismatch",guid) end
+                            if not (reached15 or beyond15) then return fail("group retreat path mismatch",guid) end
                         elseif p.path[index+1]~=choice then return fail("group retreat path mismatch",guid) end
                     end
-                    if route then p.allowance=allowance;if reached15 then p.cover_reached=p.ended=="cover_reached" end end
                     for index=2,#p.path do
                         local hex=p.path[index]
                         if seen[hex] then return fail("simultaneous retreat paths overlap",hex) end
                         for other,u in pairs(expected) do if other~=guid and u.hex==hex then return fail("group retreat occupied hex",hex) end end
                         seen[hex]=true
-                        if route and not reached15 then local nearest;for _,enemy in ipairs(enemies) do local n=distance(hex,enemy.hex);if not n then return fail("retreat distance missing") end;nearest=not nearest and n or math.min(nearest,n) end
-                            if not nearest or nearest>=15 then return fail("group special cover route pending",hex) end end
+                    end
+                    if eliminatedReason then
+                        for _,member in ipairs(order) do eliminated[member]=eliminatedReason end
+                    elseif route then
+                        for _,member in ipairs(order) do routed[member]=true end
                     end
                     paths[guid]={status="ok",verified=p,path=copy(p.path),left=copy(p.departed),through_friendly={},zones=zones,
                         from=st.hex,to=p.final_hex,mover={id=guid,side=side,kind="infantry",state=mover.state,formation=mover.formation}}
@@ -3580,7 +3641,7 @@ function M.presentGroupResults(api,panel,player,spec)
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=function(_,stack,opts)
             local guid=stack[1] and stack[1].id
-            if not guid or not paths[guid] or #stack~=#members[guid] or opts.mode~=(routed[guid] and "rout" or "flinch") then return unsupported() end
+            if not guid or not paths[guid] or #stack~=#members[guid] or opts.mode~=modes[guid] then return unsupported() end
             for index,u in ipairs(stack) do if u.id~=members[guid][index] then return unsupported() end end
             return copy(paths[guid])
         end,
@@ -3601,17 +3662,33 @@ function M.presentGroupResults(api,panel,player,spec)
     if applied.status~="ok" or #applied.applied~=#outcomes then return fail("group result rule unresolved",applied) end
     local patches,moves={},{}
     for top,g in pairs(groups) do
-        local p=paths[top];local losses=0
+        local p=paths[top];local losses=0;local total=0
         for _,after in ipairs(g[spec.role]) do
             local guid=after.id;local st=expected[guid]
+            total=total+st.strength
+            local flag=spec.role=="attacker" and "in_assault" or "assault_target"
             if surrendered[guid] then
                 if after.strength~=0 then return fail("group surrender strength mismatch",guid) end
-                patches[#patches+1]={guid=guid,strength=0,[spec.role=="attacker" and "in_assault" or "assault_target"]=false}
+                patches[#patches+1]={guid=guid,strength=0,[flag]=false}
             elseif noFlinch[guid] then
                 if after.strength~=st.strength or after.hex~=st.hex or after.state~="disorder" then return fail("special-building flinch changed position or strength",guid) end
                 patches[#patches+1]={guid=guid,state="disorder"}
+            elseif eliminated[guid] or (p and after.strength<=0) then
+                -- 13.2.4 无路可退投降 / 13.2.7 出图消灭 / 16.7.3+10.5 区域控制损失清零：
+                -- removed=true 与 strength=0 让实体算子先移出盘面再由本收据核销。
+                if fire then return fail("group fire vacancy retreat elimination requires dedicated resolver",guid) end
+                if not p then return fail("group retreat elimination path missing",guid) end
+                if not p.verified.removed then
+                    if after.strength~=0 or after.hex~=p.to then
+                        return fail("group stack retreat damage or position mismatch",guid)
+                    end
+                end
+                eliminated[guid]=eliminated[guid] or "retreat_loss"
+                routed[guid]=nil
+                losses=losses+st.strength
+                patches[#patches+1]={guid=guid,strength=0,removed=true,[flag]=false}
             else
-                if not p or after.strength<=0 or after.strength>st.strength or after.hex~=p.to or after.state~=(routed[guid] and "pgd" or "disorder") then
+                if not p or after.strength>st.strength or after.hex~=p.to or after.state~=(routed[guid] and "pgd" or "disorder") then
                     return fail("group stack retreat damage or position mismatch",guid)
                 end
                 losses=losses+st.strength-after.strength
@@ -3620,9 +3697,12 @@ function M.presentGroupResults(api,panel,player,spec)
                 patches[#patches+1]=patch;moves[guid]={from=st.hex,to=after.hex}
             end
         end
-        if p and losses~=p.verified.retreat_loss then return fail("one loss per stack not preserved",top) end
+        if p then
+            local expectedLoss=p.verified.removed and total or math.min(p.verified.retreat_loss,total)
+            if losses~=expectedLoss then return fail("one loss per stack not preserved",top) end
+        end
     end
-    local result={status="ok",applied=applied,routed_guids=routed,surrender_guids=surrendered,winning_groups=winning,paths=paths,special_building_no_flinch=noFlinch}
+    local result={status="ok",applied=applied,routed_guids=routed,surrender_guids=surrendered,eliminated_guids=eliminated,winning_groups=winning,paths=paths,special_building_no_flinch=noFlinch}
     local action=panel.session.newAction({id=id,step="assault_group_results",side=side,options={{id="apply",label="批量落实 "..spec.role.." 各组已锁定近战结果"}},
         rule_commit={kind="assault_group_results",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves},
         effects={units=patches,log="各组 "..spec.role.." 近战结果 "..spec.id}})
@@ -3660,7 +3740,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
     end
     local map=spec.map or api.newTitleMap(spec.edge_review)
     local paths,groups,outcomes,seen={},{},{},{}
-    local routed,surrendered={},{}
+    local routed,surrendered,eliminated,modes={},{},{},{}
     if surrender and #spec.zones~=0 then return fail("surrender does not require retreat zones") end
     local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
     for _,guid in ipairs(plan.attacker) do
@@ -3678,7 +3758,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
             if type(printed)~="number" or printed<=0 or (st.printed_movement and st.printed_mp and st.printed_movement~=st.printed_mp) then return fail("verified printed movement required for rout",guid) end
             allowance=api.formation.movementAllowance({printed_mp=printed,state="pgd"})
             if allowance.status~="ok" then return fail("multi-rout allowance missing",guid) end
-            mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true};routed[guid]=true
+            mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
         end
         local zones=zonesFor(panel,st,spec.zones);if not zones then return fail("retreat influence source invalid",guid) end
         local ctx=api.title_movement.retreatContext(api,map,st,{cover_ok=route});if not ctx.ok then return ctx end
@@ -3689,26 +3769,31 @@ function M.presentMultiRetreat(api,panel,player,spec)
             cover_hex=route and spec.cover_hex or nil})
         if p.status~="ok" then return fail(p.reason or "multi-retreat path unresolved",{guid=guid,path=p.path,options=p.options,detail=p}) end
         local reached15=route and (p.ended=="distance_15" or p.ended=="cover_reached")
-        if p.removed or (not route and p.retreated_hexes~=spaces) or p.retreat_loss>=st.strength then return fail("multi-retreat special removal required",guid) end
+        -- 13.2.4 无路可退投降 / 13.2.7 出图消灭 / 16.7.3+10.5 区域控制损失清零。
+        local wiped=p.removed or p.retreat_loss>=st.strength
+        local eliminatedReason=wiped and (p.removed and (p.ended=="off_map" and "off_map" or "no_legal_retreat_hex") or "retreat_loss") or nil
+        if not wiped and (not route and p.retreated_hexes~=spaces) then return fail("multi-retreat special removal required",guid) end
+        local beyond15=false
         if route then
-            if (p.remaining_mp~=0 or p.retreated_hexes==0) and not reached15 then return fail("multi-rout incomplete movement budget",guid) end
-            if not reached15 then
-                for _,hex in ipairs(p.path) do
-                    local nearest
-                    for _,enemy in ipairs(enemies) do
-                        local n=distance(hex,enemy.hex)
-                        if not n then return fail("multi-rout enemy distance missing",guid) end
-                        nearest=not nearest and n or math.min(nearest,n)
+            modes[guid]="rout"
+            if not wiped then
+                if (p.remaining_mp~=0 or p.retreated_hexes==0) and not reached15 then return fail("multi-rout incomplete movement budget",guid) end
+                if not reached15 then
+                    local ok,why=routStaysBeyond15(p.path,enemies,distance)
+                    if ok==nil then
+                        return fail(why=="distance_missing" and "multi-rout enemy distance missing" or "multi-rout seeking cover requires dedicated resolver",guid)
                     end
-                    if not nearest or nearest>=15 then return fail("multi-rout seeking cover requires dedicated resolver",guid) end
+                    if ok then beyond15=true;p.cover_seek=true end
                 end
             end
             p.allowance=allowance
             if reached15 then p.cover_reached=p.ended=="cover_reached" end
+        else
+            modes[guid]="flinch"
         end
         for i,choice in ipairs(spec.choices[guid]) do
             if p.path[i+1]==nil then
-                if not reached15 then return fail("retreat choice mismatch",guid) end
+                if not (reached15 or beyond15) then return fail("retreat choice mismatch",guid) end
             elseif p.path[i+1]~=choice then return fail("retreat choice mismatch",guid) end
         end
         for i=2,#p.path do
@@ -3717,6 +3802,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
             for other,u in pairs(expected) do if other~=guid and u.hex==hex then return fail("retreat occupied hex requires stack resolver",hex) end end
             seen[hex]=true
         end
+        if eliminatedReason then eliminated[guid]=eliminatedReason elseif route then routed[guid]=true end
         paths[guid]={status="ok",verified=p,path=copy(p.path),left=copy(p.departed),through_friendly={},zones=zones,
             from=st.hex,to=p.final_hex,mover={id=guid,side=side,kind="infantry",state=mover.state,formation=mover.formation}}
         end
@@ -3728,7 +3814,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
     local function unsupported()return {status="missing",reason="other multi-round result requires dedicated resolver"}end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=function(_,stack,opts)
-            if #stack~=1 or not paths[stack[1].id] or opts.mode~=(routed[stack[1].id] and "rout" or "flinch") then return unsupported() end
+            if #stack~=1 or not paths[stack[1].id] or opts.mode~=modes[stack[1].id] then return unsupported() end
             return copy(paths[stack[1].id])
         end,
         apply_retreat=function(_,stack,p)
@@ -3750,6 +3836,14 @@ function M.presentMultiRetreat(api,panel,player,spec)
         if surrendered[guid] then
             if after.strength~=0 then return fail("multi-surrender strength mismatch",guid) end
             patches[#patches+1]={guid=guid,strength=0,in_assault=false}
+        elseif eliminated[guid] then
+            if not p then return fail("multi-retreat elimination path missing",guid) end
+            if not p.verified.removed then
+                if after.strength~=0 or after.hex~=p.to then return fail("multi-retreat damage or position mismatch",guid) end
+            end
+            -- 13.2.4/13.2.7/16.7.3+10.5: 撤退消灭，实体算子移到盘外后由本收据核销。
+            patches[#patches+1]={guid=guid,strength=0,removed=true,in_assault=false}
+            verified[guid]=p.verified
         else
             if after.strength~=st.strength-p.verified.retreat_loss or after.hex~=p.to or after.state~=(routed[guid] and "pgd" or "disorder") then return fail("multi-retreat damage or position mismatch",guid) end
             local patch={guid=guid,strength=after.strength,state=after.state,hex=after.hex}
@@ -3758,7 +3852,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
             moves[guid]={from=st.hex,to=after.hex};verified[guid]=p.verified
         end
     end
-    local result={status="ok",applied=applied,code=code,paths=verified,routed_guids=routed,surrender_guids=surrendered,participants={attacker=copy(plan.attacker),defender=copy(plan.defender)}}
+    local result={status="ok",applied=applied,code=code,paths=verified,routed_guids=routed,surrender_guids=surrendered,eliminated_guids=eliminated,participants={attacker=copy(plan.attacker),defender=copy(plan.defender)}}
     local action=panel.session.newAction({id=id,step="assault_multi_retreat",side=side,options={{id="apply",label=surrender and "分别落实各堆投降，等待实体移除" or code=="AR" and "分别落实各堆溃退" or "分别落实各堆撤退"}},
         rule_commit={kind="assault_multi_retreat",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),position_moves=moves},
         effects={units=patches,log="二轮各堆畏缩 "..spec.id.." "..code}})
@@ -4486,9 +4580,10 @@ function M.presentCleanup(api,panel,player,spec)
                     local st=panel:unitState(guid)
                     local outcome=panel.ruleReceipts[key(spec.id,"group-results-"..role)]
                     local surrendered=outcome and outcome.result.surrender_guids[guid]
+                    local eliminated=outcome and outcome.result.eliminated_guids and outcome.result.eliminated_guids[guid]
                     local routed=outcome and outcome.result.routed_guids[guid]
-                    if surrendered or (st and st.removed and st.strength==0 and panel.ruleReceipts["eliminate-"..guid]) then
-                        if not st or not st.removed or st.strength~=0 then return fail("group cleanup surrender not removed",guid) end
+                    if surrendered or eliminated or (st and st.removed and st.strength==0 and panel.ruleReceipts["eliminate-"..guid]) then
+                        if not st or not st.removed or st.strength~=0 or panel.adapter.positions[guid]~=nil then return fail("group cleanup surrender not removed",guid) end
                     else
                         if not (ordinary(st,specialMembers[guid]==true) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0))
                             or panel.adapter.positions[guid]~=st.hex then return fail("group cleanup participant changed",guid) end
@@ -4509,6 +4604,9 @@ function M.presentCleanup(api,panel,player,spec)
                 local interrupted=staged and staged.progress.interrupted and staged.progress.interrupted[guid]
                 if result.surrender_guids and result.surrender_guids[guid] or interrupted=="eliminated" then
                     if not st or not st.removed or st.strength~=0 then return fail("multi-round surrendered stack not removed",guid) end
+                elseif result.eliminated_guids and result.eliminated_guids[guid] then
+                    if not st or not st.removed or st.strength~=0 or st.points~=0 or st.in_assault~=false
+                        or panel.adapter.positions[guid]~=nil then return fail("multi-round retreat-eliminated stack not removed",guid) end
                 else
                     local routed=result.routed_guids and result.routed_guids[guid] or interrupted=="pgd"
                     local valid=ordinary(st) or (routed and st and st.state=="pgd" and st.formation=="pgd" and st.strength>0)
