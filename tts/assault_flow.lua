@@ -13,6 +13,19 @@ local function equal(a,b)
     for k in pairs(b) do if a[k]==nil then return false end end
     return true
 end
+-- Optional flags such as charge_targeted are absent on untouched counters
+-- and explicitly false after a finished charge. Treat those as the same
+-- no-flag state without ignoring true values or any other field.
+local function sameState(a,b)
+    if equal(a,b) then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    local function norm(t)
+        local out={}
+        for k,v in pairs(t) do if v~=false then out[k]=copy(v) end end
+        return out
+    end
+    return equal(norm(a),norm(b))
+end
 local function fail(reason,detail)return {ok=false,reason=reason,detail=detail}end
 local function token(v)return type(v)=="string" and v~="" and not v:find("|",1,true)end
 local function key(id,step)return "assault-"..#id..":"..id..":"..step end
@@ -75,6 +88,9 @@ local function bound(panel,guid,st)
     for other,hex in pairs(panel.adapter.positions) do if other~=guid and hex==st.hex then return false end end
     return true
 end
+local completedAdvanceInterruption
+local findCompletedAdvanceInterruption
+local pendingAdvanceInterruption
 -- A cohex is supported only by an exact confirmed 16.8.2/11.2
 -- receipt order, not by an arbitrary list of nearby counters.
 local function assaultStackOrder(panel,id,hex)
@@ -386,18 +402,50 @@ local function groupAdvancePrefix(groupId)return "group-advance-"..#groupId..":"
 local function verifiedPendingInterruption(panel,id,guid,st,api)
     if not st or not (st.strength==0 or st.state=="pgd") then return false end
     for proposalId,proposal in pairs(panel.ruleReceipts) do
-        if proposal.kind=="assault_advance_proposal" and proposal.used~=true and proposal.request and proposal.request.id==id
-            and proposal.request.sequence~=nil and proposal.guid==guid then
-            if st.removed and api.reactionFlow.completedOpportunityDS(panel,proposalId,guid).ok then return true end
-            if st.state=="pgd" and api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,proposalId,guid).ok then return true end
+        if type(proposal)=="table" and proposal.kind=="assault_advance_proposal"
+            and proposal.request and proposal.request.id==id and proposal.guid==guid then
+            if proposal.used~=true then
+                local proof=completedAdvanceInterruption(api,panel,proposalId,guid)
+                if proof.ok and proof.mover_state and sameState(st,proof.mover_state) then return true end
+                if proposal.request.sequence~=nil then
+                    for _,rec in pairs(panel.ruleReceipts) do
+                        if rec.special_proposal_id==proposalId and rec.used~=true and rec.postExpected
+                            and ((st.strength==0 and rec.kind=="opportunity_shot") or (st.state=="pgd" and rec.kind=="opportunity_casualty_morale"))
+                            and equal(rec.postExpected[guid],st) and panel.adapter.positions[guid]==st.hex then return true end
+                    end
+                end
+            end
+            -- After the cancellation receipt is confirmed the proposal is used;
+            -- the durable interruption proof still binds the removed/PGD mover
+            -- to this assault until cleanup completes.
             for _,rec in pairs(panel.ruleReceipts) do
-                if rec.special_proposal_id==proposalId and rec.used~=true and rec.postExpected
-                    and ((st.strength==0 and rec.kind=="opportunity_shot") or (st.state=="pgd" and rec.kind=="opportunity_casualty_morale"))
-                    and equal(rec.postExpected[guid],st) and panel.adapter.positions[guid]==st.hex then return true end
+                if type(rec)=="table" and (rec.kind=="assault_advance" or rec.kind=="assault_fire_vacancy_advance")
+                    and rec.request and rec.request.id==id and type(rec.result)=="table" then
+                    local proof=rec.result.interruption or rec.result.interrupted
+                    local receiptPid=rec.reaction_proposal_id or rec.result.proposal_id
+                    if type(proof)=="table" and proof.ok and receiptPid==proposalId
+                        and proof.mover_state and sameState(st,proof.mover_state) then return true end
+                end
             end
         end
     end
     return false
+end
+pendingAdvanceInterruption=function(api,panel,id,guid)
+    local best
+    for proposalId,proposal in pairs(panel.ruleReceipts or {}) do
+        if type(proposal)=="table" and proposal.kind=="assault_advance_proposal" and proposal.used~=true
+            and proposal.request and proposal.request.id==id and proposal.guid==guid then
+            local proof=completedAdvanceInterruption(api,panel,proposalId,guid)
+            if proof.ok then
+                local seq=tonumber(proposal.request.sequence or 1) or 1
+                if not best or seq<best.sequence or (seq==best.sequence and proposalId<best.proposal_id) then
+                    best={proof=proof,proposal_id=proposalId,proposal=proposal,sequence=seq}
+                end
+            end
+        end
+    end
+    if best then return best.proof,best.proposal_id,best.proposal end
 end
 -- 16.1.1: an independent group without an attacker after simultaneous
 -- fire has no melee. Preserve its original members for cleanup, and only
@@ -574,11 +622,14 @@ end
 -- The reserve opportunity is bound to the original commitment ID;
 -- its receipts are not consumed or shared with post-assault advances.
 local function pendingReserveReaction(panel,id)
-    local found,foundId
+    local found,foundId,foundIndex
     for k,r in pairs(panel.ruleReceipts) do
-        if r.kind=="assault_reserve_reaction_proposal" and r.request.id==id and not panel.ruleReceipts[r.result.commit_id] then
-            if found then return nil,nil,fail("multiple pending reserve reactions") end
-            found,foundId=r,k
+        if r.kind=="assault_reserve_reaction_proposal" and r.request.id==id and not panel.ruleReceipts[r.result.commit_id] and r.used~=true then
+            local index=r.result.window_index or 1
+            if found then
+                if index==foundIndex then return nil,nil,fail("multiple pending reserve reactions") end
+                if index>foundIndex then found,foundId,foundIndex=r,k,index end
+            else found,foundId,foundIndex=r,k,index end
         end
     end
     return found,foundId
@@ -627,7 +678,7 @@ end
 -- Do not roll melee for a nonexistent side, or represent the casualties as
 -- a fake AS/DS table result. Each zero-strength object still needs its own
 -- exact confirmed physical-elimination receipt before cleanup is allowed.
-local function terminalOrdinaryFire(panel,id)
+local function terminalOrdinaryFire(api,panel,id)
     if phaseRound(panel,id)~=1 then return nil end
     local d=panel.ruleReceipts[key(id,"declare")]
     local ex=panel.ruleReceipts[key(id,"fire-exchange")]
@@ -641,36 +692,83 @@ local function terminalOrdinaryFire(panel,id)
     end
     local pending={}
     local previous,sequence=nil,0
+    local function isChargeCancel(rec)
+        if not rec or type(rec.result)~="table" then return false end
+        return rec.result.cancelled=="opportunity_charge"
+            or (rec.result.cancelled==true and type(rec.result.progress)=="table"
+                and rec.result.progress.cancelled=="opportunity_charge")
+    end
     if beforeA.strength>0 and beforeB.strength==0 then
         while panel.ruleReceipts[key(id,"fire-advance-"..sequence)] do
             local rec=panel.ruleReceipts[key(id,"fire-advance-"..sequence)]
             local old=previous and previous.postExpected[a] or beforeA
+            if previous and isChargeCancel(previous) then
+                return fail("fire advance receipt chain invalid")
+            end
+            local cancelledCharge=isChargeCancel(rec)
             if rec.kind~="assault_fire_vacancy_advance" or not rec.expected or not rec.postExpected
-                or not equal(rec.expected[a],old) or rec.request.sequence~=sequence then return fail("fire advance receipt chain invalid") end
+                or rec.request.sequence~=sequence then return fail("fire advance receipt chain invalid") end
+            if not cancelledCharge then
+                if not sameState(rec.expected[a],old) then return fail("fire advance receipt chain invalid") end
+            else
+                local proof=rec.result.interruption
+                if type(proof)~="table" or proof.ok~=true
+                    or not rec.result.progress or rec.result.progress.complete~=true then
+                    return fail("fire advance charge cancellation proof missing")
+                end
+            end
             previous=rec;sequence=sequence+1
             if sequence>20 then return fail("fire advance receipt sequence too long") end
         end
     end
+    local advance=beforeA.strength>0 and beforeB.strength==0
+    local cancelledPrevious=isChargeCancel(previous)
     for _,guid in ipairs({a,b}) do
         local expected,current=ex.postExpected[guid],panel:unitState(guid)
-        if guid==a and previous then expected=previous.postExpected[a] end
+        if guid==a and previous and not cancelledPrevious then expected=previous.postExpected[a] end
         if not current then return fail("terminal fire participant missing",guid) end
-        if expected.strength==0 then
-            local gone=panel.ruleReceipts["eliminate-"..guid]
-            if current.removed then
-                if not gone or gone.kind~="elimination" or panel.adapter.positions[guid]~=nil
-                    or not equal(gone.expected[guid],expected) or not equal(gone.postExpected[guid],current) then
-                    return fail("terminal fire elimination receipt missing or changed",guid)
+        local charged=false
+        if guid==a and cancelledPrevious then
+            local proof=previous.result.interruption
+            local mover=proof and proof.mover_state
+            if mover then
+                if not sameState(current,mover)
+                    or (mover.removed and panel.adapter.positions[guid]~=nil)
+                    or (not mover.removed and (not mover.hex or panel.adapter.positions[guid]~=mover.hex)) then
+                    return fail("terminal fire charge mover changed",guid)
                 end
-            elseif gone or not equal(current,expected) or not bound(panel,guid,current) then
-                return fail("terminal fire casualty snapshot changed",guid)
-            else pending[#pending+1]=guid end
-        elseif not equal(current,expected) or not bound(panel,guid,current) then
-            return fail("terminal fire survivor snapshot changed",guid)
+            else
+                local st=previous.postExpected[a]
+                if not st or not sameState(current,st) or not bound(panel,guid,current) then
+                    return fail("terminal fire charge mover changed",guid)
+                end
+            end
+            charged=true
+        end
+        if not charged then
+            if not expected then return fail("terminal fire snapshot missing",guid) end
+            if expected.strength==0 then
+                local gone=panel.ruleReceipts["eliminate-"..guid]
+                if current.removed then
+                    if not gone or gone.kind~="elimination" or panel.adapter.positions[guid]~=nil
+                        or not equal(gone.expected[guid],expected) or not equal(gone.postExpected[guid],current) then
+                        return fail("terminal fire elimination receipt missing or changed",guid)
+                    end
+                elseif gone or not sameState(current,expected) or not bound(panel,guid,current) then
+                    return fail("terminal fire casualty snapshot changed",guid)
+                else pending[#pending+1]=guid end
+            elseif not sameState(current,expected) or not bound(panel,guid,current) then
+                local proof=guid==a and advance and pendingAdvanceInterruption(api,panel,id,guid) or nil
+                local mover=type(proof)=="table" and proof.mover_state or nil
+                if not mover or not sameState(current,mover)
+                    or (mover.removed and panel.adapter.positions[guid]~=nil)
+                    or (not mover.removed and (not mover.hex or panel.adapter.positions[guid]~=mover.hex)) then
+                    return fail("terminal fire survivor snapshot changed",guid)
+                end
+            end
         end
     end
-    local advance=beforeA.strength>0 and beforeB.strength==0
-    local complete=previous and previous.result.progress.complete==true
+    local complete=previous and (previous.result.progress.complete==true or cancelledPrevious)
     return {ok=true,assault_id=id,round=1,stage=#pending>0 and "fire_elimination_removal" or advance and not complete and "post_advance" or "cleanup",
         guid=pending[1],guids=pending,terminal_fire=true,fire_vacancy=advance,next_sequence=sequence,
         progress=previous and copy(previous.result.progress) or nil,
@@ -801,7 +899,8 @@ local function vacancyEnemyInfluenceState(u)
         if u.formation=="pgd" and type(u.facing)=="table" and u.facing.all_around==true and u.remaining_mp==0 then return "pgd" end
         return nil
     end
-    if not ordinary(u) then return nil end
+    if u.removed or type(u.strength)~="number" or u.strength<=0 then return nil end
+    if u.formation~="line" and u.formation~="column" then return nil end
     if u.state=="good" or u.state=="disorder" then return u.state end
     return nil
 end
@@ -814,6 +913,12 @@ local function pendingGroupAdvanceReaction(api,panel,id,g,sequence,expected)
         or type(proposal.result)~="table" or type(proposal.result.opportunity)~="table"
         or not token(proposal.guid) then
         return nil,"group fire vacancy pending proposal invalid"
+    end
+    local proof=completedAdvanceInterruption(api,panel,proposalId,proposal.guid)
+    if proof.ok then
+        local board=positionSnapshot(panel)
+        if not board then return nil,"group fire vacancy opportunity charge board missing" end
+        return copy(board),nil
     end
     local step={actionId=proposalId,step=1,guid=proposal.guid,from=proposal.result.from,to=proposal.result.to,side=proposal.side}
     local res=api.reactionFlow.receipt(panel,step,{opportunity=proposal.result.opportunity,morale_checks={},
@@ -831,6 +936,13 @@ local function pendingGroupAdvanceReaction(api,panel,id,g,sequence,expected)
         return chain,nil
     end
     if not res.resolution then return nil,"group fire vacancy pending reaction missing" end
+    if res.resolution.cancelled=="opportunity_charge" then
+        local proof=completedAdvanceInterruption(api,panel,proposalId,proposal.guid)
+        if not proof.ok then return nil,"group fire vacancy opportunity charge resolution pending" end
+        local board=positionSnapshot(panel)
+        if not board then return nil,"group fire vacancy opportunity charge board missing" end
+        return copy(board),nil
+    end
     local chain,why=specialReactionChain(panel,proposalId,res.ids,expected,false)
     if not chain then return nil,why end
     return chain,nil
@@ -1097,6 +1209,8 @@ local function groupedFireVacancy(api,panel,id)
         local prefix=groupedFirePrefix(g.id)
         while panel.ruleReceipts[key(id,prefix..n)] do
             local r=panel.ruleReceipts[key(id,prefix..n)]
+            local chargeCancel=r.result and (r.result.cancelled=="opportunity_charge"
+                or (type(r.result.progress)=="table" and r.result.progress.cancelled=="opportunity_charge"))
             if #pending>0 or current or (previous and previous.result.progress.complete)
                 or r.kind~="assault_fire_vacancy_advance" or not r.request or r.request.id~=id or r.request.group_id~=g.id
                 or r.request.sequence~=n or not r.result or not r.result.progress or not r.postExpected then
@@ -1111,9 +1225,37 @@ local function groupedFireVacancy(api,panel,id)
                     or r.consumed_receipts[1]~=proposalId then
                     return fail("group fire vacancy opportunity proposal chain invalid",g.id)
                 end
-                local chain,why=specialReactionChain(panel,proposalId,r.consumed_receipts,expected,true)
-                if not chain then return fail(why or "group fire vacancy opportunity receipt chain invalid",g.id) end
-                if not equal(chain,r.expected) then return fail("group fire vacancy opportunity board chain invalid",g.id) end
+                if chargeCancel then
+                    local uid=g.attacker[1]
+                    local proof=r.result.interruption
+                    if type(proof)~="table" or proof.ok~=true or not token(proof.rider)
+                        or type(proof.ids)~="table" or #proof.ids<1 then
+                        return fail("group fire vacancy opportunity charge proof missing",g.id)
+                    end
+                    local consumedSeen={}
+                    for _,rid in ipairs(r.consumed_receipts) do consumedSeen[rid]=true end
+                    for _,rid in ipairs(proof.ids) do
+                        if not consumedSeen[rid] or not panel.ruleReceipts[rid] then
+                            return fail("group fire vacancy opportunity charge receipt missing",g.id)
+                        end
+                    end
+                    local proofMover=type(proof)=="table" and proof.mover_state or nil
+                    if proofMover then
+                        if proofMover.removed then
+                            if r.expected[uid]~=nil then
+                                return fail("group fire vacancy opportunity charge board chain invalid",g.id)
+                            end
+                        elseif not sameState(r.expected[uid],proofMover) then
+                            return fail("group fire vacancy opportunity charge board chain invalid",g.id)
+                        end
+                    elseif not r.expected or not sameState(r.expected[uid],expected[uid]) then
+                        return fail("group fire vacancy opportunity charge board chain invalid",g.id)
+                    end
+                else
+                    local chain,why=specialReactionChain(panel,proposalId,r.consumed_receipts,expected,true)
+                    if not chain then return fail(why or "group fire vacancy opportunity receipt chain invalid",g.id) end
+                    if not equal(chain,r.expected) then return fail("group fire vacancy opportunity board chain invalid",g.id) end
+                end
             elseif not equal(r.expected,expected) then
                 return fail("group fire vacancy advance receipt chain invalid",g.id)
             end
@@ -1121,6 +1263,21 @@ local function groupedFireVacancy(api,panel,id)
             if r.result.cancelled then
                 local uid=g.attacker[1]
                 local st=expected[uid]
+                if chargeCancel then
+                    local proof=type(r.result)=="table" and r.result.interruption or nil
+                    local proofMover=type(proof)=="table" and proof.mover_state or nil
+                    local now=panel:unitState(uid)
+                    if proofMover and proofMover.removed then
+                        if not now or not now.removed or panel.adapter.positions[uid]~=nil
+                            or not sameState(now,proofMover) then
+                            return fail("group fire vacancy canceled charge attacker changed",uid)
+                        end
+                        expected[uid]=nil
+                    elseif not st or type(st.strength)~="number" or st.strength<=0
+                        or not now or now.removed or not equal(now,st) or panel.adapter.positions[uid]~=st.hex then
+                        return fail("group fire vacancy canceled charge attacker changed",uid)
+                    end
+                else
                 if not st or st.strength~=0 then return fail("group fire vacancy canceled attacker state invalid",g.id) end
                 local now=panel:unitState(uid)
                 local gone=panel.ruleReceipts["eliminate-"..uid]
@@ -1134,6 +1291,7 @@ local function groupedFireVacancy(api,panel,id)
                     return fail("group fire vacancy canceled attacker changed",uid)
                 else
                     canceledRemoval[#canceledRemoval+1]=uid
+                end
                 end
             end
             if n>20 then return fail("group fire vacancy sequence too long") end
@@ -1162,7 +1320,7 @@ function M.status(api,panel,id)
     if not panel or not token(id) then return fail("assault ID required") end
     local cleaned=panel.ruleReceipts[key(id,"cleanup")]
     if cleaned then return {ok=true,assault_id=id,stage="complete",round=cleaned.result.round or 1} end
-    local terminal=terminalOrdinaryFire(panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(api,panel,id)
+    local terminal=terminalOrdinaryFire(api,panel,id) or terminalGroupedFire(panel,id) or groupedFireVacancy(api,panel,id)
     if terminal then return terminal end
     local reserveProposal,reserveId,reserveError=pendingReserveReaction(panel,id)
     if reserveError then return reserveError end
@@ -1431,7 +1589,17 @@ function M.status(api,panel,id)
     if not attackAttempts or not defendAttempts then return fail("reserve attempt sequence invalid") end
     local reserveLatest=panel.ruleReceipts[key(id,"reserves-defender")] or defendAttempts[#defendAttempts]
         or panel.ruleReceipts[key(id,"reserves-attacker")] or attackAttempts[#attackAttempts]
-    local latest=(round==1 and reserveLatest) or advance or applied or melee or exchange or (round==2 and (approach or resistance) or (resistance or approach))
+    local latestPath=nil
+    for keyName,rec in pairs(panel.ruleReceipts) do
+        if type(keyName)=="string" and type(rec)=="table"
+            and rec.kind=="assault_advance_path" and rec.request and rec.request.id==id
+            and (rec.request.round or 1)==round and type(rec.result)=="table" then
+            if not latestPath or (rec.result.step_target or 1)>(latestPath.result.step_target or 1) then
+                latestPath=rec
+            end
+        end
+    end
+    local latest=(round==1 and reserveLatest) or advance or latestPath or applied or melee or exchange or (round==2 and (approach or resistance) or (resistance or approach))
         or reserveLatest or receipt("outcome",1)
     local surrender=applied and applied.result.surrender_guid
     -- 16.6/16.7.1: a joined special-building defender stack surrenders as a
@@ -1454,12 +1622,22 @@ function M.status(api,panel,id)
         else pendingSurrender[#pendingSurrender+1]=member end
     end
     if latest then
+        local pendingCharge,pendingChargeId=nil,nil
         for guid,st in pairs(latest.postExpected or latest.expected) do
             local now=panel:unitState(guid)
             local surrenderedMember=false
             for _,member in ipairs(surrenderList) do if member==guid then surrenderedMember=true end end
             local gone=surrenderedMember and now and now.removed==true
-            if not gone and not equal(now,st) then return fail("assault check snapshot changed",guid) end
+            if not gone and not sameState(now,st) then
+                if guid==d.result.attacker and not pendingCharge then
+                    pendingCharge,pendingChargeId=pendingAdvanceInterruption(api,panel,id,guid)
+                end
+                local mover=type(pendingCharge)=="table" and pendingCharge.mover_state or nil
+                local matched=mover and now and sameState(now,mover)
+                    and ((mover.removed and panel.adapter.positions[guid]==nil)
+                        or (not mover.removed and mover.hex and panel.adapter.positions[guid]==mover.hex))
+                if not matched then return fail("assault check snapshot changed",guid) end
+            end
         end
     end
     if #pendingSurrender>0 then return {ok=true,assault_id=id,round=round,stage="surrender_removal",guid=pendingSurrender[1],guids=pendingSurrender} end
@@ -1919,7 +2097,8 @@ function M.presentReserveCommit(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or not token(spec.guid)
         or (spec.role~="attacker" and spec.role~="defender") or spec.context_reviewed~=true or not token(spec.evidence)
         or (spec.charge_zone_clear~=true and spec.reserve_reaction~=true) or not list(spec.path) or #spec.path<1 or #spec.path>2
-        or not list(spec.zones) or not list(spec.modifiers) then return fail("reviewed ordinary reserve path and die required") end
+        or not list(spec.zones) or not list(spec.modifiers) or (spec.reaction_order~=nil and not list(spec.reaction_order))
+        then return fail("reviewed ordinary reserve path and die required") end
     local d,a,b,err=declaration(panel,spec.id,api);if not d then return err end
     local side=spec.role=="attacker" and a.side or b.side
     local st=panel:unitState(spec.guid)
@@ -1931,7 +2110,8 @@ function M.presentReserveCommit(api,panel,player,spec)
     local id=key(spec.id,intermediate and ("reserve-attempt-"..spec.role..":"..#spec.guid..":"..spec.guid) or "reserves-"..spec.role)
     local request={id=spec.id,guid=spec.guid,role=spec.role,dice=spec.dice,context_reviewed=true,evidence=spec.evidence,
         charge_zone_clear=spec.reserve_reaction~=true and true or nil,reserve_reaction=spec.reserve_reaction==true and true or nil,
-        path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers),stack_order_reviewed=spec.stack_order_reviewed,stack_evidence=spec.stack_evidence}
+        path=copy(spec.path),zones=copy(spec.zones),modifiers=copy(spec.modifiers),stack_order_reviewed=spec.stack_order_reviewed,stack_evidence=spec.stack_evidence,
+        reaction_order=spec.reaction_order and copy(spec.reaction_order) or nil}
     if intermediate then request.more=true end
     local duplicate=existing(panel,id,request,side,player);if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
@@ -2108,11 +2288,42 @@ function M.presentReserveCommit(api,panel,player,spec)
         end
     end
     if moved and spec.reserve_reaction==true then
-        -- Narrow verified 19.18.2/3 window: a single ordinary reserve
-        -- starts two straight frontal hexes from one ready line rider,
-        -- outside all initial adjacent combat zones. No stack joining.
-        if #spec.path~=1 or joinedOrder then return fail("reserve opportunity requires single empty entry") end
-        local riderGuid,riderHex,riderSide
+        -- 19.18.2/3: one ordinary reserve starts two straight frontal hexes
+        -- from a ready line rider, outside all initial adjacent combat zones.
+        -- The supported window locks the first leaving step (before any
+        -- placement); a two-step path may finish after decline/failed morale,
+        -- but a rider whose zone only covers a later step needs a staged move
+        -- receipt that does not exist yet.
+        if joinedOrder then return fail("reserve opportunity requires single empty entry") end
+        local function straightCavalryAt(hex)
+            local out={}
+            for guid,u in pairs(expected) do
+                local arm=u.arm or u.kind
+                if u.side~=side and arm=="cavalry" and u.formation=="line" and u.state=="good"
+                    and u.readiness=="ready" and u.charge_active==false and u.charge_contact==false and u.charge_flipped==false
+                    and type(u.strength)=="number" and u.strength>4 and type(u.facing)=="table" then
+                    local front=u.facing.edges or u.facing.front
+                    if list(front) and #front==2 then
+                        local dirs={"E","SE","SW","W","NW","NE"};local valid=false
+                        for i,dir in ipairs(dirs) do local nextDir=dirs[i%6+1]
+                            if (front[1]==dir and front[2]==nextDir) or (front[2]==dir and front[1]==nextDir) then valid=true end
+                        end
+                        if valid then for _,dir in ipairs(front) do
+                            local h=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                            if h and panel.adapter.coords.neighbor(h,dir,panel.adapter.grid)==hex then out[#out+1]=guid end
+                        end end
+                    end
+                end
+            end
+            return out
+        end
+        local stepFrom=st.hex
+        for index,to in ipairs(spec.path) do
+            local found=straightCavalryAt(stepFrom)
+            if #found>0 and index>1 then return fail("reserve later-step cavalry opportunity requires dedicated resolver",found[1]) end
+            stepFrom=to
+        end
+        local riders={}
         local dirs={"E","SE","SW","W","NW","NE"}
         for guid,u in pairs(expected) do
             local arm=u.arm or u.kind
@@ -2122,7 +2333,7 @@ function M.presentReserveCommit(api,panel,player,spec)
                 if not fromRoute.ok or not toRoute.ok then return fail("reserve opportunity actual distance missing",guid) end
                 if fromRoute.steps<=1 then return fail("reserve start adjacent enemy requires influence resolver",guid) end
                 if arm=="cavalry" and (fromRoute.steps<=2 or toRoute.steps<=2) then
-                    if riderGuid or fromRoute.steps~=2 or u.formation~="line" or u.state~="good" or u.readiness~="ready"
+                    if fromRoute.steps~=2 or u.formation~="line" or u.state~="good" or u.readiness~="ready"
                         or u.charge_active~=false or u.charge_contact~=false or u.charge_flipped~=false or u.strength<=4
                         or not bound(panel,guid,u) then return fail("reserve complex cavalry opportunity pending",guid) end
                     local front=type(u.facing)=="table" and (u.facing.edges or u.facing.front)
@@ -2143,29 +2354,65 @@ function M.presentReserveCommit(api,panel,player,spec)
                     local edge=terrain and api.move.edgeInfo(map,u.hex,middle)
                     if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub and terrain.sub~="") or not edge
                         or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then return fail("reserve rider path unverified",guid) end
-                    riderGuid,riderHex,riderSide=guid,middle,u.side
+                    riders[#riders+1]={guid=guid,hex=middle,side=u.side}
                 end
             end
         end
-        if not riderGuid then return fail("no supported actual reserve cavalry opportunity") end
-        local pid=id.."-reserve-proposal"
-        if proposal then
-            if proposalId~=pid or not equal(proposal.expected,expected) or not equal(proposal.result.reserve,result)
-                or proposal.result.rider_guid~=riderGuid or proposal.result.rider_to~=riderHex then return fail("reserve opportunity snapshot changed") end
-            if not reactionDecision then return {ok=true,duplicate=true,action_id=pid,result=copy(proposal.result)} end
-            if reactionDecision.kind~="cavalry_reaction_decision" or reactionDecision.guid~=riderGuid or reactionDecision.decision~="decline"
-                or not equal(reactionDecision.expected,expected) or not equal(reactionDecision.postExpected,expected) then return fail("reserve opportunity decline proof changed") end
-            result.reserve_reaction_decision=proposal.result.opportunity.reaction_proposals[1].."-decided"
+        if #riders==0 then return fail("no supported actual reserve cavalry opportunity") end
+        if spec.reaction_order~=nil then
+            if #spec.reaction_order~=#riders then return fail("reserve reaction order incomplete") end
+            local ranks={}
+            for i,g in ipairs(spec.reaction_order) do
+                if not token(g) or ranks[g] then return fail("reserve reaction order invalid") end
+                ranks[g]=i
+            end
+            for _,r in ipairs(riders) do if not ranks[r.guid] then return fail("reserve reaction order missing source",r.guid) end end
+            table.sort(riders,function(a,b) return ranks[a.guid]<ranks[b.guid] end)
         else
-            local frozen={status="pending",commit_id=id,reserve=copy(result),from=st.hex,to=from,mover_guid=spec.guid,mover_side=side,
-                rider_guid=riderGuid,rider_to=riderHex,opportunity={opportunity_fire=false,opportunity_reactions=true,
-                reaction_proposals={pid.."-"..riderSide},reaction_sources={{unit={id=riderGuid},side=riderSide,arm="cavalry",hex=st.hex}}}}
+            table.sort(riders,function(a,b) return a.guid<b.guid end)
+        end
+        local root=id.."-reserve-proposal"
+        local function windowPid(index) return index==1 and root or root.."-window-"..index.."-proposal" end
+        local function previousPid(index) if index>1 then return windowPid(index-1) end return nil end
+        local function freeze(index)
+            local r=riders[index];local pid=windowPid(index)
+            return {status="pending",commit_id=id,reserve=copy(result),from=st.hex,to=from,mover_guid=spec.guid,mover_side=side,
+                rider_guid=r.guid,rider_to=r.hex,window_index=index,window_count=#riders,candidates=copy(riders),
+                previous_proposal_id=previousPid(index),
+                opportunity={opportunity_fire=false,opportunity_reactions=true,
+                reaction_proposals={pid.."-"..r.side},reaction_sources={{unit={id=r.guid},side=r.side,arm="cavalry",hex=st.hex}}}}
+        end
+        local function issue(index,frozen)
+            local pid=windowPid(index)
             local action=panel.session.newAction({id=pid,step="assault_reserve_reaction_proposal",side=side,
-                options={{id="apply",label="锁定已通过投入检定及实际机会反应"}},
+                options={{id="apply",label=index==1 and "锁定已通过投入检定及实际机会反应" or "确认下一支骑兵机会反应"}},
                 rule_commit={kind="assault_reserve_reaction_proposal",guid=spec.guid,request=request,result=frozen,expected=expected,
-                    position_snapshot=copy(panel.adapter.positions)},effects={log="预备队投入机会反应 "..spec.guid}})
+                    position_snapshot=copy(panel.adapter.positions)},effects={log="预备队投入机会反应 "..spec.guid.."（"..index.."/"..#riders.."）"}})
             local shown=panel:present(action);if not shown.ok then return shown end
             return {ok=true,action_id=pid,result=copy(frozen),panel=shown}
+        end
+        if proposal then
+            local index=proposal.result.window_index or 1
+            local r=riders[index]
+            local recorded=proposal.result.candidates
+            if recorded==nil and index==1 then
+                local source=proposal.result.opportunity and proposal.result.opportunity.reaction_sources and proposal.result.opportunity.reaction_sources[1]
+                recorded={{guid=proposal.result.rider_guid,hex=proposal.result.rider_to,side=source and source.side}}
+            end
+            if not r or proposalId~=windowPid(index) or (proposal.result.window_count or 1)~=#riders
+                or not equal(proposal.expected,expected) or not equal(proposal.result.reserve,result)
+                or not equal(recorded,riders)
+                or proposal.result.rider_guid~=r.guid or proposal.result.rider_to~=r.hex
+                or proposal.result.previous_proposal_id~=previousPid(index) then
+                return fail("reserve opportunity snapshot changed")
+            end
+            if not reactionDecision then return {ok=true,duplicate=true,action_id=proposalId,result=copy(proposal.result)} end
+            if reactionDecision.kind~="cavalry_reaction_decision" or reactionDecision.guid~=r.guid or reactionDecision.decision~="decline"
+                or not equal(reactionDecision.expected,expected) or not equal(reactionDecision.postExpected,expected) then return fail("reserve opportunity decline proof changed") end
+            if index<#riders then return issue(index+1,freeze(index+1)) end
+            result.reserve_reaction_decision=proposal.result.opportunity.reaction_proposals[1].."-decided"
+        else
+            return issue(1,freeze(1))
         end
     end
     local patches,moves={},{}
@@ -2468,7 +2715,7 @@ local function vacancyGoodEnemyZones(api,panel,guid,u,map)
             local edge=terrain and api.move.edgeInfo(map,u.hex,hex)
             if type(terrain)~="table" or not ordinaryAssaultTerrain(terrain) or not edge or edge.slope~=0
                 or edge.river~=0 or edge.stream~=0 then return nil,"partial vacancy live influence edge unverified" end
-            zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=hex}
+            zones[#zones+1]={unit={id=guid},side=u.side,arm=u.arm or u.kind,hex=hex}
         end
     end
     return zones
@@ -2490,7 +2737,7 @@ local function vacancyOrdinaryInfluenceZones(api,panel,guid,u,map)
             if not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
                 return nil,"partial vacancy DD influence edge unverified"
             end
-            zones[#zones+1]={unit={id=guid},side=u.side,arm="infantry",hex=h}
+            zones[#zones+1]={unit={id=guid},side=u.side,arm=u.arm or u.kind,hex=h}
         end
     end
     return zones
@@ -2536,6 +2783,255 @@ local function vacancyDefenderAdvanceZones(api,panel,id,expected,side,map)
     table.sort(zones,function(a,b) if a.unit.id==b.unit.id then return a.hex<b.hex end return a.unit.id<b.unit.id end)
     return zones
 end
+completedAdvanceInterruption=function(api,panel,proposalId,guid)
+    local proof=api.reactionFlow.completedOpportunityAS(panel,proposalId,guid)
+    if not proof.ok then proof=api.reactionFlow.completedOpportunityDS(panel,proposalId,guid) end
+    if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAR(panel,proposalId,guid) end
+    if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityAD(panel,proposalId,guid) end
+    if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityBounce(panel,proposalId,guid) end
+    if not proof.ok then proof=api.reactionFlow.completedAdvanceOpportunityDefenderPGD(panel,proposalId,guid) end
+    return proof
+end
+findCompletedAdvanceInterruption=function(api,panel,rootId,request,guid)
+    local keys={}
+    if token(rootId) then
+        keys[#keys+1]=rootId
+        for keyName,rec in pairs(panel.ruleReceipts or {}) do
+            if type(keyName)=="string" and keyName:sub(1,#rootId+8)==rootId.."-window-"
+                and keyName:match("%-proposal$") then keys[#keys+1]=keyName end
+        end
+    else
+        for keyName,rec in pairs(panel.ruleReceipts or {}) do
+            if type(keyName)=="string" and type(rec)=="table" and rec.kind=="assault_advance_proposal"
+                and rec.used~=true and rec.guid==guid and rec.request and equal(rec.request,request) then
+                keys[#keys+1]=keyName
+            end
+        end
+    end
+    table.sort(keys)
+    for _,keyName in ipairs(keys) do
+        local rec=panel.ruleReceipts[keyName]
+        if type(rec)=="table" and rec.kind=="assault_advance_proposal" and rec.used~=true and rec.guid==guid
+            and rec.request and equal(rec.request,request) then
+            local proof=completedAdvanceInterruption(api,panel,keyName,guid)
+            if proof.ok then return proof,keyName,rec end
+        end
+    end
+end
+-- 19.18.2: a light cavalry line whose front projects straight through an
+-- empty Clear middle hex to the mover's hex has a depth-2 opportunity zone.
+-- The zone is real board evidence; callers may hand it to the core check as
+-- a synthetic entry hexed on the mover's hex so the core invokes the resolver.
+local function advanceTwoHexContacts(api,panel,expected,from,moverSide,map)
+    local dirs={"E","SE","SW","W","NW","NE"}
+    local contacts={}
+    for guid,u in pairs(expected) do
+        if u.side~=moverSide and (u.arm or u.kind)=="cavalry" and u.state=="good"
+            and u.formation=="line" and u.readiness=="ready" and type(u.strength)=="number" and u.strength>4
+            and u.charge_active==false and u.charge_contact==false and u.charge_flipped==false
+            and type(u.facing)=="table" then
+            local front=u.facing.edges or u.facing.front
+            if list(front) and #front==2 then
+                local valid=false
+                for i,dir in ipairs(dirs) do
+                    local n=dirs[i%6+1]
+                    if (front[1]==dir and front[2]==n) or (front[2]==dir and front[1]==n) then valid=true end
+                end
+                if valid then
+                    for _,dir in ipairs(front) do
+                        local mid=panel.adapter.coords.neighbor(u.hex,dir,panel.adapter.grid)
+                        if mid and panel.adapter.coords.neighbor(mid,dir,panel.adapter.grid)==from then
+                            if not bound(panel,guid,u) then return nil,"two-hex cavalry source unbound" end
+                            for other,occupant in pairs(expected) do
+                                if other~=guid and occupant.hex==mid then
+                                    return nil,"two-hex cavalry opportunity contact path occupied"
+                                end
+                            end
+                            local terrain=type(map)=="table" and map.terrain(mid)
+                            local edge=type(map)=="table" and api.move.edgeInfo(map,u.hex,mid)
+                            if type(terrain)~="table" or terrain.terrain~="Clear" or (terrain.sub and terrain.sub~="")
+                                or not edge or edge.slope~=0 or edge.river~=0 or edge.stream~=0 then
+                                return nil,"two-hex cavalry opportunity contact path unverified"
+                            end
+                            contacts[#contacts+1]={guid=guid,side=u.side,mid=mid,
+                                zone={unit={id=guid},side=u.side,arm="cavalry",hex=from}}
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return contacts
+end
+local function appendExistingProposalZones(panel,baseKey,from,addZone)
+    local function one(key)
+        local rec=(panel.ruleReceipts or {})[key]
+        if type(rec)=="table" and rec.kind=="assault_advance_proposal" and type(rec.result)=="table"
+            and type(rec.result.opportunity)=="table" then
+            for _,src in ipairs(rec.result.opportunity.reaction_sources or {}) do
+                addZone({unit=type(src.unit)=="table" and copy(src.unit) or {id=src.unit},
+                    side=src.side,arm=src.arm or "cavalry",hex=from})
+            end
+        end
+    end
+    one(baseKey)
+    for n=2,8 do one(baseKey.."-window-"..n.."-proposal") end
+end
+-- 10.1.3.2 / 19.18.1: one advance step may offer one fire window followed by
+-- each eligible cavalry stack in a locked order. Each window is a real
+-- proposal; once a window is cleared the next proposal consumes its receipts,
+-- so save/load and undo stay bound to the actual board.
+local function advanceOpportunityWindows(api,panel,op,opts)
+    local windows,sources,seen,approaches={},{},{},{}
+    local moverSide=opts.moverSide or opts.side
+    if not token(moverSide) then return nil,"advance opportunity mover side missing" end
+    local function addSource(src)
+        local guid=type(src.unit)=="table" and (src.unit.guid or src.unit.id) or src.unit
+        if not token(guid) or not token(src.side) or src.side==moverSide then return false end
+        if not seen[guid] then
+            sources[#sources+1]={guid=guid,side=src.side,source=copy(src)}
+            seen[guid]=true
+        end
+        return true
+    end
+    if op.opportunity_fire then
+        local shot=copy(op)
+        shot.opportunity_reactions=false;shot.reaction_sources={}
+        local side
+        for _,src in ipairs(shot.fire_sources or {}) do
+            if not token(src.side) or src.side==moverSide or (side and side~=src.side) then
+                return nil,opts.multiSideReason or "advance multi-side opportunity requires resolver"
+            end
+            side=src.side
+        end
+        if not side or #(shot.fire_sources or {})==0 then return nil,"advance opportunity source missing" end
+        windows[#windows+1]={op=shot,side=side,fire=true}
+    end
+    for _,src in ipairs(op.reaction_sources or {}) do
+        if not addSource(src) then return nil,"advance reaction source invalid" end
+    end
+    if opts.allowTwoHex~=false then
+        local contacts,why=advanceTwoHexContacts(api,panel,opts.expected,opts.from,moverSide,opts.map)
+        if not contacts then return nil,why end
+        for _,c in ipairs(contacts) do
+            approaches[c.guid]=c.mid
+            if not addSource(c.zone) then return nil,"two-hex cavalry source invalid" end
+        end
+    end
+    local ranks={}
+    if opts.reactionOrder~=nil then
+        if not list(opts.reactionOrder) then return nil,"reviewed reaction order required" end
+        for i,guid in ipairs(opts.reactionOrder) do
+            if not token(guid) or ranks[guid] then return nil,"duplicate reaction order" end
+            ranks[guid]=i
+        end
+        if #sources~=#opts.reactionOrder then return nil,"incomplete cavalry order" end
+        for _,src in ipairs(sources) do if not ranks[src.guid] then return nil,"missing cavalry source" end end
+    end
+    table.sort(sources,function(a,b)
+        if opts.reactionOrder then return ranks[a.guid]<ranks[b.guid] end
+        return a.guid<b.guid
+    end)
+    for _,src in ipairs(sources) do
+        if approaches[src.guid]==nil and token(opts.rootId) and type(panel.ruleReceipts)=="table" then
+            for keyName,rec in pairs(panel.ruleReceipts) do
+                if type(keyName)=="string" and (keyName==opts.rootId or keyName:sub(1,#opts.rootId+8)==opts.rootId.."-window-")
+                    and type(rec)=="table" and rec.kind=="assault_advance_proposal" and type(rec.result)=="table"
+                    and rec.result.mover_guid==opts.guid and rec.result.rider_guid==src.guid
+                    and token(rec.result.rider_to) then
+                    approaches[src.guid]=rec.result.rider_to;break
+                end
+            end
+        end
+        local reaction=copy(op)
+        reaction.opportunity_fire=false;reaction.fire_sources={}
+        reaction.opportunity_reactions=true;reaction.reaction_sources={copy(src.source)}
+        windows[#windows+1]={op=reaction,side=src.side,rider=src.guid,to=approaches[src.guid]}
+    end
+    return windows
+end
+local function advanceOpportunityChain(api,panel,opts)
+    local windows,why=advanceOpportunityWindows(api,panel,opts.op,opts)
+    if not windows then return {status="missing",reason=why} end
+    local kept=copy(opts.initialConsumed or {})
+    local board=opts.expected
+    local index=1
+    local lastPid
+    while index<=#windows do
+        local w=windows[index]
+        local pid=index==1 and opts.rootId or opts.rootId.."-window-"..index.."-proposal"
+        if w.rider then w.op.reaction_proposals={pid.."-"..w.side} end
+        local record=panel.ruleReceipts[pid]
+        if record then
+            local idx=record.result and (record.result.window_index or 1) or 1
+            if record.used==true then
+                if record.kind~="assault_advance_proposal" or record.guid~=opts.guid
+                    or not equal(record.request,opts.request) or idx~=index then
+                    return {status="missing",reason="advance opportunity proposal conflict"}
+                end
+                index=index+1
+            else
+                if record.kind~="assault_advance_proposal" or record.guid~=opts.guid or record.side~=opts.side
+                    or type(record.result)~="table" or record.result.from~=opts.from or record.result.to~=opts.to
+                    or not token(record.result.mover_guid) or record.result.mover_guid~=opts.guid
+                    or idx~=index or (record.result.window_count or 1)~=#windows
+                    or record.result.active_rider~=w.rider or record.result.rider_to~=w.to
+                    or (w.to and record.result.rider_guid~=w.rider)
+                    or not equal(record.request,opts.request)
+                    or not equal(record.result.opportunity,w.op) then
+                    return {status="missing",reason="advance opportunity proposal conflict"}
+                end
+                local step={actionId=pid,step=1,guid=opts.guid,from=opts.from,to=opts.to,side=opts.side}
+                local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
+                    special={proposal_id=pid,record=record}})
+                if not res.ok then
+                    return {status="missing",reason=opts.pendingReason or "advance opportunity resolution pending",
+                        detail=res,proposal_id=pid,record=record}
+                end
+                local ids=copy(res.ids or {})
+                for _,rid in ipairs(ids) do kept[#kept+1]=rid end
+                lastPid=pid
+                if res.resolution and res.resolution.allow_move==false then
+                    if res.resolution.cancelled=="opportunity_charge" then
+                        return {status="interrupted",proposal_id=pid,record=record,res=res,consumed=kept,
+                            rider=res.resolution.reaction_rider}
+                    end
+                    return {status="cancelled",cancelled=res.resolution.cancelled,proposal_id=pid,record=record,
+                        res=res,consumed=kept}
+                end
+                local mover=panel:unitState(opts.guid)
+                if not mover or mover.removed==true or type(mover.strength)~="number" or mover.strength<=0
+                    or not ordinary(mover) then
+                    return {status="missing",reason="advance opportunity changed mover"}
+                end
+                board=positionSnapshot(panel)
+                if not board then return {status="missing",reason="advance opportunity board missing"} end
+                index=index+1
+            end
+        else
+            if index==1 and opts.propose~=true then
+                return {status="missing",reason=opts.pendingReason or "advance opportunity resolution pending",
+                    detail={ok=false,reason="opportunity proposal required"}}
+            end
+            local current=positionSnapshot(panel)
+            if not current then return {status="missing",reason="complete board occupancy required"} end
+            local pending={status="pending",from=opts.from,to=opts.to,opportunity=copy(w.op),reaction_side=w.side,
+                mover_side=opts.side,mover_guid=opts.guid,formation=opts.formation,mover_state=opts.state,
+                advance_kind=opts.advanceKind,zones=copy(opts.zones or {}),window_index=index,window_count=#windows,
+                active_rider=w.rider,rider_guid=w.to and w.rider or nil,rider_to=w.to,fire_window=w.fire==true}
+            local receipt={kind="assault_advance_proposal",guid=opts.guid,side=opts.side,request=opts.request,
+                result=pending,expected=current,position_snapshot=copy(panel.adapter.positions)}
+            if #kept>0 then receipt.consumed_receipts=copy(kept) end
+            local action=panel.session.newAction({id=pid,step="assault_advance_proposal",side=opts.side,
+                options={{id="apply",label=w.fire and "确认拟推进，等候机会射击" or "确认拟推进，等候骑兵反应"}},
+                rule_commit=receipt,
+                effects={log=(w.fire and "拟推进至 " or "拟推进至 ")..opts.to.."，等候机会反应"}})
+            local shown=panel:present(action);if not shown.ok then return {status="error",detail=shown} end
+            return {status="pending_created",action_id=pid,result=copy(pending),panel=shown}
+        end
+    end
+    return {status="cleared",consumed=kept,proposal_id=lastPid}
+end
 local function presentFireVacancyAdvance(api,panel,player,spec,status)
     local d=panel.ruleReceipts[key(spec.id,"declare")]
     local prefix="fire-advance-"
@@ -2557,6 +3053,37 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
         zones=copy(spec.zones),charge_zone_clear=true,momentum_die=spec.momentum_die,momentum_facing=copy(spec.momentum_facing)}
     local prior=existing(panel,id,request,a.side,player);if prior then return prior end
     if not status.ok or status.stage~="post_advance" or status.next_sequence~=spec.sequence or (status.multi_group and status.current_group~=spec.group_id) then return fail("fire advance step not pending",status) end
+    local completedProof,completedProposalId,completedProposal=findCompletedAdvanceInterruption(api,panel,id.."-proposal",request,d.result.attacker)
+    if completedProof then
+        if spec.interruption~=true then
+            return fail("cavalry contact interrupts advance; actual combat resolution pending",completedProof)
+        end
+        local post=positionSnapshot(panel);if not post then return fail("complete board occupancy required") end
+        local progressNow=copy(status.progress or {entered=false,steps=0,visited={}})
+        progressNow.complete=true;progressNow.cancelled="opportunity_charge"
+        local ids,seen={},{}
+        local function addId(rid)
+            if token(rid) and not seen[rid] then ids[#ids+1]=rid;seen[rid]=true end
+        end
+        addId(completedProposalId)
+        for _,rid in ipairs(completedProposal.consumed_receipts or {}) do addId(rid) end
+        for _,rid in ipairs(completedProof.ids or {}) do addId(rid) end
+        local result={status="cancelled",progress=progressNow,fire_vacancy=true,cancelled=true,
+            rule="16.9/16.9.4",interruption=completedProof}
+        local receipt={kind="assault_fire_vacancy_advance",request=request,result=result,expected=post,
+            position_snapshot=copy(panel.adapter.positions),position_moves={}}
+        if #ids>0 then receipt.consumed_receipts=ids;receipt.reaction_proposal_id=completedProposalId end
+        local patchesNow={}
+        local current=panel:unitState(d.result.attacker)
+        if current and not current.removed and type(current.strength)=="number" and current.strength>0 then
+            patchesNow[1]={guid=d.result.attacker,remaining_mp=0}
+        end
+        local action=panel.session.newAction({id=id,step="assault_fire_vacancy_advance",side=a.side,
+            options={{id="apply",label="确认推进被机会冲锋中断"}},rule_commit=receipt,
+            effects={units=patchesNow,log="火力腾空推进被机会冲锋中断 "..d.result.attacker}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
+    end
     local pendingProposal=panel.ruleReceipts[id.."-proposal"]
     local fatalReaction=pendingProposal and pendingProposal.kind=="assault_advance_proposal" and pendingProposal.used~=true
         and pendingProposal.guid==d.result.attacker and type(a.strength)=="number" and a.strength==0 and not a.removed
@@ -2651,80 +3178,99 @@ local function presentFireVacancyAdvance(api,panel,player,spec,status)
             local zu=type(zg)=="string" and expected[zg] or nil
             if not (zu and (zu.in_assault==true or zu.assault_target==true)) then fireZones[#fireZones+1]=z end
         end
-        local op=api.opportunity.check({action="leave",from=a.hex,to=to,zones=fireZones,
+        local opZones,seenZone=copy(fireZones),{}
+        local function addZone(z)
+            local unit=type(z.unit)=="table" and z.unit or {id=z.unit}
+            local guid=unit.id or unit.guid
+            if not token(guid) or not token(z.side) or not token(z.hex) then return end
+            local zkey=tostring(guid)..":"..tostring(z.side)..":"..tostring(z.hex)..":"..tostring(z.arm)
+            if not seenZone[zkey] then opZones[#opZones+1]=z;seenZone[zkey]=true end
+        end
+        local contacts,whyC=advanceTwoHexContacts(api,panel,expected,a.hex,a.side,map)
+        if not contacts then return fail(whyC) end
+        for _,c in ipairs(contacts) do addZone(c.zone) end
+        appendExistingProposalZones(panel,id.."-proposal",a.hex,addZone)
+        local op=api.opportunity.check({action="leave",from=a.hex,to=to,zones=opZones,
             mover={id=d.result.attacker,side=a.side,kind="infantry",state=a.state,formation=a.formation}})
         if op.status~="ok" then return fail("fire vacancy opportunity unresolved",op) end
-        if op.opportunity_reactions then return fail("fire vacancy opportunity reaction resolver pending",op) end
-        if op.opportunity_fire then
-            local proposalId=id.."-proposal"
-            local record=panel.ruleReceipts[proposalId]
-            if record then
-                if record.kind~="assault_advance_proposal" or record.guid~=d.result.attacker or record.side~=a.side
-                    or type(record.result)~="table" or record.result.from~=a.hex or record.result.to~=to
-                    or not equal(record.request,request)
-                    or type(record.result.opportunity)~="table" or record.result.opportunity.opportunity_fire~=true
-                    or record.result.opportunity.opportunity_reactions then
-                    return fail("fire vacancy opportunity proposal conflict")
+        do
+            local ch=advanceOpportunityChain(api,panel,{
+                rootId=id.."-proposal",request=request,guid=d.result.attacker,side=a.side,expected=expected,
+                from=a.hex,to=to,formation=a.formation,state=a.state,advanceKind="fire_vacancy",
+                zones=copy(zones),op=op,map=map,propose=spec.propose_opportunity==true,
+                pendingReason="fire vacancy opportunity resolution pending",
+                multiSideReason="fire vacancy multi-side opportunity requires resolver",
+                reactionOrder=spec.reaction_order,
+                expected=expected,
+            })
+            if ch.status=="error" then return ch.detail end
+            if ch.status=="pending_created" then
+                return {ok=true,action_id=ch.action_id,result=copy(ch.result),panel=ch.panel}
+            end
+            if ch.status=="missing" then return fail(ch.reason,ch.detail) end
+            if ch.status=="cancelled" or ch.status=="interrupted" then
+                local proposalId=ch.proposal_id or (id.."-proposal")
+                local charge=ch.status=="interrupted" or ch.cancelled=="opportunity_charge"
+                local proof,consumedNow
+                if charge then
+                    if spec.interruption~=true then
+                        return fail("cavalry contact interrupts advance; actual combat resolution pending",ch.res)
+                    end
+                    proof=completedAdvanceInterruption(api,panel,proposalId,d.result.attacker)
+                    if not proof.ok then
+                        return fail("cavalry contact interrupts advance; actual combat resolution pending",proof)
+                    end
+                    consumedNow=copy(ch.consumed or {})
+                    local seen={}
+                    for _,rid in ipairs(consumedNow) do seen[rid]=true end
+                    for _,rid in ipairs(proof.ids or {}) do
+                        if not seen[rid] then consumedNow[#consumedNow+1]=rid;seen[rid]=true end
+                    end
+                else
+                    consumedNow=copy(ch.consumed or {})
                 end
-                local step={actionId=proposalId,step=1,guid=d.result.attacker,from=a.hex,to=to,side=a.side}
-                local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
-                    special={proposal_id=proposalId,record=record}})
-                if not res.ok then return fail("fire vacancy opportunity resolution pending",res) end
-                if not res.resolution then return fail("fire vacancy opportunity resolution pending",res) end
                 local post=positionSnapshot(panel);if not post then return fail("fire vacancy post-reaction board missing") end
-                if res.resolution.allow_move==false then
-                    -- 16.9/16.9.4: opportunity fire can eliminate the advancing
-                    -- unit before it enters the vacant hex. Close this group's
-                    -- advance without moving so the next group or cleanup can
-                    -- proceed; physical removal remains an elimination action.
-                    consumed=copy(res.ids or {})
-                    reactionProposalId=proposalId
-                    if api.reactionFlow.consume then api.reactionFlow.consume(panel,consumed) end
-                    local canceled=copy(progress)
-                    canceled.complete=true
-                    canceled.cancelled=res.resolution.cancelled or "target_eliminated"
-                    local result={status="cancelled",progress=canceled,fire_vacancy=true,cancelled=true,rule="16.9/16.9.4"}
-                    local receipt={kind="assault_fire_vacancy_advance",request=request,result=result,expected=post,
-                        position_snapshot=copy(panel.adapter.positions),position_moves={}}
-                    if consumed and #consumed>0 then
-                        receipt.consumed_receipts=copy(consumed);receipt.reaction_proposal_id=reactionProposalId
+                consumed=consumedNow;reactionProposalId=proposalId
+                local canceled=copy(progress)
+                canceled.complete=true
+                canceled.cancelled=charge and "opportunity_charge" or (ch.cancelled or "target_eliminated")
+                local result={status="cancelled",progress=canceled,fire_vacancy=true,cancelled=true,
+                    rule="16.9/16.9.4"}
+                if proof then result.interruption=proof end
+                local receipt={kind="assault_fire_vacancy_advance",request=request,result=result,expected=post,
+                    position_snapshot=copy(panel.adapter.positions),position_moves={}}
+                if consumed and #consumed>0 then
+                    receipt.consumed_receipts=copy(consumed);receipt.reaction_proposal_id=reactionProposalId
+                end
+                local patchesNow={}
+                if charge then
+                    local current=panel:unitState(d.result.attacker)
+                    if current and not current.removed and type(current.strength)=="number" and current.strength>0 then
+                        patchesNow[1]={guid=d.result.attacker,remaining_mp=0}
                     end
-                    local action=panel.session.newAction({id=id,step="assault_fire_vacancy_advance",side=a.side,
-                        options={{id="apply",label="确认推进因机会射击取消"}},rule_commit=receipt,
-                        effects={log="火力腾空推进因机会射击取消 "..d.result.attacker}})
-                    local shown=panel:present(action);if not shown.ok then return shown end
-                    return {ok=true,action_id=id,result=copy(result),panel=shown}
                 end
-                local refreshed=panel:unitState(d.result.attacker)
-                if not refreshed or refreshed.removed==true or refreshed.hex~=a.hex or type(refreshed.strength)~="number"
-                    or refreshed.strength<=0 or not ordinary(refreshed) then
-                    return fail("fire vacancy opportunity changed mover; dedicated resolver pending")
-                end
-                consumed=copy(res.ids or {})
-                reactionProposalId=proposalId
-                if api.reactionFlow.consume then api.reactionFlow.consume(panel,consumed) end
-                expected=post
-                a=refreshed
-            else
-                if spec.propose_opportunity~=true then return fail("fire vacancy opportunity proposal required",op) end
-                local side
-                for _,source in ipairs(op.fire_sources or {}) do
-                    if not token(source.side) or source.side==a.side or (side and source.side~=side) then
-                        return fail("fire vacancy multi-side opportunity requires resolver",op)
-                    end
-                    side=source.side
-                end
-                if not side then return fail("fire vacancy opportunity source missing",op) end
-                local pending={status="pending",from=a.hex,to=to,opportunity=copy(op),reaction_side=side,
-                    mover_side=a.side,mover_guid=d.result.attacker,formation=a.formation,mover_state=a.state,
-                    advance_kind="fire_vacancy",zones=copy(zones)}
-                local action=panel.session.newAction({id=proposalId,step="assault_advance_proposal",side=a.side,
-                    options={{id="apply",label="确认拟进入火力腾空格，等候机会反应"}},
-                    rule_commit={kind="assault_advance_proposal",guid=d.result.attacker,side=a.side,request=request,
-                        result=pending,expected=expected,position_snapshot=copy(panel.adapter.positions)},
-                    effects={log="拟进入火力腾空格 "..to.."，等候敌方机会反应"}})
+                local label=charge and "确认推进被机会冲锋中断" or "确认推进因机会射击取消"
+                local action=panel.session.newAction({id=id,step="assault_fire_vacancy_advance",side=a.side,
+                    options={{id="apply",label=label}},rule_commit=receipt,
+                    effects={units=patchesNow,log=(charge and "火力腾空推进被机会冲锋中断 " or "火力腾空推进因机会射击取消 ")..d.result.attacker}})
                 local shown=panel:present(action);if not shown.ok then return shown end
-                return {ok=true,action_id=proposalId,result=copy(pending),panel=shown}
+                return {ok=true,action_id=id,result=copy(result),panel=shown}
+            end
+            if ch.status=="cleared" then
+                consumed=copy(ch.consumed or {})
+                reactionProposalId=ch.proposal_id
+                if reactionProposalId then
+                    local refreshed=panel:unitState(d.result.attacker)
+                    if not refreshed or refreshed.removed==true or refreshed.hex~=a.hex or type(refreshed.strength)~="number"
+                        or refreshed.strength<=0 or not ordinary(refreshed) then
+                        return fail("fire vacancy opportunity changed mover; dedicated resolver pending")
+                    end
+                    local post=positionSnapshot(panel);if not post then return fail("fire vacancy post-reaction board missing") end
+                    expected=post
+                    a=refreshed
+                end
+            else
+                return fail("fire vacancy opportunity resolution pending",ch)
             end
         end
         patches[1]={guid=d.result.attacker,hex=to};if facing then patches[1].facing=facing end
@@ -2748,7 +3294,7 @@ function M.presentAdvance(api,panel,player,spec)
         or not list(spec.zones) or spec.charge_zone_clear~=true then return fail("reviewed post-assault advance context required") end
     local round=spec.round or 1
     if round~=1 and round~=2 then return fail("assault round must be 1 or 2") end
-    local terminal=round==1 and terminalOrdinaryFire(panel,spec.id) or round==2 and groupedFireVacancy(api,panel,spec.id)
+    local terminal=round==1 and terminalOrdinaryFire(api,panel,spec.id) or round==2 and groupedFireVacancy(api,panel,spec.id)
     if terminal then
         if not terminal.ok then return terminal end
         if terminal.fire_vacancy then return presentFireVacancyAdvance(api,panel,player,spec,terminal) end
@@ -2766,6 +3312,44 @@ function M.presentAdvance(api,panel,player,spec)
     local surrendered=outcome and outcome.result.code=="DS" and b.removed==true
     if not surrendered and (not outcome or (not outcome.result.code:match("^DD[1-9]%d*$") and outcome.result.code~="DR") or not retreat or #retreat.path<2
         or retreat.path[1]~=d.result.target_hex or retreat.final_hex~=b.hex) then return fail("ordinary defender flinch or confirmed surrender required") end
+    local completedProof,completedProposalId,completedProposal=findCompletedAdvanceInterruption(api,panel,nil,request,d.result.attacker)
+    if completedProof then
+        if spec.interruption~=true then
+            return fail("cavalry contact interrupts advance; actual combat resolution pending",completedProof)
+        end
+        local post=positionSnapshot(panel);if not post then return fail("complete board occupancy required") end
+        local ids,seen={},{}
+        local function addId(rid)
+            if token(rid) and not seen[rid] then ids[#ids+1]=rid;seen[rid]=true end
+        end
+        addId(completedProposalId)
+        for _,rid in ipairs(completedProposal.consumed_receipts or {}) do addId(rid) end
+        for _,rid in ipairs(completedProof.ids or {}) do addId(rid) end
+        local pathRows={}
+        for keyName,rec in pairs(panel.ruleReceipts) do
+            if type(keyName)=="string" and keyName:sub(1,#id+6)==id.."-path-" and rec
+                and rec.kind=="assault_advance_path" and rec.request and rec.request.id==spec.id
+                and (rec.request.round or 1)==round then pathRows[#pathRows+1]={key=keyName,step=rec.result and rec.result.step_target or 1} end
+        end
+        table.sort(pathRows,function(x,y) return x.step<y.step end)
+        for _,row in ipairs(pathRows) do addId(row.key) end
+        local result={status="ok",from=a.hex,to=a.hex,interrupted=completedProof,proposal_id=completedProposalId,
+            applied={status="ok",interrupted=true},special_building=d.result.special_building==true}
+        local receipt={kind="assault_advance",request=request,result=result,expected=post,
+            position_snapshot=copy(panel.adapter.positions),position_moves={}}
+        if #ids>0 then receipt.consumed_receipts=ids;receipt.reaction_proposal_id=completedProposalId end
+        local patches={}
+        local st=panel:unitState(d.result.attacker)
+        if st and not st.removed and type(st.strength)=="number" and st.strength>0 then
+            patches[1]={guid=d.result.attacker,remaining_mp=0}
+            if st.state~="disorder" and st.state~="pgd" then patches[1].state="disorder" end
+        end
+        local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,
+            options={{id="apply",label="确认机会冲锋中断突击推进"}},rule_commit=receipt,
+            effects={units=patches,log="突击推进被机会冲锋中断 "..spec.id}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
+    end
     local expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
     local zones=zonesFor(panel,a,spec.zones);if not zones then return fail("advance influence source invalid") end
     local map=spec.map or api.newTitleMap(spec.edge_review)
@@ -2806,10 +3390,46 @@ function M.presentAdvance(api,panel,player,spec)
         if checked.status~="ok" then return nil,checked.reason end
         local info=api.move.edgeInfo(ctx.map,from,to)
         if not info or api.move.edgeRelation(a.facing,info.side)~="front" then return nil,"advance requiring facing change needs resolver" end
-        return {from=from,to=to,formation=a.formation,mover={id=d.result.attacker,side=a.side,kind="infantry",state="disorder",formation=a.formation},zones=zones}
+        local expected=positionSnapshot(panel)
+        if not expected then return nil,"advance board occupancy incomplete" end
+        local opZones,seenZone=copy(zones),{}
+        local function addZone(z)
+            local unit=type(z.unit)=="table" and z.unit or {id=z.unit}
+            local guid=unit.id or unit.guid
+            if not token(guid) or not token(z.side) or not token(z.hex) then return end
+            local key=tostring(guid)..":"..tostring(z.side)..":"..tostring(z.hex)..":"..tostring(z.arm)
+            if not seenZone[key] then opZones[#opZones+1]=z;seenZone[key]=true end
+        end
+        local contacts,whyC=advanceTwoHexContacts(api,panel,expected,from,a.side,ctx.map)
+        if not contacts then return nil,whyC end
+        for _,c in ipairs(contacts) do addZone(c.zone) end
+        local baseKey=(from==a.hex and to==d.result.target_hex) and (id.."-proposal") or (id.."-proposal-"..from.."-"..to)
+        appendExistingProposalZones(panel,baseKey,from,addZone)
+        return {from=from,to=to,formation=a.formation,mover={id=d.result.attacker,side=a.side,kind="infantry",state="disorder",formation=a.formation},zones=opZones}
     end
-    local initial,why=segment(a.hex,d.result.target_hex)
-    if not initial then return fail(why) end
+    -- 16.9.4 staged momentum: a verified opportunity window at a later
+    -- momentum hex requires the already-traversed path to be physically
+    -- present on the board before the reaction proposal can freeze it.
+    local pathReceiptIds,pathReceipt=nil,nil
+    for keyName,rec in pairs(panel.ruleReceipts) do
+        if type(keyName)=="string" and keyName:sub(1,#id+6)==id.."-path-" and rec
+            and rec.kind=="assault_advance_path" and rec.request and rec.request.id==spec.id
+            and (rec.request.round or 1)==round and type(rec.result)=="table" then
+            if not pathReceipt or (rec.result.step_target or 1)>(pathReceipt.result.step_target or 1) then
+                pathReceipt=rec
+            end
+        end
+    end
+    local staged=pathReceipt and pathReceipt.result or nil
+    if staged then
+        if staged.to~=a.hex or type(staged.step_target)~="number" then return fail("staged advance path board changed") end
+    end
+    local initial
+    if not staged then
+        local why0
+        initial,why0=segment(a.hex,d.result.target_hex)
+        if not initial then return fail(why0) end
+    end
     local tableDoc=api.table("anxxx.assault_advance")
     if type(tableDoc)~="table" or tableDoc.status~="proofread" or type(tableDoc.rows)~="table" then return fail("proofread momentum table missing") end
     local chart={}
@@ -2821,73 +3441,132 @@ function M.presentAdvance(api,panel,player,spec)
         for die=tonumber(x),tonumber(y) do if chart[die]~=nil then return fail("momentum table overlap") end;chart[die]=n end
     end
     for die=1,6 do if chart[die]==nil then return fail("momentum table incomplete") end end
-    local needMomentum=not d.result.special_building and not d.result.cavalry_target and not influence(initial.to)
+    local needMomentum=true
+    if not staged then
+        needMomentum=not d.result.special_building and not d.result.cavalry_target and not influence(initial.to)
+    end
     if needMomentum and chart[spec.momentum_die]==nil then return fail("momentum die required") end
     if not needMomentum and spec.momentum_die~=nil then return fail("momentum not allowed here (enemy influence zone, special building or cavalry target)") end
     local currentHex=a.hex
     local defender=not surrendered and combatUnit(d.result.defender,b,"defender",d.result.cavalry_target and "cavalry" or "infantry") or nil
     if not surrendered and not defender then return fail("defender combat state missing") end
+    -- The core postAdvance mutates the live defender table as it commits each
+    -- momentum step. Keep the pre-call baseline so a segmented path stages
+    -- only the steps of THIS call that are still uncommitted (never replay
+    -- losses already applied by the core, which double-charges the defender).
+    local defenderBase=defender and copy(defender) or nil
+    local originalDefenderStrength=staged and staged.original_defender_strength or (defender and defender.strength)
     local retreatStack=defender and {defender} or {}
     local function unsupported()return {status="missing",reason="special advance or opportunity resolver required"}end
-    local pendingProposal,canceledProposal,consumedReceipts=nil,nil,{}
+    local pendingProposal,canceledProposal,pathPending,interruptionProof=nil,nil,nil,nil
+    local consumedReceipts,pathIds={},{}
+    if pathReceipt then pathIds[#pathIds+1]=id.."-path-"..tostring(pathReceipt.result.step_target) end
+    local plannedMomentum={}
     local function proposalKey(segment)
         if segment.from==a.hex and segment.to==d.result.target_hex then return id.."-proposal" end
         return id.."-proposal-"..tostring(segment.from).."-"..tostring(segment.to)
     end
-    local function resolveOpportunity(_,checked,segment,kind)
-        if checked.opportunity_reactions then
-            return {status="missing",reason="advance opportunity reactions require cavalry resolver"}
+    local function stageBefore(segment)
+        if segment.momentum_index==nil or segment.momentum_index<=0 then
+            return {status="missing",reason="advance stage before initial opportunity unavailable"}
         end
-        if not checked.opportunity_fire then return {status="ok"} end
-        local proposalId=proposalKey(segment)
-        local record=panel.ruleReceipts[proposalId]
-        if record then
-            if record.kind~="assault_advance_proposal" or record.guid~=d.result.attacker then
-                return {status="missing",reason="advance opportunity proposal conflict"}
-            end
-            local step={actionId=proposalId,step=1,guid=d.result.attacker,from=segment.from,to=segment.to,side=a.side}
-            local res=api.reactionFlow.receipt(panel,step,{opportunity=record.result.opportunity,morale_checks={},
-                special={proposal_id=proposalId,record=record}})
-            if not res.ok then return {status="missing",reason="assault advance opportunity resolution pending",detail=res} end
-            if res.resolution and res.resolution.allow_move==false then
-                canceledProposal={proposal_id=proposalId,res=res}
-                return {status="ok",interrupted=true,cancelled=true}
-            end
-            for _,rid in ipairs(res.ids or {}) do consumedReceipts[#consumedReceipts+1]=rid end
-            if api.reactionFlow.consume then api.reactionFlow.consume(panel,res.ids or {}) end
-            return {status="ok",proposal_id=proposalId,evidence=res.resolution and res.resolution.evidence}
-        end
-        if spec.propose_opportunity~=true then
-            return {status="missing",reason="assault advance opportunity resolution pending"}
-        end
-        local board=positionSnapshot(panel)
-        if not board then return {status="missing",reason="complete board occupancy required"} end
-        local side
-        for _,sources in ipairs({checked.fire_sources or {},checked.reaction_sources or {}}) do
-            for _,source in ipairs(sources) do
-                if not token(source.side) or source.side==a.side or (side and source.side~=side) then
-                    return {status="missing",reason="multi-side advance opportunity requires resolver"}
+        local steps={}
+        if not staged and initial then steps[#steps+1]=initial end
+        for _,st in ipairs(plannedMomentum) do steps[#steps+1]=st end
+        local stageDefender=copy(defenderBase)
+        local cur=a.hex
+        local reached=false
+        for _,st in ipairs(steps) do
+            if st.step_index==segment.step_index then reached=true;break end
+            if st.from~=cur then return {status="missing",reason="advance path continuity changed"} end
+            if st.momentum_index and st.momentum_index>0 then
+                local loss=api.casualty.allocate({event=id.."-path-"..tostring(st.step_index),cause="involuntary_move",
+                    losses=1,stack={stageDefender}})
+                if loss.status~="ok" then return {status="missing",reason="advance path loss unresolved",detail=loss} end
+                for _,item in ipairs(loss.losses or {}) do
+                    if item.id==stageDefender.id then stageDefender.strength=item.strength_after end
                 end
-                side=source.side
+                local derived=api.casualty.derive(stageDefender)
+                if derived.status~="ok" then return {status="missing",reason="advance path defender derive failed",detail=derived} end
+                for _,field in ipairs({"fire","melee","skirmish","lance"}) do
+                    if derived[field]~=nil then stageDefender[field]=derived[field] end
+                end
+                if type(stageDefender.strength)~="number" or stageDefender.strength<=0 then
+                    return {status="missing",reason="momentum elimination requires removal before opportunity"}
+                end
             end
+            cur=st.to
         end
-        if not side then return {status="missing",reason="advance opportunity sources missing"} end
-        local pending={status="pending",from=segment.from,to=segment.to,opportunity=checked,reaction_side=side,
-            mover_side=a.side,mover_guid=d.result.attacker,formation=segment.formation,
-            mover_state=segment.mover and segment.mover.state or "disorder",advance_kind=kind,
-            zones=copy(segment.zones or {})}
-        local action=panel.session.newAction({id=proposalId,step="assault_advance_proposal",side=a.side,
-            options={{id="apply",label="确认拟推进至 "..segment.to.."，等待敌方机会反应"}},
-            rule_commit={kind="assault_advance_proposal",guid=d.result.attacker,side=a.side,request=request,
-                result=pending,expected=board,position_snapshot=copy(panel.adapter.positions)},
-            effects={log="拟突击推进 "..segment.to.."，等待敌方反应"}})
-        local shown=panel:present(action);if not shown.ok then return shown end
-        pendingProposal={action_id=proposalId,result=pending,panel=shown}
-        return {status="missing",reason="assault advance opportunity proposal created"}
+        if not reached or cur~=segment.from then return {status="missing",reason="advance path target changed"} end
+        local board=positionSnapshot(panel);if not board then return {status="missing",reason="complete board occupancy required"} end
+        local pathId=id.."-path-"..tostring(segment.step_index)
+        local pathResult={status="path",from=a.hex,to=segment.from,step_target=segment.step_index,
+            momentum_done=(segment.momentum_index or 0)-1,momentum_die=spec.momentum_die,
+            original_defender_strength=originalDefenderStrength,defender_strength=stageDefender.strength}
+        local patches={{guid=d.result.attacker,hex=segment.from,state="disorder"}}
+        if defender then patches[#patches+1]={guid=defender.id,strength=stageDefender.strength} end
+        local receipt={kind="assault_advance_path",request=request,result=pathResult,expected=board,
+            position_snapshot=copy(panel.adapter.positions),position_moves={[d.result.attacker]={from=a.hex,to=segment.from}}}
+        local consumed={}
+        for _,pid in ipairs(pathIds) do consumed[#consumed+1]=pid end
+        if #consumed>0 then receipt.consumed_receipts=copy(consumed) end
+        pathIds[#pathIds+1]=pathId
+        local action=panel.session.newAction({id=pathId,step="assault_advance_path",side=a.side,
+            options={{id="apply",label="确认推进至 "..segment.from.."，抵达下一机会反应格"}},
+            rule_commit=receipt,effects={units=patches,log="突击推进路径 "..a.hex.." -> "..segment.from}})
+        local shown=panel:present(action);if not shown.ok then return {status="missing",reason=shown.reason,detail=shown} end
+        pathPending={action_id=pathId,result=copy(pathResult),panel=shown}
+        return {status="missing",reason="advance path staged before opportunity"}
+    end
+    local function resolveOpportunity(_,checked,segment,kind)
+        if segment.from~=a.hex then return stageBefore(segment) end
+        local proposalId=proposalKey(segment)
+        local initialConsumed=copy(consumedReceipts)
+        for _,pid in ipairs(pathIds) do initialConsumed[#initialConsumed+1]=pid end
+        local ch=advanceOpportunityChain(api,panel,{rootId=proposalId,request=request,guid=d.result.attacker,
+            side=a.side,from=segment.from,to=segment.to,formation=segment.formation,state=segment.mover and segment.mover.state or "disorder",
+            advanceKind=kind,zones=copy(segment.zones or {}),op=checked,map=map,expected=positionSnapshot(panel),
+            propose=spec.propose_opportunity==true,pendingReason="assault advance opportunity resolution pending",
+            multiSideReason="multi-side advance opportunity requires resolver",reactionOrder=spec.reaction_order,
+            initialConsumed=initialConsumed})
+        if ch.status=="error" then return {status="missing",reason="advance opportunity proposal failed",detail=ch.detail} end
+        if ch.status=="pending_created" then
+            pendingProposal={action_id=ch.action_id,result=ch.result,panel=ch.panel}
+            return {status="missing",reason="assault advance opportunity proposal created"}
+        end
+        if ch.status=="missing" then
+            return {status="missing",reason=ch.reason,detail=ch.detail}
+        end
+        if ch.status=="cleared" then
+            for _,rid in ipairs(ch.consumed or {}) do consumedReceipts[#consumedReceipts+1]=rid end
+            return {status="ok",proposal_id=ch.proposal_id,evidence="staged opportunity cleared"}
+        end
+        if ch.status=="cancelled" and ch.cancelled~="opportunity_charge" then
+            canceledProposal={proposal_id=ch.proposal_id,res=ch.res,consumed=copy(ch.consumed or {})}
+            return {status="ok",interrupted=true,cancelled=true}
+        end
+        if ch.status=="interrupted" or (ch.status=="cancelled" and ch.cancelled=="opportunity_charge") then
+            if spec.interruption~=true then
+                return {status="missing",reason="cavalry contact interrupts advance; actual combat resolution pending",detail=ch.res}
+            end
+            local proof=completedAdvanceInterruption(api,panel,ch.proposal_id,d.result.attacker)
+            if not proof.ok then
+                return {status="missing",reason="cavalry contact interrupts advance; actual combat resolution pending",detail=proof}
+            end
+            local ids=copy(ch.consumed or {})
+            local seen={}
+            for _,rid in ipairs(ids) do seen[rid]=true end
+            for _,rid in ipairs(proof.ids or {}) do if not seen[rid] then ids[#ids+1]=rid;seen[rid]=true end end
+            interruptionProof={proof=proof,ids=ids,proposal_id=ch.proposal_id}
+            return {status="interrupted",reason="movement_interrupted_by_opportunity_reaction"}
+        end
+        return {status="missing",reason="assault advance opportunity resolution pending",detail=ch}
     end
     local resolver=api.assaultResults.make({casualty=api.casualty,opportunity=api.opportunity,
         plan_retreat=unsupported,apply_retreat=unsupported,remove_stack=unsupported,destroy_artillery=unsupported,
         plan_advance=function()
+            if staged then return {status="ok",segments={},momentum_events=needMomentum and {{die=spec.momentum_die}} or {}} end
+            initial.step_index=1;initial.momentum_index=0
             return {status="ok",segments={initial},momentum_events=needMomentum and {{die=spec.momentum_die}} or {}}
         end,
         apply_move=function(_,move)
@@ -2896,34 +3575,65 @@ function M.presentAdvance(api,panel,player,spec)
         end,
         momentum_table=chart,plan_momentum=function(_,_,spaces)
             local segments={}
-            local from=initial.to
+            local from=staged and staged.to or initial.to
+            local startN=staged and (staged.momentum_done or 0) or 0
             if surrendered and spaces>0 then return {status="missing",reason="free direction momentum after surrender requires dedicated resolver"} end
-            for n=1,spaces do
+            for n=startN+1,spaces do
                 if influence(from) then break end
                 local to=retreat.path[n+1]
-                if not to or to==b.hex or n>=b.strength then return {status="missing",reason="momentum contact or elimination requires dedicated resolver"} end
+                if not to or to==b.hex or n>=originalDefenderStrength then return {status="missing",reason="momentum contact or elimination requires dedicated resolver"} end
                 local step,reason=segment(from,to)
                 if not step then return {status="missing",reason=reason} end
-                step.retreat_stack=retreatStack
+                step.retreat_stack=retreatStack;step.momentum_index=n;step.step_index=1+n
                 segments[#segments+1]=step;from=to
             end
+            plannedMomentum=segments
             return {status="ok",segments=segments}
         end,resolve_opportunity=resolveOpportunity})
     local applied=resolver.postAdvance({id=spec.id,round=spec.round,state={}},{{code=outcome.result.code}})
+    if pathPending then
+        return {ok=true,action_id=pathPending.action_id,result=copy(pathPending.result),panel=pathPending.panel}
+    end
     if pendingProposal then
         return {ok=true,action_id=pendingProposal.action_id,result=copy(pendingProposal.result),panel=pendingProposal.panel}
     end
     if canceledProposal then
-        api.reactionFlow.consume(panel,canceledProposal.res.ids or {})
+        if api.reactionFlow.consume then api.reactionFlow.consume(panel,canceledProposal.consumed or canceledProposal.res.ids or {}) end
         return fail("assault_advance_cancelled_target_eliminated",canceledProposal.res)
+    end
+    if interruptionProof then
+        local proof=interruptionProof.proof
+        local post=positionSnapshot(panel);if not post then return fail("complete board occupancy required") end
+        local ids=copy(interruptionProof.ids or {})
+        local seen={}
+        for _,rid in ipairs(ids) do seen[rid]=true end
+        for _,rid in ipairs(pathIds) do if not seen[rid] then ids[#ids+1]=rid;seen[rid]=true end end
+        local result={status="ok",from=a.hex,to=a.hex,interrupted=proof,proposal_id=interruptionProof.proposal_id,
+            applied={status="ok",interrupted=true},special_building=d.result.special_building==true}
+        local receipt={kind="assault_advance",request=request,result=result,expected=post,
+            position_snapshot=copy(panel.adapter.positions),position_moves={}}
+        if #ids>0 then receipt.consumed_receipts=ids;receipt.reaction_proposal_id=interruptionProof.proposal_id end
+        local patches={}
+        local st=panel:unitState(d.result.attacker)
+        if st and not st.removed and type(st.strength)=="number" and st.strength>0 then
+            patches[1]={guid=d.result.attacker,remaining_mp=0}
+            if st.state~="disorder" and st.state~="pgd" then patches[1].state="disorder" end
+        end
+        local action=panel.session.newAction({id=id,step="assault_advance",side=a.side,
+            options={{id="apply",label="确认机会冲锋中断突击推进"}},rule_commit=receipt,
+            effects={units=patches,log="突击推进被机会冲锋中断 "..spec.id}})
+        local shown=panel:present(action);if not shown.ok then return shown end
+        return {ok=true,action_id=id,result=copy(result),panel=shown}
     end
     if applied.status~="ok" then return fail("post assault advance unresolved",applied) end
     expected=positionSnapshot(panel);if not expected then return fail("complete board occupancy required") end
-    local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=defender and b.strength-defender.strength or 0,
+    local result={status="ok",applied=applied,from=a.hex,to=currentHex,defender_losses=defender and originalDefenderStrength-defender.strength or 0,
         momentum_die=spec.momentum_die,special_building=d.result.special_building==true}
     local receipt={kind="assault_advance",request=request,result=result,expected=expected,position_snapshot=copy(panel.adapter.positions),
         position_moves={[d.result.attacker]={from=a.hex,to=currentHex}}}
-    if #consumedReceipts>0 then receipt.consumed_receipts=consumedReceipts end
+    local allConsumed=copy(consumedReceipts)
+    for _,pid in ipairs(pathIds) do allConsumed[#allConsumed+1]=pid end
+    if #allConsumed>0 then receipt.consumed_receipts=allConsumed end
     local patches={{guid=d.result.attacker,hex=currentHex,state="disorder"}}
     if d.result.special_building then
         -- 12.7 exception: newly disordered units do not convert to general on entry.

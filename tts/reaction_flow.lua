@@ -543,7 +543,8 @@ end
 local function advanceOpportunityContact(panel, proposal, decision, rider, guid)
     local original=proposal.expected and proposal.expected[rider]
     local target=proposal.expected and proposal.expected[guid]
-    if not original or not target or target.hex~=proposal.result.from or target.state~="disorder"
+    if not original or not target or target.hex~=proposal.result.from
+        or (target.state~="good" and target.state~="disorder") or target.in_assault~=true
         or not decision.expected or not decision.expected[rider]
         or not decision.postExpected or not decision.postExpected[rider]
         or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot) then
@@ -564,7 +565,7 @@ local function advanceOpportunityContact(panel, proposal, decision, rider, guid)
         if not straight then return fail("actual one-step advance contact route changed") end
         return {ok=true,one_step=true,start=move.to,origin=original.hex}
     end
-    if proposal.result.advance_kind~="entry" or proposal.request.sequence==nil
+    if proposal.request.sequence==nil
         or next(decision.position_moves or {}) or decision.result.core.move_hexes~=0
         or decision.postExpected[rider].hex~=original.hex
         or not panel.adapter.coords.adjacent(original.hex,target.hex,panel.adapter.grid) then
@@ -589,7 +590,7 @@ function M.completedOpportunityAS(panel,proposalId,guid)
         or decision.used or decision.proposal_id~=op.reaction_proposals[1] or not decision.postExpected then return fail("successful opportunity decision required") end
     local rider=decision.guid
     if not decision.expected or not decision.expected[rider] then return fail("opportunity decision rider snapshot missing") end
-    local oneStepAdvance=proposal.kind=="assault_advance_proposal" and proposal.result.advance_kind=="entry" and proposal.result.rider_to~=nil
+    local oneStepAdvance=proposal.kind=="assault_advance_proposal" and proposal.result.rider_to~=nil
     if proposal.kind=="assault_reserve_reaction_proposal" or oneStepAdvance then
         local move=decision.position_moves and decision.position_moves[rider]
         if proposal.result.rider_guid~=rider or not equal(proposal.expected,decision.expected) or not equal(proposal.position_snapshot,decision.position_snapshot)
@@ -597,7 +598,8 @@ function M.completedOpportunityAS(panel,proposalId,guid)
             or decision.postExpected[rider].hex~=move.to or decision.result.core.move_hexes~=1 then return fail("actual opportunity motion proof missing") end
         if oneStepAdvance then
             local target=proposal.expected[guid]
-            if not target or target.state~="disorder" or not target.in_assault or target.hex~=proposal.result.from
+            if not target or not target.in_assault or target.hex~=proposal.result.from
+                or (target.state~="disorder" and (proposal.result.advance_kind=="entry" or target.state~="good"))
                 or not panel.adapter.coords.adjacent(move.to,target.hex,panel.adapter.grid) then
                 return fail("actual one-step advance contact proof missing")
             end
