@@ -36,6 +36,18 @@ local b = onObjectDrop("Blue", "synthetic")
 assert(a == "picked" and b == "dropped", "callback results: " .. tostring(a) .. "/" .. tostring(b))
 assert(pick == 1 and drop == 1, "documented Global callbacks must forward once: " .. pick .. "/" .. drop)
 assert(previousPick == 1 and previousDrop == 1, "pre-existing callbacks must also forward once")
+-- XML supplies a Player object plus two arguments. Global.call supplies a single table.
+-- Check the actual arguments used by the panel, not the raw event observer.
+local oldPanel = LAB.panelRuntime
+LAB.panelRuntime = {onButtonClick=function(_,color,value,id)
+    return {color=color,value=value,id=id}
+end}
+local click=labPanelClick({color="Red"}, "法军先动", "labBtn2")
+assert(click.color=="Red" and click.value=="法军先动" and click.id=="labBtn2")
+local routed=labPanelClick({player_color="Blue",value="turn|advance",id="labBtn1"})
+assert(routed.color=="Blue" and routed.value=="turn|advance" and routed.id=="labBtn1")
+assert(labPanelClick({}, "俄军先动", "labBtn3").reason=="player_color_required")
+LAB.panelRuntime=oldPanel
 -- Independent arbitrary state strings survive the generated wrapper, even after a script reload.
 local labState, labLoaded, labSaves, labLoads = '{"format":"test","data":"棋子:[]"}', nil, 0, 0
 local function handlers()

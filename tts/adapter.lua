@@ -1136,6 +1136,52 @@ function M:onClick(player, object, world)
     }
 end
 
+-- 手持期间 TTS 持续写入原生转角。按每枚算子的旋转事件累计目标，
+-- 松手时先校正朝向，再按最终姿态测量堆顶。不用逐帧扫描全桌。
+local function counterYaw(self, guid, obj)
+    local step = self.opts.bindings and self.opts.bindings.rotationStep
+    local unit = self.ruleUnits and self.ruleUnits[guid]
+    if not finite(step) or step <= 0 or not unit or unit.removed then return end
+    local ok, yaw = pcall(function() return obj.getRotation().y end)
+    if ok and finite(yaw) then return (math.floor(yaw / step + 0.5) * step) % 360 end
+end
+
+local function applySpin(self, guid, obj, pending)
+    if not pending or not self._spins or self._spins[guid] ~= pending then return end
+    self._spins[guid] = nil
+    local unit = self.ruleUnits and self.ruleUnits[guid]
+    if not unit or unit.removed then return end
+    -- 保留实体的正反面和倾角，避免本次朝向校正触发翻面。
+    pcall(function()
+        local r = obj.getRotation()
+        if math.abs((r.y - pending.y + 180) % 360 - 180) > 0.1 then
+            obj.setRotation({x=r.x, y=pending.y, z=r.z})
+        end
+    end)
+end
+
+function M:onRotate(object, spin, flip, player, oldSpin, oldFlip)
+    local step = self.opts.bindings and self.opts.bindings.rotationStep
+    if not step or not finite(spin) or not finite(oldSpin) then return end
+    local guid, obj = self:_object(object)
+    local unit = guid and self.ruleUnits and self.ruleUnits[guid]
+    if not unit or unit.removed or not obj then return end
+    local delta = (spin - oldSpin + 180) % 360 - 180
+    if math.abs(delta) < 0.1 or (flip and oldFlip and flip ~= oldFlip) then return end
+    self._spins = self._spins or {}
+    local prior = self._spins[guid]
+    -- oldSpin 是宿主按个人档位取整后的值，不能拿来当实际起始朝向。
+    local start = prior and prior.y or counterYaw(self, guid, obj)
+    if not start then return end
+    local held = obj.held_by_color and obj.held_by_color ~= ""
+    local pending = {y=(start + (delta > 0 and step or -step)) % 360}
+    self._spins[guid] = pending
+    if held then return end
+    -- Q/E 原地旋转没有松手事件。只让连续按键的最后一次回调生效。
+    local function finish() applySpin(self, guid, obj, pending) end
+    if Wait and Wait.time then Wait.time(finish, 0.3) else finish() end
+end
+
 -- 选子/拾起：只记录选中堆叠与拖动起点，不创建行动、不宣告、不触发反应。
 function M:onPickUp(player, object, world)
     local guid, _obj, point = self:_object(object, world)
@@ -1144,6 +1190,13 @@ function M:onPickUp(player, object, world)
     end
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
     if self._dropDedupe then self._dropDedupe[guid] = nil end
+    -- TTS 的两个拾取回调会连发。先记住原角度，只搬动时也能抵消宿主的 45° 取整。
+    local prior = self._spins and self._spins[guid]
+    local yaw = prior and prior.y or counterYaw(self, guid, _obj)
+    if yaw then
+        self._spins = self._spins or {}
+        self._spins[guid] = {y=yaw}
+    end
     -- 非算子物件（阵型标记、签、卡片）被拎起来了：面板的阵型标记扫描缓存作废。
     if not (self.ruleUnits and self.ruleUnits[guid]) then
         self:_invalidatePostureMarkers()
@@ -2188,6 +2241,7 @@ function M:onDrop(player, object, world)
         if evName == "onObjectDropped" and recent[guid] then
             return recent[guid].result
         end
+        if self._spins then applySpin(self, guid, _obj, self._spins[guid]) end
         local result = self:_onDropImpl(player, object, world)
         if evName == "onObjectDrop" then
             recent[guid] = { t = now, result = result }
@@ -2817,6 +2871,7 @@ end
 -- TTS onLoad 传入存档字符串；只恢复动态记录，不改写存档，不覆盖桌面物件。
 function M:onLoad(data)
     self._dropDedupe = nil
+    self._spins = nil
     if data == nil or data == "" then
         return { ok = true, fresh = true, restored = false, issues = {} }
     end
@@ -2942,6 +2997,7 @@ M.EVENTS = {
     onDrop = "onDrop",
     onObjectDrop = "onDrop",
     onObjectDropped = "onDrop",
+    onObjectRotate = "onRotate",
     onClick = "onClick",
     onObjectClick = "onClick",
 }

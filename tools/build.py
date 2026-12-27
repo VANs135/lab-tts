@@ -525,6 +525,7 @@ def _callback_blocks():
         ("onSave", ""),
         ("onObjectPickedUp", "player_color, object"),
         ("onObjectDropped", "player_color, object"),
+        ("onObjectRotate", "object, spin, flip, player_color, old_spin, old_flip"),
         ("onObjectLeaveContainer", "container, object"),
         ("onClick", "player_color, object, pointer"),
     ]
@@ -601,7 +602,7 @@ def _callback_blocks():
     blocks.append("\n".join(previous("labPanelClick") + [
         "function labPanelClick(player_color, value, id)",
         "    -- 物件脚本用 Global.call 转投时只带一个表，这里解包成面板点击的三个参数。",
-        "    if type(player_color) == \"table\" then",
+        "    if type(player_color) == \"table\" and value == nil and id == nil then",
         "        local args = player_color",
         "        player_color = args.player_color or args.player or args.color",
         "        value = args.value",

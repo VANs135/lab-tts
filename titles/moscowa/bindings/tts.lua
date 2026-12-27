@@ -2,6 +2,8 @@
 -- 真实存档的图板锚点属于 private/ 校准数据，不进公开仓库；开局由适配器 calibrate() 注入。
 -- 本文件只提供数据，不调用 TTS 接口，也不含任何真实存档痕迹。
 return {
+    -- 格边和格角交替。每次增量旋转走一档，两档保持原朝向类型。
+    rotationStep = 30,
     grid = {
         -- 地图／标定口径（与 titles/moscowa/map/README.md 的「格心」一节、图板标定件
         --   02_地图标定/莫斯科瓦地图_六角格标定.json 的 _grid_fit 一致）：

@@ -612,11 +612,20 @@ return function(dice, night, policy, tts, bundle)
         if key == "labPanelClick" then
             local playerColor, value, buttonId = ...
             -- 物件脚本用 Global.call 转投时只带一个表，这里与生成的 labPanelClick 一样解包。
-            if type(playerColor) == "table" then
+            if type(playerColor) == "table" and value == nil and buttonId == nil then
                 local args = playerColor
                 playerColor = args.player_color or args.player or args.color
                 value = args.value
                 buttonId = args.id
+            end
+            -- XML 按钮传 Player userdata。先取实际座位，避免按无阵营玩家放行，
+            -- 也避免把不可序列化的 Player 对象写入签和行动日志。
+            if type(playerColor) == "userdata" or type(playerColor) == "table" then
+                local ok, color = pcall(function() return playerColor.color end)
+                if not ok or type(color) ~= "string" or color == "" then
+                    return {ok=false, reason="player_color_required"}
+                end
+                playerColor = color
             end
             -- 射击节（15.5）桌面点选：物件脚本转投 "fbp|<guid>"（先点己方算子，再点敌方堆叠）。
             if type(value) == "string" and value:sub(1, 4) == "fbp|" then
