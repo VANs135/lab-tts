@@ -993,6 +993,7 @@ M._rosterStatic = { snapshot = snapshotRosterStatic, apply = applyRosterStatic }
 -- 读档时用本次 bootConfig 建出的单位补齐缺失键，存档里已有的一律不动。
 local RULE_STATIC_FIELDS = {
     "printed_melee", "printed_movement", "assault_style",
+    "printed_fire_short", "printed_fire_medium", "printed_fire_long", "max_range",
     "echelon", "nationality", "old_guard", "base", "printed_fire", "fire_group", "fire_class",
     "state", "in_assault", "assault_target", "first_fire_used",
 }

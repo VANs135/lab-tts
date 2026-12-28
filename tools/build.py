@@ -234,6 +234,10 @@ def collect_data(spec, package, title):
                 if rel in files:
                     raise ValueError("Duplicate data file in manifest: " + rel)
                 suffix = path.suffix.lower()
+                # TTS indexes a Unicode BOM as one character, Lua 5.2 as three bytes.
+                # Normalize before selecting columns and computing packaged byte counts.
+                if suffix == ".csv":
+                    text = text.removeprefix("\ufeff")
                 if suffix == ".csv" and omit_columns:
                     text = _filter_csv(text, omit_columns, rel)
                 if suffix == ".json":

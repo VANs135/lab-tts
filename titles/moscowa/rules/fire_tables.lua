@@ -368,6 +368,27 @@ function M.recipe(api,panel,spec)
 end
 -- 18.7/18.14: the proofread chart defines bands and wagon radii; gun
 -- printed fire values and nationality/caliber must be identified explicitly.
+-- 只读印刷值。射程不能反推口径、展开状态或补给来源。
+function M.printedGuns(api)
+    local csv=api.csv("units/units.csv")
+    local guns,seen={},{}
+    for _,row in ipairs(csv and csv.rows or {}) do
+        local id=row.unitId
+        if id and id~="" then
+            if seen[id] then
+                guns[id]=nil
+            elseif row.kind=="炮兵" and (row.side=="FR" or row.side=="RU") then
+                local s,m,l,r=tonumber(row.fireClose),tonumber(row.fireMedium),tonumber(row.fireLong),tonumber(row.maxRange)
+                if s and m and l and r and s>0 and m>0 and l>0 and r>=6 and r%1==0 then
+                    guns[id]={side=row.side,printed_fire_short=s,printed_fire_medium=m,printed_fire_long=l,max_range=r}
+                end
+            end
+            seen[id]=true
+        end
+    end
+    return guns
+end
+
 local function ranges(doc,gun)
     if not proof(doc) then return nil end
     local short=find(doc,function(r)return r.band=="近距"end)

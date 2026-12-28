@@ -1,6 +1,43 @@
 -- Actual ordinary artillery opportunity fire with a verified fictional wagon.
 -- Check +2 columns and no consumption despite a verified ammo requirement.
 dofile("dist/moscowa/Global.lua")
+do
+    local rows=LAB.csv("units/units.csv")
+    assert(rows.headers[1]=="unitId")
+    local defs,ids,positions={},{},{}
+    for _,row in ipairs(rows.rows) do
+        if row.kind=="炮兵" then
+            defs[#defs+1]={id=row.unitId,side=row.side,kind=row.kind}
+            ids[row.unitId]=row.unitId.."/battery"
+            positions[row.unitId]="010.010"
+        end
+    end
+    assert(#defs>0)
+    local units=LAB.buildRuleUnits(defs,ids,positions)
+    for _,row in ipairs(rows.rows) do
+        if row.kind=="炮兵" then
+            local gun=units[row.unitId]
+            assert(gun.printed_fire_short==tonumber(row.fireClose) and gun.printed_fire_medium==tonumber(row.fireMedium))
+            assert(gun.printed_fire_long==tonumber(row.fireLong) and gun.max_range==tonumber(row.maxRange))
+            assert(not gun.ammo and not gun.caliber and not gun.artillery_state)
+        end
+    end
+    local key=defs[1].id
+    local saved={[key]={ammo=1,printed_fire_short=999}}
+    local static=LAB.assembly._ruleStatic
+    static.apply(saved,static.snapshot(units))
+    assert(saved[key].ammo==1 and saved[key].printed_fire_short==999 and saved[key].max_range==units[key].max_range)
+    defs[1].side="unknown"
+    assert(not LAB.buildRuleUnits(defs,ids,positions)[key].max_range)
+    local row={unitId="x",kind="炮兵",side="RU",fireClose="1",fireMedium="2",fireLong="3",maxRange="7"}
+    local data={row,row}
+    local api={csv=function()return {rows=data}end}
+    assert(not LAB.title_fire_tables.printedGuns(api).x)
+    data[2]=nil
+    row.fireMedium=""
+    assert(not LAB.title_fire_tables.printedGuns(api).x)
+    print("PASS artillery printed bands, range, identity, duplicates, partial data and save precedence")
+end
 local mover,enemy,wagon="react-fr","react-ru","react-wagon"
 local h1,h2,h0,hw="010.010","011.011","009.010","009.011"
 local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,

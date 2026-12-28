@@ -118,6 +118,7 @@ class BuildTest(unittest.TestCase):
         files, _, index = collect_data(manifest, package, "moscowa")
         entries = {entry["path"]: entry for entry in index}
         rel = "titles/moscowa/units/units.csv"
+        self.assertTrue(files[rel].startswith("unitId,"))
         self.assertNotIn("\r", files[rel])
         self.assertEqual(entries[rel]["bytes"], len(files[rel].encode("utf-8")))
 

@@ -1264,6 +1264,7 @@ return function(dice, night, policy, tts, bundle)
             end
             return tilted(x) or tilted(z)
         end
+        local printedGuns
         for guid, value in pairs(byGuid or {}) do
             local unitId = unitIdOf(value)
             local def = unitId and byId[unitId] or nil
@@ -1310,6 +1311,15 @@ return function(dice, night, policy, tts, bundle)
                     assault_target = def.assault_target,
                     first_fire_used = def.first_fire_used,
                 }
+                if units[guid].arm=="artillery" and api.title_fire_tables and api.title_fire_tables.printedGuns then
+                    printedGuns=printedGuns or api.title_fire_tables.printedGuns(api)
+                    local gun=printedGuns[unitId]
+                    if gun and gun.side==def.side then
+                        for _,field in ipairs({"printed_fire_short","printed_fire_medium","printed_fire_long","max_range"}) do
+                            units[guid][field]=gun[field]
+                        end
+                    end
+                end
             else
                 skipped = skipped + 1
                 if not unitId then reasons.noUnit = reasons.noUnit + 1
