@@ -2826,21 +2826,26 @@ end
 
 -- The panel can embed this snapshot and own the two shared tables.
 -- A standalone adapter snapshot always remains complete.
-function M:snapshot(owner)
+local function borrowField(value) return value end
+
+function M:snapshot(owner, borrow)
+    -- Only the synchronous panel encoder borrows these fields. It still
+    -- sanitizes them into fresh tables before handing them to the host.
+    local copy = owner and borrow and borrowField or deepcopy
     local sharedUnits = owner and self.ruleUnits ~= nil and self.ruleUnits == owner.units
     local sharedRoster = owner and self.rosterState ~= nil and self.rosterState == owner.rosterState
     local snap = {
         version = SAVE_VERSION,
-        positions = deepcopy(self.positions),
+        positions = copy(self.positions),
         dedupUnits = sharedUnits or nil,
         dedupRoster = sharedRoster or nil,
-        selected = deepcopy(self.selected),
-        action = deepcopy(self.action),
-        preview = deepcopy(self.preview),
+        selected = copy(self.selected),
+        action = copy(self.action),
+        preview = copy(self.preview),
         mode = self.mode,
-        log = deepcopy(self.log),
+        log = copy(self.log),
         seq = self.seq,
-        bindingIssues = deepcopy(self.bindingIssues),
+        bindingIssues = copy(self.bindingIssues),
     }
     if not sharedUnits then snap.ruleUnits = deepcopy(self.ruleUnits) end
     if self.rosterState and not sharedRoster then

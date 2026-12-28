@@ -709,6 +709,8 @@ return function(dice, night, policy, tts, bundle)
                 -- 装配时已消费 pendingPanelLoad 的话直接用其结果，避免重复 onLoad。
                 panelResult = panel.bootLoad or panel:onLoad(saved)
                 if panelResult and (panelResult.restored or panelResult.adapterOnly) then
+                    -- Pay the first roster encode during loading, before any drag.
+                    if panel.warmRosterCheckpoint then pcall(panel.warmRosterCheckpoint, panel) end
                     if handlerResult ~= nil then
                         return handlerResult
                     end

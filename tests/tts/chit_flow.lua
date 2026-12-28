@@ -248,6 +248,36 @@ _G.getObjects = savedGetObjects
 assertEq(#foundMarkers, 1, "按 Nickname 认出道路纵队标记")
 assertEq(foundMarkers[1].kind, "march_column", "标记类型是道路纵队")
 
+do
+    local savedPhysics, scans = Physics, 0
+    local function marker(name, x, tag)
+        return {tag=tag or "Custom_Tile", nickname=name,
+            getPosition=function() return {x=x, z=7} end}
+    end
+    local near = marker("法军空心方阵", 11)
+    local far = marker("道路纵队", 11.1)
+    local bag = marker("道路纵队", 10, "Infinite_Bag")
+    local point = {x=10,z=7}
+    markerAsm:invalidatePostureMarkers()
+    _G.getObjects = function() scans=scans+1 return {near} end
+    Physics = {cast=function(q)
+        assert(q.type==3 and q.origin[1]==10 and q.origin[3]==7 and q.direction[2]==-1)
+        return {{hit_object=near},{hit_object=far},{hit_object=bag}}
+    end}
+    local marks = markerAsm:_postureMarkersAt(point)
+    assert(marks.square and not marks.march_column and scans==0)
+    far.getPosition=function() return point end
+    assert(markerAsm:_postureMarkersAt(point).march_column and scans==0)
+    Physics.cast=function() return {{hit_object=bag}} end
+    assert(not next(markerAsm:_postureMarkersAt(point)) and scans==0)
+    Physics.cast=function() error("no cast") end
+    assert(markerAsm:_postureMarkersAt(point).square and scans==1)
+    markerAsm:invalidatePostureMarkers()
+    Physics.cast=function() return {} end
+    assert(markerAsm:_postureMarkersAt(point).square and scans==2)
+    Physics, _G.getObjects = savedPhysics, savedGetObjects
+end
+
 -- ⑧ 管理员手动设定阶段（7.0）：只有 host 能改，且只对阶段指针。
 local hostState = turnFlow.new(command, { sides = { "FR", "RU" }, minutes_per_turn = 20 })
 hostState.setup = true

@@ -1308,9 +1308,8 @@ end
 --
 -- 标记归属：一格半径约 1.21 世界单位，标记压在算子上时水平距离≈0，取 1.0 作上限。
 local POSTURE_MARKER_RADIUS = 1.0
--- 全盘有近两千个物件，逐个 getName() 是跨 Lua/C# 调用（实测一次 124ms，拾起算子时
--- 整段链路卡一下就在这里）。缓存改为"事件作废"：玩家动过非算子物件（把方阵/道路纵队
--- 标记拖上拖下、从袋里抽出来）或读档时作废，下次读姿态重扫一次；否则一直有效。
+-- 优先只查本格上方和下方的实体。宿主不支持局部查询时才用全桌扫描缓存。
+-- 玩家动过非算子物件或读档时作废，下次读姿态重扫一次。
 -- 没走事件的改动（TTS 自带撤销等）靠 TTL 兜底：60 秒后到期重扫。
 local POSTURE_MARKER_TTL = 60.0
 
@@ -1349,6 +1348,31 @@ end
 
 M.objectName = objectName
 
+local function postureMarker(posture, obj)
+    local ok, tag = pcall(function() return obj.tag end)
+    if ok and type(tag) == "string" and not tag:find("Tile", 1, true) then return end
+    local kind = posture.markerKind(objectName(obj))
+    if kind then return { kind = kind, obj = obj } end
+end
+
+local function nearbyMarkers(posture, x, z)
+    local diameter = 2 * POSTURE_MARKER_RADIUS
+    local hits = Physics.cast({
+        type = 3, origin = {x, 64, z}, direction = {0, -1, 0},
+        size = {diameter, 0.02, diameter}, orientation = {0, 0, 0},
+        max_distance = 128, debug = false,
+    })
+    -- At least the board or a tile should be present under the counter.
+    if type(hits) ~= "table" or #hits == 0 then return nil end
+    local list = {}
+    for _, hit in ipairs(hits) do
+        if not hit.hit_object then return nil end
+        local mark = postureMarker(posture, hit.hit_object)
+        if mark then list[#list + 1] = mark end
+    end
+    return list
+end
+
 function M:_postureMarkerObjects()
     local cached = self._postureMarkerCache
     local now = os.clock()
@@ -1359,14 +1383,8 @@ function M:_postureMarkerObjects()
     local okAll, all = pcall(function() return _G.getObjects() end)
     if okAll and type(all) == "table" then
         for _, obj in ipairs(all) do
-            local okTag, tag = pcall(function() return obj.tag end)
-            -- tag 读不到就按名字认（白名单很窄，不会误伤）；读到了就必须是 tile 类。
-            if (not okTag) or type(tag) ~= "string" or tag:find("Tile", 1, true) ~= nil then
-                local kind = self.posture.markerKind(objectName(obj))
-                if kind then
-                    list[#list + 1] = { kind = kind, obj = obj }
-                end
-            end
+            local mark = postureMarker(self.posture, obj)
+            if mark then list[#list + 1] = mark end
         end
     end
     self._postureMarkerCache = { t = now, list = list }
@@ -1379,7 +1397,12 @@ function M:_postureMarkersAt(point)
         return found
     end
     local px, pz = tonumber(point.x) or 0, tonumber(point.z) or 0
-    for _, mark in ipairs(self:_postureMarkerObjects()) do
+    local candidates
+    if Physics and type(Physics.cast) == "function" then
+        local ok, list = pcall(nearbyMarkers, self.posture, px, pz)
+        if ok then candidates = list end
+    end
+    for _, mark in ipairs(candidates or self:_postureMarkerObjects()) do
         if not found[mark.kind] then
             local okPos, pos = pcall(function() return mark.obj.getPosition() end)
             if okPos and type(pos) == "table" then
@@ -1536,6 +1559,12 @@ function M:_updateRoster(guid, afterState)
         and self.rosterState.instances[instId]
     if not inst then
         return
+    end
+    local strength = afterState.strength
+    if inst.guid ~= guid or (strength ~= nil and (inst.strength ~= strength
+            or (type(inst.base) == "number" and inst.losses ~= inst.base - strength))) then
+        self._checkpointRoster = nil
+        if self.roster and self.roster.markChanged then self.roster.markChanged() end
     end
     inst.guid = guid
     if afterState.strength ~= nil then
@@ -4783,6 +4812,7 @@ function M:undoLast()
         self.current = nil
     end
     if before.rosterState and self.rosterState ~= nil then
+        self._checkpointRoster = nil
         -- Replace fields in-place so adapter references stay valid.
         for k in pairs(self.rosterState) do self.rosterState[k] = nil end
         for k, v in pairs(deepcopy(before.rosterState)) do self.rosterState[k] = v end
@@ -4847,7 +4877,7 @@ end
 local function panelSnapshot(self, saving, borrow)
     local adapterSnapshot = nil
     if self.adapter and type(self.adapter.snapshot) == "function" then
-        adapterSnapshot = self.adapter:snapshot(saving and self or nil)
+        adapterSnapshot = self.adapter:snapshot(saving and self or nil, borrow)
     elseif self.adapter and type(self.adapter.onSave) == "function" then
         local raw = self.adapter:onSave()
         if type(raw) == "string" and raw ~= "" then
@@ -4894,7 +4924,7 @@ local function panelSnapshot(self, saving, borrow)
         -- 军士气等级（20.3）的手调值：按编队名存的少几个营，读档要还原，不然玩家白调。
         moraleManual = next(self.moraleManual) ~= nil
             and sanitize(deepcopy(self.moraleManual)) or nil,
-        adapter = adapterSnapshot and sanitize(adapterSnapshot) or nil,
+        adapter = borrow and adapterSnapshot or (adapterSnapshot and sanitize(adapterSnapshot) or nil),
         panel = self.lastPanel and {
             panelId = self.lastPanel.panelId,
             color = self.lastPanel.color,
@@ -4957,10 +4987,7 @@ local function checkpointEncoder()
     if sameContent(jsonDecode(JSON.encode(probe)), probe) then return JSON.encode end
 end
 
--- TTS spends seconds on a single deeply nested roster, but encodes the
--- same fields individually in milliseconds. Join those JSON fragments at
--- the original keys. Never reuse a previous turn's string for live data.
-local function fastCheckpoint(self, encode)
+local function rosterWriter(encode)
     local function block(value)
         local text = encode(value)
         if type(text) ~= "string" or not (
@@ -4980,6 +5007,38 @@ local function fastCheckpoint(self, encode)
         end
         return "{" .. table.concat(parts, ",") .. "}"
     end
+    return roster, block
+end
+
+-- Reuse only the managed roster. Positions, selected counters, movement,
+-- panel units and decisions still come from the current live state.
+local function liveRoster(self, value, write)
+    local module = self.roster
+    if not (module and module.checkpointRevision and module.markChanged) then
+        return write(value)
+    end
+    local revision = module.checkpointRevision()
+    local cached = self._checkpointRoster
+    if cached and cached.revision == revision and cached.source == value
+        and cached.instances == value.instances and cached.units == value.units
+        and cached.byGuid == value.byGuid and cached.defs == value.defs then
+        return cached.text
+    end
+    local text = write(value)
+    self._checkpointRoster = {source=value, revision=revision, text=text,
+        instances=value.instances, units=value.units, byGuid=value.byGuid, defs=value.defs}
+    return text
+end
+
+function M:warmRosterCheckpoint()
+    if self.opts.runtime or self.runtime.useHostJson or not self.rosterState
+        or not (self.roster and self.roster.checkpointRevision) then return end
+    local encode = checkpointEncoder()
+    if encode then liveRoster(self, self.rosterState, rosterWriter(encode)) end
+end
+
+local function fastCheckpoint(self, encode)
+    local roster, block = rosterWriter(encode)
     local function record(value, fields)
         local parts, rest = {}, {}
         for key, item in pairs(value) do
@@ -5017,7 +5076,8 @@ local function fastCheckpoint(self, encode)
         return "[" .. table.concat(parts, ",") .. "]"
     end
     return record(saveSnapshot(self, true), {
-        units = block, rosterState = roster, undoStack = undo,
+        units = block, rosterState = function(value) return liveRoster(self, value, roster) end,
+        undoStack = undo,
     })
 end
 
@@ -5141,6 +5201,7 @@ function M:onLoad(saved)
     self.seq = data.seq or #self.log
     self.assignedColors = deepcopy(data.assignedColors or {})
     self._checkpointUndo = nil
+    self._checkpointRoster = nil
     self.undoStack = deepcopy(data.undoStack or {})
     self.pendingWriteback = deepcopy(data.pendingWriteback)
     self.fireBatch = deepcopy(data.fireBatch)

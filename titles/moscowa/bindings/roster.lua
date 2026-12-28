@@ -4,6 +4,18 @@
 -- 只处理数据，不接触 TTS 对象；GUID 在此仅为不透明字符串。
 local M = {}
 
+-- Only mutations through this module and panel writeback change the live
+-- roster. Keep the generation outside the saved data. A write on another
+-- board sharing this module can only force an extra encode.
+local generation = 0
+function M.markChanged()
+    generation = generation + 1
+end
+
+function M.checkpointRevision()
+    return generation
+end
+
 local function int(n, name)
     assert(type(n) == "number" and n % 1 == 0, name .. " must be an integer")
     return n
@@ -76,6 +88,7 @@ end
 
 -- 状态：onmap 在地图上；display 在编制展示板（3.3、12.1）；box 在盒中（备件）。
 function M.addUnit(r, def)
+    M.markChanged()
     assert(type(def.id) == "string" and def.id ~= "", "unit id required")
     assert(r.units[def.id] == nil, "duplicate unit " .. def.id)
     int(def.strength, "strength")
@@ -206,6 +219,7 @@ end
 
 -- 12.1.1 自愿拆分：团上展示板，各营上地图。
 function M.split(r, unitId)
+    M.markChanged()
     local u = M.unit(r, unitId)
     if u.form == "battalion" then
         return fail("already split")
@@ -233,6 +247,7 @@ end
 
 -- 12.1.1 重组：各营上展示板，团回地图；兵力取各营之和。
 function M.merge(r, unitId)
+    M.markChanged()
     local u = M.unit(r, unitId)
     if u.form ~= "battalion" then
         return fail("not split")
@@ -270,6 +285,7 @@ end
 
 -- 从当前表示扣损：营形态下每次取兵力最大者扣一点，仅用于未定位到具体算子的损失。
 function M.applyLoss(r, unitId, n)
+    M.markChanged()
     int(n, "losses")
     assert(n >= 0, "losses must not be negative")
     local list = M.active(r, unitId)
@@ -303,6 +319,7 @@ end
 
 -- 针对某一枚算子的损失投递：备件与非当前表示拒收（T19）。
 function M.applyLossInstance(r, instId, n)
+    M.markChanged()
     int(n, "losses")
     local inst = M.instance(r, instId)
     if inst.repr == "copy" then
@@ -344,6 +361,7 @@ function M.canReact(r, unitId)
 end
 
 function M.bind(r, guid, instId)
+    M.markChanged()
     local inst = M.instance(r, instId)
     local holder = r.byGuid[guid]
     if holder and holder ~= instId then
@@ -358,6 +376,7 @@ function M.bind(r, guid, instId)
 end
 
 function M.unbind(r, guid)
+    M.markChanged()
     local instId = r.byGuid[guid]
     if not instId then
         return fail("guid not bound")
@@ -372,6 +391,7 @@ end
 
 -- 重绑只改映射：兵力、损失、状态原样保留。
 function M.rebind(r, guid, instId)
+    M.markChanged()
     local inst = M.instance(r, instId)
     local released = nil
     local holder = r.byGuid[guid]

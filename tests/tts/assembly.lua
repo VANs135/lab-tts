@@ -895,3 +895,43 @@ do
     assert(calls==1 and a:_decodeSave(alone).roster.instances.one.strength==3, "standalone adapter still saves")
 end
 print("PASS: checkpoint sharing, in-place mutations, undo, native fallback and standalone adapter")
+
+-- Moving a counter updates positions and panel state, not the large OOB.
+-- Use real roster operations and count encoder calls instead of timing CI.
+do
+    local oldJSON, encodes = JSON, 0
+    local module = dofile("titles/moscowa/bindings/roster.lua")
+    local r = module.new({{id="r",strength=6,battalions={3,3}}})
+    local id = "r/regiment"
+    assert(module.bind(r,"a",id).ok)
+    local ad = dofile("tts/adapter.lua").new({roster=module,rosterState=r,
+        ruleUnits={a={hex="001.001", strength=6, ammo=2}}})
+    local p = assembly.new({session=session,panel=panel,adapterInstance=ad,roster=module,showOnLoad=false})
+    JSON = {encode=function(value)
+        if value == r.instances then encodes=encodes+1 end
+        return assembly._json.encode(value)
+    end}
+    local function saved()
+        local data = p:_decodeSave(p:onSave())
+        assert(data.adapter.dedupRoster)
+        return data
+    end
+    p:warmRosterCheckpoint()
+    local old = p:onSave()
+    ad.positions.a="001.002"
+    p.units.a.ammo=1
+    local moved=saved()
+    assert(moved.adapter.positions.a=="001.002" and moved.units.a.ammo==1 and encodes==1)
+    assert(module.applyLossInstance(r,id,1).ok and saved().rosterState.instances[id].strength==5)
+    assert(module.split(r,"r").ok and saved().rosterState.units.r.form=="battalion")
+    assert(module.applyLoss(r,"r",1).ok and saved().rosterState.units.r.battalions[1].state=="onmap")
+    assert(module.merge(r,"r").ok and saved().rosterState.instances[id].strength==4)
+    p:_updateRoster("a",{strength=3})
+    assert(saved().rosterState.instances[id].losses==3)
+    assert(module.rebind(r,"b",id).ok and saved().rosterState.byGuid.b==id)
+    assert(module.unbind(r,"b").ok and not saved().rosterState.byGuid.b)
+    assert(module.bind(r,"a",id).ok and saved().rosterState.byGuid.a==id)
+    assert(p:onLoad(old).restored and saved().rosterState.instances[id].strength==6)
+    JSON=oldJSON
+end
+print("PASS: unchanged roster reused, live positions, ammo, losses, split, merge, binding and load")
