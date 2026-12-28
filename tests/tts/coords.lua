@@ -184,3 +184,16 @@ yes(coords.spanAtWorld(coords.imageToWorld({x=ex, y=offY}, tf), tf, hex) == nil,
     "世界坐标扫盘也必须排除图外预备队")
 yes(coords.spanAtImage(ex, ey, hex, { maxDistance = hex.col / 3 }) == nil,
     "跨格须遵守自定义落点距离限制")
+
+-- #101 格距直接计算必须与原相邻格搜索完全一致，含边界、反向、奇偶行。
+for _,stagger in ipairs({false,{offset=0.5,parity="odd"},{offset=-0.5,parity="odd"},
+        {offset=0.5,parity="even"},{offset=-0.5,parity="even"}}) do
+    local g={colMin=1,colMax=5,rowMin=1,rowMax=5,stagger=stagger}
+    local cells={}
+    for i=1,5 do for j=1,5 do cells[#cells+1]=coords.formatHex(i,j) end end
+    for _,x in ipairs(cells) do for _,y in ipairs(cells) do
+        assert(coords.distance(x,y,g)==coords.route(x,y,g).steps,x.." -> "..y)
+    end end
+    assert(not coords.distance("000.001","001.001",g))
+    assert(not coords.distance("bad","001.001",g))
+end

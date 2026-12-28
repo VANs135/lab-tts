@@ -1,6 +1,27 @@
 -- Core assault state-machine entry, actual shared TTS counters, fictional map
 -- geometry and unit data. The later fire/melee steps must remain pending.
 dofile("dist/moscowa/Global.lua")
+-- #101 1812 年国籍和编制印刷值必须传到接近、抵抗及近战。
+do
+    local bases = {
+        {id="f",kind="步兵",nationality="FR",fire_group="法国",mp=7,melee=11},
+        {id="r",kind="步兵",nationality="RU",fire_group="俄国",mp=8,melee=9},
+        {id="x",kind="步兵",nationality="FR",fire_group="法国盟友"},
+        {id="y",kind="步兵",nationality="FR",fire_group="法国",assault_style="british",
+            printed_melee=10,melee=6,printed_mp=8,mp=3},
+    }
+    local units=LAB.buildRuleUnits(bases,{f="f",r="r",x="x",y="y"},
+        {f="001.001",r="002.001",x="003.001",y="004.001"})
+    assert(units.f.assault_style=="french" and units.r.assault_style=="french")
+    assert(units.f.printed_melee==11 and units.r.printed_movement==8)
+    assert(not units.x.assault_style and not units.x.printed_melee)
+    assert(units.y.printed_melee==10 and units.y.printed_movement==8 and units.y.assault_style=="british")
+    local old={f={strength=1,remaining_mp=2},r={printed_melee=4}}
+    local fields=LAB.assembly._ruleStatic
+    fields.apply(old,fields.snapshot(units))
+    assert(old.f.remaining_mp==2 and old.f.printed_movement==7 and old.f.assault_style=="french")
+    assert(old.r.printed_melee==4)
+end
 local a,b,e="assault-a","assault-b","nearby-enemy"
 local ha,hb,he,contact="010.010","012.012","009.010","011.011"
 local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,

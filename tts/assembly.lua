@@ -1000,6 +1000,7 @@ M._rosterStatic = { snapshot = snapshotRosterStatic, apply = applyRosterStatic }
 -- 属于图包构建数据，不属于存档进度。旧图包/旧存档里的 ruleUnits 快照没有这些键；
 -- 读档时用本次 bootConfig 建出的单位补齐缺失键，存档里已有的一律不动。
 local RULE_STATIC_FIELDS = {
+    "printed_melee", "printed_movement", "assault_style",
     "echelon", "nationality", "old_guard", "base", "printed_fire", "fire_group", "fire_class",
     "state", "in_assault", "assault_target", "first_fire_used",
 }

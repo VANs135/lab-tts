@@ -1272,6 +1272,8 @@ return function(dice, night, policy, tts, bundle)
                 -- 规则层的兵种键是英文；表里只有中文 kind，一一对应地翻过来。
                 -- "特殊"没有对应规则兵种，留空——不拿别的兵种顶替。
                 local ARM = { ["步兵"] = "infantry", ["骑兵"] = "cavalry", ["炮兵"] = "artillery", ["将领"] = "leader" }
+                local styles = api.titleBindings and api.titleBindings.assaultStyles
+                local entry = styles and styles[def.nationality]
                 units[guid] = {
                     guid = guid,
                     -- 规则层的单位号就是 OOB 的 unitId；移动通道按 unit.id 判单位身份。
@@ -1298,6 +1300,9 @@ return function(dice, night, policy, tts, bundle)
                     old_guard = def.old_guard,
                     base = def.base,
                     printed_fire = def.printed_fire,
+                    printed_melee = def.printed_melee or def.melee,
+                    printed_movement = def.printed_movement or def.printed_mp or def.mp,
+                    assault_style = def.assault_style or (entry and entry[def.fire_group]),
                     fire_group = def.fire_group,
                     fire_class = def.fire_class,
                     state = def.state,

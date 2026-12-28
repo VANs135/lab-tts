@@ -2,6 +2,11 @@
 -- approach/resistance through the real core state machine. Later unresolved
 -- stages remain explicit pending choices; no fake successful adapters.
 local M={}
+local function hexDistance(adapter,from,to)
+    if adapter.coords.distance then return adapter.coords.distance(from,to,adapter.grid) end
+    local route=adapter.coords.route(from,to,adapter.grid)
+    return route.ok and route.steps or nil
+end
 local function copy(v)
     if type(v)~="table" then return v end
     local r={};for k,x in pairs(v) do r[k]=copy(x) end;return r
@@ -371,9 +376,9 @@ function M.declare(api,panel,player,spec)
         if st.side~=attacker.side and (arm=="infantry" or arm=="cavalry" or arm=="artillery") and not st.removed then
             if type(st.strength)~="number" then return fail("enemy strength missing",guid) end
             if st.strength>0 then
-                local route=panel.adapter.coords.route(attacker.hex,hex,panel.adapter.grid)
-                if not route.ok or route.steps<1 then return fail("approach distance unresolved",guid) end
-                nearest=not nearest and route.steps or math.min(nearest,route.steps)
+                local steps=hexDistance(panel.adapter,attacker.hex,hex)
+                if not steps or steps<1 then return fail("approach distance unresolved",guid) end
+                nearest=not nearest and steps or math.min(nearest,steps)
             end
         end
     end
@@ -2536,7 +2541,7 @@ function M.presentResult(api,panel,player,spec)
             if allowance.status~="ok" then return fail("rout movement allowance unavailable",allowance) end
             mover.state="pgd";mover.formation="pgd";mover.facing={all_around=true}
         end
-        local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+        local function distance(x,y)return hexDistance(panel.adapter,x,y) end
         local function isCover(hex) return retreatIsCover(map,hex) end
         local collapse=losing.multi_hex==true or (type(losing.cells)=="table" and #losing.cells>1)
         local startHex=spec.collapse_hex or losing.hex
@@ -4229,7 +4234,7 @@ function M.presentGroupResults(api,panel,player,spec)
         end
     end
     local paths,losers,groups,outcomes,routed,surrendered,seen,winning,members,noFlinch,eliminated,modes={},{},{},{},{},{},{},{},{},{},{},{}
-    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    local function distance(x,y)return hexDistance(panel.adapter,x,y) end
     for _,outcome in ipairs(melee.result.outcomes) do
         local code=outcome.code
         local losing=(code=="AS" or code=="AR" or code:match("^AD%d+$")) and "attacker"
@@ -4452,7 +4457,7 @@ function M.presentMultiRetreat(api,panel,player,spec)
     local paths,groups,outcomes,seen={},{},{},{}
     local routed,surrendered,eliminated,modes={},{},{},{}
     if surrender and #spec.zones~=0 then return fail("surrender does not require retreat zones") end
-    local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+    local function distance(x,y)return hexDistance(panel.adapter,x,y) end
     for _,guid in ipairs(plan.attacker) do
         local st=plan.states[guid]
         if not list(spec.choices[guid]) then return fail("ordered retreat choices required",guid) end
@@ -5084,7 +5089,7 @@ function M.presentMultiAdvance(api,panel,player,spec)
                 local rz=zonesFor(panel,st,spec.interruption_zones);if not rz then return fail("PGD influence source invalid") end
                 local ctx=api.title_movement.retreatContext(api,map,st);if not ctx.ok then return ctx end
                 local mover=copy(st);mover.formation="pgd";mover.facing={all_around=true}
-                local function distance(x,y)local r=panel.adapter.coords.route(x,y,panel.adapter.grid);return r.ok and r.steps or nil end
+                local function distance(x,y)return hexDistance(panel.adapter,x,y) end
                 local route=api.move.retreatPath({map=ctx.map,chart=ctx.chart,unit=mover,start=st.hex,mode="rout",use_all_mp=true,
                     remaining_mp=allowance.allowance,choices=spec.interruption_choices,zones=rz,enemies=enemies,through_friendly={},distance=distance})
                 if route.status~="ok" then return fail(route.reason,route) end

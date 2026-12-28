@@ -170,6 +170,23 @@ function M.adjacent(a, b, g)
     return false
 end
 
+-- 只求格距时不展开整张地图。将行偏移转换成轴坐标，三轴差的
+-- 最大绝对值即无障碍最短步数。实际移动、退路预览仍用 route。
+function M.distance(from, to, g)
+    local x, y = M.parseHex(from)
+    local u, v = M.parseHex(to)
+    if not x or not u or (g and (not M.inGrid(x,y,g) or not M.inGrid(u,v,g))) then
+        return nil
+    end
+    local dx, dy = u-x, v-y
+    local sign = staggerSign(g)
+    if sign then
+        local offset = (isShiftedRow(v,g) and sign or 0) - (isShiftedRow(y,g) and sign or 0)
+        dx = dx + (dy + offset) / 2
+    end
+    return math.max(math.abs(dx), math.abs(dy), math.abs(dx-dy))
+end
+
 -- 端点之间的最短相邻格序列（含起止格），用于拖远时预览路线。
 function M.route(from, to, g, opts)
     local fc, fr = M.parseHex(from)
