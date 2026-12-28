@@ -82,6 +82,19 @@ do
     local original = math.randomseed
     math.randomseed = function(n) seeded = true; seedValue = n; return original(n) end
     dofile("dist/moscowa/Global.lua")
+    local time, clock, convert = os.time, os.clock, tonumber
+    tonumber = function(value, base)
+        if base == 16 and value == "" then error("unsupported host conversion") end
+        return convert(value, base)
+    end
+    os.clock = function() error("clock unavailable") end
+    os.time = function() return 1234.25 end
+    dofile("dist/moscowa/Global.lua")
+    local first = seedValue
+    os.time = function() return 1234.75 end
+    dofile("dist/moscowa/Global.lua")
+    os.time, os.clock, tonumber = time, clock, convert
+    assert(first ~= seedValue, "单个时间源失败时仍应使用宿主时间，不能每次读档都播相同种子")
     math.randomseed = original
     assert(seeded and type(seedValue) == "number" and seedValue > 0, "Global.lua 加载时应显式播种正数种子")
     for _ = 1, 100 do

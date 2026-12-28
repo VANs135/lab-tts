@@ -50,10 +50,33 @@ local function newAssembly(opts)
         runtime = rt,
         turnFlow = opts.turnFlow,
         turnModule = opts.turnModule,
+        movementAllowance = dofile("core/an_xxx/rules/formation.lua").movementAllowance,
         turnState = opts.turnState,
         sideColors = opts.sideColors,
     })
     return self, rt
+end
+
+do
+    local t = turnFlow.new(command, { sides = { "FR", "RU" }, last_turn = 2 })
+    local a = newAssembly({turnFlow=turnFlow, turnModule=command, turnState=t})
+    a.isHostPlayer = function() return true end
+    a.units = {
+        foot={printed_movement=7, remaining_mp=6, state="good", first_fire_used=true},
+        horse={mp=14, remaining_mp=3, state="good"},
+        broken={mp=7, remaining_mp=1, state="disorder"},
+        spent={mp=14, remaining_mp=1, readiness="exhausted"},
+        gone={mp=7, remaining_mp=0, removed=true},
+    }
+    assert(a:advancePhase("FR").ok and a.units.foot.remaining_mp==6)
+    assert(a:setPhase("FR","turn_end").ok and a.units.horse.remaining_mp==3)
+    assert(a:advancePhase("FR").ok and t.turn==2)
+    assert(a.units.foot.remaining_mp==7 and a.units.foot.first_fire_used)
+    assert(a.units.horse.remaining_mp==14 and a.units.broken.remaining_mp==4)
+    assert(a.units.spent.remaining_mp==1 and a.units.gone.remaining_mp==0)
+    a.units.foot.remaining_mp=2
+    assert(a:setPhase("FR","turn_end").ok and a:advancePhase("FR").ok)
+    assert(t.turn==2 and a.units.foot.remaining_mp==2)
 end
 
 -- ① 没启用回合流程时，阶段条不出现（旧行为不变）。

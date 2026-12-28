@@ -54,24 +54,16 @@ end
 
 -- 脚本代掷（15.5）用 math.random(1,6) 掷双骰。TTS 的 Lua 不保证给随机数生成器自动播种，
 -- 不显式播种的话读档后骰序会一直重复（每次加载都是同一串点数）。模块每次加载（读档也会
--- 重新执行脚本）用「时间 + 时钟 + 表地址熵」播一次种；测试注入 self.fireRollDice 不受影响。
+-- 重新执行脚本）用宿主时间和运行时钟播一次种。TTS 不保证支持表地址的进制转换。
 local function seedDiceRandom()
-    local seed = nil
-    local ok, value = pcall(function()
-        local addr = tonumber(tostring({}):match("0x(%x+)") or "", 16) or 0
-        local clock = tonumber(os.clock()) or 0
-        local now = tonumber(os.time and os.time() or 0) or 0
-        return (math.floor(now % 2147483647) * 131 + math.floor(clock * 1000) + addr % 1000003) % 2147483647
-    end)
-    if ok and type(value) == "number" then
-        seed = value
+    local function milliseconds(read)
+        local ok, value = pcall(read)
+        if ok and type(value) == "number" then return math.floor(value * 1000) end
     end
-    if seed == nil then
-        seed = 123456789
-    end
-    if seed <= 0 then
-        seed = seed + 2147483646
-    end
+    local now = milliseconds(function() return os.time() end)
+    local clock = milliseconds(function() return os.clock() end)
+    if not now and not clock then return end
+    local seed = ((now or 0) + (clock or 0) * 131) % 2147483646 + 1
     pcall(math.randomseed, seed)
 end
 seedDiceRandom()
@@ -2790,6 +2782,7 @@ function M:advancePhase(playerColor)
         self:_broadcast("请先放下算子并完成待处理的移动反应")
         return fail("move_pending")
     end
+    local previousTurn = self.turnState.turn
     local res = self.turnFlow.advance(self.turnModule, self.turnState)
     if res == nil or res.ok == false then
         return fail(tostring((res or {}).reason or "phase advance rejected"), res)
@@ -2797,6 +2790,26 @@ function M:advancePhase(playerColor)
     if moving then
         adapter:finishMove()
         adapter:_clearReach()
+    end
+    -- 13.1.1：只在回合号实际递增时发放新配额。切阶段、初设、剧本末回合均不触发。
+    if previousTurn and self.turnState.turn > previousTurn and self.opts.movementAllowance then
+        local unresolved = 0
+        for _, unit in pairs(self.units) do
+            if not unit.removed and unit.remaining_mp ~= nil then
+                local base = unit.printed_movement or unit.printed_mp or unit.mp
+                local simple = (not unit.readiness or unit.readiness == "ready")
+                    and not unit.charge_active and not unit.charge_flipped and not unit.in_assault
+                local budget = simple and self.opts.movementAllowance({printed_mp=base, state=unit.state})
+                if budget and budget.status == "ok" then
+                    unit.remaining_mp = budget.allowance
+                else
+                    unresolved = unresolved + 1
+                end
+            end
+        end
+        if unresolved > 0 then
+            self:_broadcast(tostring(unresolved) .. " 枚算子有特殊状态或移动力数据不足，未刷新 MP，请核对后再移动")
+        end
     end
     self.phasePick = nil
     self:_log("turn.phase", {

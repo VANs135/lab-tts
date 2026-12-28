@@ -1414,6 +1414,7 @@ return function(dice, night, policy, tts, bundle)
         if merged.turnFlow == nil then
             merged.turnFlow = api.turnFlow
         end
+        merged.movementAllowance = merged.movementAllowance or (api.formation and api.formation.movementAllowance)
         -- 抽取杯（5.3.11 / 8.9）：只做"抽到哪张签、这张签期间允许什么动作"，
         -- 与回合流程一起用；缺件时退回纯阶段闸门。
         if merged.chitFlow == nil then
