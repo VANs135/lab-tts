@@ -1183,6 +1183,14 @@ function M:onRotate(object, spin, flip, player, oldSpin, oldFlip)
 end
 
 -- 选子/拾起：只记录选中堆叠与拖动起点，不创建行动、不宣告、不触发反应。
+-- 移动反应绑定原算子和落点。换手、放回原格或换路径都不能抹掉已掷的检定。
+function M:pendingRuleMove()
+    local active=self:_actionActive()
+    local pending=active and active.rulePending
+    if pending and pending.reason=="reaction_or_morale_pending" and pending.detail
+        and self.panel and self.panel.movementPrompt then return active end
+end
+
 function M:onPickUp(player, object, world)
     local guid, _obj, point = self:_object(object, world)
     if not guid then
@@ -1190,6 +1198,10 @@ function M:onPickUp(player, object, world)
     end
     if self.ruleUnits and self.ruleUnits[guid] and self.ruleUnits[guid].removed==true then return fail("counter eliminated") end
     if self._dropDedupe then self._dropDedupe[guid] = nil end
+    local waiting=self:pendingRuleMove()
+    if waiting and self.ruleUnits[guid] and not contains(self:_actionGuids(waiting),guid) then
+        return fail("finish pending movement reaction first")
+    end
     -- TTS 的两个拾取回调会连发。先记住原角度，只搬动时也能抵消宿主的 45° 取整。
     local prior = self._spins and self._spins[guid]
     local yaw = prior and prior.y or counterYaw(self, guid, _obj)
@@ -2272,6 +2284,16 @@ function M:_onDropImpl(player, object, world)
         return fail("panel writeback incomplete; retry first")
     end
     local located = self:_hexFromWorld(point)
+    local waiting=self:pendingRuleMove()
+    if waiting and self.ruleUnits[guid] then
+        local path=waiting.rulePending.detail.path
+        if not contains(self:_actionGuids(waiting),guid) or player~=waiting.player
+            or not located.ok or located.ambiguous or not path or located.hex~=path[1] then
+            self.held=nil
+            self:_restoreAfterPreview(guid,from)
+            return fail("finish original movement reaction first")
+        end
+    end
     -- 压在格边上＝跨格阵型（两格）。先挂起，由随后任何一次 syncPosition
     -- 落到同一格时取用；规则结算本轮仍按主格 span.a 走。
     local span = nil

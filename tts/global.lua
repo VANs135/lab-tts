@@ -337,7 +337,7 @@ return function(dice, night, policy, tts, bundle)
                             local probe = api.table(api.id .. ".movement")
                             local value = probe and api.title_movement.movementValue(probe, name, "infantry")
                             if type(value) == "number" or value == "NP" then
-                                zones[#zones + 1] = { hex = ahead, side = unit.side, arm = arm, guid = guid }
+                                zones[#zones + 1] = { hex = ahead, side = unit.side, arm = arm, guid = guid, unit = guid }
                             end
                         end
                     end
@@ -1482,15 +1482,10 @@ return function(dice, night, policy, tts, bundle)
         if runtime.sharedRuleUnits and runtime.adapter and api.reactionFlow then
             runtime.adapter.ruleReactionReceipt=function(step,plan) return api.reactionFlow.receipt(runtime,step,plan) end
             runtime.adapter.consumeRuleReaction=function(ids) api.reactionFlow.consume(runtime,ids) end
-            -- 移动被机会反应中断时，面板只挂一条操作条；真正的候选高亮与开火
-            -- 仍走 armReactionPick / submitReactionPick 那条既有链路。
+            runtime.movementPrompt=api.reactionFlow.movementPrompt
+            runtime.halveRemaining=api.formation and api.formation.halveRemaining
             runtime.reactionDispatch=function(cmd, player)
-                if cmd == "arm" then
-                    return api.armReactionPick()
-                elseif cmd == "cancel" then
-                    return api.closeReactionPick()
-                end
-                return { ok = false, reason = "unknown reaction command: " .. tostring(cmd) }
+                return api.reactionFlow.movementChoice(api,runtime,cmd,player)
             end
         end
         -- 射击节（15.5）实机入口：面板上的"射击节/掷骰/结算"按钮转到这里。

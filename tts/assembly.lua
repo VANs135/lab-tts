@@ -2524,7 +2524,20 @@ function M:_nextPhaseName(phase)
 end
 
 -- 常驻阶段条：只在没有待答动作时显示，免得把阵型/射击面板顶掉。
+function M:refreshMovementPrompt()
+    local move=self.adapter and self.adapter.action
+    local pending=move and move.rulePending
+    if not self.current and pending and pending.reason=="reaction_or_morale_pending"
+        and (move.status=="declared" or move.status=="moving") and self.movementPrompt then
+        local shown=self:presentReactionPending(move.guids[1],pending)
+        if shown.ok and not shown.noop then return shown end
+    end
+    self.reactionPrompt=nil
+end
+
 function M:showPhase()
+    local reaction=self:refreshMovementPrompt()
+    if reaction then return reaction end
     local result = self:phaseResult()
     if result == nil then
         return { ok = true, noop = true, reason = "turn flow not enabled" }
@@ -2720,6 +2733,9 @@ function M:setPhase(playerColor, phase)
     if type(self.current) == "table" then
         return fail("action panel pending")
     end
+    if self.adapter and self.adapter.pendingRuleMove and self.adapter:pendingRuleMove() then
+        return fail("move_pending")
+    end
     local res = self.turnFlow.setPhase(self.turnModule, self.turnState, phase)
     if res == nil or res.ok == false then
         return fail(tostring((res or {}).reason or "phase not set"), res)
@@ -2778,7 +2794,8 @@ function M:advancePhase(playerColor)
             if guid == adapter.held.guid then holdingMover = true end
         end
     end
-    if moving and (moving.status == "interrupted" or holdingMover) then
+    if moving and (moving.status == "interrupted" or holdingMover
+        or (moving.rulePending and moving.rulePending.reason=="reaction_or_morale_pending")) then
         self:_broadcast("请先放下算子并完成待处理的移动反应")
         return fail("move_pending")
     end
@@ -2864,9 +2881,24 @@ function M:renderCurrent()
         end
         result.notes = { "炮兵将领：" .. table.concat(parts, "、") }
     end
+    local record=self.current.action and self.current.action.rule_commit
+    if record and record.move_step and record.request and record.request.dice and record.result then
+        local r=record.result
+        local text="骰点 "..tostring(record.request.dice)
+        if record.kind=="opportunity_shot" then
+            text=text.." · 有效火力 "..tostring(r.power.effective_value).." 对防御 "..tostring(r.defense)
+                .." · 损失 "..tostring(r.shot.effects.losses).." · 移动单位剩余 "..tostring(r.remaining)
+        elseif record.kind=="leave_zoi_morale" or record.kind=="opportunity_casualty_morale" then
+            for _,check in ipairs(r.results or {}) do
+                text=text.." · 士气 "..tostring(check.morale).." 修正 "..tostring(check.total_modifier)
+                    ..(check.outcome=="pass" and " 通过" or " 失败")
+            end
+        end
+        result.notes={text}
+    end
     local color = self:colorForSide(result.side)
     local opts = { color = color, panelId = M.PANEL_ID }
-    -- 机会射击窗口开着时，把"点炮指定／确认开火／取消"挂在这块面板上。
+    -- 兼容独立射手指定面板。
     if type(result) == "table" and self.reactionControls ~= nil then
         opts.reaction = self.reactionControls
     end
@@ -3515,38 +3547,28 @@ function M:promptFormation(guid)
     return self:promptUnitState(guid, "posture")
 end
 
--- 移动被判"先结算机会反应"：盘面上不给玩家任何提示就等于哑掉。这里只挂操作条，
--- 真正的候选高亮与开火仍走 api.armReactionPick 那条既有链路。
+-- 从移动步骤和已提交凭证重建面板，避免读档后沿用旧按钮或旧作答方。
 function M:presentReactionPending(guid, checked)
-    local unit = self.units and self.units[guid] or nil
-    local side = unit and unit.side or nil
-    local detail = type(checked) == "table" and checked.detail or nil
-    local opp = type(detail) == "table" and detail.opportunity or nil
-    local why = {}
-    if type(opp) == "table" and opp.opportunity_fire then why[#why + 1] = "离开影响区要受对方机会射击" end
-    if type(opp) == "table" and opp.opportunity_reactions then why[#why + 1] = "触发对方反应骑兵" end
-    if type(detail) == "table" and type(detail.morale_checks) == "table" and #detail.morale_checks > 0 then
-        why[#why + 1] = "离开影响区先过士气"
+    if self.current or not self.movementPrompt then return fail("reaction not available") end
+    local prompt,reason=self:movementPrompt()
+    self.reactionPrompt=nil
+    if not prompt then
+        self:_broadcast(reason or "当前移动反应需要单独核对，尚未结算")
+        return fail(reason or "unsupported movement reaction")
     end
-    if #why == 0 then why[1] = "先结算反应" end
-    self.unitStatePrompt = nil
-    self.reactionControls = {
-        pendingGuid = guid,
-        pendingSide = side,
-        text = "移动被机会反应中断：" .. table.concat(why, "、")
-            .. "。防守方点『点亮可射击的炮』开始，指定完按确认开火；一门不点就是放弃。",
-    }
-    -- 这一步没有活动动作，renderCurrent 渲染不出来，所以自己生成一次面板。
+    self.unitStatePrompt=nil
+    if prompt.ready or prompt.blocked then
+        self:_broadcast(prompt.text)
+        if prompt.reason=="leave-zone morale failed; no movement" then
+            self.adapter:finishMove()
+            self.adapter:_clearReach()
+        end
+        return {ok=true,noop=true}
+    end
+    local side=prompt.side
     local result = {
-        kind = "choice",
-        actionId = "机会射击",
-        step = "结算",
-        side = side,
-        options = {
-            { id = "reaction|arm", label = "点亮可射击的炮" },
-            { id = "reaction|cancel", label = "放弃本次机会射击" },
-        },
-        notes = { self.reactionControls.text },
+        kind="choice", actionId="移动反应", step="结算", side=side,
+        options=prompt.options, notes={prompt.text},
     }
     local color = self:colorForSide(side)
     local rendered = self.panel.render(result, { color = color, panelId = M.PANEL_ID })
@@ -3571,7 +3593,7 @@ function M:presentReactionPending(guid, checked)
         panelId = rendered.panelId or M.PANEL_ID,
     }
     self.panelVisible = true
-    self.reactionPrompt = { guid = guid, side = side }
+    self.reactionPrompt = prompt
     return { ok = true, kind = "reaction_pending", guid = guid }
 end
 
@@ -4455,17 +4477,20 @@ function M:onButtonClick(playerColor, value, buttonId)
         return self:setPhase(event.player_color, setPhaseCmd)
     end
     -- 机会射击提示面板没有活动动作，按钮在这里直接转投全局链路。
-    local reactionCmd = tostring(event.value or ""):match("|option:reaction|([a-z]+)$")
+    local reactionCmd = tostring(event.value or ""):match("^reaction|([a-z]+)$")
     if reactionCmd then
-        local auth = self:authorizeClick(self.reactionPrompt and self.reactionPrompt.side, event)
+        if not self.reactionPrompt or self.current then return fail("inactive reaction") end
+        local auth = self:authorizeClick(self.reactionPrompt.side, event)
         if not auth.ok then
             return auth
         end
         if type(self.reactionDispatch) ~= "function" then
             return fail("reaction dispatch missing")
         end
-        self.reactionPrompt = nil
-        return self.reactionDispatch(reactionCmd, event.player_color)
+        local decision=self.reactionDispatch(reactionCmd, event.player_color)
+        if decision.ok then self.reactionPrompt=nil
+        else self:_broadcast("移动反应未结算："..tostring(decision.reason)) end
+        return decision
     end
     -- 阵型/朝向面板没有动作在跑（拾起阶段就开了），必须先于 no-active-panel 分支处理。
     local stateResult = self:_resolveUnitStateClick(event)
@@ -5337,6 +5362,9 @@ function M:onLoad(saved)
     if self.current and self.showOnLoad then
         local rendered = self:renderCurrent()
         ui = rendered
+    elseif self.showOnLoad and self.adapter and self.adapter.action and self.adapter.action.rulePending
+        and self.adapter.action.rulePending.reason=="reaction_or_morale_pending" then
+        ui=self:showPhase()
     elseif self.showOnLoad and type(data.panel) == "table" and data.panel.visible
             and type(data.panel.xml) == "string" and data.panel.xml ~= "" then
         -- 读档后把存档时的面板原样贴回去：XML 和按钮编码都在档里，

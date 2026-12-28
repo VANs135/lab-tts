@@ -487,9 +487,12 @@ function M.presentCasualtyMorale(morale,panel,player,spec)
     local request={context_reviewed=true,evidence=spec.evidence,dice=spec.dice,modifiers=copy(spec.modifiers)}
     local duplicate=existing(panel,step,"casualty-morale",request)
     if duplicate then return duplicate end
+    -- 首步尚未扣费时只有 mp，与移动规则取 available_mp 的顺序一致。
+    local remaining=st and st.remaining_mp
+    if remaining==nil and st and not shot.result.special then remaining=st.mp end
     if not currentMatch(panel,shot) or (st and ((shot.result.special and st.state~="disorder" and st.state~="good" and st.state~="pgd")
         or (not shot.result.special and st.state~="good")
-        or (not shot.result.special and type(st.remaining_mp)~="number"))) then return fail("opportunity casualty snapshot changed") end
+        or (not shot.result.special and type(remaining)~="number"))) then return fail("opportunity casualty snapshot changed") end
     local event=morale.newEvent({id=id(step,"casualty-morale"),cause="opportunity_fire"})
     local known={}
     for _,reason in ipairs(shot.result.allocation.morale.reasons or {}) do
@@ -524,7 +527,11 @@ function M.presentCasualtyMorale(morale,panel,player,spec)
         local cur=states[guid]
         local patch={guid=guid,state=outcome.next_state or cur.state}
         -- 12.11.2：混乱后剩余移动力减半；整堆里只有被位移单位还有移动配额。
-        if guid==step.guid and outcome.outcome=="fail" and type(cur.remaining_mp)=="number" then patch.remaining_mp=cur.remaining_mp/2 end
+        if guid==step.guid and outcome.outcome=="fail" and type(remaining)=="number" then
+            local half=panel.halveRemaining and panel.halveRemaining(remaining)
+            if not half or half.status~="ok" then return fail("remaining movement allowance unavailable") end
+            patch.remaining_mp=half.remaining_mp
+        end
         patches[#patches+1]=patch
         log[#log+1]=guid.."="..tostring(outcome.outcome)
     end
@@ -1441,4 +1448,91 @@ function M.consume(panel,ids)
 end
 -- 供上层（射程/射界筛选、盘面高亮点选）取当前待决机会射击窗口，不改动任何状态。
 M.pendingWindow = pending
+
+-- 从已落实凭证推导下一步。只保留玩家选择，不持久化按钮、射手快照或新骰点。
+function M.movementPrompt(panel)
+    local step,plan = pending(panel)
+    if not step or plan.special then return end
+    local decision = M.receipt(panel, step, plan)
+    local prompt = {guid=step.guid, side=step.side, options={}, reason=decision.reason}
+    local function option(cmd,label)
+        prompt.options[#prompt.options+1]={id="reaction|"..cmd,label=label}
+    end
+    if decision.ok then
+        prompt.ready=true
+        prompt.text="反应已结算，请将原算子从 "..step.from.." 再拖至 "..step.to.."，落格后扣费。"
+    elseif decision.blocked then
+        prompt.blocked=true
+        prompt.text="本步不能移动："..decision.reason
+    elseif decision.reason=="leave-zone morale pending" and step.step==1 then
+        if panel.ruleReceipts[id(step,"morale")] then return nil,"离区士气凭证与当前移动不符，禁止重掷" end
+        prompt.text="10.2.2 离开影响区，移动方先检定。请核对情境修正，有额外修正时请勿掷骰。"
+        option("morale","确认无额外修正，掷离区士气")
+    elseif decision.reason=="opportunity casualty morale pending" then
+        if panel.ruleReceipts[id(step,"casualty-morale")] then return nil,"伤亡士气凭证与当前移动不符，禁止重掷" end
+        prompt.text="机会射击造成伤亡，移动方检定士气。请先核对情境修正。"
+        option("casualty","确认无额外修正，掷伤亡士气")
+    elseif decision.reason=="defending opportunity decision pending" and not plan.opportunity.opportunity_reactions then
+        if panel.ruleReceipts[id(step,"opportunity")] then return nil,"机会射击凭证与当前移动不符，禁止重复射击" end
+        local defender,shooters,count=nil,{},0
+        for _,event in ipairs(plan.opportunity.events or {}) do
+            for _,source in ipairs(event.fire_sources or {}) do
+                local guid=sourceGuid(panel,source)
+                local unit=guid and panel:unitState(guid)
+                if not unit or unit.side~=source.side or unit.side==step.side or (defender and defender~=unit.side) then
+                    return nil,"机会射击来源无法核实，请检查射手与阵营"
+                end
+                defender=unit.side
+                if not shooters[guid] then count=count+1;shooters[guid]=unit end
+            end
+        end
+        if not defender then return nil,"缺少机会射击来源" end
+        prompt.side=defender
+        prompt.text="15.6 防守方选择。开火前确认 LOS 与情境修正。"
+        local guid,unit=next(shooters)
+        if count==1 and (unit.arm or unit.kind)=="infantry" then
+            prompt.shooter=guid
+            option("fire",unit.hex.." 步兵开火（LOS 已确认，无额外修正）")
+        else
+            prompt.text="多源或炮兵射击需要另行核对射手、补给及目标顺序。此处只可明确放弃全部射击。"
+        end
+        option("decline","选择放弃本次机会射击")
+    else
+        return nil,"暂不能自动结算："..tostring(decision.reason)
+    end
+    return prompt
+end
+
+function M.movementChoice(api,panel,cmd,player)
+    local prompt,why=M.movementPrompt(panel)
+    if not prompt or panel.current or panel:resolvePlayerSide(player,{})~=prompt.side then
+        return fail(why or "wrong side or inactive reaction")
+    end
+    local allowed=false
+    for _,option in ipairs(prompt.options) do if option.id=="reaction|"..cmd then allowed=true end end
+    if not allowed then return fail("stale reaction option") end
+    if cmd=="decline" then return M.presentDecline(panel,player) end
+    local spec={context_reviewed=true,evidence="panel-confirmed-no-extra-modifiers",modifiers={}}
+    if cmd=="fire" then
+        local mover=panel:unitState(prompt.guid)
+        local target=panel.adapter.positions[prompt.shooter]
+        local relation
+        for _,dir in ipairs({"E","SE","SW","W","NW","NE"}) do
+            if mover.facing and panel.adapter.coords.neighbor(mover.hex,dir,panel.adapter.grid)==target then
+                relation=api.move.edgeRelation(mover.facing,dir)
+            end
+        end
+        if not relation then return fail("无法核实目标受击面") end
+        spec.shooters={{guid=prompt.shooter,target_facing=relation}}
+        spec.additional_dice_shift=0
+        spec.decline_others=false
+        spec.map=api.ensureTitleMap("raw")
+    end
+    local tens,ones=panel:_fireRollDice("reaction:"..cmd)
+    if not tens or not ones then return fail("invalid dice") end
+    spec.dice=tens*10+ones
+    if cmd=="fire" then return M.presentFire(api,panel,player,spec) end
+    if cmd=="casualty" then return M.presentCasualtyMorale(api.morale,panel,player,spec) end
+    return M.presentMorale(api.morale,panel,player,spec)
+end
 return M

@@ -42,6 +42,42 @@ end
 local function request(dice)
     return {context_reviewed=true,evidence="fictional isolated daytime unit without additional modifiers",modifiers={},dice=dice}
 end
+do
+    local board=LAB.boardZones(ad,"FR",{
+        neighbour=function()return h1 end,terrain=function()return {terrain="Clear"}end})
+    assert(#board==1 and board[1].unit==enemy,"盘面影响区必须保留射手身份")
+    assert(ad:declareMove("Blue",{id="panel-fire",guid=mover,side="FR"}).ok and not drop().ok)
+    local rolls=0
+    p.fireRollDice=function() rolls=rolls+1;return 66 end
+    assert(p.reactionPrompt and p.reactionPrompt.side=="FR")
+    assert(not labPanelClick("Red","离区士气","labBtn1").ok and rolls==0)
+    local check=labPanelClick("Blue","离区士气","labBtn1")
+    assert(check.ok and check.action_id and rolls==1,check.reason)
+    assert(p.lastPanel.xml:find("骰点 66",1,true))
+    assert(not labPanelClick("Blue","reaction|morale","labBtn1").ok and rolls==1)
+    assert(labPanelClick("Blue",check.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(labPanelClick("Blue",check.action_id.."|ack:ack","labBtn1").ok)
+    assert(p.reactionPrompt and p.reactionPrompt.side=="RU" and p.reactionPrompt.shooter==enemy)
+    local snap=onSave()
+    dofile("dist/moscowa/Global.lua")
+    ad,p=install()
+    assert(onLoad(snap).ok)
+    assert(p.reactionPrompt and p.reactionPrompt.side=="RU")
+    assert(not ad:onPickUp("Red",enemy,world(h0)).ok)
+    assert(not ad:onDrop("Red",enemy,world(h2)).ok and ad.positions[enemy]==h0)
+    assert(not ad:onDrop("Blue",mover,world(h1)).ok and ad:pendingRuleMove())
+    assert(not ad:onDrop("Red",mover,world(h2)).ok and ad:pendingRuleMove())
+    assert(not labPanelClick("Blue","放弃","labBtn2").ok)
+    local decline=labPanelClick("Red","放弃","labBtn2")
+    assert(decline.ok,decline.reason)
+    assert(labPanelClick("Red",decline.action_id.."|option:apply","labBtn1").writeback.ok)
+    assert(labPanelClick("Red",decline.action_id.."|ack:ack","labBtn1").ok)
+    assert(drop().ok and ad.ruleUnits[mover].remaining_mp==4)
+    assert(p.ruleReceipts[check.action_id].used and p.ruleReceipts[decline.action_id].used)
+    assert(not p:undoLast().ok and not LAB.presentOpportunityDecline("Red").ok)
+    print("PASS real zone source, panel leave morale, defender-only decline after reload, single movement debit")
+    ad,p=install()
+end
 local ft=LAB.title_fire_tables
 local combat=ft.combat(LAB.table("anxxx.fire_combat"))
 local defense=ft.defense(LAB.table("moscowa.fire_defense")).rows["infantry|column"].cells["Clear|front"].defense
@@ -93,6 +129,7 @@ local m1=start("op-fire-no-loss")
 assert(not LAB.presentOpportunityFire("Blue",fireRequest(diceZero)).ok)
 local noLoss=LAB.presentOpportunityFire("Red",fireRequest(diceZero))
 assert(noLoss.ok,noLoss.reason)
+assert(p.lastPanel.xml:find("有效火力",1,true) and p.lastPanel.xml:find("损失 0",1,true))
 assert(noLoss.result.power.halved and noLoss.result.power.effective_value==power and not noLoss.result.power.ammo_spent)
 assert(noLoss.result.remaining==5 and not noLoss.result.morale_required)
 assert(labPanelClick("Red",noLoss.action_id.."|option:apply","labBtn1").writeback.ok)
@@ -127,3 +164,20 @@ assert(ad.positions[mover]==h2 and ad.ruleUnits[mover].remaining_mp==1)
 assert(p.ruleReceipts[m2.action_id].used and p.ruleReceipts[loss.action_id].used and p.ruleReceipts[check.action_id].used)
 assert(not p:undoLast().ok)
 print("PASS actual ordinary opportunity fire, half strength, immediate casualty morale, saved receipt, MP halving and movement")
+
+-- 实机首步只有印刷配额，不能要求在首次扣费前已写入 remaining_mp。
+ad,p=install()
+ad.ruleUnits[mover].mp,ad.ruleUnits[mover].remaining_mp=7,nil
+start("op-fire-first")
+local hit=LAB.presentOpportunityFire("Red",fireRequest(diceLoss))
+assert(hit.ok,hit.reason)
+assert(labPanelClick("Red",hit.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(labPanelClick("Red",hit.action_id.."|ack:ack","labBtn1").ok)
+p.fireRollDice=function() return 11 end
+assert(not labPanelClick("Red","伤亡士气","labBtn1").ok)
+local casualty=labPanelClick("Blue","伤亡士气","labBtn1")
+assert(casualty.ok,casualty.reason)
+assert(labPanelClick("Blue",casualty.action_id.."|option:apply","labBtn1").writeback.ok)
+assert(ad.ruleUnits[mover].remaining_mp==4 and ad.ruleUnits[mover].state=="disorder")
+assert(drop().ok and ad.ruleUnits[mover].remaining_mp==2)
+print("PASS first-step casualty morale panel, 7 MP rounded to 4 before 2 MP debit")
