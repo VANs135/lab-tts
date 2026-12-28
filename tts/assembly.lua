@@ -2776,9 +2776,26 @@ function M:advancePhase(playerColor)
     if self.current then
         return fail("action panel pending")
     end
+    local adapter = self.adapter
+    local moving = adapter and adapter._actionActive and adapter:_actionActive()
+    -- 最后一张签常仍在玩家手里，只有拿着移动中的算子才会妨碍收尾。
+    local holdingMover = false
+    if moving and adapter.held then
+        for _,guid in ipairs(adapter:_actionGuids(moving)) do
+            if guid == adapter.held.guid then holdingMover = true end
+        end
+    end
+    if moving and (moving.status == "interrupted" or holdingMover) then
+        self:_broadcast("请先放下算子并完成待处理的移动反应")
+        return fail("move_pending")
+    end
     local res = self.turnFlow.advance(self.turnModule, self.turnState)
     if res == nil or res.ok == false then
         return fail(tostring((res or {}).reason or "phase advance rejected"), res)
+    end
+    if moving then
+        adapter:finishMove()
+        adapter:_clearReach()
     end
     self.phasePick = nil
     self:_log("turn.phase", {
@@ -4909,6 +4926,8 @@ local function panelSnapshot(self, saving, borrow)
         assignedColors = deepcopy(self.assignedColors),
         undoStack = borrow and self.undoStack or sanitize(self.undoStack),
         pendingWriteback = sanitize(self.pendingWriteback),
+        fireBoard = self.fireBoardOpen and self.fireBoardDispatch
+            and sanitize(self.fireBoardDispatch("board_summary")) or nil,
         fireBatch = sanitize(self.fireBatch),
         fireHistory = sanitize(self.fireHistory),
         ruleReceipts = sanitize(self.ruleReceipts),
@@ -5293,6 +5312,13 @@ function M:onLoad(saved)
     self.moraleScreen = nil
     self.moraleAuto = nil
 
+    if self.fireBoardOpen and self.fireBoardDispatch then self.fireBoardDispatch("board_close") end
+    self.fireBoardOpen, self.fireBoardNote = nil, nil
+    if data.fireBoard and self.fireBoardDispatch then
+        local restored = self.fireBoardDispatch("board_restore", data.fireBoard)
+        if not restored or not restored.ok then return fail("invalid_fire_board") end
+        self.fireBoardOpen = true
+    end
     local ui = nil
     if self.current and self.showOnLoad then
         local rendered = self:renderCurrent()

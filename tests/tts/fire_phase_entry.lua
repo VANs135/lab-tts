@@ -485,4 +485,61 @@ attachFake(asmM)
 local refused = asmM:onButtonClick("Blue", "射击节（15.5）", "dummy")
 assertEq(refused.ok, false, "机动阶段不能开射击节")
 
+-- #101 单人桌复现。无动态对象脚本，双回调只处理一次，读档后另一方继续。
+do
+    local api = dofile("tts/global.lua")({}, {}, {}, {fireBoard=dofile("tts/fire_board.lua")})
+    local a, ui = newAsm("fire")
+    api.panelRuntime = a
+    a.units = {f={side="FR",hex="001.001"},r={side="RU",hex="002.001"}}
+    local placed = 0
+    api.adapterInstance = {
+        positions = {f="001.001",r="002.001"},
+        _object=function(_,o) return o.guid end,
+        _placeObject=function(self,g,h)
+            assert(self.positions[g]==h)
+            placed = placed+1
+            return true
+        end,
+        runtime={getObject=function() error("must not edit object scripts") end},
+    }
+    a.fireBoardDispatch=api.firePhaseDispatch
+    assert(a:fireCommand({value="fire|open",player_color="Blue"}).ok)
+    assert(ui.lastXml():find("目标格",1,true))
+    local function pick(player,g)
+        local obj={guid=g}
+        for _,name in ipairs({"onObjectPickedUp","onObjectPickUp","onObjectDrop","onObjectDropped"}) do
+            assert(api.onGlobalEvent(name,player,obj).ok)
+        end
+    end
+    pick("Blue","f")
+    assert(a:onLoad(a:onSave()).restored and api.fireBoardSummary().pending.shooter=="f")
+    pick("Blue","r")
+    assert(not api.firePhaseDispatch("board_click","fire|confirm:RU","Blue").ok)
+    assert(not api.firePhaseDispatch("board_click","fire|confirm:RU","Grey").ok)
+    assert(api.firePhaseDispatch("board_click","fire|confirm:FR","Blue").ok)
+    local saved=a:onSave()
+    assert(a:onLoad(saved).restored and a.fireBoardOpen)
+    local fr=api.fireBoardSummary().sides.FR
+    assert(fr.confirmed and #fr.shots==1 and fr.shots[1].target=="002.001")
+    pick("Red","r")
+    pick("Red","f")
+    assert(placed==4 and #api.fireBoardSummary().sides.RU.shots==1)
+    assert(api.firePhaseDispatch("board_click","fire|confirm:RU","Red").ok)
+    assert(api.fireBoardRuntime:bothConfirmed())
+end
+do
+    local a, _, st = newAsm("movement")
+    st.phase_index = 2
+    local ad = dofile("tts/adapter.lua").new({})
+    a.adapter=ad
+    ad.action={kind="move",id="walk",status="moving",guids={"f"}}
+    ad.held={guid="f"}
+    assert(not a:advancePhase("Blue").ok and st.phase=="movement")
+    ad.held={guid="chit"}
+    ad.action.status="interrupted"
+    assert(not a:advancePhase("Blue").ok and ad:_actionActive())
+    ad.action.status="moving"
+    assert(a:advancePhase("Blue").ok and st.phase=="fire")
+    assert(not ad:_actionActive() and ad.action.status=="done")
+end
 print("FIRE_PHASE_ENTRY_OK")

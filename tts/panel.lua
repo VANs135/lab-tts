@@ -6,14 +6,21 @@ local M = {}
 
 M.CALLBACK = "labPanelClick"
 
+-- TTS 的模式匹配会把“格”的低字节当成 "<"。逐个比较原字符，
+-- 只转义 XML 保留字符，不改变按钮显示文字。
+local entities = { ["&"]="&amp;", ["<"]="&lt;", [">"]="&gt;", ['"']="&quot;", ["'"]="&apos;" }
 local function escape(value)
     local s = tostring(value)
-    s = s:gsub("&", "&amp;")
-    s = s:gsub("<", "&lt;")
-    s = s:gsub(">", "&gt;")
-    s = s:gsub('"', "&quot;")
-    s = s:gsub("'", "&apos;")
-    return s
+    local out, start = {}, 1
+    for i=1,#s do
+        local entity = entities[s:sub(i,i)]
+        if entity then
+            out[#out+1] = s:sub(start,i-1) .. entity
+            start = i+1
+        end
+    end
+    if start == 1 then return s end
+    return table.concat(out) .. s:sub(start)
 end
 
 local function fail(reason)
@@ -57,7 +64,7 @@ end
 -- TTS 的 Button 一旦有 value 就显示 value、内联文本与 text 属性都会被盖掉（实机验证），
 -- 所以 value 放给人看的标签、动作编码改由 id 承载，点回时再按 id 查表还原。
 local function buttonXml(index, value, label, ink)
-    if not ink or ink == "" then ink = M.BUTTON_INK end
+    if not ink or ink == "" then ink = M.BUTTON_INK or "#F0E6D0" end
     local colorAttr = string.format(' color="%s"', escape(ink))
     return string.format(
         '<Button id="labBtn%d" onClick="%s" value="%s" width="400" height="40" fontSize="16"%s>%s</Button>',

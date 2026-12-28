@@ -679,6 +679,31 @@ return function(dice, night, policy, tts, bundle)
             end
         end
 
+        -- 射击指定只处理全局拿放事件。不要给整桌算子改写脚本。
+        -- 两套回调名可在一次拿放中连发，按物件去重，放下仍回登记格。
+        if panel and panel.fireBoardOpen and api.fireBoardRuntime and instance
+                and (key == "onObjectPickedUp" or key == "onObjectDropped") then
+            local player, object = ...
+            local guid = instance:_object(object)
+            local hex = guid and instance.positions[guid]
+            if hex then
+                local picks = api.firePicks
+                if key == "onObjectPickedUp" then
+                    if not picks[guid] then
+                        picks[guid] = true
+                        return api.fireBoardPick(player, guid)
+                    end
+                elseif picks[guid] then
+                    picks[guid] = nil
+                    if not instance:_placeObject(guid, hex) then
+                        panel:_broadcast("射击指定后未能复位，请核对登记格 " .. hex)
+                        return {ok=false, reason="fire_pick_restore_failed"}
+                    end
+                end
+                return {ok=true}
+            end
+        end
+
         if key == "onLoad" then
             local saved = ...
             -- 待读档状态必须在装配前挂上：createAdapter / createPanelRuntime 在各自
@@ -1726,6 +1751,7 @@ return function(dice, night, policy, tts, bundle)
     function api.closeFireBoard()
         local board = api.fireBoardRuntime
         api.fireBoardRuntime = nil
+        api.firePicks = nil
         if board then
             board:hide()
         end
@@ -1840,70 +1866,6 @@ return function(dice, night, policy, tts, bundle)
         hide = function() return { ok = true, noop = true } end,
     }
 
-    local FIRE_BOARD_CLICK_SCRIPT = table.concat({
-        "-- LAB 射击节：点算子＝选射手/指定目标，由 Global.lua 统一处理。",
-        "function onClick(player_color)",
-        "    local guid = self.getGUID()",
-        "    if Global and Global.call then",
-        "        Global.call(\"labPanelClick\", { player_color = player_color, value = \"fbp|\" .. guid })",
-        "    end",
-        "end",
-    }, "\n")
-
-    local function fireBoardObject(runtime, guid)
-        local ok, obj = pcall(runtime.getObject, guid)
-        if ok and obj ~= nil then return obj end
-        return nil
-    end
-
-    local function attachFireBoardClicks()
-        local adapter = api.adapterInstance
-        local runtime = adapter and adapter.runtime
-        local originals, attached = {}, {}
-        if not runtime or type(runtime.getObject) ~= "function" then
-            return originals
-        end
-        for guid in pairs(adapter.positions or {}) do
-            local obj = fireBoardObject(runtime, guid)
-            if obj ~= nil then
-                local existing = ""
-                local okRead, text = pcall(function() return obj.getLuaScript() end)
-                if okRead and type(text) == "string" then existing = text end
-                if existing:find("LAB 射击节", 1, true) then
-                    attached[#attached + 1] = guid
-                else
-                    local merged = existing == "" and FIRE_BOARD_CLICK_SCRIPT
-                        or (existing .. "\n" .. FIRE_BOARD_CLICK_SCRIPT)
-                    if pcall(obj.setLuaScript, obj, merged) then
-                        attached[#attached + 1] = guid
-                        originals[guid] = existing
-                    end
-                end
-            end
-        end
-        return originals
-    end
-
-    local function detachFireBoardClicks()
-        local clicks = api.fireBoardClicks
-        api.fireBoardClicks = nil
-        if type(clicks) ~= "table" then return 0 end
-        local adapter = api.adapterInstance
-        local runtime = adapter and adapter.runtime
-        local n = 0
-        if runtime and type(runtime.getObject) == "function" then
-            for guid, restore in pairs(clicks) do
-                local obj = fireBoardObject(runtime, guid)
-                if obj ~= nil then
-                    if pcall(obj.setLuaScript, obj, type(restore) == "string" and restore or "") then
-                        n = n + 1
-                    end
-                end
-            end
-        end
-        return n
-    end
-
     function api.fireBoardSummary()
         local board = api.fireBoardRuntime
         if not board then return { open = false } end
@@ -1960,9 +1922,8 @@ return function(dice, night, policy, tts, bundle)
     function api.firePhaseDispatch(cmd, arg, playerColor, input)
         local panel = api.panelRuntime
         local adapter = api.adapterInstance
-        if cmd == "board_open" then
+        if cmd == "board_open" or cmd == "board_restore" then
             if api.fireBoardRuntime then
-                detachFireBoardClicks()
                 api.closeFireBoard()
             end
             local board = api.fireBoard.new({
@@ -1971,12 +1932,32 @@ return function(dice, night, policy, tts, bundle)
                 labels = { FR = "法军", RU = "俄军" },
                 order = { "FR", "RU" },
             })
+            if cmd == "board_restore" then
+                if type(arg) ~= "table" or type(arg.sides) ~= "table" or arg.settled then
+                    return {ok=false, reason="invalid_fire_board"}
+                end
+                for _, side in ipairs(board.order) do
+                    local b = arg.sides[side]
+                    if not b or type(b.shots) ~= "table" then return {ok=false, reason="invalid_fire_side"} end
+                    for _, shot in ipairs(b.shots) do
+                        local unit = panel.units[shot.shooter]
+                        if not unit or unit.side ~= side or not board:designate(side,shot.shooter,shot.target).ok then
+                            return {ok=false, reason="invalid_fire_shot"}
+                        end
+                    end
+                    if b.confirmed then board:confirm(side) end
+                end
+                if arg.pending then
+                    local selected = board:selectShooter(arg.pending.side, arg.pending.shooter)
+                    if not selected.ok then return selected end
+                end
+                board.message = arg.message
+            end
             api.fireBoardRuntime = board
-            api.fireBoardClicks = attachFireBoardClicks()
+            api.firePicks = {}
             return { ok = true }
         end
         if cmd == "board_close" then
-            detachFireBoardClicks()
             api.closeFireBoard()
             return { ok = true }
         end
@@ -1990,7 +1971,7 @@ return function(dice, night, policy, tts, bundle)
             local side = value:match("^fire|confirm:(%u%u)$") or value:match("^fire|clear:(%u%u)$")
             if side and panel then
                 local mapped = panel:resolvePlayerSide(playerColor, {})
-                if mapped ~= nil and mapped ~= side then
+                if mapped ~= side then
                     return { ok = false, reason = "wrong_side_player" }
                 end
             end
@@ -2007,6 +1988,7 @@ return function(dice, night, policy, tts, bundle)
             if not map or type(map.terrain) ~= "function" then
                 return { ok = false, reason = "title_map_missing" }
             end
+            if next(api.firePicks or {}) then return {ok=false, reason="请先放下射击算子"} end
             local settled = board:settle()
             if not settled.ok then return settled end
             local function resetBoard()
@@ -2130,7 +2112,6 @@ return function(dice, night, policy, tts, bundle)
                 resetBoard()
                 return begun
             end
-            detachFireBoardClicks()
             api.closeFireBoard()
             begun.board_closed = true
             return begun
