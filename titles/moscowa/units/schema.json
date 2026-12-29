@@ -12,7 +12,7 @@
     "morale": "士气",
     "range": "射程",
     "fireClose/fireMedium/fireLong": "近/中/远距离火力",
-    "maxRange": "最大射程，同时用作弹药车口径档（8/9/12）",
+    "maxRange": "最大射程（印刷值）。取值恰好也是 8/9/12，但不得当作弹药车口径档或口径：口径须逐枚印面核定后另立字段，不由射程推定（见 炮兵口径与弹药绑定核对.md §4）",
     "skirmish": "可散兵（号角）",
     "lance": "长枪",
     "infantryMod/cavalryMod/artilleryMod": "将领修正：步/骑/炮",
