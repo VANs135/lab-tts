@@ -1183,14 +1183,16 @@ function M:onRotate(object, spin, flip, player, oldSpin, oldFlip)
     local unit = guid and self.ruleUnits and self.ruleUnits[guid]
     if not unit or unit.removed or not obj then return end
     local delta = (spin - oldSpin + 180) % 360 - 180
-    if math.abs(delta) < 0.1 or (flip and oldFlip and flip ~= oldFlip) then return end
+    -- F 翻面也会把实体吸到个人档位，即使新旧 spin 都报 135°，实体可能仍是 120°。
+    local flipping = flip ~= nil and oldFlip ~= nil and flip ~= oldFlip
+    if not flipping and math.abs(delta) < 0.1 then return end
     self._spins = self._spins or {}
     local prior = self._spins[guid]
     -- oldSpin 是宿主按个人档位取整后的值，不能拿来当实际起始朝向。
     local start = prior and prior.y or counterYaw(self, guid, obj)
     if not start then return end
     local held = obj.held_by_color and obj.held_by_color ~= ""
-    local pending = {y=(start + (delta > 0 and step or -step)) % 360}
+    local pending = {y=flipping and start or (start + (delta > 0 and step or -step)) % 360}
     self._spins[guid] = pending
     if held then
         previewSpin(self, guid, obj, pending)

@@ -63,8 +63,18 @@ turn(q,240,285)
 ad:onLoad("")
 callbacks[3]()
 assert(q.getRotation().y==285)
-ad:dispatch("onObjectRotate",q,285,180,"Blue",285,0)
+ad:dispatch("onObjectRotate",q,285,0,"Blue",285,0)
 assert(#callbacks==3)
+-- TTS reports both angles rounded to the local 45° setting when flipping at 120°.
+for _,face in ipairs({0,180}) do
+    local f=tile("a",120,face)
+    f.held_by_color=nil
+    ad:dispatch("onObjectRotate",f,135,180-face,"Blue",135,face)
+    f.getRotation().y=135
+    f.getRotation().z=180-face
+    callbacks[#callbacks]()
+    assert(f.getRotation().y==120 and f.getRotation().z==180-face)
+end
 -- 不同玩家用不同原生步长，手持时看到同一个目标，松手与预览一致。
 local frames={}
 Wait.frames=function(f,n) assert(n==1);frames[#frames+1]=f end
