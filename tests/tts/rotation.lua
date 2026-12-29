@@ -65,5 +65,42 @@ callbacks[3]()
 assert(q.getRotation().y==285)
 ad:dispatch("onObjectRotate",q,285,180,"Blue",285,0)
 assert(#callbacks==3)
+-- 不同玩家用不同原生步长，手持时看到同一个目标，松手与预览一致。
+local frames={}
+Wait.frames=function(f,n) assert(n==1);frames[#frames+1]=f end
+local function flush()
+    for _,f in ipairs(frames) do f() end
+    frames={}
+end
+for _,degrees in ipairs({15,30,45,60,90}) do
+    local o=tile("a",330,180)
+    o.held_by_color="Red"
+    ad:onPickUp("Red",o)
+    o.held_spin_index=21
+    flush()
+    assert(o.held_spin_index==22)
+    for _,dir in ipairs({1,-1}) do
+        for n=1,12 do
+            local y=o.getRotation().y
+            local native=(y+dir*degrees)%360
+            ad:dispatch("onObjectRotate",o,native,180,"Red",y,180)
+            o.held_spin_index=native/15
+            flush()
+            assert(o.held_spin_index==(22+dir*2*n)%24)
+            o.getRotation().y=o.held_spin_index*15
+        end
+    end
+    assert(drop(o)==330 and o.getRotation().z==180)
+end
+local fast=tile("a",0,0)
+turn(fast,0,45)
+turn(fast,45,90)
+flush()
+assert(fast.held_spin_index==4)
+turn(fast,90,45)
+assert(drop(fast)==30)
+fast.held_spin_index=17
+flush()
+assert(fast.held_spin_index==17,"released piece must not receive a stale preview")
 Wait=savedWait
 print("PASS hex rotation in both directions, held stacks, flip, delayed events and load")

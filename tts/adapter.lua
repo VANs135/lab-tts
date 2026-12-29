@@ -1136,14 +1136,30 @@ function M:onClick(player, object, world)
     }
 end
 
--- 手持期间 TTS 持续写入原生转角。按每枚算子的旋转事件累计目标，
--- 松手时先校正朝向，再按最终姿态测量堆顶。不用逐帧扫描全桌。
+-- 按每枚算子的旋转事件累计目标。手持时调整宿主的目标档位，
+-- 松手后再按最终姿态测量堆顶。不用逐帧扫描全桌。
 local function counterYaw(self, guid, obj)
     local step = self.opts.bindings and self.opts.bindings.rotationStep
     local unit = self.ruleUnits and self.ruleUnits[guid]
     if not finite(step) or step <= 0 or not unit or unit.removed then return end
     local ok, yaw = pcall(function() return obj.getRotation().y end)
     if ok and finite(yaw) then return (math.floor(yaw / step + 0.5) * step) % 360 end
+end
+
+local function previewSpin(self, guid, obj, pending)
+    -- TTS 的 held_spin_index 固定分为 24 档，每档 15°，与玩家工具栏档位无关。
+    -- 原生输入在事件后仍会写一次档位。下一帧只应用同一枚算子最新的请求。
+    if not Wait or not Wait.frames or pending.y % 15 ~= 0 then return end
+    Wait.frames(function()
+        if not self._spins or self._spins[guid] ~= pending then return end
+        local unit = self.ruleUnits and self.ruleUnits[guid]
+        if not unit or unit.removed then return end
+        pcall(function()
+            if not obj.held_by_color or obj.held_by_color == "" then return end
+            local index = pending.y / 15
+            if obj.held_spin_index ~= index then obj.held_spin_index = index end
+        end)
+    end, 1)
 end
 
 local function applySpin(self, guid, obj, pending)
@@ -1176,7 +1192,10 @@ function M:onRotate(object, spin, flip, player, oldSpin, oldFlip)
     local held = obj.held_by_color and obj.held_by_color ~= ""
     local pending = {y=(start + (delta > 0 and step or -step)) % 360}
     self._spins[guid] = pending
-    if held then return end
+    if held then
+        previewSpin(self, guid, obj, pending)
+        return
+    end
     -- Q/E 原地旋转没有松手事件。只让连续按键的最后一次回调生效。
     local function finish() applySpin(self, guid, obj, pending) end
     if Wait and Wait.time then Wait.time(finish, 0.3) else finish() end
@@ -1208,6 +1227,7 @@ function M:onPickUp(player, object, world)
     if yaw then
         self._spins = self._spins or {}
         self._spins[guid] = {y=yaw}
+        previewSpin(self, guid, _obj, self._spins[guid])
     end
     -- 非算子物件（阵型标记、签、卡片）被拎起来了：面板的阵型标记扫描缓存作废。
     if not (self.ruleUnits and self.ruleUnits[guid]) then
