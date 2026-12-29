@@ -896,6 +896,32 @@ do
 end
 print("PASS: checkpoint sharing, in-place mutations, undo, native fallback and standalone adapter")
 
+do
+    local old=JSON
+    JSON={encode=assembly._json.encode}
+    local a=assembly.new({session=session,panel=panel,showOnLoad=false})
+    local function entry(n)
+        return {complete=true,before={rosterState={value=n},units={x={strength=n}}},afterUnits={x={strength=4}}}
+    end
+    a.undoStack={entry(3),entry(3),entry(3),entry(2)}
+    local raw=a:onSave()
+    local d=assembly._json.decode(raw)
+    assert(d.version==2 and d.undoStack[3].before.rosterState==2 and d.undoStack[2].before.units==1)
+    assert(d.undoStack[4].before.units.x.strength==2 and d.undoStack[4].afterUnits==3)
+    local b=assembly.new({session=session,panel=panel,showOnLoad=false})
+    assert(b:onLoad(raw).ok and #b.undoStack==4)
+    b.undoStack[1].before.units.x.strength=99
+    assert(b.undoStack[3].before.units.x.strength==3)
+    d.undoStack[2].before.rosterState=4
+    assert(not b:onLoad(d).ok and b.undoStack[1].before.units.x.strength==99)
+    a.undoStack[1]=entry(5)
+    assert(b:onLoad(a:onSave()).ok and b.undoStack[2].before.rosterState.value==3)
+    a.undoStack={entry(3)}
+    assert(assembly._json.decode(a:onSave()).version==1 and b:onLoad(a:onSave()).ok)
+    JSON=old
+end
+print("PASS compact checkpoint: chained references, invalid forward link, replacement and legacy save")
+
 -- Moving a counter updates positions and panel state, not the large OOB.
 -- Use real roster operations and count encoder calls instead of timing CI.
 do

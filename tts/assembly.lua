@@ -5114,9 +5114,7 @@ local function fastCheckpoint(self, encode)
         end
         return "{" .. table.concat(parts, ",") .. "}"
     end
-    local function before(value)
-        return record(value, { units = block, rosterState = roster })
-    end
+    local compact=false
     local function undo(entries)
         -- _runWriteback appends detached, immutable history. Cache only
         -- completed entries, never the live board. Undo/load drop the cache
@@ -5124,19 +5122,41 @@ local function fastCheckpoint(self, encode)
         local parts, cache = {}, {}
         for i, entry in ipairs(entries) do
             local prior = self._checkpointUndo and self._checkpointUndo[i]
-            if prior and prior.entry == entry and entry.complete then
-                parts[i] = prior.text
-            else
-                parts[i] = record(entry, { before = before, afterUnits = block })
+            local previous=cache[i-1]
+            local current=prior
+            if not (entry.complete and prior and prior.entry==entry and prior.previous==(previous and previous.entry)) then
+                current={entry=entry,previous=previous and previous.entry}
+                -- 只引用紧邻的完整撤销记录，逐字比较序列化结果，不按编制版本猜测。
+                local function shared(key,write)
+                    return function(value)
+                        local text=write(value)
+                        if previous and text==previous[key] then
+                            current[key]=previous[key]
+                            current.compact=true
+                            return tostring(i-1)
+                        end
+                        current[key]=text
+                        return text
+                    end
+                end
+                local function before(value)
+                    return record(value,{units=shared("units",block),rosterState=shared("roster",roster)})
+                end
+                current.text=record(entry,{before=before,afterUnits=shared("after",block)})
             end
-            if entry.complete then cache[i] = { entry = entry, text = parts[i] } end
+            parts[i]=current.text
+            if current.compact then compact=true end
+            if entry.complete then cache[i]=current end
         end
         self._checkpointUndo = cache
         return "[" .. table.concat(parts, ",") .. "]"
     end
-    return record(saveSnapshot(self, true), {
+    local snap=saveSnapshot(self,true)
+    local history=undo(snap.undoStack)
+    if compact then snap.version=2 end
+    return record(snap, {
         units = block, rosterState = function(value) return liveRoster(self, value, roster) end,
-        undoStack = undo,
+        undoStack = function() return history end,
     })
 end
 
@@ -5189,6 +5209,30 @@ function M:_decodeSave(saved)
     return nil
 end
 
+-- v2 的整数值只允许指向上一条同名字段。先校验再交给原有深拷贝路径。
+local function expandHistory(data)
+    local stack=data.undoStack
+    if type(stack)~="table" then return false end
+    for k in pairs(stack) do
+        if type(k)~="number" or k<1 or k>#stack or k%1~=0 then return false end
+    end
+    for i=1,#stack do
+        local item,prev=stack[i],stack[i-1]
+        if type(item)~="table" or type(item.before)~="table" then return false end
+        local function expand(t,key,source)
+            if t[key]==nil or type(t[key])=="table" then return true end
+            if t[key]~=i-1 or not prev or not prev.complete or type(source[key])~="table" then return false end
+            t[key]=source[key]
+            return true
+        end
+        if not expand(item,"afterUnits",prev)
+            or not expand(item.before,"units",prev and prev.before)
+            or not expand(item.before,"rosterState",prev and prev.before) then return false end
+    end
+    data.version=M.SAVE_VERSION
+    return true
+end
+
 function M:onLoad(saved)
     -- 读档换的是另一张盘面：姿态标记扫描缓存不能沿用。
     self._postureMarkerCache = nil
@@ -5197,6 +5241,9 @@ function M:onLoad(saved)
     local data = self:_decodeSave(saved)
     if data == nil then
         return { ok = true, restored = false, reason = "no saved state" }
+    end
+    if data.format==M.FORMAT and data.version==2 and not expandHistory(data) then
+        return fail("invalid undo history reference")
     end
     -- 存档里 adapter 的 roster/ruleUnits 与顶层是同一份，encodeSave 已去重；
     -- 这里先回填，下游拿到的结构与去重前的旧存档完全一致。

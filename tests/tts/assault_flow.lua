@@ -182,6 +182,11 @@ local retreatMap={
 local retreatSpec={id=id,context_reviewed=true,evidence="fictional ordinary valid edges and complete enemy influence list",
     choices={},zones={{unit={id=b},side="RU",hex=contact,arm="infantry"}},harassment_clear=true,map=retreatMap}
 assert(not LAB.presentAssaultResult("Red",retreatSpec).ok)
+p.units["duplicate-source"]={id=b}
+assert(LAB.presentAssaultResult("Blue",retreatSpec).reason=="retreat influence source invalid")
+p.units["duplicate-source"]=nil
+retreatSpec.zones[1].unit=b
+retreatSpec.zones[1].guid=b
 local result=LAB.presentAssaultResult("Blue",retreatSpec)
 for _=1,8 do
     if result.ok then break end

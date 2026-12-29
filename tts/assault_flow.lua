@@ -2084,11 +2084,16 @@ local function zonesFor(panel,st,zones)
     for _,z in ipairs(zones) do
         if type(z)~="table" or z.side==st.side or not token(z.hex) then return nil end
         local source=type(z.unit)=="table" and (z.unit.guid or z.unit.id) or z.unit
-        local found
+        -- 每个影响区单独计数。只接受能唯一定位到盘面算子的来源。
+        local found,count=nil,0
         for guid,u in pairs(panel.units) do
-            if guid==source or u.id==source then if found then return nil end; found=guid end
+            if guid==source or u.id==source then
+                found=guid
+                count=count+1
+            end
         end
-        local u=found and panel:unitState(found)
+        if count~=1 then return nil end
+        local u=panel:unitState(found)
         if not u or u.side~=z.side or (u.arm or u.kind)~=z.arm or u.removed
             or not panel.adapter.positions[found] or not panel.adapter.coords.adjacent(u.hex,z.hex,panel.adapter.grid) then return nil end
         out[#out+1]={unit={id=found},side=u.side,arm=z.arm,hex=z.hex}
