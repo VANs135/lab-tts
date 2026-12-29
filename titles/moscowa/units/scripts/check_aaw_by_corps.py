@@ -1,6 +1,12 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """按「军(corpsGroup)×口径」对账：弹药车枚数 vs 该军炮兵单位数。
-弹药车为编制内通用算子，份数不足复制同图即可，不算缺件；本脚本只揭示数量出入。"""
+弹药车为编制内通用算子，份数不足复制同图即可，不算缺件；本脚本只揭示数量出入。
+
+口径索引口径（2026-12-30，A07/Issue #215）：下面的 `cal` 取 `units.maxRange`（最大射程），
+它只是**候选索引**，不是核定口径。印面没有逐枚磅数，且 docs/验收记录.md 的 `2f78970` 条与
+titles/moscowa/rules/fire_tables.lua 的 `printedGuns` 注释都明确「不由射程反推口径」。
+因此本脚本的输出只能当**候选对账**用，不得据此把 maxRange 写成 caliber（详见
+titles/moscowa/units/炮兵口径与弹药绑定核对.md §2.4 C5、§4）。"""
 import csv, os, collections, sqlite3
 
 BASE = os.path.dirname(os.path.abspath(__file__))
