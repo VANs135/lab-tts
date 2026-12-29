@@ -4,6 +4,7 @@ dofile("dist/moscowa/Global.lua")
 do
     local rows=LAB.csv("units/units.csv")
     assert(rows.headers[1]=="unitId")
+    assert(rows.count==988 and rows.rows[1].description:find("\n",1,true),"保留多行说明及完整编制")
     local defs,ids,positions={},{},{}
     for _,row in ipairs(rows.rows) do
         if row.kind=="炮兵" then
@@ -12,7 +13,7 @@ do
             positions[row.unitId]="010.010"
         end
     end
-    assert(#defs>0)
+    assert(#defs==133)
     local units=LAB.buildRuleUnits(defs,ids,positions)
     for _,row in ipairs(rows.rows) do
         if row.kind=="炮兵" then

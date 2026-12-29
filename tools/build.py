@@ -815,6 +815,14 @@ def build(title):
     lines.append("    documents = documents,")
     lines.append("    index = %s," % _lua_literal(index))
     lines.append("    packedMap = packedMap,")
+    # TTS can split quoted multi-line unit descriptions into phantom records.
+    # Use the same packaged text as api.files, including any column filtering.
+    units = _find_pack_file(files, "units/units.csv")
+    if units:
+        rows = list(csv.reader(io.StringIO(units), strict=True))
+        if not rows or any(len(row) != len(rows[0]) for row in rows):
+            raise ValueError("Invalid unit CSV record width")
+        lines.append("    unitRecords = %s," % _lua_literal(rows))
     lines.append("    null = JSON_NULL,")
     lines.append("}")
     lines.append("local compose = " + module(ROOT / "tts/global.lua"))

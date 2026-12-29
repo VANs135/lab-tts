@@ -73,6 +73,10 @@ local function parseCsv(text)
     if #field > 0 or #row > 0 then
         addRecord()
     end
+    return records
+end
+
+local function namedRecords(records)
     local headers = records[1] or {}
     local rows = {}
     for r = 2, #records do
@@ -171,7 +175,12 @@ return function(dice, night, policy, tts, bundle)
         if raw == nil then
             return nil, "not a text file " .. tostring(path)
         end
-        local ok, parsed = pcall(parseCsv, raw)
+        local ok, parsed = pcall(function()
+            if bundle.unitRecords and key==resolve("units/units.csv") then
+                return namedRecords(bundle.unitRecords)
+            end
+            return namedRecords(parseCsv(raw))
+        end)
         if not ok then
             return nil, parsed
         end
