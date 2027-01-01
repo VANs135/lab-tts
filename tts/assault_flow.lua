@@ -1834,7 +1834,11 @@ function M.presentFireRoll(api,panel,player,spec)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
     if not status.ok or status.multi_unit or status.round~=round or status.stage~="fire_exchange" then return fail("assault fire exchange not pending") end
-    if a.state~="good" or b.state~="good" then return fail("disorder fire defense/value adapter required") end
+    -- 16.1.1 3b/5c: a failed approach or resistance check disorders the unit
+    -- but the exchange still happens (12.11.3: it then fires at half printed
+    -- value). Only PGD stays barred; 12.12.3 already routed it away at step 1b.
+    if (a.state~="good" and a.state~="disorder") or (b.state~="good" and b.state~="disorder") then
+        return fail("disorder fire defense/value adapter required") end
     local resistance=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
     -- 16.2.8: a cavalry target never fires defensively in the exchange.
     local eligible=spec.role=="attacker" or (resistance.request.target_facing=="front" and d.result.cavalry_target~=true)
@@ -1895,7 +1899,10 @@ function M.presentExchange(api,panel,player,spec)
     local duplicate=existing(panel,id,request,a.side,player)
     if duplicate then return duplicate end
     local status=M.status(api,panel,spec.id)
-    if not status.ok or status.multi_unit or status.round~=round or status.stage~="fire_exchange" or a.state~="good" or b.state~="good" then return fail("ordinary assault fire exchange not pending") end
+    -- 12.11.3: disordered participants keep exchanging fire (at half printed
+    -- value); PGD cannot (12.12.3 routes it away before the exchange).
+    if not status.ok or status.multi_unit or status.round~=round or status.stage~="fire_exchange"
+        or (a.state~="good" and a.state~="disorder") or (b.state~="good" and b.state~="disorder") then return fail("ordinary assault fire exchange not pending") end
     local rolls={attacker=panel.ruleReceipts[roundKey(spec.id,"fire-roll-attacker",round)],defender=panel.ruleReceipts[roundKey(spec.id,"fire-roll-defender",round)]}
     local expected={[d.result.attacker]=a,[d.result.defender]=b}
     local defenderUnitGuids={d.result.defender}
@@ -1903,7 +1910,10 @@ function M.presentExchange(api,panel,player,spec)
         defenderUnitGuids={}
         for _,guid in ipairs(d.result.defender_stack) do
             local st=guid==d.result.defender and b or panel:unitState(guid)
-            if not st or st.state~="good" or not ordinary(st,true) then return fail("special-building defender stack changed during fire exchange",guid) end
+            -- 12.11.3: a disordered infantry stack keeps only its top counter
+            -- firing; lower members stay in the stack as targets, so disorder
+            -- among them must not invalidate the frozen exchange.
+            if not st or (st.state~="good" and st.state~="disorder") or not ordinary(st,true) then return fail("special-building defender stack changed during fire exchange",guid) end
             expected[guid]=st;defenderUnitGuids[#defenderUnitGuids+1]=guid
         end
     end
@@ -1915,6 +1925,11 @@ function M.presentExchange(api,panel,player,spec)
     local lookup=copy(expected)
     if cavalryDef then lookup[d.result.defender]=nil end -- 16.2.8: a cavalry target never fires in the exchange
     if d.result.special_building then for _,guid in ipairs(defenderUnitGuids) do lookup[guid].formation="column" end end -- general infantry uses original printed fire (12.7.3)
+    -- 12.11.3 value adapter: the title lookup resolves the good-order table
+    -- row only; the shooters below retain disorder so the core applies 1/2
+    -- (15.3). A disordered infantry unit at its last strength point is halved
+    -- by the lookup (17.2.1) and halved again by the core.
+    for _,u in pairs(lookup) do if u and u.state=="disorder" then u.state="good" end end
     local tables=api.title_fire_tables.assaultLookups(api,lookup)
     if not tables.ok then return tables end
     local combat,defense,density=tables.combat,copy(tables.defense),tables.density
@@ -1937,6 +1952,7 @@ function M.presentExchange(api,panel,player,spec)
     local sides={{role="attacker",guid=d.result.attacker,state=a,facing="front",check=approach.result},
         {role="defender",guid=d.result.defender,state=b,facing=resistance.request.target_facing,check=resistance.result}}
     local values={id="proofread-assault-values",version="proofread",rows={}}
+    local disorderDefense=false
     local shooters,targets,attacks,live={},{},{},{}
     local defenderUnits={}
     for _,guid in ipairs(defenderUnitGuids) do
@@ -1949,7 +1965,15 @@ function M.presentExchange(api,panel,player,spec)
         local terrain=map.terrain(st.hex)
         local arm=side.role=="defender" and defenderArm or "infantry"
         local targetArm=side.role=="attacker" and defenderArm or "infantry"
-        local row=defense.rows[arm.."|"..st.formation]
+        local row,defenseFormation=defense.rows[arm.."|"..st.formation],st.formation
+        if st.state=="disorder" and arm=="infantry" then
+            -- 12.11/15.3: a disordered infantry target defends on the
+            -- proofread disordered general row; other arms keep the explicit
+            -- row lookup and fail plainly if their state has no row.
+            if not defense.rows or not defense.rows["infantry|general|disorder"] then return fail("proofread disordered infantry defense missing") end
+            defense.rows["infantry|general"]=copy(defense.rows["infantry|general|disorder"])
+            row,defenseFormation,disorderDefense=defense.rows["infantry|general"],"general",true
+        end
         if type(terrain)~="table" or type(terrain.terrain)~="string" or (terrain.sub~=nil and terrain.sub~="") or not row
             or not row.cells[terrain.terrain.."|"..side.facing] then return fail("ordinary assault terrain defense missing") end
         local unit=side.role=="defender" and copy(defenderUnits[1]) or combatUnit(side.guid,st,side.role)
@@ -1957,7 +1981,7 @@ function M.presentExchange(api,panel,player,spec)
         live[index]=unit
         local targetStack={}
         for _,member in ipairs(side.role=="defender" and defenderUnits or {unit}) do targetStack[#targetStack+1]=member end
-        targets[#targets+1]={hex=st.hex,side=side.role,personnel={targetArm},formation=st.formation,
+        targets[#targets+1]={hex=st.hex,side=side.role,personnel={targetArm},formation=defenseFormation,
             terrain=terrain.terrain,facing=side.facing,strength=side.role=="defender" and defenderTotal or st.strength,stack=targetStack}
         if rolls[side.role].result.fire then
             local v=tables.values[side.guid]
@@ -2018,6 +2042,7 @@ function M.presentExchange(api,panel,player,spec)
     -- 16.1.1 3b: assault fire casualties do not generate morale checks for
     -- participants. Keep the underlying core events as evidence, not tasks.
     local result={status="ok",exchange=exchange,casualty_morale_suppressed="16.1.1 3b",
+        disorder_defense_basis=disorderDefense and "12.11/15.3 proofread infantry general disorder row" or nil,
         attacker_losses=exchange.attacker_losses,defender_losses=exchange.defender_losses}
     local receipt={kind="assault_fire_exchange",request=request,result=result,expected=expected}
     local action=panel.session.newAction({id=id,step="assault_fire_exchange",side=a.side,

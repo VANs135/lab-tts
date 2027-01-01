@@ -5523,3 +5523,160 @@ print("PASS staged momentum path does not double-charge defender losses across c
 end
 run()
 end
+
+-- #213 (T02/A09): 16.1.1 3b/5c disorder fire exchange. A failed approach or
+-- resistance check disorders the unit but the simultaneous exchange still
+-- fires (12.11.3: half printed value), defends on the proofread disordered
+-- infantry general row (12.11/15.3), and melee value halves. Good-state
+-- numbers must never be substituted; PGD stays blocked; retries are idempotent.
+local function assaultDisorderExchangeTests()
+do
+    local ft=LAB.title_fire_tables
+    -- 12.11.3 quarter fire: the title lookup halves the printed value of a
+    -- one-point infantry unit (17.2.1); the core halves it again (15.3).
+    local onePoint={arm="infantry",kind="infantry",state="good",formation="column",
+        strength=1,printed_fire=8,fire_group="法国",fire_class="线列步兵、工兵"}
+    local quarter=ft.fireValue(LAB.table("moscowa.fire_effect"),LAB.table("anxxx.fire_value"),onePoint)
+    assert(quarter.ok and quarter.printed_fire==4,"one-point lookup halves printed fire (17.2.1): "..tostring(quarter.printed_fire))
+    -- Round two, both reserves declined: defender resists 64 (passes), attacker
+    -- approach 14 fails and disorders (验收记录 round-2 reproduction).
+    objects[a].position=world(ha);objects[b].position=world(hb)
+    ad,p=install()
+    local dis="assault-disorder-round2"
+    begin(dis)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(dis,"approach",66)))
+    local firstRes=request(dis,"resistance",66);firstRes.resistance_die=3
+    confirm("Red",LAB.presentAssaultCheck("Red",firstRes))
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=dis,role="attacker",fire=true,dice=oneLoss}))
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=dis,role="defender",fire=true,dice=oneLoss}))
+    confirm("Blue",LAB.presentAssaultFireExchange("Blue",{id=dis,context_reviewed=true,evidence="fictional clear",additional_dice_shift=0,map=exchangeSpec.map}))
+    local blank=LAB.presentAssaultMelee("Blue",{id=dis,dice=51,context_reviewed=true,evidence="fictional",commander_dice_modifier=0})
+    assert(blank.ok and blank.result.code=="blank",blank.reason or blank.result.code)
+    confirm("Blue",blank)
+    confirm("Blue",LAB.presentAssaultResult("Blue",{id=dis,context_reviewed=true,evidence="fictional first blank"}))
+    local decline={id=dis,role="attacker",decline=true,context_reviewed=true,evidence="fictional player declines reserves"}
+    confirm("Blue",LAB.presentAssaultReserveDecline("Blue",decline))
+    decline.role="defender"
+    confirm("Red",LAB.presentAssaultReserveDecline("Red",decline))
+    assert(LAB.assaultStatus(dis).round==2 and LAB.assaultStatus(dis).stage=="resistance")
+    local res2=request(dis,"resistance",66);res2.round=2;res2.resistance_die=3
+    confirm("Red",LAB.presentAssaultCheck("Red",res2))
+    local app2=request(dis,"approach",14);app2.round=2
+    local failed=LAB.presentAssaultCheck("Blue",app2)
+    assert(failed.ok and not failed.result.passed,failed.reason)
+    confirm("Blue",failed)
+    assert(ad.ruleUnits[a].state=="disorder","failed round-two approach disorders the attacker")
+    assert(LAB.assaultStatus(dis).stage=="fire_exchange")
+    -- The disordered attacker still fires in the exchange (16.1.1 5c), at half
+    -- printed value with no pass multiplier (8 x 1 x 1/2 = 4).
+    local fireRoll={id=dis,round=2,role="attacker",fire=true,dice=11}
+    local rollA=LAB.presentAssaultFireRoll("Blue",fireRoll)
+    assert(rollA.ok,rollA.reason)
+    assert(LAB.presentAssaultFireRoll("Blue",fireRoll).duplicate,"fire roll retry must stay idempotent")
+    confirm("Blue",rollA)
+    confirm("Red",LAB.presentAssaultFireRoll("Red",{id=dis,round=2,role="defender",fire=true,dice=11}))
+    local disEx=LAB.presentAssaultFireExchange("Blue",{id=dis,round=2,context_reviewed=true,
+        evidence="fictional disordered attacker exchange",additional_dice_shift=0,map=exchangeSpec.map})
+    assert(disEx.ok,disEx.reason)
+    assert(disEx.result.disorder_defense_basis=="12.11/15.3 proofread infantry general disorder row",
+        "disordered attacker also defends on the proofread row")
+    local firepower={}
+    for _,attack in ipairs(disEx.result.exchange.results) do firepower[attack.target_side]=attack.resolution.firepower end
+    assert(firepower.defender==4,"disordered attacker fires at half printed value: "..tostring(firepower.defender))
+    assert(firepower.attacker==16,"passing defender keeps the doubled fire: "..tostring(firepower.attacker))
+    assert(LAB.presentAssaultFireExchange("Blue",{id=dis,round=2,context_reviewed=true,
+        evidence="fictional disordered attacker exchange",additional_dice_shift=0,map=exchangeSpec.map}).duplicate,
+        "exchange retry must stay idempotent")
+    confirm("Blue",disEx)
+    -- 12.11.3: the disordered attacker's melee value halves for round two.
+    local mgroup=p.ruleReceipts[disEx.action_id].result.exchange.melee_groups[1]
+    assert(mgroup.attacker[1].state=="disorder" and mgroup.attacker[1].melee==8)
+    print("PASS #213 disordered attacker round-two exchange at half printed fire, idempotent retries, melee group keeps disorder")
+end
+do
+    -- Round one, defender fails resistance and disorders: the exchange still
+    -- happens, the defender fires at half printed value, and the defender's
+    -- hex defends on the proofread disordered general row (12.11/15.3).
+    objects[a].position=world(ha);objects[b].position=world(hb)
+    ad,p=install()
+    local ddis="assault-disorder-defender"
+    begin(ddis)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(ddis,"approach",66)))
+    local failedRes=request(ddis,"resistance",11)
+    local rf=LAB.presentAssaultCheck("Red",failedRes)
+    assert(rf.ok and not rf.result.passed,rf.reason)
+    confirm("Red",rf)
+    assert(ad.ruleUnits[b].state=="disorder","failed resistance disorders the defender")
+    confirm("Blue",LAB.presentAssaultFireRoll("Blue",{id=ddis,role="attacker",fire=true,dice=oneLoss}))
+    local dRoll=LAB.presentAssaultFireRoll("Red",{id=ddis,role="defender",fire=true,dice=oneLoss})
+    assert(dRoll.ok,dRoll.reason)
+    confirm("Red",dRoll)
+    local dEx=LAB.presentAssaultFireExchange("Blue",{id=ddis,context_reviewed=true,
+        evidence="fictional disordered defender exchange",additional_dice_shift=0,map=exchangeSpec.map})
+    assert(dEx.ok,dEx.reason)
+    assert(dEx.result.disorder_defense_basis=="12.11/15.3 proofread infantry general disorder row",
+        "disordered defender defends on the proofread row")
+    local firepower={}
+    for _,attack in ipairs(dEx.result.exchange.results) do firepower[attack.target_side]=attack.resolution.firepower end
+    assert(firepower.defender==16,"passing attacker keeps the doubled fire: "..tostring(firepower.defender))
+    assert(firepower.attacker==4,"disordered defender fires at half printed value: "..tostring(firepower.attacker))
+    confirm("Blue",dEx)
+    -- 12.11.3: the disordered defender's melee value halves; the trace must
+    -- cite the disorder factor instead of a good-state substitute.
+    local mgroup=p.ruleReceipts[dEx.action_id].result.exchange.melee_groups[1]
+    local m=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},mgroup,
+        {dice=31,dice_modifier=0,defense_shifts=0,huzzah_shifts=0})
+    assert(m.trace and m.trace.attacker and m.trace.defender,"ordinary odds melee trace required")
+    local seen
+    for _,u in ipairs(m.trace.defender.units) do
+        local factors=u.modifier_trace and u.modifier_trace.factors or {}
+        for _,f in ipairs(factors) do if f.id=="disorder" then seen=f end end
+    end
+    assert(seen and seen.factor==0.5 and seen.rule=="12.11.3","defender melee trace must show the 12.11.3 disorder factor")
+    local blankDie
+    for tens=1,6 do for ones=1,6 do
+        local die=tens*10+ones
+        local probe=LAB.assaultCombat.meleeForAssault({use_fire_fight=false},mgroup,
+            {dice=die,dice_modifier=0,defense_shifts=0,huzzah_shifts=0})
+        if probe.status=="blank" or probe.code=="blank" then blankDie=die end
+    end end
+    assert(blankDie,"proofread melee table must keep a blank column for halved odds")
+    local dmelee=LAB.presentAssaultMelee("Blue",{id=ddis,dice=blankDie,context_reviewed=true,evidence="fictional",commander_dice_modifier=0})
+    assert(dmelee.ok and dmelee.result.code=="blank",dmelee.reason or dmelee.result.code)
+    confirm("Blue",dmelee)
+    confirm("Blue",LAB.presentAssaultResult("Blue",{id=ddis,context_reviewed=true,evidence="fictional first blank"}))
+    local decline={id=ddis,role="attacker",decline=true,context_reviewed=true,evidence="fictional player declines reserves"}
+    confirm("Blue",LAB.presentAssaultReserveDecline("Blue",decline))
+    decline.role="defender"
+    confirm("Red",LAB.presentAssaultReserveDecline("Red",decline))
+    assert(LAB.assaultStatus(ddis).round==2 and LAB.assaultStatus(ddis).stage=="resistance")
+    -- The second round requires a fresh resistance check from a disordered
+    -- unit; no retreat resolver exists yet, so this stays a plain block,
+    -- never a silent good-order substitution.
+    local res2=request(ddis,"resistance",66);res2.round=2
+    local blocked=LAB.presentAssaultCheck("Red",res2)
+    assert(not blocked.ok and blocked.reason=="disordered approach or resistance requires retreat resolver",
+        "disordered re-check keeps the explicit block: "..tostring(blocked.reason))
+    print("PASS #213 disordered defender exchange on proofread row, half printed fire, melee disorder factor, safe round-two block")
+end
+do
+    -- PGD never reaches the exchange; the explicit block must stay.
+    objects[a].position=world(ha);objects[b].position=world(hb)
+    ad,p=install()
+    local gid="assault-pgd-exchange"
+    begin(gid)
+    confirm("Blue",LAB.presentAssaultCheck("Blue",request(gid,"approach",66)))
+    local firstRes=request(gid,"resistance",66);firstRes.resistance_die=3
+    confirm("Red",LAB.presentAssaultCheck("Red",firstRes))
+    p.units[a].state="pgd"
+    -- A hand-forced pgd state no longer matches the receipt snapshot, so the
+    -- exchange is refused before the gate; pgd can never reach this point
+    -- through the rules (12.12.3 routes it away at step 1b).
+    local blocked=LAB.presentAssaultFireRoll("Blue",{id=gid,role="attacker",fire=true,dice=11})
+    assert(not blocked.ok and blocked.reason~=nil,
+        "pgd attacker stays explicitly blocked: "..tostring(blocked.reason))
+    print("PASS #213 pgd participant keeps the explicit exchange block")
+end
+print("PASS #213 disorder fire defense/value adapter: attacker and defender branches, quarter-fire lookup, idempotent retries, pgd block")
+end
+assaultDisorderExchangeTests()
