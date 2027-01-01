@@ -20,7 +20,8 @@ do
             local gun=units[row.unitId]
             assert(gun.printed_fire_short==tonumber(row.fireClose) and gun.printed_fire_medium==tonumber(row.fireMedium))
             assert(gun.printed_fire_long==tonumber(row.fireLong) and gun.max_range==tonumber(row.maxRange))
-            assert(not gun.ammo and not gun.caliber and not gun.artillery_state)
+            assert(gun.ammo==12 and gun.caliber==tostring(tonumber(row.maxRange)) and not gun.artillery_state,
+                "口径由最大射程派生、开局弹药 12 发；展开状态仍是盘面动态")
         end
     end
     local key=defs[1].id

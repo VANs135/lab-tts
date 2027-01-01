@@ -995,6 +995,7 @@ local RULE_STATIC_FIELDS = {
     "printed_melee", "printed_movement", "assault_style",
     "printed_fire_short", "printed_fire_medium", "printed_fire_long", "max_range",
     "echelon", "nationality", "old_guard", "base", "printed_fire", "fire_group", "fire_class",
+    "caliber", "mounted", "ammo",
     "state", "in_assault", "assault_target", "first_fire_used",
 }
 local function snapshotRuleStatic(units)

@@ -367,8 +367,9 @@ function M.recipe(api,panel,spec)
     return {ok=true,spec=out}
 end
 -- 18.7/18.14: the proofread chart defines bands and wagon radii; gun
--- printed fire values and nationality/caliber must be identified explicitly.
--- 只读印刷值。射程不能反推口径、展开状态或补给来源。
+-- printed fire values come from the chart. 口径按 5.1.6 取右上最大射程，
+-- 步炮/骑炮按印制移动力判（buildRuleUnits 会落字段）；规则层仍保留显式缺省回退。
+-- 只读印刷值；未给的动态展开状态与弹药由流程/通用标记带来。
 function M.printedGuns(api)
     local csv=api.csv("units/units.csv")
     local guns,seen={},{}
@@ -403,6 +404,19 @@ local function wageRadius(doc,mounted)
     local row=find(doc,function(r)return r.table=="wagon_supply_range" and r.unit_type==(mounted and "骑兵炮" or "步兵炮") end)
     return row and type(row.range)=="string" and tonumber(row.range:match("^(%d+)格$")) or nil
 end
+local function caliberOf(gun)
+    if type(gun.caliber)=="string" and gun.caliber~="" then return gun.caliber end
+    if type(gun.caliber)=="number" then return tostring(gun.caliber) end
+    local maxRange=tonumber(gun.max_range or gun.maxRange)
+    if maxRange then return tostring(maxRange) end
+    return nil
+end
+local function mountedOf(gun)
+    if type(gun.mounted)=="boolean" then return gun.mounted end
+    local move=tonumber(gun.printed_movement or gun.printed_mp or gun.mp)
+    if move then return move>=8 end
+    return nil
+end
 local function list(t)
     if type(t)~="table" then return false end
     for k,v in pairs(t) do if type(k)~="number" or k%1~=0 or k<1 or k>#t or type(v)~="string" then return false end end
@@ -418,9 +432,10 @@ local function supply(api,panel,guid,gun,decl)
     if decl.source=="caisson" then
         sourceGuid=decl.guid
         local wagon=panel:unitState(sourceGuid)
-        local radius=wageRadius(api.table("anxxx.artillery_ammo"),gun.mounted)
+        local radius=wageRadius(api.table("anxxx.artillery_ammo"),mountedOf(gun))
+        local gunCaliber,wagonCaliber=caliberOf(gun),wagon and caliberOf(wagon)
         if not wagon or (wagon.arm or wagon.kind)~="caisson" or wagon.side~=gun.side or wagon.nationality~=gun.nationality
-            or wagon.caliber~=gun.caliber or not radius or not list(decl.route) or #decl.route<2
+            or not wagonCaliber or not gunCaliber or wagonCaliber~=gunCaliber or not radius or not list(decl.route) or #decl.route<2
             or decl.route[1]~=gun.hex or decl.route[#decl.route]~=wagon.hex
             or not list(decl.forbidden_edges) or not list(decl.zoi_hexes) then return fail("caisson_supply_route_or_identity_missing",guid) end
         local seen={}
@@ -438,12 +453,12 @@ local function supply(api,panel,guid,gun,decl)
             if st.side~=gun.side then zoi[#zoi+1]=hex end
         end
         checked={source="caisson",distance=#decl.route-1,max_distance=radius,nationality=wagon.nationality,
-            caliber=wagon.caliber,route=copy(decl.route),forbidden_edges=copy(decl.forbidden_edges),zoi_hexes=zoi,
+            caliber=wagonCaliber,route=copy(decl.route),forbidden_edges=copy(decl.forbidden_edges),zoi_hexes=zoi,
             evidence=decl.evidence}
     elseif decl.source~="inherent" then return fail("unknown_artillery_supply_source",guid) end
     local source=panel:unitState(sourceGuid)
     if not source or panel.adapter.positions[sourceGuid]~=source.hex or type(source.ammo)~="number" or source.ammo%1~=0 or source.ammo<=0 then return fail("artillery_ammo_empty_or_missing",sourceGuid) end
-    local ammo=api.artillery.ammo({gun={unit=guid,kind="artillery",nationality=gun.nationality,caliber=gun.caliber,ammo_remaining=source.ammo},
+    local ammo=api.artillery.ammo({gun={unit=guid,kind="artillery",nationality=gun.nationality,caliber=caliberOf(gun),ammo_remaining=source.ammo},
         has_ammo=true,fire_kind="offensive",supply=checked,track_remaining=true})
     if ammo.status~="ok" then return fail("artillery_supply_unresolved",ammo) end
     return {ok=true,source_guid=sourceGuid,supply=checked}
@@ -479,7 +494,7 @@ function M.howitzerParticipant(api,panel,d)
     local st=panel:unitState(d.guid)
     if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false
         or st.assault_target~=false or (st.formation~="line" and st.formation~="column") or st.removed
-        or type(st.nationality)~="string" or type(st.caliber)~="string" or type(st.printed_fire_long)~="number"
+        or type(st.nationality)~="string" or not caliberOf(st) or type(st.printed_fire_long)~="number"
         or type(st.printed_melee)~="number" then return fail("howitzer_detachment_deployed_gun_required",d.guid) end
     local range=ranges(api.table("anxxx.artillery_fire_range"),st)
     if not range then return fail("proofread_artillery_range_or_max_missing",d.guid) end
@@ -495,7 +510,7 @@ end
 function M.artilleryParticipant(api,panel,d)
     local st=panel:unitState(d.guid)
     if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false or st.assault_target~=false
-        or type(st.nationality)~="string" or type(st.caliber)~="string" or (st.formation~="line" and st.formation~="column")
+        or type(st.nationality)~="string" or not caliberOf(st) or (st.formation~="line" and st.formation~="column")
         or type(st.printed_fire_short)~="number" or type(st.printed_melee)~="number" then
         return fail("ordinary_deployed_artillery_state_or_printed_value_missing",d.guid)
     end
@@ -521,7 +536,7 @@ function M.ricochetParticipant(api,panel,d,map,targets)
     local rc=d.ricochet
     if not st or (st.arm or st.kind)~="artillery" or st.state~="good" or st.artillery_state~="deployed" or st.in_assault~=false
         or st.assault_target~=false or (st.formation~="line" and st.formation~="column")
-        or type(st.nationality)~="string" or type(st.caliber)~="string" or type(st.printed_melee)~="number"
+        or type(st.nationality)~="string" or not caliberOf(st) or type(st.printed_melee)~="number"
         or type(rc)~="table" or rc.context_reviewed~=true or rc.los~=true or type(rc.evidence)~="string" or rc.evidence==""
         or api.move.edgeRelation(st.facing,rc.direction)~="front" then return fail("reviewed straight artillery trajectory required") end
     local range=ranges(api.table("anxxx.artillery_fire_range"),st)

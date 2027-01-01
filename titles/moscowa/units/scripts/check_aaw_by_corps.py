@@ -1,19 +1,21 @@
 # -*- coding: utf-8 -*-
 """按「军(corpsGroup)×口径」对账：弹药车枚数 vs 该军炮兵单位数。
-弹药车为编制内通用算子，份数不足复制同图即可，不算缺件；本脚本只揭示数量出入。
+弹药车为编制内通用标记（大编制），不绑定具体炮兵单位；份数不足复制同图即可，不算缺件；本脚本只清算份数出入。
 
-口径索引口径（2026-12-30，A07/Issue #215）：下面的 `cal` 取 `units.maxRange`（最大射程），
-它只是**候选索引**，不是核定口径。印面没有逐枚磅数，且 docs/验收记录.md 的 `2f78970` 条与
-titles/moscowa/rules/fire_tables.lua 的 `printedGuns` 注释都明确「不由射程反推口径」。
-因此本脚本的输出只能当**候选对账**用，不得据此把 maxRange 写成 caliber（详见
-titles/moscowa/units/炮兵口径与弹药绑定核对.md §2.4 C5、§4）。"""
-import csv, os, collections, sqlite3
+口径与对账口径（2026-12-30 A07/Issue #215；2027-01-01 用户口径更正）：按通规 5.1.6，
+印面右上角最大射程就是 AAW 弹药口径，因此下面的 `cal` 取 `units.maxRange`（8/9/12）即规则口径，
+用于同国籍、同口径的通用弹药车配对；弹药车是编制内通用标记（大编制），不绑定具体炮兵单位。
+本脚本只清点军×口径份数出入，不要求源表另设逐枚口径/步骑/弹药列。详见
+titles/moscowa/units/炮兵口径与弹药绑定核对.md。"""
+import csv, os, collections
 
-BASE = os.path.dirname(os.path.abspath(__file__))
-own = list(csv.DictReader(open(os.path.join(BASE, '归属派生.csv'), encoding='utf-8-sig')))
-lib = list(csv.DictReader(open(os.path.join(BASE, '标记库.csv'), encoding='utf-8-sig')))
-db = sqlite3.connect(os.path.join(BASE, 'verified', 'units.sqlite'))
-cal = {r[0]: r[1] for r in db.execute("select unitId, maxRange from units")}
+UNITS = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+own = list(csv.DictReader(open(os.path.join(UNITS, '归属派生.csv'), encoding='utf-8-sig')))
+lib = list(csv.DictReader(open(os.path.join(UNITS, 'markers', '标记库.csv'), encoding='utf-8-sig')))
+cal = {}
+for r in csv.DictReader(open(os.path.join(UNITS, 'units.csv'), encoding='utf-8-sig')):
+    if r.get('kind') == '炮兵' and (r.get('maxRange') or '').strip().isdigit():
+        cal[r['unitId']] = int(r['maxRange'])
 
 
 def norm(c):
