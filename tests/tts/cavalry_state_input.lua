@@ -102,6 +102,20 @@ for k,v in pairs({formation="line",state="good",charge_targeted=false,in_assault
     ad.ruleUnits[b][k]=v
 end
 assert(not LAB.presentCavalryCharge("Red",declaration("tst-declare")).ok,"错方不得宣告骑兵冲锋")
+for _,level in ipairs({"fatigued","exhausted"}) do
+    ad.ruleUnits[a].readiness=level
+    local result=LAB.presentCavalryCharge("Blue",declaration("tst-declare"))
+    assert(not result.ok and result.detail.guid==a and has(gapsOf(result),"readiness="..level),
+        "非备战骑兵不得误报为目标不合格")
+end
+ad.ruleUnits[a].readiness="ready"
+for _,field in ipairs({"charge_active","charge_contact","in_assault"}) do
+    ad.ruleUnits[a][field]=true
+    local result=LAB.presentCavalryCharge("Blue",declaration("tst-declare"))
+    assert(not result.ok and #gapsOf(result)==1 and gapsOf(result)[1]==field,"冲锋阻断原因应只出现一次")
+    ad.ruleUnits[a][field]=false
+end
+assert(p.current==nil and next(p.ruleReceipts)==nil)
 local declared=LAB.presentCavalryCharge("Blue",declaration("tst-declare"))
 assert(declared.ok,declared.reason)
 assert(#declared.result.stages==6,"19.1.1 宣布后仍有六步程序")

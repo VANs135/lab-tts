@@ -15,7 +15,6 @@ local function equal(a,b)
 end
 local function fail(reason,detail) return {ok=false,reason=reason,detail=detail} end
 local function token(s) return type(s)=="string" and s~="" and not s:find("|",1,true) end
-local READINESS_STATES={ready=true,fatigued=true,exhausted=true}
 -- 19.13／19.15：备战度与冲锋标记是盘面状态，只能由图包初设或盘上实际标记带来。
 -- 缺项时一律照旧中止；这里只把缺的是哪几项列清楚，供调用方打印缺失清单，
 -- 判定、默认值与状态改动都与此表无关（不设默认、不补值、不改已提交记录）。
@@ -27,7 +26,7 @@ local function riderInputGaps(st,allowDisorder)
     if st.state~="good" and not (allowDisorder and st.state=="disorder") then
         gaps[#gaps+1]=(st.state==nil) and "state_missing" or ("state="..tostring(st.state))
     end
-    if not READINESS_STATES[st.readiness] then
+    if st.readiness~="ready" then
         gaps[#gaps+1]=(st.readiness==nil) and "readiness_missing" or ("readiness="..tostring(st.readiness))
     end
     if type(st.strength)~="number" or st.strength<=0 then gaps[#gaps+1]="strength" end
@@ -172,9 +171,6 @@ function M.declareCharge(api,panel,player,spec)
         or type(target.strength)~="number" or target.strength<=0 then
         -- 中止原因保持不变；只把骑兵这一侧缺的状态输入列出来，便于打印缺失清单。
         local gaps=riderInputGaps(rider)
-        if rider and rider.charge_active then gaps[#gaps+1]="charge_active" end
-        if rider and rider.charge_contact then gaps[#gaps+1]="charge_contact" end
-        if rider and rider.in_assault~=false then gaps[#gaps+1]="in_assault" end
         if rider and not single(panel,spec.guid,rider) then gaps[#gaps+1]="stacked_or_multi_hex" end
         if #gaps>0 then return fail("ordinary single line cavalry and formed infantry target required",
             {guid=spec.guid,state_inputs=gaps,side="rider"}) end
