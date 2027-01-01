@@ -1754,6 +1754,10 @@ function M:phaseResult()
     end
     local state = self.turnState
     local label = self.turnFlow.label(state) or ""
+    if self.assaultUI and self.assaultDesk and state.phase=="assault" then
+        local screen=self.assaultUI.screen(self)
+        if screen then return screen end
+    end
     -- 当前行动方（8.9）：抽取杯里抽出签/MU 的那一方先动，这是盘面上真实存在的状态，
     -- 所以只在签还没结算时显示；没有签的阶段本来就双方同时行动（7.3/7.4），不造假状态。
     local activeSide = nil
@@ -1880,6 +1884,9 @@ function M:phaseResult()
         -- 射击节（15.5）：火力战阶段开双方指定屏（点算子指定 → 双方确认 → 逐项掷骰 → 统一结算）。
         if self:_fireEntryReady() and state.phase == "fire" and not state.setup then
             buttons[#buttons + 1] = { value = "fire|open", label = "射击节（15.5）" }
+        end
+        if self.assaultUI and state.phase=="assault" and not state.setup and not self.chitState then
+            buttons[#buttons+1]={value="assault|open",label="普通突击（16）"}
         end
         buttons[#buttons + 1] = { value = "turn|min", label = "收起面板" }
     end
@@ -2780,6 +2787,7 @@ end
 -- 玩家点"推进阶段"：阶段末的固定收尾交给 turn_flow 与各流程，这里只落状态、
 -- 记日志、刷新面板。规则没给"本阶段做完"的自动判据，所以推进一定是玩家发起。
 function M:advancePhase(playerColor)
+    if self.assaultDesk then return fail("请先完成或取消突击") end
     if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
         return fail("turn flow not enabled")
     end
@@ -2883,6 +2891,20 @@ function M:renderCurrent()
         result.notes = { "炮兵将领：" .. table.concat(parts, "、") }
     end
     local record=self.current.action and self.current.action.rule_commit
+    if self.assaultDesk and record and record.request and record.request.id==self.assaultDesk.id then
+        local q,r=record.request,record.result
+        local notes={}
+        if q.dice then notes[#notes+1]="骰点 "..q.dice end
+        if r.passed~=nil then notes[#notes+1]=r.passed and "通过" or "未通过" end
+        if q.resistance_die and r.passed then
+            notes[#notes+1]="防御骰 "..q.resistance_die.."，左移 "..r.defensive_shift.." 列"
+        end
+        if r.exchange then
+            notes[#notes+1]="攻方损失 "..r.exchange.attacker_losses.."，守方损失 "..r.exchange.defender_losses
+        end
+        if r.code then notes[#notes+1]="战果 "..r.code end
+        if #notes>0 then result.notes={table.concat(notes," · ")} end
+    end
     if record and record.move_step and record.request and record.request.dice and record.result then
         local r=record.result
         local text="骰点 "..tostring(record.request.dice)
@@ -3312,6 +3334,7 @@ end
 
 function M:_captureSnapshot(subject, kind)
     local snapshot = {
+        assaultDesk = deepcopy(self.assaultDesk),
         kind = kind,
         units = deepcopy(self.units),
         markers = deepcopy(self.markers),
@@ -4413,6 +4436,9 @@ function M:onButtonClick(playerColor, value, buttonId)
         local data = self.buttonData[event.button_id]
         if data then event.value = data end
     end
+    if self.assaultUI and tostring(event.value):sub(1,8)=="assault|" then
+        return self.assaultUI.click(self,event.player_color,event.value)
+    end
     -- 计分页（专规 7.0–7.2）：整块走 vp| 前缀，和回合流程一样是常驻页，没有活动动作。
     if tostring(event.value or ""):sub(1, 3) == "vp|" then
         return self:vpCommand(event)
@@ -4878,6 +4904,7 @@ function M:undoLast()
         table.remove(self.log)
     end
     self:_log("undo", { actionId = entry.actionId, kind = entry.kind })
+    if before.assaultDesk then self.assaultDesk=deepcopy(before.assaultDesk) end
     if self._checkpointUndo then self._checkpointUndo[#self.undoStack] = nil end
     table.remove(self.undoStack)
     if before.action and before.action.rule_commit then
@@ -4977,6 +5004,7 @@ local function panelSnapshot(self, saving, borrow)
         turn = self.turnState and sanitize(deepcopy(self.turnState)) or nil,
         -- 抽取杯的当前签也要进档：读档后停在"这张签没做完"，否则闸门会放开一整轮。
         chit = self.chitState and sanitize(deepcopy(self.chitState)) or nil,
+        assaultDesk = self.assaultDesk and sanitize(deepcopy(self.assaultDesk)) or nil,
         -- 计分台账（专规 7.0）：双方损失栏与控制地点都要进档，不然读档要重录。
         vp = self.vp and sanitize(deepcopy(self.vp)) or nil,
         vpTable = self.vpTablePick or nil,
@@ -5370,6 +5398,8 @@ function M:onLoad(saved)
     end
     -- 抽取杯的当前签：旧存档没有这一段，保持 nil（= 没有签在结算），不硬塞默认值。
     self.chitState = type(data.chit) == "table" and deepcopy(data.chit) or nil
+    self.assaultDesk=type(data.assaultDesk)=="table" and deepcopy(data.assaultDesk) or nil
+    self.assaultPicks=nil
     -- 计分台账：旧存档没有这一段就从空台账起算（不猜已有的分）。
     if type(self.vpLedger) == "table" then
         self.vp = self.vpLedger.normalize(data.vp)

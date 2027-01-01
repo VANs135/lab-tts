@@ -57,6 +57,19 @@ local low = melee.resolve({ attacker = { unit("A", 1) }, defender = { unit("D", 
 assert(low.status == "ok", low.reason)
 assert(math.abs(low.trace.capped_ratio.numerator / low.trace.capped_ratio.denominator - 1 / 3) < 0.000000001)
 assert(low.code == "blank")
+-- #214：1:2 防御左移两列时停在 1:3，不得把列越界误报成缺骰点行。
+local boundary=dofile("core/an_xxx/rules/assault_melee.lua").make({
+    fire=fire,casualty=casualty,unit_modifiers=unitModifiers,table=authoritative
+})
+for die,row in pairs(authoritative.rows) do
+    for _,edge in ipairs({{"1:3",5,2,0},{"5:1",50,0,1}}) do
+        local resolved=boundary.resolve({attacker={unit("A",edge[2])},defender={unit("D",10)},
+            dice=die,defense_shifts=edge[3],huzzah_shifts=edge[4]})
+        assert(resolved.status=="ok",resolved.reason)
+        assert(resolved.table.effective_column_id==edge[1])
+        assert(resolved.code==(row[edge[1]].code or "blank"))
+    end
+end
 
 local shifted = melee.resolve({
     attacker = { unit("A", 20) }, defender = { unit("D", 10) }, dice = 11,

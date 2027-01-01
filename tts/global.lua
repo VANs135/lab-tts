@@ -688,6 +688,11 @@ return function(dice, night, policy, tts, bundle)
             end
         end
 
+        if panel and instance and (key=="onObjectPickedUp" or key=="onObjectDropped") then
+            local color,obj=...
+            local handled=api.assaultPanel and api.assaultPanel.object(panel,key,color,obj)
+            if handled then return handled end
+        end
         -- 射击指定只处理全局拿放事件。不要给整桌算子改写脚本。
         -- 两套回调名可在一次拿放中连发，按物件去重，放下仍回登记格。
         if panel and panel.fireBoardOpen and api.fireBoardRuntime and instance
@@ -1514,6 +1519,8 @@ return function(dice, night, policy, tts, bundle)
             end
         end
         -- 射击节（15.5）实机入口：面板上的"射击节/掷骰/结算"按钮转到这里。
+        runtime.assaultUI=api.assaultPanel
+        runtime.assaultApi=api
         runtime.fireBoardDispatch = function(cmd, arg, playerColor, input)
             return api.firePhaseDispatch(cmd, arg, playerColor, input)
         end

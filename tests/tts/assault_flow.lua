@@ -63,6 +63,57 @@ local function install(attackerMelee,reserveFacing,attackerStrength,defenderStre
         show=function()return {ok=true}end,hide=function()return {ok=true}end,broadcast=function()end}})
     return ad,p
 end
+-- #214 只通过面板指令及拿放选择推进相邻普通突击。
+do
+    local ad,p=install()
+    p.turnState={phase="assault",turn=1}
+    p.turnFlow=LAB.turnFlow
+    ad.positions[a]=contact
+    p.units[a].hex=contact
+    ad.positions[e]=nil
+    p.units[e]=nil
+    objects[a].position=world(contact)
+    local function button(color,i)
+        return labPanelClick(color,p:phaseResult().buttons[i or 1].value,"labBtn1")
+    end
+    local function pick(color,g)
+        local res=LAB.onGlobalEvent("onObjectPickedUp",color,g)
+        LAB.onGlobalEvent("onObjectDropped",color,g)
+        return res
+    end
+    local function open()
+        assert(labPanelClick("Blue","assault|open","labBtn1").ok)
+        assert(not p:advancePhase("Blue").ok)
+        assert(not pick("Red",a).ok)
+        assert(pick("Blue",a).ok and pick("Blue",b).ok)
+    end
+    open()
+    assert(button("Blue",2).ok and not p.assaultDesk and not p.units[a].in_assault)
+    open()
+    local function commit(color)
+        local other=color=="Blue" and "Red" or "Blue"
+        local prev=p:phaseResult().buttons[1].value
+        assert(not button(other).ok)
+        local r=button(color)
+        assert(r.ok,r.reason)
+        assert(not labPanelClick(color,prev,"labBtn1").ok)
+        assert(not labPanelClick(other,r.action_id.."|option:apply","labBtn1").ok)
+        assert(labPanelClick(color,r.action_id.."|option:apply","labBtn1").writeback.ok)
+        assert(labPanelClick(color,r.action_id.."|ack:ack","labBtn1").ok)
+        assert(not labPanelClick(color,prev,"labBtn1").ok)
+    end
+    commit("Blue")
+    local count=0
+    p.fireRollDice=function() count=count+1;return 66 end
+    commit("Blue")
+    assert(count==1 and p:phaseResult().side=="RU")
+    commit("Red")
+    assert(count==2)
+    commit("Blue")
+    commit("Red")
+    assert(count==4)
+    objects[a].position=world(ha)
+end
 local ad,p=install()
 local function declaration(id)
     return {id=id,attacker=a,defender=b,context_reviewed=true,evidence="fictional enemy-counter coverage verified"}

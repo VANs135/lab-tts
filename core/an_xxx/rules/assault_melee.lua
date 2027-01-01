@@ -174,14 +174,33 @@ function M.make(deps)
         trace.column_shift = columnShift
         trace.dice_modifier = diceModifier
 
-        local resolved = fire.resolve({
+        local lookup = {
             firepower = firepower,
             defense = defense,
             column_shift = columnShift,
             dice = input.dice,
             dice_shift = diceModifier,
             table = tableData
-        })
+        }
+        local resolved = fire.resolve(lookup)
+        -- 16.6 的上下限也适用于移列后的近战赔率。只在表中确有对应端列时截断。
+        if resolved.reason == "column_shift_out_of_range" then
+            local columns = tableData.columns
+            local low = resolved.trace.effective_column_index < 1
+            local bound = low and 1 or #columns
+            local edge = columns[bound]
+            if (low and edge.numerator * 3 == edge.denominator)
+                or (not low and edge.numerator == 5 * edge.denominator) then
+                lookup.column_shift = bound - resolved.trace.base_column_index
+                trace.applied_column_shift = lookup.column_shift
+                resolved = fire.resolve(lookup)
+            end
+        end
+        if resolved.status ~= "blank" and resolved.status ~= "result" then
+            return result(resolved.status, resolved.reason, {
+                melee = trace, table = resolved.trace
+            }, { detail = resolved })
+        end
         local effectiveDice = resolved.trace and resolved.trace.modified_dice
         local fireFightCode = tableData.fire_fight and tableData.fire_fight[effectiveDice]
         if tableData.fire_fight ~= nil and fireFightCode == nil then
@@ -196,11 +215,6 @@ function M.make(deps)
                 source_status = tableData.status, table_status = "blank", table = resolved.trace,
                 cell = resolved.cell
             })
-        end
-        if resolved.status ~= "result" then
-            return result(resolved.status, resolved.reason, {
-                melee = trace, table = resolved.trace
-            }, { detail = resolved })
         end
         return result("ok", nil, trace, {
             code = resolved.result_code,
