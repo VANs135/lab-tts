@@ -1966,13 +1966,24 @@ function M.presentExchange(api,panel,player,spec)
         local arm=side.role=="defender" and defenderArm or "infantry"
         local targetArm=side.role=="attacker" and defenderArm or "infantry"
         local row,defenseFormation=defense.rows[arm.."|"..st.formation],st.formation
-        if st.state=="disorder" and arm=="infantry" then
-            -- 12.11/15.3: a disordered infantry target defends on the
-            -- proofread disordered general row; other arms keep the explicit
-            -- row lookup and fail plainly if their state has no row.
-            if not defense.rows or not defense.rows["infantry|general|disorder"] then return fail("proofread disordered infantry defense missing") end
-            defense.rows["infantry|general"]=copy(defense.rows["infantry|general|disorder"])
-            row,defenseFormation,disorderDefense=defense.rows["infantry|general"],"general",true
+        if st.state=="disorder" then
+            -- 12.11/15.3: a disordered target defends on the proofread
+            -- disordered general row of its arm; unknown arms keep the
+            -- explicit row lookup and fail plainly if their state has no row.
+            local disorderRow=arm=="infantry" and "infantry|general|disorder"
+                or arm=="cavalry" and "cavalry|general|disorder" or nil
+            if not disorderRow or not defense.rows or not defense.rows[disorderRow] then
+                return fail("proofread disordered "..arm.." defense missing")
+            end
+            local generalRow=arm.."|general"
+            defense.rows[generalRow]=copy(defense.rows[disorderRow])
+            -- The alias replaced the whole general row, so rebuild any
+            -- special-building defense cells the row previously carried.
+            if d.result.special_building and not specialBuildingDefense(api,defense,d.result.building_terrain) then
+                return fail("proofread special-building defense missing")
+            end
+            row,defenseFormation,disorderDefense=defense.rows[generalRow],"general",
+                "12.11/15.3 proofread "..arm.." general disorder row"
         end
         if type(terrain)~="table" or type(terrain.terrain)~="string" or (terrain.sub~=nil and terrain.sub~="") or not row
             or not row.cells[terrain.terrain.."|"..side.facing] then return fail("ordinary assault terrain defense missing") end
@@ -2042,7 +2053,7 @@ function M.presentExchange(api,panel,player,spec)
     -- 16.1.1 3b: assault fire casualties do not generate morale checks for
     -- participants. Keep the underlying core events as evidence, not tasks.
     local result={status="ok",exchange=exchange,casualty_morale_suppressed="16.1.1 3b",
-        disorder_defense_basis=disorderDefense and "12.11/15.3 proofread infantry general disorder row" or nil,
+        disorder_defense_basis=disorderDefense,
         attacker_losses=exchange.attacker_losses,defender_losses=exchange.defender_losses}
     local receipt={kind="assault_fire_exchange",request=request,result=result,expected=expected}
     local action=panel.session.newAction({id=id,step="assault_fire_exchange",side=a.side,
