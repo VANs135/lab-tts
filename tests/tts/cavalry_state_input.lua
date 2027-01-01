@@ -1,7 +1,6 @@
--- 19.13／19.15／19.15.2：骑兵备战度与冲锋标记的状态输入。
+-- 19.13／19.15／19.15.2 与通规 5.3.3／5.3.8：骑兵备战度、冲锋标记是通用盘面状态，
+-- 不按单位数据逐枚绑定。装配层按规则给开局初态（就绪、未翻冲锋标记），流程仍拒绝缺项。
 -- 只使用虚构标识（tst-*）、虚构格网与合成骰点，不含真实剧本、GUID、图包或原图。
--- 目的：证明引擎不默认「全员备战」、缺标记安全中止、重试不重复扣减，
--- 并把缺失的状态输入列成清单（tts/cavalry_flow.lua 的 detail.state_inputs）。
 dofile("dist/moscowa/Global.lua")
 local a,b,c="tst-cav-fr","tst-inf-ru","tst-cav-fr2"
 local grid={ox=138.1236,oy=12813.3178,col=121.5,row=105.22208655980927,
@@ -56,7 +55,8 @@ local function gapsOf(res)
     return res.detail and res.detail.state_inputs or {}
 end
 
--- ① 初设契约：buildRuleUnits 只搬运有依据的字段，缺备战度/冲锋标记时留 nil，不补默认值。
+-- ① 初设契约：备战度、疲劳/冲锋通用标记不绑到单位表；装配层按 5.3.3/5.3.8
+-- 给骑兵开局初态（就绪、未翻冲锋标记），19.14.1 按印制移动力判类别，流程布尔默认为 false。
 local rs=LAB.buildRosterState(defs,{[a]="tst-u-cav",[b]="tst-u-inf"})
 local ad=LAB.installAdapter({grid=grid,anchors=anchors,positions={[a]=h0,[b]=h2},ruleUnits={},
     rosterState=rs,validateObjects=false,runtime=runtime})
@@ -64,27 +64,41 @@ local built,summary=LAB.buildRuleUnits(defs,rs.byGuid)
 assert(type(built[a])=="table" and type(built[b])=="table","虚构初设两枚都应装配出单位状态")
 assert(summary.count==2 and summary.skipped==0,"虚构初设两枚都在盘上")
 assert(built[a].arm=="cavalry" and built[a].printed_movement==14,"兵种与印刷移动力应有依据地搬进来")
-assert(built[a].readiness==nil,"缺备战度依据时必须留 nil，不得默认 ready")
-assert(built[a].charge_flipped==nil,"缺冲锋标记依据时必须留 nil，不得默认未翻面")
-assert(built[a].cavalry_class==nil,"初设未给骑兵类别时留 nil，不按印制移动力代填")
-assert(built[a].state==nil,"初设未给盘面状态时留 nil，不凭空给 good")
-assert(built[b].kind=="步兵" and built[b].readiness==nil,"步兵同样不补备战度")
+assert(built[a].readiness=="ready","骑兵按 5.3.3 开局处于就绪状态（无标记）")
+assert(built[a].charge_flipped==false,"骑兵按 5.3.8 开局未翻冲锋标记")
+assert(built[a].cavalry_class=="light","19.14.1：印制移动力 14 应判为轻骑兵")
+for _,field in ipairs({"charge_active","charge_contact","charge_targeted","in_assault",
+    "assault_target","first_fire_used"}) do
+    assert(built[a][field]==false and built[b][field]==false,field.." 初态应为 false")
+end
+assert(built[a].state==nil,"盘面状态不凭空补 good，仍由初设/标记带来")
+assert(built[b].kind=="步兵" and built[b].readiness==nil and built[b].charge_flipped==nil,
+    "步兵没有骑兵备战度/冲锋标记字段")
 local p=installPanel(ad)
 for guid,st in pairs(built) do ad.ruleUnits[guid]=st end
-assert(ad.ruleUnits[a].readiness==nil,"装配后适配器里的备战度仍为 nil")
--- ①b 初设真带依据时，三项状态输入必须真的传进规则层（同一个 buildRuleUnits 入口）。
+assert(ad.ruleUnits[a].readiness=="ready","装配后适配器里的骑兵仍处于就绪状态")
+-- ①b 图包/存档显式带来值（例如已疲劳、已翻面、专规指定类别）时必须原样覆盖初态。
 local cavDef=defs[1]
-cavDef.readiness,cavDef.charge_flipped,cavDef.cavalry_class="ready",false,"light"
+cavDef.readiness,cavDef.charge_flipped,cavDef.cavalry_class="fatigued",true,"heavy"
 local carried=LAB.buildRuleUnits(defs,rs.byGuid)
-assert(carried[a].readiness=="ready" and carried[a].charge_flipped==false
-    and carried[a].cavalry_class=="light","unitDefs 带来的备战度／冲锋标记／骑兵类别必须原样进入规则层")
-assert(carried[b].readiness==nil,"未带备战度的单位仍为 nil，不因同表其它单位而补值")
+assert(carried[a].readiness=="fatigued" and carried[a].charge_flipped==true
+    and carried[a].cavalry_class=="heavy","显式给出的状态必须覆盖初态进入规则层")
 cavDef.readiness,cavDef.charge_flipped,cavDef.cavalry_class=nil,nil,nil
+cavDef.mp=12
+local heavy=LAB.buildRuleUnits(defs,rs.byGuid)
+assert(heavy[a].cavalry_class=="heavy","19.14.1：印制移动力 ≤12 应判为重骑兵")
+cavDef.mp=14
 
--- ② 冲锋提示：状态输入缺失时安全中止，不产生凭证、不呈现行动、不写任何状态。
+-- ② 冲锋提示：流程自身遇到缺项仍安全中止并列清单，不产生凭证、行动或状态改动。
+local explicit={formation="line",facing={front={"SE","NE"}},state="good"}
+for k,v in pairs({formation="line",state="good"}) do ad.ruleUnits[b][k]=v end
+for _,field in ipairs({"readiness","charge_flipped","charge_active","charge_contact"}) do
+    ad.ruleUnits[a][field]=nil
+end
+ad.ruleUnits[a].state=nil
 local blocked=LAB.presentCavalryCharge("Blue",declaration("tst-declare"))
 assert(not blocked.ok and blocked.reason=="ordinary single line cavalry and formed infantry target required",
-    "缺状态输入应中止冲锋宣告："..tostring(blocked.reason))
+    "缺流程状态输入应中止冲锋宣告："..tostring(blocked.reason))
 for _,field in ipairs({"readiness_missing","charge_flipped_missing","charge_active_missing",
     "charge_contact_missing","state_missing"}) do
     assert(has(gapsOf(blocked),field),"缺失清单应列出 "..field)
@@ -93,14 +107,11 @@ assert(p.current==nil and next(p.ruleReceipts)==nil,"中止不得留下行动或
 assert(ad.ruleUnits[a].readiness==nil and ad.ruleUnits[a].charge_flipped==nil
     and ad.positions[a]==h0 and ad.positions[b]==h2,"中止前后状态与落点不变")
 
--- ③ 同一局面补上显式依据后即通过：证明②的中止只来自状态输入，不来自几何或权限。
-local explicit={readiness="ready",charge_flipped=false,charge_active=false,charge_contact=false,
-    state="good",in_assault=false,cavalry_class="light",printed_melee=20,formation="line",
-    facing={front={"SE","NE"}}}
+-- ③ 恢复装配初态并补上盘面姿态/状态后即通过：证明②的中止只来自流程输入或缺项，不来自几何或权限。
+local fresh=LAB.buildRuleUnits(defs,rs.byGuid)
+for guid,st in pairs(fresh) do ad.ruleUnits[guid]=st end
 for k,v in pairs(explicit) do ad.ruleUnits[a][k]=v end
-for k,v in pairs({formation="line",state="good",charge_targeted=false,in_assault=false,assault_target=false}) do
-    ad.ruleUnits[b][k]=v
-end
+for k,v in pairs({formation="line",state="good"}) do ad.ruleUnits[b][k]=v end
 assert(not LAB.presentCavalryCharge("Red",declaration("tst-declare")).ok,"错方不得宣告骑兵冲锋")
 for _,level in ipairs({"fatigued","exhausted"}) do
     ad.ruleUnits[a].readiness=level
@@ -226,4 +237,4 @@ assert(noReadiness.status=="missing" and noReadiness.reason=="unit_readiness_mis
 local noClass=coreReady("ready");noClass.cavalry_class=nil
 assert(LAB.cavalry.readiness({unit=noClass,printed_movement=14,printed_melee=20}).status=="missing",
     "缺骑兵类别不得按印制移动力代填后推进")
-print("PASS cavalry state inputs: initial setup carries readiness/charge marker/class only when given and leaves them nil otherwise, missing markers abort safely, retry never deducts twice, 19.13.2/19.15.1/19.15.2 levels and rally removal recorded")
+print("PASS cavalry state inputs: generic markers need no per-unit binding, rule initial readiness/charge state and class derived from movement, explicit overrides carried, flow still aborts on missing inputs safely, retry never deducts twice, 19.13.2/19.15.1/19.15.2 levels and rally removal recorded")

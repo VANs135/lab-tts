@@ -15,9 +15,9 @@ local function equal(a,b)
 end
 local function fail(reason,detail) return {ok=false,reason=reason,detail=detail} end
 local function token(s) return type(s)=="string" and s~="" and not s:find("|",1,true) end
--- 19.13／19.15：备战度与冲锋标记是盘面状态，只能由图包初设或盘上实际标记带来。
--- 缺项时一律照旧中止；这里只把缺的是哪几项列清楚，供调用方打印缺失清单，
--- 判定、默认值与状态改动都与此表无关（不设默认、不补值、不改已提交记录）。
+-- 19.13／19.15：备战度是盘面状态，冲锋/疲劳标记是通用标记，不逐枚绑定单位。
+-- 通规 5.3.3/5.3.8 的开局初态由装配层给出；流程状态仍须是明确布尔，缺项时安全中止，
+-- 这里只列出缺的是哪几项，不改已提交记录。
 local function riderInputGaps(st,allowDisorder)
     local gaps={}
     if type(st)~="table" then return {"unit_state"} end

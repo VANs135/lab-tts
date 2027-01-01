@@ -45,11 +45,19 @@ local function validUnit(st)
         and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
         and (st.points==nil or st.points==st.strength)
 end
+local function caliberOf(st)
+    if type(st)~="table" then return nil end
+    if type(st.caliber)=="string" and st.caliber~="" then return st.caliber end
+    if type(st.caliber)=="number" then return tostring(st.caliber) end
+    local maxRange=tonumber(st.max_range or st.maxRange)
+    if maxRange then return tostring(maxRange) end
+    return nil
+end
 local function validGun(st)
     return type(st)=="table" and (st.arm or st.kind)=="artillery" and st.artillery_state=="deployed"
         and st.state=="good" and not st.multi_hex and (not st.cells or (type(st.cells)=="table" and #st.cells<=1)) and nonempty(st.hex)
         and nonempty(st.side) and nonempty(st.formation) and type(st.strength)=="number" and st.strength>0
-        and st.points==st.strength and nonempty(st.nationality) and nonempty(st.caliber)
+        and st.points==st.strength and nonempty(st.nationality) and caliberOf(st)~=nil
 end
 -- 多格单位当受击方：12.6.5.1 的"以相应格内部分兵力"只约束射手，受击方按整单位结算；
 -- 12.8.4 道路纵队的射击防御同纵队。多格单位的 cells 有多格，被射击的格（防御行、地形、
@@ -300,7 +308,7 @@ function M.begin(shooting,panel,spec)
         expected[d.guid]=st
         if d.stack then bindingGroups[d.guid]=copy(group) end
         declared[declarationKey]={hex=shootHex,side=st.side,target_hex=d.target_hex,ranges=copy(d.ranges),
-            printed_fire=d.printed_fire,caliber=d.caliber or st.caliber,
+            printed_fire=d.printed_fire,caliber=d.caliber or caliberOf(st),
             group=d.stack and copy(group) or nil,volley=d.volley and copy(d.volley) or nil,volley_evidence=d.volley_evidence,
             coordinated=d.coordinated and copy(d.coordinated) or nil,
             firing_hex=otherCell and shootHex or nil,shoot_cells=d.shoot_cells}
@@ -315,7 +323,7 @@ function M.begin(shooting,panel,spec)
             end
             if (d.artillery.supply.source=="inherent" and d.artillery.source_guid~=d.guid)
                 or (d.artillery.supply.source=="caisson" and ((source.arm or source.kind)~="caisson"
-                or source.nationality~=st.nationality or source.caliber~=st.caliber))
+                or source.nationality~=st.nationality or caliberOf(source)~=caliberOf(st)))
                 or (d.artillery.supply.source~="inherent" and d.artillery.supply.source~="caisson") then
                 return fail("artillery_ammo_source_mismatch",d.guid)
             end
@@ -587,7 +595,7 @@ function M.attack(shooting,panel,player,shot,artillery,artilleryChain)
                 -- 印刷火力按各自到目标格的距离段，取开火快照里登记的那一段（18.5）。
                 guns[#guns+1]={unit=item.guid,kind="artillery",state=st.artillery_state,has_ammo=true,
                     distance=item.steps,printed_fire=decl and decl.printed_fire or st.printed_fire,
-                    caliber=decl and decl.caliber or st.caliber,hex=item.hex}
+                    caliber=decl and decl.caliber or caliberOf(st),hex=item.hex}
             end
             local combined=artillery.combine({target={hex=d.target_hex},ranges=d.ranges,guns=guns,
                 commanders=type(batch.coordination)=="table" and batch.coordination.generals or nil,
@@ -613,7 +621,7 @@ function M.attack(shooting,panel,player,shot,artillery,artilleryChain)
             end
             for _,entry in ipairs(items) do if entry.source_guid==declaration.artillery.source_guid then available=available-entry.spent end end
             local plan=artillery.planAttack({gun={unit=guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
-                ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=gun.caliber},
+                ammo_remaining=available,distance=route.steps,nationality=gun.nationality,caliber=caliberOf(gun)},
                 target={hex=d.target_hex,kind=batch.targets[d.target_hex].counter_battery and "artillery" or "infantry",adjacent=route.steps==1},ranges=declaration.ranges,
                 fire_kind="offensive",supply=declaration.artillery.supply,track_remaining=true})
             if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1
@@ -684,7 +692,7 @@ function M.ricochet(api,panel,player,shot)
     end
     local gun=batch.expected[shot.guid]
     local plan=api.artillery.planAttack({gun={unit=shot.guid,kind="artillery",state=gun.artillery_state,has_ammo=available>0,
-        ammo_remaining=available,distance=d.ricochet.distance_start,nationality=gun.nationality,caliber=gun.caliber},
+        ammo_remaining=available,distance=d.ricochet.distance_start,nationality=gun.nationality,caliber=caliberOf(gun)},
         target={hex=d.target_hex,kind="infantry",adjacent=false},ranges=d.ranges,fire_kind="offensive",supply=d.artillery.supply,track_remaining=true})
     if plan.status~="ok" or #(plan.problems or {})>0 or plan.plan.ammo_spent~=1 or plan.plan.band=="short" then return fail("ricochet_supply_or_range_unresolved",plan) end
     local recipe=unpackValue(batch.recipe)

@@ -1281,9 +1281,56 @@ return function(dice, night, policy, tts, bundle)
             if unitId and def and hex then
                 -- 规则层的兵种键是英文；表里只有中文 kind，一一对应地翻过来。
                 -- "特殊"没有对应规则兵种，留空——不拿别的兵种顶替。
-                local ARM = { ["步兵"] = "infantry", ["骑兵"] = "cavalry", ["炮兵"] = "artillery", ["将领"] = "leader" }
+                local ARM = { ["步兵"] = "infantry", ["骑兵"] = "cavalry", ["炮兵"] = "artillery", ["将领"] = "leader", ["弹药车"] = "caisson" }
                 local styles = api.titleBindings and api.titleBindings.assaultStyles
                 local entry = styles and styles[def.nationality]
+                local printedMove = def.printed_movement or def.printed_mp or def.mp
+                local moveValue = tonumber(printedMove)
+                local isCavalry = def.kind == "骑兵"
+                local isArtillery = def.kind == "炮兵"
+                local isCaisson = def.kind == "弹药车" or def.arm == "caisson"
+                -- 5.3.3／5.3.8：骑兵开局就绪且未翻冲锋标记；备战度、疲劳与冲锋标记都是
+                -- 通用盘面状态，不需要逐枚单位数据绑定，也不因单位表缺列而阻断。
+                local readiness = def.readiness
+                if readiness == nil and isCavalry then readiness = "ready" end
+                local chargeFlipped = def.charge_flipped
+                if chargeFlipped == nil and isCavalry then chargeFlipped = false end
+                -- 19.14.1：无专规例外时按印制移动力判重骑兵（≤12）或轻骑兵（≥13）；
+                -- 专规例外可直接在 def.cavalry_class 给出并覆盖这里。
+                local cavalryClass = def.cavalry_class
+                if cavalryClass == nil and isCavalry and moveValue then
+                    if moveValue <= 12 then cavalryClass = "heavy"
+                    elseif moveValue >= 13 then cavalryClass = "light" end
+                end
+                -- 18.14.1：口径按 5.1.6 取印面右上角最大射程（printedGuns 注入后落 caliber）；
+                -- 步骑分类用于 AAW 补给半径（18.14.1 步炮 3 格／骑炮 5 格），
+                -- 现有印刷移动力分布 5/6 为步炮、8/10 为骑炮，显式字段可覆盖。
+                local caliber = def.caliber
+                if caliber ~= nil then caliber = tostring(caliber) end
+                local mounted = def.mounted
+                if mounted == nil and isArtillery then
+                    if moveValue then
+                        mounted = moveValue >= 8
+                    elseif type(def.name) == "string" then
+                        if def.name:find("骑炮", 1, true) then mounted = true
+                        elseif def.name:find("步炮", 1, true) then mounted = false end
+                    end
+                end
+                -- 18.14.1／18.14.2：弹药不逐枚预录为待核数据；开局按规则给满弹药
+                -- （法帝国近卫军 16 发、其余 12 发），每次非机会射击由流程扣 1 发。
+                local ammo = def.ammo
+                if ammo == nil then ammo = def.initial_ammo end
+                local guardAmmo = def.side == "FR" and (
+                    def.old_guard == true or def.old_guard == "1" or def.old_guard == 1
+                    or (type(def.name) == "string" and def.name:find("近卫军", 1, true) ~= nil))
+                if ammo == nil and (isArtillery or isCaisson) then
+                    ammo = guardAmmo and 16 or 12
+                end
+                local function flag(name)
+                    local value = def[name]
+                    if value == nil then return false end
+                    return value
+                end
                 units[guid] = {
                     guid = guid,
                     -- 规则层的单位号就是 OOB 的 unitId；移动通道按 unit.id 判单位身份。
@@ -1311,20 +1358,23 @@ return function(dice, night, policy, tts, bundle)
                     base = def.base,
                     printed_fire = def.printed_fire,
                     printed_melee = def.printed_melee or def.melee,
-                    printed_movement = def.printed_movement or def.printed_mp or def.mp,
+                    printed_movement = printedMove,
                     assault_style = def.assault_style or (entry and entry[def.fire_group]),
                     fire_group = def.fire_group,
                     fire_class = def.fire_class,
                     state = def.state,
-                    in_assault = def.in_assault,
-                    assault_target = def.assault_target,
-                    first_fire_used = def.first_fire_used,
-                    -- 19.13／19.15：备战度、冲锋标记与骑兵类别同样是「只有依据才写」的
-                    -- 状态输入。图包初设带就带进来，不带就留 nil——绝不在这一层按
-                    -- 「全员备战」或「标记未翻面」补默认值；缺项由骑兵流程显式中止。
-                    readiness = def.readiness,
-                    charge_flipped = def.charge_flipped,
-                    cavalry_class = def.cavalry_class,
+                    in_assault = flag("in_assault"),
+                    assault_target = flag("assault_target"),
+                    first_fire_used = flag("first_fire_used"),
+                    charge_active = flag("charge_active"),
+                    charge_contact = flag("charge_contact"),
+                    charge_targeted = flag("charge_targeted"),
+                    readiness = readiness,
+                    charge_flipped = chargeFlipped,
+                    cavalry_class = cavalryClass,
+                    caliber = caliber,
+                    mounted = mounted,
+                    ammo = ammo,
                 }
                 if units[guid].arm=="artillery" and api.title_fire_tables and api.title_fire_tables.printedGuns then
                     printedGuns=printedGuns or api.title_fire_tables.printedGuns(api)
@@ -1334,6 +1384,17 @@ return function(dice, night, policy, tts, bundle)
                             units[guid][field]=gun[field]
                         end
                     end
+                end
+                local builtUnit=units[guid]
+                if builtUnit.arm=="artillery" then
+                    -- 5.1.6：印面右上角最大射程就是 AAW 口径，不另设逐枚待核字段。
+                    if builtUnit.caliber==nil and type(builtUnit.max_range)=="number" then
+                        builtUnit.caliber=tostring(builtUnit.max_range)
+                    end
+                    if builtUnit.mounted==nil and moveValue then mounted=moveValue>=8; builtUnit.mounted=mounted end
+                    if builtUnit.ammo==nil then builtUnit.ammo=ammo end
+                elseif builtUnit.arm=="caisson" then
+                    if builtUnit.ammo==nil then builtUnit.ammo=ammo end
                 end
             else
                 skipped = skipped + 1
