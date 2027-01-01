@@ -89,7 +89,16 @@ do
     end
     open()
     assert(button("Blue",2).ok and not p.assaultDesk and not p.units[a].in_assault)
+    -- 旧档中的签不属于单位；不能用子串匹配误删身份不明的物件。
+    p.chitFlow=LAB.chitFlow
+    objects.sign={getName=function()return "火炮" end}
+    objects.unknown={getName=function()return "火炮备用" end}
+    ad.positions.sign,ad.positions.unknown=ha,ha
     open()
+    assert(not ad.positions.sign and ad.positions.unknown==ha)
+    assert(not button("Blue").ok and not p.current)
+    ad.positions.unknown=nil
+    ad:rebuildStacks()
     local function commit(color)
         local other=color=="Blue" and "Red" or "Blue"
         local prev=p:phaseResult().buttons[1].value
@@ -105,13 +114,24 @@ do
     commit("Blue")
     local count=0
     p.fireRollDice=function() count=count+1;return 66 end
+    local check=LAB.presentAssaultCheck
+    LAB.presentAssaultCheck=function(_,s)
+        assert(s.dice==66)
+        return {ok=false,reason="test unavailable"}
+    end
+    assert(not button("Blue").ok and not button("Blue").ok and count==1)
+    LAB.presentAssaultCheck=check
     commit("Blue")
     assert(count==1 and p:phaseResult().side=="RU")
     commit("Red")
     assert(count==2)
+    p.units[b].state="disorder"
+    assert(not button("Blue").ok and count==2)
+    p.units[b].state="good"
     commit("Blue")
     commit("Red")
     assert(count==4)
+    print("PASS #214 assault panel picks, cancellation, permissions, locked retry and disorder guard")
     objects[a].position=world(ha)
 end
 local ad,p=install()
