@@ -1319,6 +1319,12 @@ return function(dice, night, policy, tts, bundle)
                     in_assault = def.in_assault,
                     assault_target = def.assault_target,
                     first_fire_used = def.first_fire_used,
+                    -- 19.13／19.15：备战度、冲锋标记与骑兵类别同样是「只有依据才写」的
+                    -- 状态输入。图包初设带就带进来，不带就留 nil——绝不在这一层按
+                    -- 「全员备战」或「标记未翻面」补默认值；缺项由骑兵流程显式中止。
+                    readiness = def.readiness,
+                    charge_flipped = def.charge_flipped,
+                    cavalry_class = def.cavalry_class,
                 }
                 if units[guid].arm=="artillery" and api.title_fire_tables and api.title_fire_tables.printedGuns then
                     printedGuns=printedGuns or api.title_fire_tables.printedGuns(api)
