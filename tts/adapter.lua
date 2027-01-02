@@ -1213,6 +1213,10 @@ function M:pendingRuleMove()
 end
 
 function M:onPickUp(player, object, world)
+    if self.limitChoice and self.limitChoice.request.player==player then
+        self.limitChoice=nil
+        if self.panel then self.panel:showPhase() end
+    end
     local guid, _obj, point = self:_object(object, world)
     if not guid then
         return fail("object guid required")
@@ -1936,7 +1940,24 @@ function M:_preview(kind, player, guid, from, targetHex, extra)
     return out
 end
 
-function M:_step(guid, from, to, target)
+-- A reach preview may exclude an affordable-to-override adjacent move.
+-- Only a fresh rule plan can offer a choice. Never treat a miss as permission.
+local function limitReason(result)
+    local plan=result and result.detail
+    if not plan or result.kind~="choice" or not contains(result.options or {},"override") then return end
+    local reasons={}
+    for _,v in ipairs(plan.violations or {}) do
+        if v.overridable~=true then return end
+        if v.kind=="over_mp" then
+            reasons[#reasons+1]="移动力不足 "..tostring(v.difference).." MP"
+        elseif v.kind=="over_stack" then
+            reasons[#reasons+1]="堆叠超限 "..tostring(v.difference).." 点"
+        else return end
+    end
+    if #reasons>0 then return table.concat(reasons,"，") end
+end
+
+function M:_step(guid, from, to, target, limit)
     if not self.coords or not self.coords.adjacent(from, to, self.grid) then
         return fail("not adjacent: " .. tostring(from) .. " -> " .. tostring(to))
     end
@@ -1985,6 +2006,25 @@ function M:_step(guid, from, to, target)
             context=adjusted
         end
         checked=self.opts.ruleMove.prepare(self.opts.move,request,self.ruleUnits[guid],context)
+        local reason=limitReason(checked)
+        if limit and limit.probe and not reason then
+            return fail("target outside reachable domain")
+        end
+        if limit and limit.accept then
+            local prior=limit.accept
+            if not reason or reason~=prior.reason or prior.cost~=checked.detail.total_cost
+                or prior.available~=checked.detail.available_mp or prior.shortfall~=checked.detail.shortfall then
+                self:_restoreAfterPreview(guid,from)
+                return fail("移动条件已变化，请重新落子")
+            end
+            local approved={}
+            for k,v in pairs(context) do approved[k]=v end
+            approved.approval=deepcopy(request)
+            approved.approval.reason="玩家确认："..reason
+            approved.approval.shortfall=checked.detail.shortfall
+            context=approved
+            checked=self.opts.ruleMove.prepare(self.opts.move,request,self.ruleUnits[guid],context)
+        end
         if not checked.ok and checked.reason=="reaction_or_morale_pending" and self.ruleReactionReceipt then
             receipt=self.ruleReactionReceipt(request,checked.detail)
             if receipt.ok then
@@ -1999,6 +2039,13 @@ function M:_step(guid, from, to, target)
         if not checked.ok then
             self:_restoreAfterPreview(guid,from)
             action.rulePending=deepcopy(checked)
+            if reason and not (limit and limit.accept) and self.panel and self.panel.showPhase
+                and not self.panel.current and not self:pendingRuleMove() then
+                self.limitSerial=(self.limitSerial or 0)+1
+                self.limitChoice={action=action,request=request,reason=reason,token=tostring(self.limitSerial),
+                    cost=checked.detail.total_cost,available=checked.detail.available_mp,shortfall=checked.detail.shortfall}
+                self.panel:showPhase()
+            end
             self:_log("move.rule_pending",{actionId=action.id,player=action.player,guid=guid,from=from,to=to,reason=checked.reason})
             -- 机会反应/士气待结算不是"走不了"，而是"先结算再走"：把窗口交给面板，
             -- 否则玩家只会看到算子弹回原格，不知道要做什么。
@@ -2113,7 +2160,20 @@ function M:_step(guid, from, to, target)
     return stepRecord
 end
 
-function M:_moveDrop(player, guid, from, hex, world, targetInfo)
+function M:answerMoveLimit(player,token,choice)
+    local c=self.limitChoice
+    local q=c and c.request
+    if not q or self.held or c.token~=token or player~=q.player or self:_actionActive()~=c.action
+        or self.positions[q.guid]~=q.from or (c.action.step or 0)+1~=q.step
+        or (choice~="cancel" and choice~="override") then return fail("移动确认无效") end
+    self.limitChoice=nil
+    c.action.rulePending=nil
+    if choice=="cancel" then return {ok=true,cancelled=true} end
+    if self.opts.entryDenied and self.opts.entryDenied(q.to) then return fail("目标格不可进入") end
+    return self:_moveDrop(player,q.guid,q.from,q.to,nil,nil,{accept=c})
+end
+
+function M:_moveDrop(player, guid, from, hex, world, targetInfo, limit)
     local action = self:_actionActive()
     if not action or not contains(self:_actionGuids(action), guid) then
         return self:_freeDrop(player, guid, from, hex)
@@ -2193,7 +2253,7 @@ function M:_moveDrop(player, guid, from, hex, world, targetInfo)
     if self.panel and type(self.panel.readPosture) == "function" then
         pcall(self.panel.readPosture, self.panel, guid)
     end
-    local step = self:_step(guid, from, hex, targetInfo)
+    local step = self:_step(guid, from, hex, targetInfo, limit)
     if not step.ok then
         -- 朝向读不出来是盘面状态问题，不是路线问题：让玩家在盘面上摆正再重读，
         -- 已声明的移动与可达高亮都留着，点完原地再落一次即可。
@@ -2424,6 +2484,14 @@ function M:_onDropImpl(player, object, world)
         local inside = hex == reach.from or (reach.hexes and reach.hexes[hex] ~= nil)
         if not inside then
             self.held = nil
+            if action and action.player==player and self.panel and self.opts.ruleMove and self.ruleUnits and self.ruleUnits[guid]
+                and not action.path and from and not self.limitChoice
+                and not self:pendingRuleMove() and not span and not located.ambiguous
+                and self.coords.adjacent(from,hex,self.grid) and contains(self:_actionGuids(action),guid)
+                and (not self.opts.entryDenied or not self.opts.entryDenied(hex)) then
+                local probe=self:_step(guid,from,hex,located,{probe=true})
+                if self.limitChoice then return probe end
+            end
             if from then
                 self:_placeObject(guid, from)
                 self:syncPosition(guid, from)
@@ -2919,6 +2987,7 @@ end
 
 -- TTS onLoad 传入存档字符串；只恢复动态记录，不改写存档，不覆盖桌面物件。
 function M:onLoad(data)
+    self.limitChoice=nil
     self._dropDedupe = nil
     self._spins = nil
     if data == nil or data == "" then

@@ -1750,6 +1750,14 @@ end
 
 -- 阶段条的正文与按钮：初设→"开始第 1 回合"，其余→"推进到下一阶段"。
 function M:phaseResult()
+    local c=self.adapter and self.adapter.limitChoice
+    if c and self.adapter.action==c.action then
+        local prefix="moveLimit|"..c.token.."|"
+        return {kind="status",actionId="moveLimit",title="移动超限",side=c.request.side,
+            text=c.request.from.." → "..c.request.to.." · "..c.reason,
+            notes={"本步费用 "..c.cost.." MP，剩余 "..c.available.." MP。取消保留原格。"},
+            buttons={{label="取消本步",value=prefix.."cancel"},{label="确认超限移动",value=prefix.."override"}}}
+    end
     if type(self.turnState) ~= "table" or type(self.turnFlow) ~= "table" then
         return nil
     end
@@ -4446,6 +4454,17 @@ function M:onButtonClick(playerColor, value, buttonId)
         and event.button_id and self.buttonData then
         local data = self.buttonData[event.button_id]
         if data then event.value = data end
+    end
+    local token,choice=tostring(event.value):match("^moveLimit|(%d+)|(%a+)$")
+    if token then
+        local c=self.adapter and self.adapter.limitChoice
+        if not c or self.current or self.pendingWriteback then return fail("当前无法确认移动") end
+        local auth=self:authorizeClick(c.request.side,event)
+        if not auth.ok then return auth end
+        local result=self.adapter:answerMoveLimit(event.player_color,token,choice)
+        if not result.ok and result.reason~="reaction_or_morale_pending" then self:_broadcast(result.reason) end
+        self:showPhase()
+        return result
     end
     if self.assaultUI and tostring(event.value):sub(1,8)=="assault|" then
         return self.assaultUI.click(self,event.player_color,event.value)

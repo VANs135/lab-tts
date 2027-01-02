@@ -528,6 +528,43 @@ local function dropAt(instance,player,hex)
     regObjects[regGuid]._world=worldAt(hex)
     return instance:onDrop(player,regObjects[regGuid])
 end
+-- #212: a player drop must expose the real choice even outside the highlight.
+do
+    local ui=dofile("tts/assembly.lua")
+    local ad=newRuleAdapter()
+    local panel={adapter=ad,showPhase=function(self) self.screen=ui.phaseResult(self) end,
+        authorizeClick=function(_,side,e) return {ok=side=="FR" and e.player_color=="Blue"} end,
+        _broadcast=function() end}
+    ad.panel=panel
+    local function click(value,player)
+        return ui.onButtonClick(panel,player or "Blue",value,"labBtn1")
+    end
+    local function attempt()
+        ad.reach={guid=regGuid,from=nextHex,hexes={},list={},budget=1}
+        local result=dropAt(ad,"Blue",lastHex)
+        assert(not result.ok and result.kind=="choice",result.reason)
+        assert(ad.positions[regGuid]==nextHex and ad.ruleUnits[regGuid].remaining_mp==1)
+        return panel.screen.buttons
+    end
+    assert(ad:declareMove("Blue",{id="choice",guid=regGuid,side="FR"}).ok)
+    assert(dropAt(ad,"Blue",nextHex).ok)
+    local first=attempt()
+    assert(not click(first[2].value,"Red").ok)
+    assert(click(first[1].value).cancelled and not ad.limitChoice)
+    local second=attempt()
+    assert(not click(first[2].value).ok)
+    assert(click(second[2].value).ok)
+    assert(not click(second[2].value).ok)
+    assert(ad.positions[regGuid]==lastHex and ad.ruleUnits[regGuid].remaining_mp==-1)
+    local denied=newRuleAdapter()
+    denied.panel=panel
+    denied.opts.entryDenied=function() return {rule="test"} end
+    assert(denied:declareMove("Blue",{id="deny",guid=regGuid,side="FR"}).ok)
+    denied.reach={guid=regGuid,from=start,hexes={},list={}}
+    assert(not dropAt(denied,"Blue",nextHex).ok and not denied.limitChoice)
+    assert(denied.positions[regGuid]==start and denied.ruleUnits[regGuid].remaining_mp==3)
+    print("PASS #212 movement limit prompt, cancel, wrong player, stale and duplicate buttons, denied hex")
+end
 local deadAdapter=newRuleAdapter()
 deadAdapter.ruleUnits[regGuid].points=0
 local deadDeclaration=deadAdapter:declareMove("FR",{id="dead-unit",guid=regGuid,side="FR"})
