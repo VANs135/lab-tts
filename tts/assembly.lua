@@ -3092,6 +3092,13 @@ function M:_buildPlan(entry)
         return nil, "effects failed: " .. effectErr
     end
     effects = type(effects) == "table" and effects or {}
+    -- 固化本次写回实际采用的效果，包括 present 的外部参数和回调计算结果。
+    -- 仅保存可序列化的结果，撤销后不再从当时待决的另一行动借用效果。
+    if entry.beforeSnapshot and not entry.noEffects then
+        local before=entry.beforeSnapshot
+        local saved=before.action or before.violation
+        if saved then saved.effects=deepcopy(effects) end
+    end
     local ops = {}
     local spend = effects.spendAmmo
     if spend == nil and kind == "action" and self.autoSpendAmmo
@@ -3346,6 +3353,8 @@ function M:_captureSnapshot(subject, kind)
     }
     if kind == "violation" then
         snapshot.violation = deepcopy(subject)
+        snapshot.state = deepcopy(self.current.state)
+        snapshot.violation.effects = deepcopy(self.current.effects)
     else
         snapshot.action = deepcopy(subject)
     end
@@ -4879,8 +4888,8 @@ function M:undoLast()
         self.current = {
             kind = "violation",
             violation = deepcopy(before.violation),
-            effects = self.current and self.current.effects or nil,
-            state = self.current and self.current.state or nil,
+            effects = deepcopy(before.violation.effects),
+            state = deepcopy(before.state),
             violationState = liveViolationState or (before.violationState
                 and deepcopy(before.violationState) or nil),
         }
@@ -4888,14 +4897,7 @@ function M:undoLast()
         self.current = {
             kind = "action",
             action = deepcopy(before.action),
-            -- Restore the undone action's own effects. Inheriting the live
-            -- current.effects here would replay a different (often newer
-            -- pending) action's plan over the board after a redo; only fall
-            -- back to it when the undone action carries none (fire-phase
-            -- dynamic effects live outside action.effects).
-            effects = before.action.effects ~= nil and deepcopy(before.action.effects)
-                or (self.current and self.current.effects or nil),
-            effectsFunc = self.current and self.current.effectsFunc or nil,
+            effects = deepcopy(before.action.effects or before.action.writeback),
         }
     else
         self.current = nil

@@ -164,8 +164,8 @@ local function run(p,d,player,step,r,side)
         if step=="resistance" then s.resistance_die=single() end
         return api.presentAssaultCheck(player,s)
     elseif step=="fire-attacker" or step=="fire-defender" then
-        if p:unitState(d.attacker).state~="good" or p:unitState(d.defender).state~="good" then
-            return fail("混乱射击缺少攻防取值，已停止，未掷骰")
+        if not api.assaultFlow.canExchangeFire(p:unitState(d.attacker),p:unitState(d.defender)) then
+            return fail("仅良好或混乱的单位可以交换射击，已停止，未掷骰")
         end
         s.role,s.fire,s.dice=step:sub(6),true,roll()
         return api.presentAssaultFireRoll(player,s)

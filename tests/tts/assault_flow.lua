@@ -113,7 +113,7 @@ do
     end
     commit("Blue")
     local count=0
-    p.fireRollDice=function() count=count+1;return 66 end
+    p.fireRollDice=function(ctx) count=count+1;return ctx.step=="resistance" and 11 or 66 end
     local check=LAB.presentAssaultCheck
     LAB.presentAssaultCheck=function(_,s)
         assert(s.dice==66)
@@ -124,14 +124,15 @@ do
     commit("Blue")
     assert(count==1 and p:phaseResult().side=="RU")
     commit("Red")
-    assert(count==2)
+    assert(count==2 and p.units[b].state=="disorder")
+    local shoot=p:phaseResult().buttons[1].value
+    p.units[b].state="pgd"
+    assert(not labPanelClick("Blue",shoot,"labBtn1").ok and count==2)
     p.units[b].state="disorder"
-    assert(not button("Blue").ok and count==2)
-    p.units[b].state="good"
     commit("Blue")
     commit("Red")
     assert(count==4)
-    print("PASS #214 assault panel picks, cancellation, permissions, locked retry and disorder guard")
+    print("PASS #214/#213 assault panel picks, cancellation, permissions, locked retry, disorder fire and PGD guard")
     objects[a].position=world(ha)
 end
 local ad,p=install()

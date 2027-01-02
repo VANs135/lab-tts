@@ -1046,7 +1046,7 @@ do
     end
 
     -- B. 反应待决：完整撤销历史读回后仍可逐条撤销，兵力/弹药复原。
-    do
+    for _,external in ipairs({false,true}) do
         local rt = newRuntime()
         local a = assembly.new(baseOpts(rt))
         for i, effects in ipairs({
@@ -1056,9 +1056,9 @@ do
             local past = session.newAction({
                 id = "tst-hist-" .. i, step = "combat", side = "FR",
                 options = { { id = "ok", label = "好" } },
-                effects = { units = { effects } },
+                effects = not external and { units = { effects } } or nil,
             })
-            a:present(past)
+            a:present(past,external and {effects={units={effects}}} or nil)
             local done = a:onButtonClick("Blue", "tst-hist-" .. i .. "|option:ok", "labBtn1")
             assertTruthy(done.ok and done.writeback.ok, "history action " .. i .. " completes")
         end
@@ -1093,6 +1093,8 @@ do
         local redo = b:onButtonClick("Blue", "tst-hist-1|option:ok", "labBtn1")
         assertTruthy(redo.ok and redo.writeback.ok, "redo after loaded-undo works")
         assertEq(b:unitState("g-fr-inf").strength, 11, "redo re-applies the first history step")
+        assertEq(b:unitState("g-fr-inf").ammo, 4, "redo spends only the original ammunition")
+        assertEq(b:unitState("g-ru-inf").strength, 9, "redo cannot inherit the pending opponent's effects")
         assertEq(#b.undoStack, 1, "redo records its undo entry again")
     end
 

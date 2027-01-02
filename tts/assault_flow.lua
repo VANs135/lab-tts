@@ -1820,6 +1820,11 @@ function M.presentCheck(api,panel,player,spec)
 end
 -- Keep both players' dice distinct; the subsequent simultaneous exchange is
 -- calculated once from identical live pre-fire state and the two receipts.
+-- 面板在投骰前使用同一状态门，避免规则层已支持混乱而面板仍拒绝。
+function M.canExchangeFire(a,b)
+    return a and b and (a.state=="good" or a.state=="disorder")
+        and (b.state=="good" or b.state=="disorder")
+end
 function M.presentFireRoll(api,panel,player,spec)
     if not panel or type(spec)~="table" or not token(spec.id) or type(spec.fire)~="boolean"
         or (spec.role~="attacker" and spec.role~="defender") then return fail("assault fire roll data required") end
@@ -1837,7 +1842,7 @@ function M.presentFireRoll(api,panel,player,spec)
     -- 16.1.1 3b/5c: a failed approach or resistance check disorders the unit
     -- but the exchange still happens (12.11.3: it then fires at half printed
     -- value). Only PGD stays barred; 12.12.3 already routed it away at step 1b.
-    if (a.state~="good" and a.state~="disorder") or (b.state~="good" and b.state~="disorder") then
+    if not M.canExchangeFire(a,b) then
         return fail("disorder fire defense/value adapter required") end
     local resistance=panel.ruleReceipts[roundKey(spec.id,"resistance",round)]
     -- 16.2.8: a cavalry target never fires defensively in the exchange.
@@ -1902,7 +1907,7 @@ function M.presentExchange(api,panel,player,spec)
     -- 12.11.3: disordered participants keep exchanging fire (at half printed
     -- value); PGD cannot (12.12.3 routes it away before the exchange).
     if not status.ok or status.multi_unit or status.round~=round or status.stage~="fire_exchange"
-        or (a.state~="good" and a.state~="disorder") or (b.state~="good" and b.state~="disorder") then return fail("ordinary assault fire exchange not pending") end
+        or not M.canExchangeFire(a,b) then return fail("ordinary assault fire exchange not pending") end
     local rolls={attacker=panel.ruleReceipts[roundKey(spec.id,"fire-roll-attacker",round)],defender=panel.ruleReceipts[roundKey(spec.id,"fire-roll-defender",round)]}
     local expected={[d.result.attacker]=a,[d.result.defender]=b}
     local defenderUnitGuids={d.result.defender}
