@@ -4365,6 +4365,9 @@ assert(ex.result.exchange.attacker_losses==1 and ex.result.exchange.defender_los
 local group=ex.result.exchange.melee_groups[1]
 assert(group.defender[1].kind=="cavalry" and group.defender[1].resisted_in_place==true and group.defender[1].strength==4)
 assert(group.attacker[1].kind=="infantry" and group.attacker[1].strength==4)
+p.assaultDesk={id=id,attacker=x,defender=y,side="FR"}
+assert(p:renderCurrent().result.notes[1]=="攻方损失 0，守方损失 1","display casualties by target, not shooter")
+p.assaultDesk=nil
 confirm("Blue",ex)
 assert(ad.ruleUnits[y].points==4 and ad.ruleUnits[x].points==4 and ad.ruleUnits[x].strength==4)
 assert(LAB.assaultStatus(id).stage=="melee" and LAB.assaultStatus(id).defensive_shift==2)

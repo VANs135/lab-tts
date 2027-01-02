@@ -2901,7 +2901,8 @@ function M:renderCurrent()
             notes[#notes+1]="防御骰 "..q.resistance_die.."，左移 "..r.defensive_shift.." 列"
         end
         if r.exchange then
-            notes[#notes+1]="攻方损失 "..r.exchange.attacker_losses.."，守方损失 "..r.exchange.defender_losses
+            -- Exchange fields count losses inflicted by each shooter.
+            notes[#notes+1]="攻方损失 "..r.exchange.defender_losses.."，守方损失 "..r.exchange.attacker_losses
         end
         if r.code then notes[#notes+1]="战果 "..r.code end
         if #notes>0 then result.notes={table.concat(notes," · ")} end
