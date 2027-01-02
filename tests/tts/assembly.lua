@@ -961,3 +961,243 @@ do
     JSON=oldJSON
 end
 print("PASS: unchanged roster reused, live positions, ammo, losses, split, merge, binding and load")
+
+-- #217 (T06/A11): 三个时间点另存读回与写回失败恢复闭环。
+-- 移动中、反应待决、凭证已消费三个时间点各另存一次；读回后核对宿主原有数据
+-- （位置/编成引用）、撤销深度、位置、兵力、MP、弹药和骰点；写回失败后另存读回
+-- 必须保留 pending，恢复后重试只补失败项、重试只执行一次，且完整撤销历史可用。
+do
+    local function moveAdapter(initialHex)
+        local adapter = {
+            ruleUnits = {},
+            positions = { ["g-fr-inf"] = initialHex },
+            rosterState = { units = {}, instances = {}, byGuid = {} },
+            placed = nil,
+            syncs = {},
+        }
+        function adapter:snapshot()
+            return { version = 1, positions = self.positions, ruleUnits = self.ruleUnits, roster = self.rosterState }
+        end
+        function adapter:onLoad(data)
+            self.positions = deepcopy(data.positions or self.positions)
+            self.ruleUnits = deepcopy(data.ruleUnits or self.ruleUnits)
+            self.rosterState = deepcopy(data.roster or self.rosterState)
+            return { ok = true, restored = true }
+        end
+        function adapter:syncPosition(guid, hex)
+            self.syncs[#self.syncs + 1] = { guid = guid, hex = hex }
+            self.positions[guid] = hex
+        end
+        function adapter:placeRestoredCounter(guid, hex)
+            self.placed = { guid = guid, hex = hex }
+            return { ok = true }
+        end
+        return adapter
+    end
+
+    -- A. 移动中（已声明未确认）：另存读回复原面板与起点位置，读回实例可继续确认。
+    do
+        local rt = newRuntime()
+        local adapter = moveAdapter("h1")
+        local opts = baseOpts(rt)
+        opts.adapterInstance = adapter
+        opts.units = { ["g-fr-inf"] = { strength = 12, hex = "h1", remaining_mp = 4 } }
+        local a = assembly.new(opts)
+        local action = session.newAction({
+            id = "tst-move-pending", step = "move", side = "FR",
+            options = { { id = "confirm", label = "确认" } },
+            rule_commit = {
+                kind = "move",
+                position_moves = { ["g-fr-inf"] = { from = "h1", to = "h2" } },
+            },
+            effects = { units = { { guid = "g-fr-inf", hex = "h2", remaining_mp = 1 } },
+                log = "FR 步兵移动" },
+        })
+        a:present(action)
+        assertEq(#rt.calls.units, 0, "declared move writes nothing yet")
+        local saved = a:onSave()
+        assertTruthy(type(saved) == "string" and #saved > 0, "mid-move save encodes")
+
+        local rt2 = newRuntime()
+        local adapter2 = moveAdapter("h1")
+        local opts2 = baseOpts(rt2)
+        opts2.adapterInstance = adapter2
+        opts2.units = { ["g-fr-inf"] = { strength = 12, hex = "h1", remaining_mp = 4 } }
+        local b = assembly.new(opts2)
+        local loaded = b:onLoad(saved)
+        assertTruthy(loaded.ok and loaded.restored, "mid-move load restored")
+        assertEq(adapter2.positions["g-fr-inf"], "h1", "host position unchanged while move pending")
+        assertEq(b:unitState("g-fr-inf").remaining_mp, 4, "declared MP not yet spent")
+        assertEq(b:unitState("g-fr-inf").hex, "h1", "panel hex still origin")
+        assertEq(#b.undoStack, 0, "no undo depth before confirmation")
+        assertEq(adapter2.placed, nil, "load must not replay the move placement")
+        local confirmed = b:onButtonClick("Blue", "tst-move-pending|option:confirm", "labBtn1")
+        assertTruthy(confirmed.ok and confirmed.writeback and confirmed.writeback.ok,
+            "mid-move confirmation after load writes back")
+        assertEq(b:unitState("g-fr-inf").hex, "h2", "confirmed hex applied")
+        assertEq(b:unitState("g-fr-inf").remaining_mp, 1, "confirmed MP applied")
+        assertEq(adapter2.positions["g-fr-inf"], "h2", "host position follows the move")
+        assertEq(#b.undoStack, 1, "confirmation records one undo entry")
+        local undone = b:undoLast()
+        assertTruthy(undone.ok, "move undo after load works")
+        assertEq(b:unitState("g-fr-inf").hex, "h1", "undo restores origin hex")
+        assertEq(b:unitState("g-fr-inf").remaining_mp, 4, "undo restores MP")
+        assertEq(adapter2.positions["g-fr-inf"], "h1", "undo restores host position")
+    end
+
+    -- B. 反应待决：完整撤销历史读回后仍可逐条撤销，兵力/弹药复原。
+    do
+        local rt = newRuntime()
+        local a = assembly.new(baseOpts(rt))
+        for i, effects in ipairs({
+            { guid = "g-fr-inf", strength = 11, ammoDelta = -1 },
+            { guid = "g-fr-inf", strength = 10, ammoDelta = -1 },
+        }) do
+            local past = session.newAction({
+                id = "tst-hist-" .. i, step = "combat", side = "FR",
+                options = { { id = "ok", label = "好" } },
+                effects = { units = { effects } },
+            })
+            a:present(past)
+            local done = a:onButtonClick("Blue", "tst-hist-" .. i .. "|option:ok", "labBtn1")
+            assertTruthy(done.ok and done.writeback.ok, "history action " .. i .. " completes")
+        end
+        assertEq(#a.undoStack, 2, "two completed actions recorded")
+        assertEq(a:unitState("g-fr-inf").ammo, 3, "ammo spent across history")
+
+        local pending = session.newAction({
+            id = "tst-reaction-pending", step = "reaction", side = "RU",
+            options = { { id = "fire", label = "射击" } },
+            effects = { units = { { guid = "g-ru-inf", strength = 8 } } },
+        })
+        a:present(pending)
+        a:roll(1, 2)
+        local saved = a:onSave()
+
+        local rt2 = newRuntime()
+        local b = assembly.new(baseOpts(rt2))
+        local loaded = b:onLoad(saved)
+        assertTruthy(loaded.ok and loaded.restored, "reaction-pending load restored")
+        assertEq(#b.undoStack, 2, "undo depth preserved across load")
+        assertEq(b.current.action.roll.raw, 12, "pending roll preserved")
+        assertEq(b:unitState("g-fr-inf").ammo, 3, "host ammo preserved")
+        assertEq(b:unitState("g-fr-inf").strength, 10, "host strength preserved")
+        -- 读档后撤销历史必须仍然可用：逐条撤销回到最初状态。
+        for depth = 2, 1, -1 do
+            local undone = b:undoLast()
+            assertTruthy(undone.ok, "undo " .. depth .. " after load works")
+            assertEq(#b.undoStack, depth - 1, "undo depth decreases")
+        end
+        assertEq(b:unitState("g-fr-inf").ammo, 5, "undo history restores starting ammo")
+        assertEq(b:unitState("g-fr-inf").strength, 12, "undo history restores starting strength")
+        local redo = b:onButtonClick("Blue", "tst-hist-1|option:ok", "labBtn1")
+        assertTruthy(redo.ok and redo.writeback.ok, "redo after loaded-undo works")
+        assertEq(b:unitState("g-fr-inf").strength, 11, "redo re-applies the first history step")
+        assertEq(#b.undoStack, 1, "redo records its undo entry again")
+    end
+
+    -- C. 凭证已消费：used 状态进档，读回后该条不可撤销，骰点保持。
+    do
+        local rt = newRuntime()
+        local a = assembly.new(baseOpts(rt))
+        local first = session.newAction({
+            id = "tst-consumed", step = "move", side = "FR",
+            options = { { id = "confirm", label = "确认" } },
+            rule_commit = {
+                kind = "move",
+                position_moves = { ["g-fr-inf"] = { from = "h1", to = "h2" } },
+            },
+            effects = { units = { { guid = "g-fr-inf", hex = "h2", remaining_mp = 2 } } },
+        })
+        local opts = baseOpts(rt)
+        local adapter = moveAdapter("h1")
+        opts.adapterInstance = adapter
+        opts.units = { ["g-fr-inf"] = { strength = 12, hex = "h1", remaining_mp = 4 } }
+        local c = assembly.new(opts)
+        c:present(first)
+        c:roll(4, 5)
+        local res = c:onButtonClick("Blue", "tst-consumed|option:confirm", "labBtn1")
+        assertTruthy(res.ok and res.writeback.ok, "consumed setup completes")
+        assertTruthy(c.ruleReceipts["tst-consumed"] ~= nil, "rule receipt recorded")
+        -- 模拟下游行动已消费该凭证（如机会反应）。
+        c.ruleReceipts["tst-consumed"].used = true
+        assertEq(c:undoLast().ok, false, "consumed receipt cannot be undone")
+        local saved = c:onSave()
+
+        local rt2 = newRuntime()
+        local adapter2 = moveAdapter("h2")
+        local opts2 = baseOpts(rt2)
+        opts2.adapterInstance = adapter2
+        opts2.units = { ["g-fr-inf"] = { strength = 12, hex = "h2", remaining_mp = 2 } }
+        local d = assembly.new(opts2)
+        local loaded = d:onLoad(saved)
+        assertTruthy(loaded.ok and loaded.restored, "consumed-receipt load restored")
+        assertTruthy(d.ruleReceipts["tst-consumed"].used, "used flag preserved across load")
+        assertEq(d.current.action.roll.raw, 45, "consumed-action roll preserved")
+        local blocked = d:undoLast()
+        assertEq(blocked.ok, false, "loaded used receipt still blocks undo")
+        assertTruthy(blocked.reason:find("cannot undo receipt", 1, true), "block reason names the receipt")
+    end
+
+    -- D. 写回失败：另存读回保留 pending，恢复后重试只补失败项且只执行一次。
+    do
+        local rt = newRuntime()
+        rt.failMarker = "pgd-hang"
+        local a = assembly.new(baseOpts(rt))
+        local action = session.newAction({
+            id = "tst-hang", step = "combat", side = "FR",
+            options = { { id = "fire", label = "射击" } },
+            effects = {
+                units = { { guid = "g-fr-inf", strength = 11, ammoDelta = -1 } },
+                markers = { add = { { id = "pgd-hang", guid = "g-marker-hang", target = "g-fr-inf" } } },
+            },
+        })
+        a:present(action)
+        a:roll(2, 3)
+        local res = a:onButtonClick("Blue", "tst-hang|option:fire", "labBtn1")
+        assertTruthy(res.ok and res.writeback.ok == false and res.retry, "writeback failure reported")
+        assertEq(a.result.roll, 23, "settled roll kept despite failure")
+        assertEq(a:unitState("g-fr-inf").strength, 11, "unit op stays applied")
+        assertEq(#rt.calls.adds, 1, "failed marker attempted once")
+        local saved = a:onSave()
+
+        local rt2 = newRuntime()
+        rt2.failMarker = "pgd-hang" -- 宿主故障在新会话延续：读回后仍不可写回
+        local b = assembly.new(baseOpts(rt2))
+        local loaded = b:onLoad(saved)
+        assertTruthy(loaded.ok and loaded.restored, "pending-failure load restored")
+        assertTruthy(b.pendingWriteback ~= nil and b.pendingWriteback.complete == false,
+            "pending writeback restored from save")
+        assertEq(b.result.roll, 23, "settled roll preserved across load")
+        local refused = b:present(session.newAction({
+            id = "tst-hang-next", step = "combat", side = "FR",
+            options = { { id = "ok", label = "好" } },
+        }))
+        assertEq(refused.ok, false, "new action stays blocked until recovery")
+        local failedRetry = b:retryWriteback()
+        assertTruthy(failedRetry.ok == false, "retry under host failure stays pending")
+        assertEq(b.pendingWriteback ~= nil, true, "pending kept after failed retry")
+        assertEq(#rt2.calls.adds, 1, "failed retry attempted once")
+
+        rt2.failMarker = nil
+        local retry = b:retryWriteback()
+        assertTruthy(retry.ok, "retry succeeds after host recovers")
+        assertEq(b.pendingWriteback, nil, "pending cleared")
+        assertEq(#rt2.calls.adds, 2, "retry repeats only the failed marker add")
+        assertEq(#rt2.calls.units, 0, "restored retry skips the already-applied unit op")
+        assertEq(b:unitState("g-fr-inf").ammo, 4, "ammo written once across attempts")
+        assertEq(#b.undoStack, 1, "undo recorded once after complete writeback")
+        assertEq(b:retryWriteback().nothingToRetry, true, "second retry is a no-op")
+        assertEq(#rt2.calls.adds, 2, "no-op retry writes nothing")
+        local savedAgain = b:onSave()
+        local rt3 = newRuntime()
+        local e = assembly.new(baseOpts(rt3))
+        local reloaded = e:onLoad(savedAgain)
+        assertTruthy(reloaded.ok and reloaded.restored, "post-recovery save reloads")
+        assertEq(e.pendingWriteback, nil, "recovered save carries no pending writeback")
+        assertEq(#e.undoStack, 1, "undo depth preserved across reload")
+        assertEq(e:unitState("g-fr-inf").ammo, 4, "host ammo consistent across reload")
+    end
+    print("PASS #217 three save-time checkpoints (move pending, reaction pending, receipt consumed),")
+    print("     failure save/load retry closes once, full undo history usable after reload")
+end

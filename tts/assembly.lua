@@ -4888,7 +4888,12 @@ function M:undoLast()
         self.current = {
             kind = "action",
             action = deepcopy(before.action),
-            effects = (before.action.fire_phase_id or before.action.fire_morale or before.action.rule_commit) and deepcopy(before.action.effects)
+            -- Restore the undone action's own effects. Inheriting the live
+            -- current.effects here would replay a different (often newer
+            -- pending) action's plan over the board after a redo; only fall
+            -- back to it when the undone action carries none (fire-phase
+            -- dynamic effects live outside action.effects).
+            effects = before.action.effects ~= nil and deepcopy(before.action.effects)
                 or (self.current and self.current.effects or nil),
             effectsFunc = self.current and self.current.effectsFunc or nil,
         }
