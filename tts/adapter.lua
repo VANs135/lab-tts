@@ -1942,6 +1942,16 @@ end
 
 -- A reach preview may exclude an affordable-to-override adjacent move.
 -- Only a fresh rule plan can offer a choice. Never treat a miss as permission.
+local function sameLimitStack(before, current)
+    if #before~=#current then return false end
+    for i,u in ipairs(before) do
+        local v=current[i]
+        if not v or u.id~=v.id or u.points~=v.points or u.formation~=v.formation
+            or u.state~=v.state or u.side~=v.side then return false end
+    end
+    return true
+end
+
 local function limitReason(result)
     local plan=result and result.detail
     if not plan or result.kind~="choice" or not contains(result.options or {},"override") then return end
@@ -2013,7 +2023,8 @@ function M:_step(guid, from, to, target, limit)
         if limit and limit.accept then
             local prior=limit.accept
             if not reason or reason~=prior.reason or prior.cost~=checked.detail.total_cost
-                or prior.available~=checked.detail.available_mp or prior.shortfall~=checked.detail.shortfall then
+                or prior.available~=checked.detail.available_mp or prior.shortfall~=checked.detail.shortfall
+                or not sameLimitStack(prior.stack,context.stacking.existing_units) then
                 self:_restoreAfterPreview(guid,from)
                 return fail("移动条件已变化，请重新落子")
             end
@@ -2043,6 +2054,7 @@ function M:_step(guid, from, to, target, limit)
                 and not self.panel.current and not self:pendingRuleMove() then
                 self.limitSerial=(self.limitSerial or 0)+1
                 self.limitChoice={action=action,request=request,reason=reason,token=tostring(self.limitSerial),
+                    stack=deepcopy(context.stacking.existing_units),
                     cost=checked.detail.total_cost,available=checked.detail.available_mp,shortfall=checked.detail.shortfall}
                 self.panel:showPhase()
             end

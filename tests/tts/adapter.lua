@@ -563,6 +563,31 @@ do
     denied.reach={guid=regGuid,from=start,hexes={},list={}}
     assert(not dropAt(denied,"Blue",nextHex).ok and not denied.limitChoice)
     assert(denied.positions[regGuid]==start and denied.ruleUnits[regGuid].remaining_mp==3)
+    local stacked=newRuleAdapter()
+    stacked.panel=panel
+    panel.adapter=stacked
+    local occupant={id="original",arm="infantry",points=4,state="good",formation="column",side="FR"}
+    stacked.opts.moveContext=function(request)
+        local ctx=context(request)
+        ctx.stacking.existing_units={occupant}
+        return ctx
+    end
+    assert(stacked:declareMove("Blue",{id="stack",guid=regGuid,side="FR"}).ok)
+    local function stackChoice()
+        local res=dropAt(stacked,"Blue",nextHex)
+        assert(not res.ok and res.kind=="choice",res.reason)
+        assert(panel.screen.text:find("堆叠超限",1,true))
+        return panel.screen.buttons
+    end
+    assert(click(stackChoice()[1].value).cancelled)
+    local pending=stackChoice()
+    occupant.id="replacement"
+    assert(not click(pending[2].value).ok,"different stack with same total requires fresh consent")
+    assert(stacked.positions[regGuid]==start and stacked.ruleUnits[regGuid].remaining_mp==3)
+    local confirmed=stackChoice()
+    assert(click(confirmed[2].value).ok and not click(confirmed[2].value).ok)
+    assert(stacked.positions[regGuid]==nextHex and stacked.ruleUnits[regGuid].remaining_mp==1)
+    print("PASS #212 stack limit cancel, changed occupants and single debit")
     print("PASS #212 movement limit prompt, cancel, wrong player, stale and duplicate buttons, denied hex")
 end
 local deadAdapter=newRuleAdapter()
